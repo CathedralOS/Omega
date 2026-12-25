@@ -473,7 +473,9 @@ impl<'a> SideTableContext<'a> {
                                         syntax_trees::item::TypeParameterKind::SomeType
                                     )
                                 })
-                                .filter_map(|(idx, _)| instance_args.get(idx).copied())
+                                .filter_map(|(param_index, _)| {
+                                    instance_args.get(param_index).copied()
+                                })
                                 .collect();
                             if public_args.is_empty() {
                                 if let Some(record_id) = self.record_for_symbol(owner_symbol) {

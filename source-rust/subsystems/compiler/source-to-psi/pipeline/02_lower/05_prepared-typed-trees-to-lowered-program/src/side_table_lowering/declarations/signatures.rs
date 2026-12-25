@@ -116,10 +116,10 @@ pub(super) fn plan_machine_states(
                     );
                     let spec_type_args: Vec<u32> = if let Some(id) = spec_id {
                         context.prepared.specialization_type_args(id).to_vec()
-                    } else if let Some(idx) = synthetic_spec {
+                    } else if let Some(spec_index) = synthetic_spec {
                         context
                             .synthetic_conformance_specs
-                            .get(idx)
+                            .get(spec_index)
                             .map(|spec| spec.type_args.clone())
                             .unwrap_or_default()
                     } else {
@@ -818,8 +818,8 @@ fn lower_machine_signature_with_args_and_signatures(
                 parameters.push(value_type);
             }
         }
-        if let Some(idx) = plan.and_then(|plan| plan.synthetic_spec)
-            && let Some(spec) = context.synthetic_conformance_specs.get(idx)
+        if let Some(spec_index) = plan.and_then(|plan| plan.synthetic_spec)
+            && let Some(spec) = context.synthetic_conformance_specs.get(spec_index)
             && !spec.symbolic_const_params.is_empty()
         {
             for &(_, int_ty) in &spec.symbolic_const_params {
@@ -936,7 +936,8 @@ fn lower_machine_signature_with_args_and_signatures(
     // explicit `reaches none` or a closed public declaration fixes an empty row.
     let reaches = if !machine_decl.service_reaches.is_empty() {
         let mut param_names: Vec<&str> = Vec::new();
-        if let Some(conformance_item) = plan.and_then(|p| p.source.conformance())
+        if let Some(conformance_item) =
+            plan.and_then(|active_plan| active_plan.source.conformance())
             && let Item::Conformance(conformance_def) = context.syntax.items.item(conformance_item)
         {
             param_names.extend(

@@ -584,11 +584,11 @@ impl<'artifact> TerminalExecution<'artifact> {
             let offset = u32::from(selector_value & 0xfff8);
             if gdtr_ok && selector_value & 4 == 0 && offset != 0 && offset + 16 <= byte_count {
                 let slot = u64::from(offset / 8);
-                let lo = self.read_gdt_entry(gdt, slot)?;
-                let hi = self.read_gdt_entry(gdt, slot + 1)?;
+                let low_entry = self.read_gdt_entry(gdt, slot)?;
+                let high_entry = self.read_gdt_entry(gdt, slot + 1)?;
                 let mut desc = [0u8; 16];
-                desc[0..8].copy_from_slice(&lo.to_le_bytes());
-                desc[8..16].copy_from_slice(&hi.to_le_bytes());
+                desc[0..8].copy_from_slice(&low_entry.to_le_bytes());
+                desc[8..16].copy_from_slice(&high_entry.to_le_bytes());
                 // Validate the 16-byte 64-bit available TSS descriptor (limit 103,
                 // type 0x9 / present, zero upper reserved dword, base == tss_base),
                 // then set the busy bit (bit 41, `0x02 << 40`) in the GDT entry as hardware `ltr` does.
@@ -602,7 +602,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     | (u64::from(desc[7]) << 24)
                     | (u64::from(u32::from_le_bytes([desc[8], desc[9], desc[10], desc[11]])) << 32);
                 if limit_ok && access_ok && flags_ok && reserved_ok && base == tss_base {
-                    self.write_gdt_entry(gdt, slot, lo | (0x02u64 << 40))?;
+                    self.write_gdt_entry(gdt, slot, low_entry | (0x02u64 << 40))?;
                     let tables_mut = self
                         .processor_state
                         .as_mut()

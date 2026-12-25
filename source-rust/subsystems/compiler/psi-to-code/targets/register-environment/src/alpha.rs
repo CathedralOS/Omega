@@ -41,12 +41,12 @@ pub fn validated_alpha_physical_register_model() -> &'static ValidatedPhysicalRe
         // R1 and R2 carry spill addressing state across calls.
         let fixed = vec![RegisterUnitId(1), RegisterUnitId(2)];
         let callee_saved: Vec<_> = ALPHA_CALLEE_SAVED_REGISTERS
-            .map(|n| RegisterUnitId(n.into()))
+            .map(|register_number| RegisterUnitId(register_number.into()))
             .collect();
         let convention = PreservationConvention {
             name: "alpha".into(),
             argument_views: ALPHA_ARGUMENT_REGISTERS
-                .map(|n| RegisterViewId(n.into()))
+                .map(|register_number| RegisterViewId(register_number.into()))
                 .collect(),
             result_views: vec![RegisterViewId(0)],
             caller_saved: register_model::complement(&builder.unit_ids(), &fixed, &callee_saved),

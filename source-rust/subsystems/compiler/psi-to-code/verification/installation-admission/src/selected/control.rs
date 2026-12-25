@@ -37,16 +37,16 @@ fn compute_euler_dominators(
     // Cooper-Harvey-Kennedy iterative immediate dominators in O(B) space.
     let mut idom = vec![usize::MAX; count];
     idom[entry] = entry;
-    let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
-        while a != b {
-            while rpo_num[a] > rpo_num[b] {
-                a = idom[a];
+    let intersect = |mut left: usize, mut right: usize, idom: &[usize]| -> usize {
+        while left != right {
+            while rpo_num[left] > rpo_num[right] {
+                left = idom[left];
             }
-            while rpo_num[b] > rpo_num[a] {
-                b = idom[b];
+            while rpo_num[right] > rpo_num[left] {
+                right = idom[right];
             }
         }
-        a
+        left
     };
     let mut changed = true;
     while changed {
@@ -193,8 +193,8 @@ impl Graph {
                 pred_offsets[edge.block.0 as usize + 1] += 1;
             }
         }
-        for i in 0..count {
-            pred_offsets[i + 1] += pred_offsets[i];
+        for block_index in 0..count {
+            pred_offsets[block_index + 1] += pred_offsets[block_index];
         }
         let mut pred_edges = vec![0usize; pred_offsets[count]];
         let mut write_cursor = pred_offsets[..count].to_vec();
@@ -249,15 +249,15 @@ impl Graph {
         first: SelectedInstructionId,
         last: SelectedInstructionId,
     ) -> Result<bool, Error> {
-        let (a, ai) = self.position(first)?;
-        let (b, bi) = self.position(last)?;
-        if !self.is_reachable(a) || !self.is_reachable(b) {
+        let (first_block, ai) = self.position(first)?;
+        let (last_block, bi) = self.position(last)?;
+        if !self.is_reachable(first_block) || !self.is_reachable(last_block) {
             return Ok(false);
         }
-        Ok(if a == b {
+        Ok(if first_block == last_block {
             ai < bi
         } else {
-            self.dominates(a, b)
+            self.dominates(first_block, last_block)
         })
     }
 

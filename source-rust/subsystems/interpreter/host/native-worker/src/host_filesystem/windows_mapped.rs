@@ -969,8 +969,9 @@ impl WindowsFilesystem {
         if self.finish_win32_bool(ok) == 0 {
             (0, 0, 0)
         } else {
-            let pack =
-                |t: FILETIME| u64::from(t.dwLowDateTime) | (u64::from(t.dwHighDateTime) << 32);
+            let pack = |file_time: FILETIME| {
+                u64::from(file_time.dwLowDateTime) | (u64::from(file_time.dwHighDateTime) << 32)
+            };
             (1, pack(access), pack(write))
         }
     }

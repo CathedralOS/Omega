@@ -38,11 +38,11 @@ fn follow_pointer_offsets(
     place: PlaceId,
     pointer_offsets: &[u32],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let mut ptr = place_pointer(builder, row, place, 0)?;
+    let mut pointer_reg = place_pointer(builder, row, place, 0)?;
     for &offset in pointer_offsets {
-        ptr = load_u64(builder, row, place, ptr, offset)?;
+        pointer_reg = load_u64(builder, row, place, pointer_reg, offset)?;
     }
-    Ok(ptr)
+    Ok(pointer_reg)
 }
 
 pub(crate) fn emit(

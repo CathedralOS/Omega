@@ -184,10 +184,10 @@ fn plan(rows: &[SelectedInstruction], distance: usize) -> Option<WindowOrder> {
         order[order_len] = next as u8;
         order_len += 1;
         let ready_at = cycle.saturating_add(latency(&rows[next]) as u16);
-        let mut rem = successors[next];
-        while rem != 0 {
-            let successor = rem.trailing_zeros() as usize;
-            rem &= rem - 1;
+        let mut remaining = successors[next];
+        while remaining != 0 {
+            let successor = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
             ready[successor] = ready[successor].max(ready_at);
         }
         cycle = cycle.saturating_add(1);
@@ -246,16 +246,16 @@ fn apply_permutation_in_place<T>(slice: &mut [T], order: &[u8]) {
         if placed & (1u32 << start) != 0 {
             continue;
         }
-        let mut dst = start;
-        placed |= 1u32 << dst;
+        let mut destination = start;
+        placed |= 1u32 << destination;
         loop {
-            let src = usize::from(order[dst]);
-            if src == start {
+            let source = usize::from(order[destination]);
+            if source == start {
                 break;
             }
-            slice.swap(dst, src);
-            dst = src;
-            placed |= 1u32 << dst;
+            slice.swap(destination, source);
+            destination = source;
+            placed |= 1u32 << destination;
         }
     }
 }
@@ -461,7 +461,10 @@ mod tests {
     fn in_place_permutation_and_overflow_clobber_prefix_match_spec() {
         let mut items = vec![10, 20, 30, 40, 50, 60, 70, 80];
         let order = [0u8, 2, 4, 1, 3, 7, 5, 6];
-        let expected: Vec<i32> = order.iter().map(|&idx| items[usize::from(idx)]).collect();
+        let expected: Vec<i32> = order
+            .iter()
+            .map(|&index| items[usize::from(index)])
+            .collect();
         apply_permutation_in_place(&mut items, &order);
         assert_eq!(items, expected);
 

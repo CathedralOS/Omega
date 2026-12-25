@@ -610,7 +610,7 @@ fn execute_targets<Observer: BuildObserver>(
         &request.root_path,
         scratch
             .as_ref()
-            .map(|d| d.path())
+            .map(|directory| directory.path())
             .or(request.build_dir.as_deref()),
     );
     let leases: Vec<_> = profiles

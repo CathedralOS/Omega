@@ -98,8 +98,8 @@ impl ViewUnitFootprints {
         if model.views.len() > INLINE_VIEW_LIMIT {
             return table;
         }
-        for (idx, view) in model.views.iter().enumerate() {
-            if usize::from(view.id.0) != idx {
+        for (view_index, view) in model.views.iter().enumerate() {
+            if usize::from(view.id.0) != view_index {
                 return table;
             }
             let mut mask = RegisterMask::EMPTY;
@@ -109,7 +109,7 @@ impl ViewUnitFootprints {
                 }
                 mask.set(usize::from(unit.0));
             }
-            table.masks[idx] = mask;
+            table.masks[view_index] = mask;
         }
         table.active = true;
         table
@@ -312,7 +312,7 @@ fn verify_function_register_homes_with_scratch(
         if first_view == second_view {
             let shared_unit = model
                 .view(first_view)
-                .and_then(|v| v.units.first().copied());
+                .and_then(|view| view.units.first().copied());
             return Err(PostAllocationInvariantError::OverlappingPhysicalRegister {
                 machine,
                 first: edge.lower,
@@ -566,12 +566,12 @@ fn verify_reloads(
         let mut safe_in_block = false;
         let start_body_idx = if found_reload {
             block.instructions.len()
-        } else if let Some(pos) = function
+        } else if let Some(instruction_position) = function
             .blocks
             .instruction_index_in_block(block_idx, reload_id)
         {
             found_reload = true;
-            pos
+            instruction_position
         } else {
             continue;
         };
@@ -613,8 +613,8 @@ fn verify_reloads(
                     }
                 }
             }
-            for i in 0..block_count {
-                offsets[i + 1] += offsets[i];
+            for block_index in 0..block_count {
+                offsets[block_index + 1] += offsets[block_index];
             }
             let total_edges = offsets[block_count] as usize;
             let mut cursors = offsets[..block_count].to_vec();
@@ -900,7 +900,7 @@ mod tests {
             clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        let ret = SelectedInstruction {
+        let return_inst = SelectedInstruction {
             id: SelectedInstructionId(3),
             kind: SelectedInstructionKind::ReturnScalar,
             constraint: test_constraint(),
@@ -949,7 +949,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).expect("nonzero block")),
                 instructions: vec![inst0, inst1, inst2],
                 terminator: SelectedTerminator::Return {
-                    instruction: ret,
+                    instruction: return_inst,
                     psi_return_edge: EdgeId::new(1).expect("nonzero edge"),
                 },
             }]),
@@ -1324,15 +1324,16 @@ mod tests {
             register: VirtualRegisterId(0),
         };
         let machine = test_machine();
-        let op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
-            operand: idx,
-            virtual_register: VirtualRegisterId(reg),
-            access,
-            class: x0.class,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        };
+        let make_operand =
+            |operand_index: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+                operand: operand_index,
+                virtual_register: VirtualRegisterId(reg),
+                access,
+                class: x0.class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            };
         let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
             SelectedInstruction {
                 id: SelectedInstructionId(id),
@@ -1380,14 +1381,14 @@ mod tests {
                             slot: FrameStorageSlotId::Local(spill_slot),
                             byte_offset: 0,
                         },
-                        vec![op(0, 10, RegisterOperandAccess::Def)],
+                        vec![make_operand(0, 10, RegisterOperandAccess::Def)],
                     ),
                     mk_inst(
                         1,
                         SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
                         vec![
-                            op(0, 10, RegisterOperandAccess::Use),
-                            op(1, 0, RegisterOperandAccess::Use),
+                            make_operand(0, 10, RegisterOperandAccess::Use),
+                            make_operand(1, 0, RegisterOperandAccess::Use),
                         ],
                     ),
                     mk_inst(
@@ -1396,22 +1397,22 @@ mod tests {
                             slot: FrameStorageSlotId::Local(spill_slot),
                             byte_offset: 0,
                         },
-                        vec![op(0, 11, RegisterOperandAccess::Def)],
+                        vec![make_operand(0, 11, RegisterOperandAccess::Def)],
                     ),
                     mk_inst(
                         3,
                         SelectedInstructionKind::CopyI64,
                         vec![
-                            op(0, 11, RegisterOperandAccess::Use),
-                            op(1, 12, RegisterOperandAccess::Def),
+                            make_operand(0, 11, RegisterOperandAccess::Use),
+                            make_operand(1, 12, RegisterOperandAccess::Def),
                         ],
                     ),
                     mk_inst(
                         4,
                         SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
                         vec![
-                            op(0, 12, RegisterOperandAccess::Use),
-                            op(1, 1, RegisterOperandAccess::Use),
+                            make_operand(0, 12, RegisterOperandAccess::Use),
+                            make_operand(1, 1, RegisterOperandAccess::Use),
                         ],
                     ),
                     mk_inst(
@@ -1420,14 +1421,14 @@ mod tests {
                             slot: FrameStorageSlotId::Local(spill_slot),
                             byte_offset: 0,
                         },
-                        vec![op(0, 13, RegisterOperandAccess::Def)],
+                        vec![make_operand(0, 13, RegisterOperandAccess::Def)],
                     ),
                     mk_inst(
                         6,
                         SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
                         vec![
-                            op(0, 13, RegisterOperandAccess::Use),
-                            op(1, 2, RegisterOperandAccess::Def),
+                            make_operand(0, 13, RegisterOperandAccess::Use),
+                            make_operand(1, 2, RegisterOperandAccess::Def),
                         ],
                     ),
                 ],
@@ -1475,15 +1476,15 @@ mod tests {
                 .expect("baseline target register environment");
             let model = env.physical().model();
             let footprints = ViewUnitFootprints::from_model(model);
-            for a in &model.views {
-                assert!(footprints.contains_view(model, a.id));
-                for b in &model.views {
+            for first in &model.views {
+                assert!(footprints.contains_view(model, first.id));
+                for second in &model.views {
                     assert_eq!(
-                        footprints.footprints_overlap(model, a.id, b.id),
-                        a.footprints_overlap(b),
+                        footprints.footprints_overlap(model, first.id, second.id),
+                        first.footprints_overlap(second),
                         "mismatch for views {:?} and {:?} on {:?}",
-                        a.id,
-                        b.id,
+                        first.id,
+                        second.id,
                         target
                     );
                 }
@@ -1523,17 +1524,18 @@ mod tests {
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
-        let op = |operand: u16, reg: u32, access: register_model::RegisterOperandAccess| {
-            SelectedOperand {
-                operand,
-                virtual_register: VirtualRegisterId(reg),
-                class: register_model::RegisterClassId(0),
-                access,
-                fixed_view: None,
-                tied_to: None,
-                early_clobber: false,
-            }
-        };
+        let make_operand =
+            |operand: u16, reg: u32, access: register_model::RegisterOperandAccess| {
+                SelectedOperand {
+                    operand,
+                    virtual_register: VirtualRegisterId(reg),
+                    class: register_model::RegisterClassId(0),
+                    access,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }
+            };
         let mk_succ =
             |block: u32, edge: u32, bindings: Vec<SelectedValueBinding>| SelectedSuccessor {
                 role: SelectedSuccessorRole::Semantic,
@@ -1558,7 +1560,11 @@ mod tests {
                         slot: FrameStorageSlotId::Local(spill_slot),
                         byte_offset: 0,
                     },
-                    vec![op(0, 1, register_model::RegisterOperandAccess::Use)],
+                    vec![make_operand(
+                        0,
+                        1,
+                        register_model::RegisterOperandAccess::Use,
+                    )],
                 ));
             }
             SelectedFunction {
@@ -1592,7 +1598,11 @@ mod tests {
                                 slot: FrameStorageSlotId::Local(spill_slot),
                                 byte_offset: 0,
                             },
-                            vec![op(0, 0, register_model::RegisterOperandAccess::Use)],
+                            vec![make_operand(
+                                0,
+                                0,
+                                register_model::RegisterOperandAccess::Use,
+                            )],
                         )],
                         terminator: SelectedTerminator::Jump {
                             instruction: mk_inst(10, SelectedInstructionKind::Jump, Vec::new()),
@@ -1617,7 +1627,11 @@ mod tests {
                                 slot: FrameStorageSlotId::Local(spill_slot),
                                 byte_offset: 0,
                             },
-                            vec![op(0, 2, register_model::RegisterOperandAccess::Def)],
+                            vec![make_operand(
+                                0,
+                                2,
+                                register_model::RegisterOperandAccess::Def,
+                            )],
                         )],
                         terminator: SelectedTerminator::Return {
                             instruction: mk_inst(
@@ -1693,7 +1707,11 @@ mod tests {
                                 slot: FrameStorageSlotId::Local(spill_slot),
                                 byte_offset: 0,
                             },
-                            vec![op(0, 0, register_model::RegisterOperandAccess::Use)],
+                            vec![make_operand(
+                                0,
+                                0,
+                                register_model::RegisterOperandAccess::Use,
+                            )],
                         ),
                         mk_inst(
                             1,
@@ -1701,7 +1719,11 @@ mod tests {
                                 slot: FrameStorageSlotId::Local(spill_slot),
                                 byte_offset: 0,
                             },
-                            vec![op(0, 10, register_model::RegisterOperandAccess::Def)],
+                            vec![make_operand(
+                                0,
+                                10,
+                                register_model::RegisterOperandAccess::Def,
+                            )],
                         ),
                     ],
                     terminator: SelectedTerminator::Jump {
@@ -1731,8 +1753,8 @@ mod tests {
                             2,
                             SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
                             vec![
-                                op(0, 11, register_model::RegisterOperandAccess::Use),
-                                op(1, 1, register_model::RegisterOperandAccess::Use),
+                                make_operand(0, 11, register_model::RegisterOperandAccess::Use),
+                                make_operand(1, 1, register_model::RegisterOperandAccess::Use),
                             ],
                         ),
                         mk_inst(
@@ -1741,7 +1763,11 @@ mod tests {
                                 slot: FrameStorageSlotId::Local(spill_slot),
                                 byte_offset: 0,
                             },
-                            vec![op(0, 2, register_model::RegisterOperandAccess::Def)],
+                            vec![make_operand(
+                                0,
+                                2,
+                                register_model::RegisterOperandAccess::Def,
+                            )],
                         ),
                     ],
                     terminator: SelectedTerminator::Return {

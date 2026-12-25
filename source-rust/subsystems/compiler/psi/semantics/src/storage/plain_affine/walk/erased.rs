@@ -54,13 +54,14 @@ pub(super) fn sources(machine: &TerminalMachine) -> Result<Vec<Option<bool>>, Er
         Ok(())
     };
     for block in &machine.blocks {
-        for op in &block.operations {
-            if let Some(terms) = op
+        for operation in &block.operations {
+            if let Some(terms) = operation
                 .kind
                 .module_invocation()
                 .map(|call| call.erased_arguments)
                 .or_else(|| {
-                    op.kind
+                    operation
+                        .kind
                         .callable_invocation()
                         .map(|call| call.erased_arguments)
                 })
@@ -136,7 +137,7 @@ impl Analysis<'_> {
             })?;
             let (region, _) = self
                 .observed_field(place, &path, field)
-                .map_err(|e| e.at(site))?;
+                .map_err(|error| error.at(site))?;
             let row = index(place.get())?;
             if state.regions[row].is_none() && state.erased_sources.get(row) == Some(&Some(true)) {
                 continue;

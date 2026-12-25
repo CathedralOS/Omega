@@ -59,7 +59,7 @@ pub(super) fn crash(
     scope: &Scope<'_>,
     nesting: usize,
 ) -> Result {
-    ordered_by(routes, |a, b| a.cause.cmp(&b.cause))?;
+    ordered_by(routes, |left, right| left.cause.cmp(&right.cause))?;
     // Crash routes guard abnormal exits before any return value exists, so `result` is out of scope.
     let scope = Scope {
         result: false,

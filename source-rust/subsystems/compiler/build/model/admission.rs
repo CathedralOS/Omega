@@ -378,7 +378,7 @@ fn build_calls(
         requests.dedup();
     }
     let mut result = Vec::with_capacity(requests.len());
-    for group in requests.chunk_by(|a, b| a.0 == b.0) {
+    for group in requests.chunk_by(|left, right| left.0 == right.0) {
         let Some(TargetMachineCallable::Machine(caller)) = callable(group[0].0) else {
             return Err("captured Build source has no unique calling machine".into());
         };

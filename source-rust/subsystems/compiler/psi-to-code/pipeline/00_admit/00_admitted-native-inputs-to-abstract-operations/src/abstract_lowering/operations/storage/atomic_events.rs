@@ -258,9 +258,9 @@ impl PredecessorGraph {
         let mut predecessors = vec![0usize; cursor];
         let mut write_cursors = offsets[..block_count].to_vec();
         for (successor_index, predecessor_index) in dedup_edges {
-            let dst = write_cursors[successor_index];
-            predecessors[dst] = predecessor_index;
-            write_cursors[successor_index] = dst + 1;
+            let destination = write_cursors[successor_index];
+            predecessors[destination] = predecessor_index;
+            write_cursors[successor_index] = destination + 1;
         }
 
         Self {

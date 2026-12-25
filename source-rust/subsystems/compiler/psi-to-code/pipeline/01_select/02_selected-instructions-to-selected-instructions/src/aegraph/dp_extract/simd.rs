@@ -625,9 +625,9 @@ mod tests {
 
         // Empty root slice must not vacuously report `vector_roots == true`.
         let mut small = AeGraph::with_capacity(8);
-        let a = small.add(ENode::ExternalVec(VirtualRegisterId(0)));
-        let b = small.add(ENode::ExternalVec(VirtualRegisterId(1)));
-        let sum = small.add(ENode::VecAddU32x4(a, b));
+        let first_input = small.add(ENode::ExternalVec(VirtualRegisterId(0)));
+        let second_input = small.add(ENode::ExternalVec(VirtualRegisterId(1)));
+        let sum = small.add(ENode::VecAddU32x4(first_input, second_input));
         let small_plan =
             DpExtraction::solve_legal_roots(&small, &model, &[sum], |_| true, fixed_width_bytes)
                 .unwrap();

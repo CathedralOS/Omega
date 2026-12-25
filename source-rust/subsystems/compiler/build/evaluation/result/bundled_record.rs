@@ -183,10 +183,10 @@ pub fn write_evaluated_build(
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
-        write_slice_with(&evaluated.preparations, output, |(path, cfg), output| {
+        write_slice_with(&evaluated.preparations, output, |(path, config), output| {
             output.record(|output| {
                 path.write(output)?;
-                write_computed_config(cfg, output)
+                write_computed_config(config, output)
             })
         })?;
         write_computed_config(&evaluated.configuration, output)?;

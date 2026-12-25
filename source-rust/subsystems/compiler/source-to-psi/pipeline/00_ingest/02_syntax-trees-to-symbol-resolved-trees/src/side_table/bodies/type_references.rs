@@ -945,15 +945,17 @@ pub(super) fn resolve_static_machine_argument(
                         ) && record.parent().is_some_and(|owner| {
                             let mut cursor = Some(scope);
                             let mut depth = 0usize;
-                            while let Some(cur) = cursor {
-                                if cur == owner {
+                            while let Some(current_symbol) = cursor {
+                                if current_symbol == owner {
                                     return true;
                                 }
                                 if depth >= 64 {
                                     break;
                                 }
                                 depth += 1;
-                                cursor = symbols.record(cur).and_then(|r| r.parent());
+                                cursor = symbols
+                                    .record(current_symbol)
+                                    .and_then(|record| record.parent());
                             }
                             false
                         })

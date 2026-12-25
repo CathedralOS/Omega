@@ -367,7 +367,7 @@ pub(crate) fn check<'a>(
                 failed.push((target, row));
             }
             if let Some(verdicts) = decided.as_deref_mut() {
-                let verdict = verdict.map(|v| match v {
+                let verdict = verdict.map(|join_verdict| match join_verdict {
                     JoinVerdict::Discharged(discharged) => discharged,
                     JoinVerdict::Cached { .. } => {
                         unreachable!("CacheOnly is not used when decided is Some")
@@ -657,8 +657,8 @@ pub(super) fn direct_arrival_fallback(
     use super::scope::connective;
     use Proposition::*;
 
-    fn conjuncts(p: &Proposition) -> &[Proposition] {
-        match p {
+    fn conjuncts(proposition: &Proposition) -> &[Proposition] {
+        match proposition {
             Conjunction(parts) => parts,
             Truth
             | Falsehood
@@ -685,7 +685,7 @@ pub(super) fn direct_arrival_fallback(
             | Boxed(_)
             | Universal { .. }
             | PortWritten { .. }
-            | ModelSpecificWritten { .. } => std::slice::from_ref(p),
+            | ModelSpecificWritten { .. } => std::slice::from_ref(proposition),
         }
     }
 

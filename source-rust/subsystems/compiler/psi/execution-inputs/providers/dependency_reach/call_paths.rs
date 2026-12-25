@@ -72,14 +72,14 @@ impl Predecessors {
     }
 
     fn slot_mut(&mut self, callable: Callable) -> &mut Option<Via> {
-        let (table, idx) = match callable {
+        let (table, slot_index) = match callable {
             Callable::Machine(id) => (&mut self.machines, id.get() as usize),
             Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
         };
-        if idx >= table.len() {
-            table.resize(idx + 1, None);
+        if slot_index >= table.len() {
+            table.resize(slot_index + 1, None);
         }
-        &mut table[idx]
+        &mut table[slot_index]
     }
 
     pub(super) fn insert_if_vacant(&mut self, callable: Callable, via: Via) -> bool {

@@ -63,7 +63,7 @@ fn lookup_place_access(
 ) -> Option<StructuralAccess> {
     table
         .iter()
-        .find_map(|&(p, access)| (p == place).then_some(access))
+        .find_map(|&(entry_place, access)| (entry_place == place).then_some(access))
 }
 
 pub(super) fn push_unique_place(places: &mut Vec<PlaceId>, place: PlaceId) {
@@ -98,22 +98,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
     let param_access_by_place = &mut scratch.param_access_by_place;
     let stack_by_value_places = &mut scratch.stack_by_value_places;
     if let Some(structural) = &function.structural {
-        for p in &structural.parameters {
-            if lookup_place_access(param_access_by_place, p.semantic.place).is_none() {
-                param_access_by_place.push((p.semantic.place, p.semantic.access));
+        for parameter in &structural.parameters {
+            if lookup_place_access(param_access_by_place, parameter.semantic.place).is_none() {
+                param_access_by_place.push((parameter.semantic.place, parameter.semantic.access));
             }
             if matches!(
-                p.target.placement.locations.first(),
+                parameter.target.placement.locations.first(),
                 Some(ValueLocation::Stack { .. })
             ) {
-                push_unique_place(stack_by_value_places, p.semantic.place);
+                push_unique_place(stack_by_value_places, parameter.semantic.place);
             }
         }
     }
     for (_, params) in &function.structural_block_parameters {
-        for p in params.iter() {
-            if lookup_place_access(param_access_by_place, p.place).is_none() {
-                param_access_by_place.push((p.place, p.access));
+        for parameter in params.iter() {
+            if lookup_place_access(param_access_by_place, parameter.place).is_none() {
+                param_access_by_place.push((parameter.place, parameter.access));
             }
         }
     }
@@ -132,8 +132,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                         escaped_owned_params: &mut Vec<PlaceId>,
                         escaped_mutable_params: &mut Vec<PlaceId>| {
         match root {
-            LicmPtrRoot::Local(s) => {
-                escaped_locals.insert(s);
+            LicmPtrRoot::Local(slot) => {
+                escaped_locals.insert(slot);
             }
             LicmPtrRoot::Incoming {
                 parameter_index,
@@ -158,11 +158,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
             | LicmPtrRoot::External(_) => {}
         }
     };
-    for r in &function.virtual_registers {
-        match r.origin {
+    for register in &function.virtual_registers {
+        match register.origin {
             VirtualRegisterOrigin::StructuralParameter { place, .. } => {
                 if let Some(access) = lookup_place_access(param_access_by_place, place) {
-                    if is_multi_def(r.id) {
+                    if is_multi_def(register.id) {
                         mark_escaped(
                             LicmPtrRoot::StructuralParam { place, access },
                             false,
@@ -172,16 +172,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                             escaped_mutable_params,
                         );
                     } else {
-                        origins.insert(r.id, (LicmPtrRoot::StructuralParam { place, access }, 0));
-                        if !param_root_vreg.iter().any(|&(p, _, _)| p == place) {
-                            param_root_vreg.push((place, r.id, None));
+                        origins.insert(
+                            register.id,
+                            (LicmPtrRoot::StructuralParam { place, access }, 0),
+                        );
+                        if !param_root_vreg
+                            .iter()
+                            .any(|&(entry_place, _, _)| entry_place == place)
+                        {
+                            param_root_vreg.push((place, register.id, None));
                         }
                     }
                 }
             }
             VirtualRegisterOrigin::EntryParameter { .. } => {
-                if !is_multi_def(r.id) {
-                    origins.insert(r.id, (LicmPtrRoot::External(r.id), 0));
+                if !is_multi_def(register.id) {
+                    origins.insert(register.id, (LicmPtrRoot::External(register.id), 0));
                 }
             }
             VirtualRegisterOrigin::AbiTransport {
@@ -189,7 +195,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                 byte_offset: 0,
                 ..
             } => {
-                abi_transport_zero_place.insert(r.id.0, place);
+                abi_transport_zero_place.insert(register.id.0, place);
             }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::BlockParameter { .. }
@@ -213,10 +219,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                 SelectedInstructionKind::ImageAddress {
                     reference: SelectedImageAddressReference::ByteLiteral { operation, place },
                 } if !inst.operands.is_empty() => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !is_multi_def(dst) {
+                    let destination = inst.operands[0].virtual_register;
+                    if !is_multi_def(destination) {
                         origins.insert(
-                            dst,
+                            destination,
                             (
                                 LicmPtrRoot::ReadOnlyStatic {
                                     owner: None,
@@ -236,10 +242,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                             place,
                         },
                 } if !inst.operands.is_empty() => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !is_multi_def(dst) {
+                    let destination = inst.operands[0].virtual_register;
+                    if !is_multi_def(destination) {
                         origins.insert(
-                            dst,
+                            destination,
                             (
                                 LicmPtrRoot::ReadOnlyStatic {
                                     owner: Some(owner),
@@ -253,7 +259,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                 }
                 SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
                     let root = match slot {
-                        FrameStorageSlotId::Local(s) => Some(LicmPtrRoot::Local(s)),
+                        FrameStorageSlotId::Local(slot) => Some(LicmPtrRoot::Local(slot)),
                         FrameStorageSlotId::Incoming {
                             parameter_index,
                             abi_stack_byte_offset,
@@ -291,8 +297,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                         );
                         continue;
                     };
-                    let dst = dst_op.virtual_register;
-                    if is_multi_def(dst) {
+                    let destination = dst_op.virtual_register;
+                    if is_multi_def(destination) {
                         // An untracked multi-def address register can alias this slot anywhere.
                         mark_escaped(
                             root,
@@ -305,23 +311,27 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                         continue;
                     }
                     if matches!(slot, FrameStorageSlotId::Incoming { .. }) && byte_offset == 0 {
-                        incoming_addr_vregs.insert(dst.0);
+                        incoming_addr_vregs.insert(destination.0);
                         any_incoming_addr = true;
                     }
-                    origins.insert(dst, (root, byte_offset));
+                    origins.insert(destination, (root, byte_offset));
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst) {
-                        prop_edges.push((inst.operands[0].virtual_register, dst, 0));
+                    let destination = inst.operands[1].virtual_register;
+                    if !is_multi_def(destination) {
+                        prop_edges.push((inst.operands[0].virtual_register, destination, 0));
                     }
                 }
                 SelectedInstructionKind::AddressOffset { byte_offset }
                     if inst.operands.len() == 2 =>
                 {
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst) {
-                        prop_edges.push((inst.operands[0].virtual_register, dst, byte_offset));
+                    let destination = inst.operands[1].virtual_register;
+                    if !is_multi_def(destination) {
+                        prop_edges.push((
+                            inst.operands[0].virtual_register,
+                            destination,
+                            byte_offset,
+                        ));
                     }
                 }
                 _ => {}
@@ -336,13 +346,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                     && inst.operands.len() == 2
                     && incoming_addr_vregs.contains(inst.operands[0].virtual_register.0)
                 {
-                    let dst = inst.operands[1].virtual_register;
-                    if let Some(&place) = abi_transport_zero_place.get(dst.0)
+                    let destination = inst.operands[1].virtual_register;
+                    if let Some(&place) = abi_transport_zero_place.get(destination.0)
                         && !stack_by_value_places.contains(&place)
                         && let Some(access) = lookup_place_access(param_access_by_place, place)
                     {
                         let root = LicmPtrRoot::StructuralParam { place, access };
-                        if is_multi_def(dst) {
+                        if is_multi_def(destination) {
                             mark_escaped(
                                 root,
                                 false,
@@ -352,9 +362,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                                 escaped_mutable_params,
                             );
                         } else {
-                            origins.insert(dst, (root, 0));
-                            if !param_root_vreg.iter().any(|&(p, _, _)| p == place) {
-                                param_root_vreg.push((place, dst, Some(b_idx)));
+                            origins.insert(destination, (root, 0));
+                            if !param_root_vreg
+                                .iter()
+                                .any(|&(entry_place, _, _)| entry_place == place)
+                            {
+                                param_root_vreg.push((place, destination, Some(b_idx)));
                             }
                         }
                     }
@@ -367,33 +380,35 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
         // Record initial seeds before sorting edges by source register for O(E log E) BFS.
         let worklist = &mut scratch.worklist;
         prop_edges.sort_unstable_by_key(|edge| edge.0.0);
-        for &(src, _, _) in prop_edges.iter() {
-            if origins.get(&src).is_some() && worklist.last().copied() != Some(src) {
-                worklist.push(src);
+        for &(source, _, _) in prop_edges.iter() {
+            if origins.get(&source).is_some() && worklist.last().copied() != Some(source) {
+                worklist.push(source);
             }
         }
         let mut head = 0usize;
         while head < worklist.len() {
-            let src = worklist[head];
+            let source = worklist[head];
             head += 1;
-            let Some(&(root, off)) = origins.get(&src) else {
+            let Some(&(root, origin_offset)) = origins.get(&source) else {
                 continue;
             };
-            let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
-            for &(edge_src, dst, byte_offset) in &prop_edges[start..] {
-                if edge_src != src {
+            let start = prop_edges.partition_point(|edge| edge.0.0 < source.0);
+            for &(edge_src, destination, byte_offset) in &prop_edges[start..] {
+                if edge_src != source {
                     break;
                 }
                 let propagated = if byte_offset == 0 {
-                    Some((root, off))
+                    Some((root, origin_offset))
                 } else {
-                    off.checked_add(byte_offset).map(|sum| (root, sum))
+                    origin_offset
+                        .checked_add(byte_offset)
+                        .map(|sum| (root, sum))
                 };
                 if let Some(orig) = propagated
-                    && origins.get(&dst).is_none()
+                    && origins.get(&destination).is_none()
                 {
-                    origins.insert(dst, orig);
-                    worklist.push(dst);
+                    origins.insert(destination, orig);
+                    worklist.push(destination);
                 }
             }
         }
@@ -401,11 +416,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
 
     for block in &function.blocks {
         for inst in &block.instructions {
-            for (pos, op) in inst.operands.iter().enumerate() {
-                if matches!(op.access, RegisterOperandAccess::Def) {
+            for (operand_index, operand) in inst.operands.iter().enumerate() {
+                if matches!(operand.access, RegisterOperandAccess::Def) {
                     continue;
                 }
-                let Some(&(root, _)) = origins.get(&op.virtual_register) else {
+                let Some(&(root, _)) = origins.get(&operand.virtual_register) else {
                     continue;
                 };
                 // A CopyI64 / AddressOffset is only non-escaping if its destination
@@ -414,11 +429,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                     inst.kind,
                     SelectedInstructionKind::CopyI64
                         | SelectedInstructionKind::AddressOffset { .. }
-                ) && inst
-                    .operands
-                    .get(1)
-                    .is_some_and(|d| origins.get(&d.virtual_register).is_some());
-                let safe_use = (pos == 0
+                ) && inst.operands.get(1).is_some_and(|def_operand| {
+                    origins.get(&def_operand.virtual_register).is_some()
+                });
+                let safe_use = (operand_index == 0
                     && (safe_copy_or_offset
                         || matches!(
                             inst.kind,
@@ -431,8 +445,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
                                 | SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
                         )
                         || pointer_access(&inst.kind).is_some()))
-                    || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
-                    || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
+                    || (operand_index == 1
+                        && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
+                    || packed_op_spec(&inst.kind)
+                        .is_some_and(|spec| operand_index <= spec.in_count);
                 if !safe_use {
                     mark_escaped(
                         root,
@@ -446,8 +462,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_into
             }
         }
         let term = terminator_instruction(&block.terminator);
-        for op in &term.operands {
-            if let Some(&(root, _)) = origins.get(&op.virtual_register) {
+        for operand in &term.operands {
+            if let Some(&(root, _)) = origins.get(&operand.virtual_register) {
                 mark_escaped(
                     root,
                     false,
@@ -545,8 +561,8 @@ pub(super) fn analyze_loop_writes_with_scratch(
     let loop_inst_ids = &mut scratch.loop_inst_ids;
     let rostered_write_insts = &mut scratch.rostered_write_insts;
     if has_mem_accesses {
-        for &b in ordered_loop_blocks {
-            for inst in &function.blocks[b].instructions {
+        for &block_idx in ordered_loop_blocks {
+            for inst in &function.blocks[block_idx].instructions {
                 loop_inst_ids.insert(inst.id.0);
             }
         }
@@ -596,44 +612,45 @@ pub(super) fn analyze_loop_writes_with_scratch(
         }
     }
 
-    let record_ptr_write =
-        |inst_id: SelectedInstructionId, ptr: VirtualRegisterId, summary: &mut LoopWriteSummary| {
-            summary.has_any_write = true;
-            match loop_ptr_origins.get(&ptr).copied() {
-                Some((LicmPtrRoot::Local(s), _)) => {
-                    summary.written_locals.insert(s);
-                }
-                Some((
-                    LicmPtrRoot::Incoming {
-                        parameter_index,
-                        abi_stack_byte_offset,
-                    },
-                    _,
-                )) => {
-                    summary
-                        .written_incoming
-                        .insert((parameter_index, abi_stack_byte_offset));
-                }
-                Some((LicmPtrRoot::StructuralParam { place, .. }, _)) => {
-                    push_unique_place(&mut summary.written_places, place);
-                    push_unique_place(&mut summary.written_descriptor_places, place);
-                }
-                Some((LicmPtrRoot::ReadOnlyStatic { .. }, _)) => {}
-                Some((LicmPtrRoot::External(_), _)) | None => {
-                    if !rostered_write_insts.contains(inst_id.0) {
-                        summary.has_unknown_ptr_write = true;
-                    }
+    let record_ptr_write = |inst_id: SelectedInstructionId,
+                            pointer_register: VirtualRegisterId,
+                            summary: &mut LoopWriteSummary| {
+        summary.has_any_write = true;
+        match loop_ptr_origins.get(&pointer_register).copied() {
+            Some((LicmPtrRoot::Local(slot), _)) => {
+                summary.written_locals.insert(slot);
+            }
+            Some((
+                LicmPtrRoot::Incoming {
+                    parameter_index,
+                    abi_stack_byte_offset,
+                },
+                _,
+            )) => {
+                summary
+                    .written_incoming
+                    .insert((parameter_index, abi_stack_byte_offset));
+            }
+            Some((LicmPtrRoot::StructuralParam { place, .. }, _)) => {
+                push_unique_place(&mut summary.written_places, place);
+                push_unique_place(&mut summary.written_descriptor_places, place);
+            }
+            Some((LicmPtrRoot::ReadOnlyStatic { .. }, _)) => {}
+            Some((LicmPtrRoot::External(_), _)) | None => {
+                if !rostered_write_insts.contains(inst_id.0) {
+                    summary.has_unknown_ptr_write = true;
                 }
             }
-        };
+        }
+    };
 
-    for &b in ordered_loop_blocks {
-        for inst in &function.blocks[b].instructions {
+    for &block_idx in ordered_loop_blocks {
+        for inst in &function.blocks[block_idx].instructions {
             if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                 summary.has_any_write = true;
                 match slot {
-                    FrameStorageSlotId::Local(s) => {
-                        summary.written_locals.insert(s);
+                    FrameStorageSlotId::Local(slot) => {
+                        summary.written_locals.insert(slot);
                     }
                     FrameStorageSlotId::Incoming {
                         parameter_index,
@@ -649,8 +666,8 @@ pub(super) fn analyze_loop_writes_with_scratch(
                 }
             } else if matches!(inst.kind, SelectedInstructionKind::CopyBytes) {
                 summary.has_any_write = true;
-                if let Some(dst) = inst.operands.get(1) {
-                    record_ptr_write(inst.id, dst.virtual_register, &mut summary);
+                if let Some(destination) = inst.operands.get(1) {
+                    record_ptr_write(inst.id, destination.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
@@ -665,15 +682,15 @@ pub(super) fn analyze_loop_writes_with_scratch(
             ) || pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
             {
                 summary.has_any_write = true;
-                if let Some(dst) = inst.operands.first() {
-                    record_ptr_write(inst.id, dst.virtual_register, &mut summary);
+                if let Some(destination) = inst.operands.first() {
+                    record_ptr_write(inst.id, destination.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
             } else if let Some(spec) = packed_op_spec(&inst.kind) {
                 summary.has_any_write = true;
-                if let Some(dst) = inst.operands.get(spec.in_count) {
-                    record_ptr_write(inst.id, dst.virtual_register, &mut summary);
+                if let Some(destination) = inst.operands.get(spec.in_count) {
+                    record_ptr_write(inst.id, destination.virtual_register, &mut summary);
                 } else {
                     summary.has_unknown_write = true;
                 }
@@ -697,10 +714,10 @@ pub(super) fn analyze_loop_writes_with_scratch(
                 }
             }
         }
-        let term = terminator_instruction(&function.blocks[b].terminator);
+        let term = terminator_instruction(&function.blocks[block_idx].terminator);
         let ignored_tail_call_exit = ignore_direct_internal_calls
             && matches!(
-                function.blocks[b].terminator,
+                function.blocks[block_idx].terminator,
                 SelectedTerminator::TailCall { .. }
             );
         if !ignored_tail_call_exit
@@ -715,7 +732,7 @@ pub(super) fn analyze_loop_writes_with_scratch(
             summary.has_any_write = true;
             summary.has_unknown_write = true;
         }
-        for succ in terminator_successors(&function.blocks[b].terminator) {
+        for succ in terminator_successors(&function.blocks[block_idx].terminator) {
             for binding in &succ.structural_bindings {
                 match binding.transport {
                     selected_instructions::SelectedStructuralTransport::Unused => {}

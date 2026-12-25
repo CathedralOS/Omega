@@ -1116,8 +1116,11 @@ pub(super) fn infer_operand_scalar_hint(
                 {
                     return Some(*ty);
                 }
-                if let Some(pos) = scope.lookup_formal(name)
-                    && let Some(scalar) = scope.formal_types.get(pos).and_then(|ty| ty.scalar())
+                if let Some(formal_index) = scope.lookup_formal(name)
+                    && let Some(scalar) = scope
+                        .formal_types
+                        .get(formal_index)
+                        .and_then(|ty| ty.scalar())
                 {
                     return Some(scalar);
                 }
@@ -1313,15 +1316,19 @@ pub(super) fn lower_scalar_term(
                     scalar_type,
                 ));
             }
-            if let Some(pos) = scope.lookup_formal(name) {
-                if let Some(value_id) = scope.formal_values.get(pos).copied().flatten()
-                    && let Some(scalar_type) = scope.formal_types[pos].scalar()
+            if let Some(formal_index) = scope.lookup_formal(name) {
+                if let Some(value_id) = scope.formal_values.get(formal_index).copied().flatten()
+                    && let Some(scalar_type) = scope.formal_types[formal_index].scalar()
                 {
                     return Ok((ScalarTerm::value(value_id, scalar_type), scalar_type));
                 }
-                if scope.formal_is_borrowed.get(pos).copied().unwrap_or(false)
-                    && let Some(place_id) = scope.formal_places.get(pos).copied().flatten()
-                    && let Some(scalar_type) = scope.formal_types[pos].scalar()
+                if scope
+                    .formal_is_borrowed
+                    .get(formal_index)
+                    .copied()
+                    .unwrap_or(false)
+                    && let Some(place_id) = scope.formal_places.get(formal_index).copied().flatten()
+                    && let Some(scalar_type) = scope.formal_types[formal_index].scalar()
                 {
                     return Ok((
                         scalar_field_term(scope.place_version, place_id, Vec::new(), scalar_type),
@@ -1365,9 +1372,10 @@ pub(super) fn lower_scalar_term(
                                 substituted,
                             );
                         }
-                        if let Some(pos) = scope.lookup_formal(name)
-                            && let Some(place_id) = scope.formal_places.get(pos).copied().flatten()
-                            && let Some(scalar_type) = scope.formal_types[pos].scalar()
+                        if let Some(formal_index) = scope.lookup_formal(name)
+                            && let Some(place_id) =
+                                scope.formal_places.get(formal_index).copied().flatten()
+                            && let Some(scalar_type) = scope.formal_types[formal_index].scalar()
                         {
                             return Ok((
                                 scalar_field_term(
@@ -1860,8 +1868,8 @@ pub(super) fn infer_operand_arithmetic_policy(
             if name == "result" {
                 return scope.result_policy;
             }
-            if let Some(pos) = scope.lookup_formal(name)
-                && let ValueType::Scalar(_, qual) = scope.formal_types[pos]
+            if let Some(formal_index) = scope.lookup_formal(name)
+                && let ValueType::Scalar(_, qual) = scope.formal_types[formal_index]
             {
                 return qual.policy;
             }
@@ -1987,9 +1995,9 @@ pub(super) fn resolve_contract_place(
                 && let Some((place_id, record_id)) = scope.result_place
             {
                 Some((place_id, Vec::new(), ValueType::record(record_id)))
-            } else if let Some(pos) = scope.lookup_formal(name) {
-                let place_id = scope.formal_places.get(pos).copied().flatten()?;
-                Some((place_id, Vec::new(), scope.formal_types[pos]))
+            } else if let Some(formal_index) = scope.lookup_formal(name) {
+                let place_id = scope.formal_places.get(formal_index).copied().flatten()?;
+                Some((place_id, Vec::new(), scope.formal_types[formal_index]))
             } else if let Some((self_place, ref self_path, owner_record)) = scope.self_structural
                 && let Some((extra_segments, field_type)) =
                     lookup_record_or_sum_field(context, owner_record, name, scope.active_case)
@@ -2169,7 +2177,10 @@ pub(super) fn project_member<Segment: From<CanonicalStructuralPathSegment>>(
     let effective_case = if let ExpressionNode::SavedSubject(saved) =
         context.syntax.expressions.expression(object_expr)
         && saved.pattern_head.is_valid()
-        && let Some(StorageShape::Sum(cases)) = context.records.get(owner_record).map(|r| &r.shape)
+        && let Some(StorageShape::Sum(cases)) = context
+            .records
+            .get(owner_record)
+            .map(|record| &record.shape)
         && let Ok(case_index) = resolve_contract_match_case_index(
             context,
             scope.machine_id,
@@ -2587,7 +2598,9 @@ pub(super) fn try_lower_composite_const_indexed(
         .iter()
         .find(|(name, _)| name.as_ref() == param_name)?;
     let index_val = match context.syntax.expressions.expression(index_expr) {
-        ExpressionNode::Integer(lit) => lit.value_u64().and_then(|v| usize::try_from(v).ok()),
+        ExpressionNode::Integer(lit) => lit
+            .value_u64()
+            .and_then(|index_value| usize::try_from(index_value).ok()),
         _ => None,
     }?;
     let elem_val = context.prepared.const_array_element(const_id, index_val)?;

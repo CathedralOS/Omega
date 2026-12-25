@@ -90,7 +90,8 @@ impl Decision {
                 let existing = (0..self.literal_count).find(|&slot| {
                     let row = &self.literals[slot * stride..(slot + 1) * stride];
                     let copy_len = bytes.len().min(stride);
-                    row[..copy_len] == bytes[..copy_len] && row[copy_len..].iter().all(|&b| b == 0)
+                    row[..copy_len] == bytes[..copy_len]
+                        && row[copy_len..].iter().all(|&byte| byte == 0)
                 });
                 let slot = if let Some(index) = existing {
                     index
@@ -163,7 +164,11 @@ impl Decision {
             | ScalarTerm::ByteSequencePredicate { .. }
             | ScalarTerm::IeeeFloatBits { .. } => return None,
         };
-        if let Some(index) = self.terms.iter().position(|(op, _)| *op == expression) {
+        if let Some(index) = self
+            .terms
+            .iter()
+            .position(|(entry_op, _)| *entry_op == expression)
+        {
             return Some(index);
         }
         let carry = match expression {
@@ -177,9 +182,15 @@ impl Decision {
 
     fn compare(&mut self, proposition: &Proposition) -> Option<usize> {
         let (test, left, right) = match proposition {
-            Proposition::Equal(l, r) => (OrderingTest::Equal, l, r),
-            Proposition::LessThan(l, r) => (OrderingTest::Strict, l, r),
-            Proposition::LessOrEqual(l, r) => (OrderingTest::NonStrict, l, r),
+            Proposition::Equal(left_term, right_term) => {
+                (OrderingTest::Equal, left_term, right_term)
+            }
+            Proposition::LessThan(left_term, right_term) => {
+                (OrderingTest::Strict, left_term, right_term)
+            }
+            Proposition::LessOrEqual(left_term, right_term) => {
+                (OrderingTest::NonStrict, left_term, right_term)
+            }
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
@@ -243,27 +254,32 @@ impl Decision {
                 Word::Literal(slot) => (literal_bits >> slot) & 1 != 0,
                 Word::Atom(bit) => row & bit != 0,
                 Word::Add(left, right) | Word::Subtract(left, right) => {
-                    let (a, b, c) = (values[left], values[right], before & (carry as u16) != 0);
-                    let carry_input = if matches!(op, Word::Add(..)) { a } else { !a };
-                    if (carry_input && b) || ((carry_input ^ b) && c) {
+                    let (left_bit, right_bit, carry_bit) =
+                        (values[left], values[right], before & (carry as u16) != 0);
+                    let carry_input = if matches!(op, Word::Add(..)) {
+                        left_bit
+                    } else {
+                        !left_bit
+                    };
+                    if (carry_input && right_bit) || ((carry_input ^ right_bit) && carry_bit) {
                         after |= carry as u16;
                     }
-                    a ^ b ^ c
+                    left_bit ^ right_bit ^ carry_bit
                 }
             };
             values[index] = value;
         }
         for cmp in &self.comparisons {
-            let (a, b) = (values[cmp.left] ^ sign_bit, values[cmp.right] ^ sign_bit);
+            let (left_bit, right_bit) = (values[cmp.left] ^ sign_bit, values[cmp.right] ^ sign_bit);
             let cmp_bit = cmp.bit as u16;
             let previous = before & cmp_bit != 0;
             let yes = match cmp.test {
-                OrderingTest::Equal => previous && a == b,
+                OrderingTest::Equal => previous && left_bit == right_bit,
                 OrderingTest::Strict | OrderingTest::NonStrict => {
-                    if a == b {
+                    if left_bit == right_bit {
                         previous
                     } else {
-                        b
+                        right_bit
                     }
                 }
             };
@@ -310,7 +326,7 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
     if !decision
         .terms
         .iter()
-        .any(|(op, _)| matches!(op, Word::Add(..) | Word::Subtract(..)))
+        .any(|(entry_op, _)| matches!(entry_op, Word::Add(..) | Word::Subtract(..)))
     {
         return None;
     }
@@ -320,44 +336,46 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
             if ps.is_empty() || ps.len() > MAX_GUARDED_WORD_GUARDS {
                 return None;
             }
-            for p in ps {
-                required |= decision.compare(p)? as u16;
+            for prop in ps {
+                required |= decision.compare(prop)? as u16;
             }
         }
-        p @ Proposition::Truth
-        | p @ Proposition::Falsehood
-        | p @ Proposition::Atom(_)
-        | p @ Proposition::CpuSupports(_)
-        | p @ Proposition::Equal(..)
-        | p @ Proposition::LessThan(..)
-        | p @ Proposition::LessOrEqual(..)
-        | p @ Proposition::IntegerMathEqual(..)
-        | p @ Proposition::IntegerMathLessThan(..)
-        | p @ Proposition::IntegerMathLessOrEqual(..)
-        | p @ Proposition::IeeeFloatComparison { .. }
-        | p @ Proposition::ScalarIeeeFloatComparison { .. }
-        | p @ Proposition::StructuralCaseMembership { .. }
-        | p @ Proposition::Disjunction(_)
-        | p @ Proposition::Implication { .. }
-        | p @ Proposition::ContentConservation(_)
-        | p @ Proposition::FloatIntegerConversion(_)
-        | p @ Proposition::IeeeFloatIntegerExact { .. }
-        | p @ Proposition::IntegerIeeeFloatExact { .. }
-        | p @ Proposition::DeclarationIdentity(_)
-        | p @ Proposition::IsMere(_)
-        | p @ Proposition::Squash(_)
-        | p @ Proposition::Boxed(_)
-        | p @ Proposition::Universal { .. }
-        | p @ Proposition::PortWritten { .. }
-        | p @ Proposition::ModelSpecificWritten { .. } => required = decision.compare(p)? as u16,
+        prop @ Proposition::Truth
+        | prop @ Proposition::Falsehood
+        | prop @ Proposition::Atom(_)
+        | prop @ Proposition::CpuSupports(_)
+        | prop @ Proposition::Equal(..)
+        | prop @ Proposition::LessThan(..)
+        | prop @ Proposition::LessOrEqual(..)
+        | prop @ Proposition::IntegerMathEqual(..)
+        | prop @ Proposition::IntegerMathLessThan(..)
+        | prop @ Proposition::IntegerMathLessOrEqual(..)
+        | prop @ Proposition::IeeeFloatComparison { .. }
+        | prop @ Proposition::ScalarIeeeFloatComparison { .. }
+        | prop @ Proposition::StructuralCaseMembership { .. }
+        | prop @ Proposition::Disjunction(_)
+        | prop @ Proposition::Implication { .. }
+        | prop @ Proposition::ContentConservation(_)
+        | prop @ Proposition::FloatIntegerConversion(_)
+        | prop @ Proposition::IeeeFloatIntegerExact { .. }
+        | prop @ Proposition::IntegerIeeeFloatExact { .. }
+        | prop @ Proposition::DeclarationIdentity(_)
+        | prop @ Proposition::IsMere(_)
+        | prop @ Proposition::Squash(_)
+        | prop @ Proposition::Boxed(_)
+        | prop @ Proposition::Universal { .. }
+        | prop @ Proposition::PortWritten { .. }
+        | prop @ Proposition::ModelSpecificWritten { .. } => {
+            required = decision.compare(prop)? as u16
+        }
     }
     // Before bit 0, two empty bit-prefixes are equal (`==` and `<=` hold, `<`
     // does not) and all carry/borrow inputs are 0.
     let initial = decision
         .comparisons
         .iter()
-        .filter(|c| !matches!(c.test, OrderingTest::Strict))
-        .fold(0u16, |state, c| state | (c.bit as u16));
+        .filter(|comparison| !matches!(comparison.test, OrderingTest::Strict))
+        .fold(0u16, |state, comparison| state | (comparison.bit as u16));
     let rows = 1usize << decision.atoms.len();
     let step_cost = rows * (decision.terms.len() + decision.comparisons.len());
     let mut budget = MAX_WORK;
@@ -365,10 +383,10 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
     let mut next: Vec<u16> = Vec::new();
     let mut seen = [0u64; (1usize << MAX_STATE_BITS) / 64];
     let mut values = [false; MAX_TERMS];
-    for pos in 0..width {
-        let sign_bit = pos + 1 == width && carrier.sign() == IntegerSign::Signed;
-        let byte_index = usize::from(pos / 8);
-        let bit_offset = (pos % 8) as u8;
+    for bit_pos in 0..width {
+        let sign_bit = bit_pos + 1 == width && carrier.sign() == IntegerSign::Signed;
+        let byte_index = usize::from(bit_pos / 8);
+        let bit_offset = (bit_pos % 8) as u8;
         let literal_bits = decision.literal_bits_at(byte_index, bit_offset);
         next.clear();
         for &before in &current {
@@ -391,7 +409,7 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
     Some(
         current
             .iter()
-            .all(|&s| s & required != required || s & goal != 0),
+            .all(|&state| state & required != required || state & goal != 0),
     )
 }
 

@@ -159,9 +159,9 @@ impl<'p> CallableValueView<'p> {
         if flow.normal_exits.is_empty() {
             return None;
         }
-        let formal = flow.places.iter().find(|p| {
+        let formal = flow.places.iter().find(|place| {
             matches!(
-                p.definition,
+                place.definition,
                 DescriptorDefinition::Parameter {
                     position: 0,
                     access: StructuralAccess::MutableBorrow,

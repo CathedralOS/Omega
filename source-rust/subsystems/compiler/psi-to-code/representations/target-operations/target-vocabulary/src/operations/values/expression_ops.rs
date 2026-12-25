@@ -375,18 +375,18 @@ fn trees_equal(initial: EqWork<'_>) -> bool {
                 }
                 match (left, right) {
                     (
-                        TargetBooleanExpression::BlockParameter(l),
-                        TargetBooleanExpression::BlockParameter(r),
+                        TargetBooleanExpression::BlockParameter(left_param),
+                        TargetBooleanExpression::BlockParameter(right_param),
                     ) => {
-                        if l != r {
+                        if left_param != right_param {
                             return false;
                         }
                     }
                     (
-                        TargetBooleanExpression::ScalarHome(l),
-                        TargetBooleanExpression::ScalarHome(r),
+                        TargetBooleanExpression::ScalarHome(left_home),
+                        TargetBooleanExpression::ScalarHome(right_home),
                     ) => {
-                        if l != r {
+                        if left_home != right_home {
                             return false;
                         }
                     }
@@ -622,18 +622,18 @@ fn trees_equal(initial: EqWork<'_>) -> bool {
                 }
                 match (left, right) {
                     (
-                        TargetIntegerExpression::BlockParameter(l),
-                        TargetIntegerExpression::BlockParameter(r),
+                        TargetIntegerExpression::BlockParameter(left_param),
+                        TargetIntegerExpression::BlockParameter(right_param),
                     ) => {
-                        if l != r {
+                        if left_param != right_param {
                             return false;
                         }
                     }
                     (
-                        TargetIntegerExpression::ScalarHome(l),
-                        TargetIntegerExpression::ScalarHome(r),
+                        TargetIntegerExpression::ScalarHome(left_home),
+                        TargetIntegerExpression::ScalarHome(right_home),
                     ) => {
-                        if l != r {
+                        if left_home != right_home {
                             return false;
                         }
                     }
@@ -1160,10 +1160,12 @@ fn try_clone_leaf_byte_view(view: &TargetByteView) -> Option<TargetByteView> {
 
 fn try_clone_leaf_boolean(expr: &TargetBooleanExpression) -> Option<TargetBooleanExpression> {
     match expr {
-        TargetBooleanExpression::BlockParameter(v) => {
-            Some(TargetBooleanExpression::BlockParameter(*v))
+        TargetBooleanExpression::BlockParameter(parameter) => {
+            Some(TargetBooleanExpression::BlockParameter(*parameter))
         }
-        TargetBooleanExpression::ScalarHome(h) => Some(TargetBooleanExpression::ScalarHome(*h)),
+        TargetBooleanExpression::ScalarHome(home) => {
+            Some(TargetBooleanExpression::ScalarHome(*home))
+        }
         TargetBooleanExpression::Immediate {
             source_value,
             value,
@@ -1228,10 +1230,12 @@ fn try_clone_leaf_boolean(expr: &TargetBooleanExpression) -> Option<TargetBoolea
 
 fn try_clone_leaf_integer(expr: &TargetIntegerExpression) -> Option<TargetIntegerExpression> {
     match expr {
-        TargetIntegerExpression::BlockParameter(v) => {
-            Some(TargetIntegerExpression::BlockParameter(*v))
+        TargetIntegerExpression::BlockParameter(parameter) => {
+            Some(TargetIntegerExpression::BlockParameter(*parameter))
         }
-        TargetIntegerExpression::ScalarHome(h) => Some(TargetIntegerExpression::ScalarHome(*h)),
+        TargetIntegerExpression::ScalarHome(home) => {
+            Some(TargetIntegerExpression::ScalarHome(*home))
+        }
         TargetIntegerExpression::ByteSequenceLength {
             psi_operation,
             source_value,

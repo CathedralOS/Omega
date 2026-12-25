@@ -180,8 +180,10 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
     };
     let is = |term, index| arena.get(term) == Term::Variable(index);
     // `op(first, second)` over two formals, for a given operation.
-    let over_formals = |term, op, first, second| {
-        applied(term).is_some_and(|(head, a, b)| head == op && is(a, first) && is(b, second))
+    let over_formals = |term, operation, first, second| {
+        applied(term).is_some_and(|(head, first_arg, second_arg)| {
+            head == operation && is(first_arg, first) && is(second_arg, second)
+        })
     };
     // A product of a formal and a sum of two formals, and the sum of the two
     // products it expands to, under two different operations. De Bruijn indices
@@ -190,21 +192,21 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
     // is not misclassified as distribution over a second operation.
     let distribution = |product, sum| -> Option<(u32, u32, bool)> {
         let (outer, first, second) = applied(product)?;
-        let (inner, x, y) = applied(sum)?;
+        let (inner, first_term, second_term) = applied(sum)?;
         if inner == outer {
             return None;
         }
         if is(first, 2)
             && over_formals(second, inner, 1, 0)
-            && over_formals(x, outer, 2, 1)
-            && over_formals(y, outer, 2, 0)
+            && over_formals(first_term, outer, 2, 1)
+            && over_formals(second_term, outer, 2, 0)
         {
             return Some((outer, inner, true));
         }
         if over_formals(first, inner, 2, 1)
             && is(second, 0)
-            && over_formals(x, outer, 2, 0)
-            && over_formals(y, outer, 1, 0)
+            && over_formals(first_term, outer, 2, 0)
+            && over_formals(second_term, outer, 1, 0)
         {
             return Some((outer, inner, false));
         }
@@ -227,7 +229,9 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
     let (operation, ..) = applied(left)?;
     // `op(first, second)` over two formals, by their distance from the body.
     let pair = |term, first, second| {
-        applied(term).is_some_and(|(head, a, b)| head == operation && is(a, first) && is(b, second))
+        applied(term).is_some_and(|(head, first_arg, second_arg)| {
+            head == operation && is(first_arg, first) && is(second_arg, second)
+        })
     };
     let law = match formal_count {
         2 if pair(left, 1, 0) && pair(right, 0, 1) => OperandLaw::Commutes,

@@ -523,9 +523,9 @@ pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
         // SAFETY: `pclmulqdq` target feature is enabled at compile time.
         unsafe {
             use std::arch::x86_64::{_mm_clmulepi64_si128, _mm_cvtsi128_si64, _mm_set_epi64x};
-            let v = _mm_set_epi64x(0, mask as i64);
+            let mask_vector = _mm_set_epi64x(0, mask as i64);
             let ones = _mm_set_epi64x(0, -1i64);
-            _mm_cvtsi128_si64(_mm_clmulepi64_si128::<0x00>(v, ones)) as u64
+            _mm_cvtsi128_si64(_mm_clmulepi64_si128::<0x00>(mask_vector, ones)) as u64
         }
     }
     #[cfg(not(any(
@@ -533,14 +533,14 @@ pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
         all(target_arch = "x86_64", target_feature = "pclmulqdq")
     )))]
     {
-        let mut x = mask;
-        x ^= x << 1;
-        x ^= x << 2;
-        x ^= x << 4;
-        x ^= x << 8;
-        x ^= x << 16;
-        x ^= x << 32;
-        x
+        let mut prefix_xor = mask;
+        prefix_xor ^= prefix_xor << 1;
+        prefix_xor ^= prefix_xor << 2;
+        prefix_xor ^= prefix_xor << 4;
+        prefix_xor ^= prefix_xor << 8;
+        prefix_xor ^= prefix_xor << 16;
+        prefix_xor ^= prefix_xor << 32;
+        prefix_xor
     }
 }
 
@@ -858,8 +858,8 @@ pub(crate) fn compact_masks_into(masks: &[u64], token_count: usize, out: &mut Ve
     // SAFETY: `out` has at least `token_count + 9` spare slots; `compact_masks_raw` writes
     // exactly `token_count` logical offsets (with at most 7 slack writes beyond the last token).
     unsafe {
-        let ptr = out.as_mut_ptr().add(base_len);
-        let written = compact_masks_raw(masks, 0, ptr);
+        let write_ptr = out.as_mut_ptr().add(base_len);
+        let written = compact_masks_raw(masks, 0, write_ptr);
         debug_assert_eq!(written, token_count);
         out.set_len(base_len + written);
     }
@@ -911,17 +911,17 @@ pub(crate) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
     }
 }
 
-/// Find the first occurrence of `a` or `b` in `bytes`.
+/// Find the first occurrence of `first_byte` or `second_byte` in `bytes`.
 #[inline]
-pub(crate) fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
+pub(crate) fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -> Option<usize> {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         // SAFETY: NEON is mandatory on AArch64.
-        unsafe { aarch64_impl::find_byte2(a, b, bytes) }
+        unsafe { aarch64_impl::find_byte2(first_byte, second_byte, bytes) }
     }
     #[cfg(target_arch = "x86_64")]
     {
-        x86_64_impl::find_byte2(a, b, bytes)
+        x86_64_impl::find_byte2(first_byte, second_byte, bytes)
     }
     #[cfg(not(any(
         all(target_arch = "aarch64", target_endian = "little"),
@@ -934,17 +934,23 @@ pub(crate) fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
     }
 }
 
-/// Find the first occurrence of `a`, `b`, `c`, or `d` in `bytes`.
+/// Find the first occurrence of `first_byte`, `second_byte`, `third_byte`, or `fourth_byte` in `bytes`.
 #[inline]
-pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usize> {
+pub(crate) fn find_byte4(
+    first_byte: u8,
+    second_byte: u8,
+    third_byte: u8,
+    fourth_byte: u8,
+    bytes: &[u8],
+) -> Option<usize> {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         // SAFETY: NEON is mandatory on AArch64.
-        unsafe { aarch64_impl::find_byte4(a, b, c, d, bytes) }
+        unsafe { aarch64_impl::find_byte4(first_byte, second_byte, third_byte, fourth_byte, bytes) }
     }
     #[cfg(target_arch = "x86_64")]
     {
-        x86_64_impl::find_byte4(a, b, c, d, bytes)
+        x86_64_impl::find_byte4(first_byte, second_byte, third_byte, fourth_byte, bytes)
     }
     #[cfg(not(any(
         all(target_arch = "aarch64", target_endian = "little"),

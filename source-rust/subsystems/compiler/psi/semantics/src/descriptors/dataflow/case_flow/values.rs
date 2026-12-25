@@ -163,7 +163,7 @@ impl Copies {
         mut members: Vec<DescriptorLocation>,
         limit: usize,
     ) -> Option<()> {
-        if members.len() > 1 && !members.windows(2).all(|w| w[0] < w[1]) {
+        if members.len() > 1 && !members.windows(2).all(|pair| pair[0] < pair[1]) {
             members.sort();
             members.dedup();
         }

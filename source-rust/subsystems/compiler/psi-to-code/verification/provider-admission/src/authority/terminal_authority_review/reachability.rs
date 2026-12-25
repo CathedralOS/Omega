@@ -246,9 +246,9 @@ impl<'a> AuthorityGraph<'a> {
                 let declaration = module
                     .boundary_machine(boundary)
                     .ok_or("authority graph has no reached boundary")?;
-                if declaration.declaration.as_ref().is_some_and(|d| {
+                if declaration.declaration.as_ref().is_some_and(|boundary_decl| {
                     matches!(
-                        d.execution,
+                        boundary_decl.execution,
                         terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                             language_core::sealed_intrinsics::ActivationOperation::StepFixed
                                 | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
@@ -694,8 +694,8 @@ fn dedup_checked_operations(operations: &mut Vec<ReachableCheckedOperation>) -> 
     if strictly_sorted {
         return Ok(());
     }
-    if !operations.is_sorted_by_key(|op| op.origin.checked_root_site()) {
-        operations.sort_unstable_by_key(|op| op.origin.checked_root_site());
+    if !operations.is_sorted_by_key(|operation| operation.origin.checked_root_site()) {
+        operations.sort_unstable_by_key(|operation| operation.origin.checked_root_site());
     }
     let mut write = 1usize;
     for read in 1..operations.len() {

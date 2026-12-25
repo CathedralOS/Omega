@@ -240,13 +240,16 @@ impl OverlappingFields {
             if bits.len() > 1 && !bits.is_sorted() {
                 bits.sort_unstable();
             }
-            for (interval_index, &(_, end, a)) in bits.iter().enumerate() {
-                for &(_, _, b) in bits[interval_index + 1..].iter().take_while(|b| b.0 < end) {
-                    if a != b {
+            for (interval_index, &(_, end, first_field)) in bits.iter().enumerate() {
+                for &(_, _, second_field) in bits[interval_index + 1..]
+                    .iter()
+                    .take_while(|entry| entry.0 < end)
+                {
+                    if first_field != second_field {
                         // Store both directions so `siblings(field)` slices one contiguous
-                        // range and `intersects(a, b)` binary-searches `(a, b)` directly.
-                        pairs.push((a, b));
-                        pairs.push((b, a));
+                        // range and `intersects(first, second)` binary-searches `(first, second)` directly.
+                        pairs.push((first_field, second_field));
+                        pairs.push((second_field, first_field));
                     }
                 }
             }
@@ -275,19 +278,23 @@ impl OverlappingFields {
             }
             Some(&(first, _)) if field == first => 0,
             Some(_) if self.0.len() == 2 => 1,
-            Some(_) => 1 + self.0[1..].partition_point(|(a, _)| *a < field),
+            Some(_) => 1 + self.0[1..].partition_point(|(left, _)| *left < field),
         };
         self.0[start..]
             .iter()
-            .take_while(move |(a, _)| *a == field)
-            .map(|(_, b)| *b)
+            .take_while(move |(left, _)| *left == field)
+            .map(|(_, right)| *right)
     }
 
-    pub fn intersects(&self, a: StructuralFieldId, b: StructuralFieldId) -> bool {
+    pub fn intersects(
+        &self,
+        first_field: StructuralFieldId,
+        second_field: StructuralFieldId,
+    ) -> bool {
         let Some(&first) = self.0.first() else {
             return false;
         };
-        let key = (a, b);
+        let key = (first_field, second_field);
         if key < first {
             return false;
         }

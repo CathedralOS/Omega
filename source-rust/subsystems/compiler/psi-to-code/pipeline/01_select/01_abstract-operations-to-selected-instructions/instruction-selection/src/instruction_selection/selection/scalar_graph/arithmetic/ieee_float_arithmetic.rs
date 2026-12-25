@@ -240,7 +240,7 @@ impl NativeFloatRegKeys {
             catalog
                 .constraint(key)
                 .and_then(|row| row.operands.first())
-                .is_some_and(|op| op.class == vec128_class)
+                .is_some_and(|operand| operand.class == vec128_class)
         });
         let compare_flags_key = keys.scalar_float_compare_flags.filter(|&key| {
             catalog.constraint(key).is_some_and(|row| {
@@ -740,10 +740,12 @@ impl ScalarFloatPlan {
 
         // 4. Mark pinned values as escaping to GPR.
         for value in pinned_values {
-            if let Ok(slot) = candidates.binary_search_by_key(value, |c| c.value) {
+            if let Ok(slot) = candidates.binary_search_by_key(value, |candidate| candidate.value) {
                 candidates[slot].escapes_to_gpr = true;
             }
-            if let Ok(slot) = entry_candidates.binary_search_by_key(value, |c| c.value) {
+            if let Ok(slot) =
+                entry_candidates.binary_search_by_key(value, |candidate| candidate.value)
+            {
                 entry_candidates[slot].escapes_to_gpr = true;
             }
         }
@@ -775,7 +777,9 @@ impl ScalarFloatPlan {
                     _ => None,
                 };
                 instruction.visit_scalar_operands(|value| {
-                    if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
+                    if let Ok(slot) =
+                        candidates.binary_search_by_key(&value, |candidate| candidate.value)
+                    {
                         let candidate = &mut candidates[slot];
                         let valid_fp_use = is_supported_fp_consumer
                             && candidate.block_index == block_u32
@@ -793,7 +797,9 @@ impl ScalarFloatPlan {
                             candidate.last_use_index = inst_u32;
                         }
                     }
-                    if let Ok(slot) = entry_candidates.binary_search_by_key(&value, |c| c.value) {
+                    if let Ok(slot) =
+                        entry_candidates.binary_search_by_key(&value, |candidate| candidate.value)
+                    {
                         let candidate = &mut entry_candidates[slot];
                         let valid_fp_use =
                             !after_entry_barrier && seg == 0 && is_supported_fp_consumer;
@@ -840,7 +846,9 @@ impl ScalarFloatPlan {
             let last_seg = last_segments[block_index];
             let block_len = block.instructions.len();
             visit_terminator_live_values(&block.terminator, required_values, |value| {
-                if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
+                if let Ok(slot) =
+                    candidates.binary_search_by_key(&value, |candidate| candidate.value)
+                {
                     let candidate = &mut candidates[slot];
                     let valid_return = return_float_value == Some(value)
                         && candidate.block_index == block_u32
@@ -853,7 +861,9 @@ impl ScalarFloatPlan {
                         candidate.escapes_to_gpr = true;
                     }
                 }
-                if let Ok(slot) = entry_candidates.binary_search_by_key(&value, |c| c.value) {
+                if let Ok(slot) =
+                    entry_candidates.binary_search_by_key(&value, |candidate| candidate.value)
+                {
                     let valid_return =
                         return_float_value == Some(value) && !after_entry_barrier && last_seg == 0;
                     if !valid_return {
@@ -1130,7 +1140,7 @@ fn analyze_float64_values(
     }
 
     for value in pinned_values {
-        if let Ok(slot) = candidates.binary_search_by_key(value, |c| c.value) {
+        if let Ok(slot) = candidates.binary_search_by_key(value, |candidate| candidate.value) {
             candidates[slot].unsupported = true;
         }
     }
@@ -1161,7 +1171,8 @@ fn analyze_float64_values(
                     | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
             );
             instruction.visit_scalar_operands(|value| {
-                let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) else {
+                let Ok(slot) = candidates.binary_search_by_key(&value, |candidate| candidate.value)
+                else {
                     return;
                 };
                 let candidate = &mut candidates[slot];
@@ -1191,7 +1202,7 @@ fn analyze_float64_values(
         }
 
         let mark_unsupported = |candidates: &mut [Float64Candidate], value: ValueId| {
-            if let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value) {
+            if let Ok(slot) = candidates.binary_search_by_key(&value, |candidate| candidate.value) {
                 candidates[slot].unsupported = true;
             }
         };
@@ -1216,8 +1227,8 @@ fn analyze_float64_values(
                     if !required_values.contains(&binding.parameter) {
                         continue;
                     }
-                    let Ok(arg_slot) =
-                        candidates.binary_search_by_key(&binding.argument, |c| c.value)
+                    let Ok(arg_slot) = candidates
+                        .binary_search_by_key(&binding.argument, |candidate| candidate.value)
                     else {
                         continue;
                     };
@@ -1234,8 +1245,8 @@ fn analyze_float64_values(
                             candidates[arg_slot].used_in_other_block = true;
                         }
                     }
-                    if let Ok(param_slot) =
-                        candidates.binary_search_by_key(&binding.parameter, |c| c.value)
+                    if let Ok(param_slot) = candidates
+                        .binary_search_by_key(&binding.parameter, |candidate| candidate.value)
                     {
                         binding_edges.push((arg_slot, param_slot));
                     }
@@ -1248,7 +1259,8 @@ fn analyze_float64_values(
                     scalar_type,
                 } = returned.value
                     && is_scalar_ieee_float(scalar_type)
-                    && let Ok(slot) = candidates.binary_search_by_key(&value, |c| c.value)
+                    && let Ok(slot) =
+                        candidates.binary_search_by_key(&value, |candidate| candidate.value)
                 {
                     candidates[slot].has_fp_use = true;
                     if let Float64Origin::IntraBlock {
@@ -2209,13 +2221,13 @@ mod tests {
     }
 
     fn fp_inst(
-        op: u64,
+        operation_id: u64,
         result: LegalizedValueDefinition,
         operation: FloatOp,
         arguments: Vec<ValueId>,
     ) -> LegalizedScalarInstruction {
         LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
+            operation: OperationId::new(operation_id).unwrap(),
             result: Some(result),
             kind: LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic {
                 boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
@@ -2602,19 +2614,20 @@ mod tests {
         let v_s2 = ValueId::new(6).unwrap();
         let v_s3 = ValueId::new(7).unwrap();
         let b1 = BlockId::new(1).unwrap();
-        let const_inst = |op: u64, val: u64, node: u32, bits: u64| LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
-            result: Some(def(val, 1, node, f64_ty())),
-            kind: LegalizedScalarInstructionKind::Constant(
-                semantic_vocabulary::IntegerValue::Unsigned(u128::from(bits)),
-            ),
-            work: vec![],
-            effect: EffectLink {
-                input: 0,
-                output: 0,
-            },
-            ownership: vec![],
-        };
+        let const_inst =
+            |operation_id: u64, raw_bits: u64, node: u32, bits: u64| LegalizedScalarInstruction {
+                operation: OperationId::new(operation_id).unwrap(),
+                result: Some(def(raw_bits, 1, node, f64_ty())),
+                kind: LegalizedScalarInstructionKind::Constant(
+                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(bits)),
+                ),
+                work: vec![],
+                effect: EffectLink {
+                    input: 0,
+                    output: 0,
+                },
+                ownership: vec![],
+            };
         let func = LegalizedScalarFunction {
             machine: MachineId::new(1).unwrap(),
             attachment: None,

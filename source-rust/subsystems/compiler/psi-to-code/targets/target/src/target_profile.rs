@@ -1897,7 +1897,7 @@ mod tests {
     #[test]
     fn macos_x64_profile_catalogues_the_intel_macos_host() {
         let profile = TargetProfile::MacosX64;
-        eq!(TargetProfile::ALL.iter().position(|p| *p == profile) => Some(3));
+        eq!(TargetProfile::ALL.iter().position(|candidate_profile| *candidate_profile == profile) => Some(3));
         eq!(TargetProfile::from_omega_target_name(Some("macos_x86_64")).unwrap() => profile);
         eq!(TargetProfile::from_canonical_target_name("macos_x86_64").unwrap() => profile);
         eq!(TargetProfile::from_root_slot_owner("macos_x86_64").unwrap() => profile);
@@ -2007,13 +2007,13 @@ mod tests {
         assert_eq!(
             TargetProfile::Wasm32Wasi
                 .address_model()
-                .and_then(|m| m.bits()),
+                .and_then(|model| model.bits()),
             Some(32)
         );
         assert_eq!(
             TargetProfile::Wasm64Wasi
                 .address_model()
-                .and_then(|m| m.bits()),
+                .and_then(|model| model.bits()),
             Some(64)
         );
         assert!(

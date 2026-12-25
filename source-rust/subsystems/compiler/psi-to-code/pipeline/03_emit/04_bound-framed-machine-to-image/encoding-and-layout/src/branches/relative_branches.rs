@@ -99,16 +99,17 @@ pub(super) fn validate_all_published_relative_branches(
     fragments: &FunctionFragmentEmissionPlan,
     origins: &[FunctionFrameBranchOrigins],
 ) -> Box<[InstalledFunctionBranches]> {
-    let fragment_lookup = UniqueMachineLookup::build(&fragments.functions, |f| f.machine);
-    let origin_lookup = UniqueMachineLookup::build(origins, |o| o.machine);
+    let fragment_lookup =
+        UniqueMachineLookup::build(&fragments.functions, |function| function.machine);
+    let origin_lookup = UniqueMachineLookup::build(origins, |origin| origin.machine);
     let mut functions: Vec<InstalledFunctionBranches> = fragments
         .functions
         .iter()
         .enumerate()
         .map(|(index, function)| {
             let checked = match (
-                fragment_lookup.find_unique(index, function.machine, |f| f.machine),
-                origin_lookup.find_unique(index, function.machine, |o| o.machine),
+                fragment_lookup.find_unique(index, function.machine, |function| function.machine),
+                origin_lookup.find_unique(index, function.machine, |origin| origin.machine),
             ) {
                 (UniqueMatch::Duplicate, _) | (_, UniqueMatch::Duplicate) => {
                     Err(RelativeBranchError::SourceShapeMismatch(function.machine))

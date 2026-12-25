@@ -191,7 +191,7 @@ impl FixedActivationLayout {
             .machine
             .functions()
             .iter()
-            .filter(|m| body.contributing_machines().contains(&m.machine))
+            .filter(|machine| body.contributing_machines().contains(&machine.machine))
         {
             if machine.instructions().any(|row| {
                 row.unit_defs
@@ -241,7 +241,7 @@ impl FixedActivationLayout {
                 if !root_may_suspend {
                     let exec_bytes = full_stack
                         .checked_next_multiple_of(stack_alignment)
-                        .and_then(|n| u32::try_from(n).ok())
+                        .and_then(|bytes| u32::try_from(bytes).ok())
                         .ok_or("split execution stack exceeds target displacement range")?;
                     let exec_align = u32::try_from(stack_alignment)
                         .map_err(|_| "invalid split execution alignment")?;
@@ -257,7 +257,8 @@ impl FixedActivationLayout {
                     let mut retained_program = program.clone();
                     for func in &mut retained_program.functions {
                         if may_suspend.contains(func.machine) {
-                            func.calls.retain(|c| may_suspend.contains(c.target));
+                            func.calls
+                                .retain(|call_edge| may_suspend.contains(call_edge.target));
                         }
                     }
                     let retained_body = derive_physical_stack_demand(
@@ -327,7 +328,7 @@ impl FixedActivationLayout {
                             target::Architecture::X86_64 => {
                                 let base = u64::from(call.shadow_bytes) + outgoing_copy + 8;
                                 base.checked_next_multiple_of(16)
-                                    .and_then(|n| n.checked_add(8))
+                                    .and_then(|bytes| bytes.checked_add(8))
                                     .ok_or("split switch stub frame overflows")?
                             }
                             target::Architecture::Aarch64 => (outgoing_copy + 16)
@@ -352,8 +353,8 @@ impl FixedActivationLayout {
                             continue;
                         };
                         seen_callees.clear();
-                        for c in calls {
-                            let callee = c.target;
+                        for call_edge in calls {
+                            let callee = call_edge.target;
                             if may_suspend.contains(callee) {
                                 continue;
                             }
@@ -387,7 +388,7 @@ impl FixedActivationLayout {
                     } else {
                         max_exec
                             .checked_next_multiple_of(exec_align)
-                            .and_then(|n| u32::try_from(n).ok())
+                            .and_then(|bytes| u32::try_from(bytes).ok())
                             .ok_or("split execution stack exceeds target displacement range")?
                     };
                     let exec_align = u32::try_from(exec_align)
@@ -458,16 +459,16 @@ impl FixedActivationLayout {
         };
         let mut home = |value: Option<ValueShape>| match value {
             // A borrow retains its pointer, not a copy of the referent.
-            Some(v)
+            Some(shape)
                 if matches!(
-                    v.class,
+                    shape.class,
                     calling_conventions::ValueClass::BorrowedReference
                         | calling_conventions::ValueClass::BorrowedScalarReference
                 ) =>
             {
                 reserve(u64::from(WORD), u64::from(WORD))
             }
-            Some(v) => reserve(u64::from(v.byte_size), u64::from(v.alignment)),
+            Some(shape) => reserve(u64::from(shape.byte_size), u64::from(shape.alignment)),
             None => reserve(0, 1),
         };
         let argument_offset = home(argument)?;

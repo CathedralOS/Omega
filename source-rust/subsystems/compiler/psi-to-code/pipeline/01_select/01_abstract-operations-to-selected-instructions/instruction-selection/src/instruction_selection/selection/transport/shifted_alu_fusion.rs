@@ -51,7 +51,11 @@ fn merge_provenance(
     }
     if !extra.work.is_empty() {
         for &item in &extra.work {
-            if let Some(existing) = target.work.iter_mut().find(|w| w.site == item.site) {
+            if let Some(existing) = target
+                .work
+                .iter_mut()
+                .find(|work_item| work_item.site == item.site)
+            {
                 existing.units = existing.units.saturating_add(item.units);
             } else {
                 target.work.push(item);
@@ -163,17 +167,20 @@ fn fuse_shifted_alu_inner(
         || add_row.operands[0].access != RegisterOperandAccess::Use
         || add_row.operands[1].access != RegisterOperandAccess::Use
         || add_row.operands[2].access != RegisterOperandAccess::Def
-        || add_row
-            .operands
-            .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+        || add_row.operands.iter().any(|operand| {
+            operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
+        })
         || !add_row.implicit_uses.is_empty()
         || !add_row.implicit_defs.is_empty()
     {
         return Ok(());
     }
     let expected_class = add_row.operands[0].class;
-    if add_row.operands.iter().any(|op| op.class != expected_class) {
+    if add_row
+        .operands
+        .iter()
+        .any(|operand| operand.class != expected_class)
+    {
         return Ok(());
     }
     let implicit_uses = add_row.implicit_uses.clone();
@@ -193,13 +200,13 @@ fn fuse_shifted_alu_inner(
     let mut uses = vec![0u32; vreg_count];
     let mut pinned_or_tied = vec![false; vreg_count];
     for reg in &function.virtual_registers {
-        let idx = reg.id.0 as usize;
-        if idx < vreg_count {
+        let reg_index = reg.id.0 as usize;
+        if reg_index < vreg_count {
             if reg.entry_fixed_view.is_some() {
-                pinned_or_tied[idx] = true;
+                pinned_or_tied[reg_index] = true;
             }
             if reg.origin.is_entry_defined() || reg.entry_fixed_view.is_some() {
-                defs[idx] = defs[idx].saturating_add(1);
+                defs[reg_index] = defs[reg_index].saturating_add(1);
             }
         }
         if let selected_instructions::VirtualRegisterOrigin::SpillAddress { register, .. } =
@@ -209,9 +216,9 @@ fn fuse_shifted_alu_inner(
                 uses[register.0 as usize] = uses[register.0 as usize].saturating_add(1);
                 pinned_or_tied[register.0 as usize] = true;
             }
-            if idx < vreg_count {
-                uses[idx] = uses[idx].saturating_add(1);
-                pinned_or_tied[idx] = true;
+            if reg_index < vreg_count {
+                uses[reg_index] = uses[reg_index].saturating_add(1);
+                pinned_or_tied[reg_index] = true;
             }
         }
     }
@@ -225,25 +232,25 @@ fn fuse_shifted_alu_inner(
                       defs: &mut [u32],
                       uses: &mut [u32],
                       pinned_or_tied: &mut [bool]| {
-        for op in ops {
-            let idx = op.virtual_register.0 as usize;
-            if idx >= defs.len() {
+        for operand in ops {
+            let reg_index = operand.virtual_register.0 as usize;
+            if reg_index >= defs.len() {
                 continue;
             }
-            if op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber {
-                pinned_or_tied[idx] = true;
+            if operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber {
+                pinned_or_tied[reg_index] = true;
             }
-            match op.access {
+            match operand.access {
                 RegisterOperandAccess::Use => {
-                    uses[idx] = uses[idx].saturating_add(1);
+                    uses[reg_index] = uses[reg_index].saturating_add(1);
                 }
                 RegisterOperandAccess::Def => {
-                    defs[idx] = defs[idx].saturating_add(1);
+                    defs[reg_index] = defs[reg_index].saturating_add(1);
                 }
                 RegisterOperandAccess::UseDef => {
-                    defs[idx] = defs[idx].saturating_add(1);
-                    uses[idx] = uses[idx].saturating_add(1);
-                    pinned_or_tied[idx] = true;
+                    defs[reg_index] = defs[reg_index].saturating_add(1);
+                    uses[reg_index] = uses[reg_index].saturating_add(1);
+                    pinned_or_tied[reg_index] = true;
                 }
             }
         }
@@ -381,11 +388,11 @@ fn fuse_shifted_alu_inner(
         let mut last_barrier_pos: Option<usize> = None;
         let mut last_work_pos: Option<usize> = None;
 
-        for k in 0..len {
-            if !deleted[k] && k > 0 {
+        for cand_index in 0..len {
+            if !deleted[cand_index] && cand_index > 0 {
                 let alu_candidate = {
-                    let cand = &block.instructions[k];
-                    alu_kind(cand.kind).and_then(|(op, commutative)| {
+                    let cand = &block.instructions[cand_index];
+                    alu_kind(cand.kind).and_then(|(alu_operation, commutative)| {
                         if cand.operands.len() != 3
                             || !cand.implicit_uses.is_empty()
                             || !cand.implicit_defs.is_empty()
@@ -425,11 +432,11 @@ fn fuse_shifted_alu_inner(
                         {
                             return None;
                         }
-                        Some((op, commutative, o0, o1, o2))
+                        Some((alu_operation, commutative, o0, o1, o2))
                     })
                 };
 
-                if let Some((op, commutative, o0, o1, dst_op)) = alu_candidate {
+                if let Some((alu_operation, commutative, o0, o1, dst_op)) = alu_candidate {
                     // Try RHS first (required for non-commutative Subtract); try LHS for commutative ops.
                     let candidates: [(SelectedOperand, SelectedOperand); 2] = [(o1, o0), (o0, o1)];
                     let limit = if commutative { 2 } else { 1 };
@@ -478,24 +485,28 @@ fn fuse_shifted_alu_inner(
                         };
                         let sh_has_work_or_obl = sh_has_work || sh_has_obl;
                         let barrier_blocked = (sh_has_work_or_obl
-                            && last_barrier_pos.is_some_and(|pos| pos > sh_pos))
-                            || (sh_has_obl && last_work_pos.is_some_and(|pos| pos > sh_pos));
+                            && last_barrier_pos.is_some_and(|position| position > sh_pos))
+                            || (sh_has_obl
+                                && last_work_pos.is_some_and(|position| position > sh_pos));
                         let settlement_blocked = !block_settlement_indices.is_empty()
-                            && block_settlement_indices.iter().any(|&idx| {
-                                idx == sh_pos || (sh_has_work_or_obl && idx > sh_pos && idx <= k)
+                            && block_settlement_indices.iter().any(|&settle_index| {
+                                settle_index == sh_pos
+                                    || (sh_has_work_or_obl
+                                        && settle_index > sh_pos
+                                        && settle_index <= cand_index)
                             });
                         if src_clobbered || barrier_blocked || settlement_blocked {
                             continue;
                         }
 
-                        let mut merged_prov = block.instructions[k].provenance.clone();
+                        let mut merged_prov = block.instructions[cand_index].provenance.clone();
                         merge_provenance(&mut merged_prov, &block.instructions[sh_pos].provenance);
                         if !merged_prov.work_settles_only_claimed_sites() {
                             continue;
                         }
-                        let dst_inst = &mut block.instructions[k];
+                        let dst_inst = &mut block.instructions[cand_index];
                         dst_inst.kind = SelectedInstructionKind::ShiftedAluI64 {
-                            op,
+                            op: alu_operation,
                             shift_kind: dir,
                             shift,
                         };
@@ -526,7 +537,7 @@ fn fuse_shifted_alu_inner(
                 }
             }
 
-            let inst = &block.instructions[k];
+            let inst = &block.instructions[cand_index];
             if inst.operands.len() == 2
                 && inst.operands[1].access == RegisterOperandAccess::Def
                 && shift_kind(inst.kind).is_some()
@@ -554,20 +565,20 @@ fn fuse_shifted_alu_inner(
                     if eligible_shift_pos[def_idx] == NO_POS {
                         touched_shifts.push(def_idx);
                     }
-                    eligible_shift_pos[def_idx] = k as u32;
+                    eligible_shift_pos[def_idx] = cand_index as u32;
                 }
             }
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    let idx = op.virtual_register.0 as usize;
-                    if idx < vreg_count {
-                        if last_write_pos[idx] == NO_POS {
-                            touched_writes.push(idx);
+                    let reg_index = operand.virtual_register.0 as usize;
+                    if reg_index < vreg_count {
+                        if last_write_pos[reg_index] == NO_POS {
+                            touched_writes.push(reg_index);
                         }
-                        last_write_pos[idx] = k as u32;
+                        last_write_pos[reg_index] = cand_index as u32;
                     }
                 }
             }
@@ -575,18 +586,18 @@ fn fuse_shifted_alu_inner(
                 || inst.kind.effect().may_trap
                 || inst.provenance.has_any_obligations()
             {
-                last_barrier_pos = Some(k);
+                last_barrier_pos = Some(cand_index);
             }
             if !inst.provenance.work.is_empty() {
-                last_work_pos = Some(k);
+                last_work_pos = Some(cand_index);
             }
         }
 
-        for idx in touched_shifts.drain(..) {
-            eligible_shift_pos[idx] = NO_POS;
+        for reg_index in touched_shifts.drain(..) {
+            eligible_shift_pos[reg_index] = NO_POS;
         }
-        for idx in touched_writes.drain(..) {
-            last_write_pos[idx] = NO_POS;
+        for reg_index in touched_writes.drain(..) {
+            last_write_pos[reg_index] = NO_POS;
         }
 
         if block_changed {
@@ -602,10 +613,10 @@ fn fuse_shifted_alu_inner(
                 prefix.push(kept);
                 settlement_remaps.push((block.id, prefix));
             }
-            let mut idx = 0usize;
+            let mut reg_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !deleted[idx];
-                idx += 1;
+                let keep = !deleted[reg_index];
+                reg_index += 1;
                 keep
             });
         }
@@ -621,9 +632,9 @@ fn fuse_shifted_alu_inner(
             }
             let contracts = std::sync::Arc::make_mut(&mut function.contracts);
             for settlement in &mut contracts.boundary_settlements {
-                if let Ok(pos) = settlement_remaps
+                if let Ok(position) = settlement_remaps
                     .binary_search_by_key(&settlement.block, |(block_id, _)| *block_id)
-                    && let Some(&mapped) = settlement_remaps[pos]
+                    && let Some(&mapped) = settlement_remaps[position]
                         .1
                         .get(settlement.instruction_index as usize)
                 {
@@ -675,7 +686,7 @@ mod tests {
         let constraints = keys.clone();
         let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+        let make_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
             id: VirtualRegisterId(id),
             scalar_type: u64_ty,
             class: gpr_class,
@@ -724,28 +735,28 @@ mod tests {
         .unwrap();
         let mut instructions = vec![i0, i1];
         let mut virtual_registers = vec![
-            v(
+            make_vreg(
                 0,
                 VirtualRegisterOrigin::EntryParameter {
                     source_value: ValueId::new(1).unwrap(),
                     parameter_index: 0,
                 },
             ),
-            v(
+            make_vreg(
                 1,
                 VirtualRegisterOrigin::EntryParameter {
                     source_value: ValueId::new(2).unwrap(),
                     parameter_index: 1,
                 },
             ),
-            v(
+            make_vreg(
                 2,
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(0),
                     operand: 1,
                 },
             ),
-            v(
+            make_vreg(
                 3,
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(1),
@@ -768,7 +779,7 @@ mod tests {
             )
             .unwrap();
             instructions.push(i2);
-            virtual_registers.push(v(
+            virtual_registers.push(make_vreg(
                 4,
                 VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(2),
@@ -779,7 +790,7 @@ mod tests {
         } else {
             VirtualRegisterId(3)
         };
-        let ret = crate::instruction_selection::selection::constraints::instruction(
+        let return_inst = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(instructions.len() as u32),
             SelectedInstructionKind::ReturnScalar,
             keys.return_i64,
@@ -809,7 +820,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
                 instructions,
                 terminator: SelectedTerminator::Return {
-                    instruction: ret,
+                    instruction: return_inst,
                     psi_return_edge: EdgeId::new(10).unwrap(),
                 },
             }]
@@ -821,14 +832,14 @@ mod tests {
     #[test]
     fn fuses_shifted_alu_on_aarch64_and_skips_lhs_sub_multi_use_and_x86_64() {
         // Positive 1: AArch64 commutative LHS shift (lsr #29) + eor -> ShiftedAluI64(Xor, RightUnsigned, 29).
-        let (mut func, c, cat) = build_fn(
+        let (mut func, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
             true,
             false,
         );
-        fuse_shifted_alu(&mut func, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut func, &constraints, &cat).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         let inst = &func.blocks[0].instructions[0];
         assert_eq!(
@@ -843,14 +854,14 @@ mod tests {
         assert_eq!(inst.operands[1].virtual_register, VirtualRegisterId(1));
 
         // Positive 2: AArch64 RHS shift (asr #7) + sub -> ShiftedAluI64(Subtract, RightSigned, 7).
-        let (mut sub_rhs, c, cat) = build_fn(
+        let (mut sub_rhs, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightI64Immediate { shift: 7 },
             SelectedInstructionKind::WrappingSubtractI64,
             false,
             false,
         );
-        fuse_shifted_alu(&mut sub_rhs, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut sub_rhs, &constraints, &cat).unwrap();
         assert_eq!(sub_rhs.blocks[0].instructions.len(), 1);
         assert_eq!(
             sub_rhs.blocks[0].instructions[0].kind,
@@ -862,43 +873,43 @@ mod tests {
         );
 
         // Negative 1: non-commutative LHS shift into Subtract must NOT fuse.
-        let (mut sub_lhs, c, cat) = build_fn(
+        let (mut sub_lhs, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
             SelectedInstructionKind::WrappingSubtractI64,
             true,
             false,
         );
-        fuse_shifted_alu(&mut sub_lhs, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut sub_lhs, &constraints, &cat).unwrap();
         assert_eq!(sub_lhs.blocks[0].instructions.len(), 2);
 
         // Negative 2: multi-use shift must NOT fuse.
-        let (mut multi, c, cat) = build_fn(
+        let (mut multi, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: 8 },
             SelectedInstructionKind::BitwiseOrI64,
             false,
             true,
         );
-        fuse_shifted_alu(&mut multi, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut multi, &constraints, &cat).unwrap();
         assert_eq!(multi.blocks[0].instructions.len(), 3);
 
         // Negative 3: x86-64 must NOT fuse.
-        let (mut x64, c, cat) = build_fn(
+        let (mut x64, constraints, cat) = build_fn(
             NativeTarget::linux_x64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
             false,
             false,
         );
-        fuse_shifted_alu(&mut x64, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut x64, &constraints, &cat).unwrap();
         assert_eq!(x64.blocks[0].instructions.len(), 2);
     }
 
     #[test]
     fn skips_entry_defined_and_spill_address_shift_destinations() {
         // Negative 4: entry-defined shift destination has 2 defs (entry + shift) and must NOT fuse.
-        let (mut entry_dst, c, cat) = build_fn(
+        let (mut entry_dst, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
@@ -909,11 +920,11 @@ mod tests {
             source_value: ValueId::new(9).unwrap(),
             parameter_index: 2,
         };
-        fuse_shifted_alu(&mut entry_dst, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut entry_dst, &constraints, &cat).unwrap();
         assert_eq!(entry_dst.blocks[0].instructions.len(), 2);
 
         // Negative 5: shift destination referenced by SpillAddress must NOT fuse.
-        let (mut spill_dst, c, cat) = build_fn(
+        let (mut spill_dst, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
@@ -930,13 +941,13 @@ mod tests {
             },
             ..template
         });
-        fuse_shifted_alu(&mut spill_dst, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut spill_dst, &constraints, &cat).unwrap();
         assert_eq!(spill_dst.blocks[0].instructions.len(), 2);
     }
 
     #[test]
     fn preserves_inlined_obligations_and_saturates_matching_work_settlements() {
-        let (mut func, c, cat) = build_fn(
+        let (mut func, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
@@ -969,7 +980,7 @@ mod tests {
             semantic_vocabulary::ObligationId::new(12).unwrap(),
         );
 
-        fuse_shifted_alu(&mut func, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut func, &constraints, &cat).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         let fused = &func.blocks[0].instructions[0];
         assert!(fused.provenance.work_settles_only_claimed_sites());
@@ -993,7 +1004,7 @@ mod tests {
     #[test]
     fn blocks_fusion_across_traps_obligations_work_settlements_and_unclaimed_sites() {
         let make_with_middle = |middle: selected_instructions::SelectedInstruction| {
-            let (mut func, c, cat) = build_fn(
+            let (mut func, constraints, cat) = build_fn(
                 NativeTarget::macos_arm64(),
                 SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
                 SelectedInstructionKind::BitwiseXorI64,
@@ -1013,7 +1024,7 @@ mod tests {
                     ..template
                 });
             func.blocks[0].instructions.insert(1, middle);
-            (func, c, cat)
+            (func, constraints, cat)
         };
 
         // 1. Shift with inlined obligation must not cross trapping ExactRemainderI64.
@@ -1067,14 +1078,14 @@ mod tests {
             clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        let (mut trap_fn, c, cat) = make_with_middle(trap_mid);
+        let (mut trap_fn, constraints, cat) = make_with_middle(trap_mid);
         trap_fn.blocks[0].instructions[0]
             .provenance
             .push_inlined_obligation(
                 MachineId::new(7).unwrap(),
                 semantic_vocabulary::ObligationId::new(11).unwrap(),
             );
-        fuse_shifted_alu(&mut trap_fn, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut trap_fn, &constraints, &cat).unwrap();
         assert_eq!(trap_fn.blocks[0].instructions.len(), 3);
 
         // 2. Shift with inlined obligation must not cross intervening work-bearing instruction.
@@ -1096,18 +1107,18 @@ mod tests {
             &cat,
         )
         .unwrap();
-        let (mut work_fn, c, cat) = make_with_middle(work_mid);
+        let (mut work_fn, constraints, cat) = make_with_middle(work_mid);
         work_fn.blocks[0].instructions[0]
             .provenance
             .push_inlined_obligation(
                 MachineId::new(7).unwrap(),
                 semantic_vocabulary::ObligationId::new(11).unwrap(),
             );
-        fuse_shifted_alu(&mut work_fn, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut work_fn, &constraints, &cat).unwrap();
         assert_eq!(work_fn.blocks[0].instructions.len(), 3);
 
         // 3. Shift anchored by a boundary settlement must not be deleted.
-        let (mut settled_fn, c, cat) = build_fn(
+        let (mut settled_fn, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
@@ -1129,11 +1140,11 @@ mod tests {
                         source: ValueId::new(1).unwrap(),
                     },
             });
-        fuse_shifted_alu(&mut settled_fn, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut settled_fn, &constraints, &cat).unwrap();
         assert_eq!(settled_fn.blocks[0].instructions.len(), 2);
 
         // 4. Unclaimed work settlement site blocks fusion.
-        let (mut unclaimed_fn, c, cat) = build_fn(
+        let (mut unclaimed_fn, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
@@ -1148,13 +1159,13 @@ mod tests {
                 units: 1,
             },
         );
-        fuse_shifted_alu(&mut unclaimed_fn, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut unclaimed_fn, &constraints, &cat).unwrap();
         assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 2);
     }
 
     #[test]
     fn fuse_shifted_alu_preserves_provenance_values_and_rejects_early_clobber() {
-        let (mut func, c, cat) = build_fn(
+        let (mut func, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
@@ -1166,7 +1177,7 @@ mod tests {
             .provenance
             .values
             .push(shift_val);
-        fuse_shifted_alu(&mut func, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut func, &constraints, &cat).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         assert!(matches!(
             func.blocks[0].instructions[0].kind,
@@ -1184,7 +1195,7 @@ mod tests {
             "deleted shift provenance.values must be preserved on fused ShiftedAluI64"
         );
 
-        let (mut early_clobber_fn, c, cat) = build_fn(
+        let (mut early_clobber_fn, constraints, cat) = build_fn(
             NativeTarget::macos_arm64(),
             SelectedInstructionKind::ShiftRightU64Immediate { shift: 29 },
             SelectedInstructionKind::BitwiseXorI64,
@@ -1192,7 +1203,7 @@ mod tests {
             false,
         );
         early_clobber_fn.blocks[0].instructions[0].operands[1].early_clobber = true;
-        fuse_shifted_alu(&mut early_clobber_fn, &c, &cat).unwrap();
+        fuse_shifted_alu(&mut early_clobber_fn, &constraints, &cat).unwrap();
         assert_eq!(
             early_clobber_fn.blocks[0].instructions.len(),
             2,

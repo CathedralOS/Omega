@@ -127,21 +127,21 @@ fn stays_moved(
     };
     let mut defined = definition.is_none();
     for block in &machine.blocks {
-        for (position, op) in block.operations.iter().enumerate() {
-            if op
+        for (position, operation) in block.operations.iter().enumerate() {
+            if operation
                 .result
                 .as_structural()
                 .is_some_and(|result| result.place == root)
             {
                 if defined
-                    || Some(op.id) != definition
+                    || Some(operation.id) != definition
                     || !before(dominators, (block.id, position), first)
                 {
                     return false;
                 }
                 defined = true;
             }
-            match &op.kind {
+            match &operation.kind {
                 OperationKind::ScalarStructuralField { .. }
                 | OperationKind::BooleanStructuralField { .. }
                 | OperationKind::PrimitiveScalarRead { .. } => continue,
@@ -160,7 +160,7 @@ fn stays_moved(
                 }
                 _ => {}
             }
-            if op
+            if operation
                 .kind
                 .storage_uses_with_arguments(|arg| arg.access != StructuralAccess::Owned)
                 .into_iter()
@@ -197,7 +197,7 @@ pub fn transferred_input_at(
     requested: Option<OperationId>,
 ) -> Option<Unavailable> {
     let consumer = match requested {
-        Some(op) => Some(machine.operation(op)?),
+        Some(operation_id) => Some(machine.operation(operation_id)?),
         None => None,
     };
     let mut moves: MoveBuckets<Move<'_>> = MoveBuckets::new(machine.structural_places.len());
@@ -205,11 +205,11 @@ pub fn transferred_input_at(
         crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types)
     });
     for block in &machine.blocks {
-        for (position, op) in block.operations.iter().enumerate() {
-            let OperationKind::MoveStructuralValue { source } = &op.kind else {
+        for (position, operation) in block.operations.iter().enumerate() {
+            let OperationKind::MoveStructuralValue { source } = &operation.kind else {
                 continue;
             };
-            let Some(result) = op.result.as_structural() else {
+            let Some(result) = operation.result.as_structural() else {
                 continue;
             };
             if source.access != StructuralAccess::Owned
@@ -235,7 +235,7 @@ pub fn transferred_input_at(
                     slot,
                     Move {
                         at: (block.id, position),
-                        operation: op.id,
+                        operation: operation.id,
                         input: source,
                         output: result.place,
                     },
@@ -254,15 +254,19 @@ pub fn transferred_input_at(
     for &slot in &moves.multi_slots {
         moves.collect_slot_into(slot as usize, &mut uses);
         for later in &uses {
-            if let Some(op) = consumer
-                && op.id != later.operation
-                && !op.kind.structural_arguments().iter().any(|arg| {
-                    arg.place == later.output
-                        && arg.access == StructuralAccess::Owned
-                        && machine
-                            .producing_operation(arg.place)
-                            .is_some_and(|(producer, _)| producer.id == later.operation)
-                })
+            if let Some(consumer_operation) = consumer
+                && consumer_operation.id != later.operation
+                && !consumer_operation
+                    .kind
+                    .structural_arguments()
+                    .iter()
+                    .any(|arg| {
+                        arg.place == later.output
+                            && arg.access == StructuralAccess::Owned
+                            && machine
+                                .producing_operation(arg.place)
+                                .is_some_and(|(producer, _)| producer.id == later.operation)
+                    })
             {
                 continue;
             }

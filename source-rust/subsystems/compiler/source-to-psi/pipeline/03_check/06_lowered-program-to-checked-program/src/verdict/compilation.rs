@@ -623,15 +623,17 @@ fn check_root_callees(root: &Elaboration, witness: &Elaboration) -> Checked<()> 
                         .machines
                         .get(requirement)
                         .zip(root.machines.get(body))
-                        .is_some_and(|(a, b)| a == b && a.is_valid())
+                        .is_some_and(|(req_machine, body_machine)| {
+                            req_machine == body_machine && req_machine.is_valid()
+                        })
                     && link
                         .declaration
                         .as_ref()
                         .zip(concrete.declaration.as_ref())
-                        .is_some_and(|(a, b)| {
-                            a.same_identity_as(
+                        .is_some_and(|(link_decl, concrete_decl)| {
+                            link_decl.same_identity_as(
                                 &witness.module.identities,
-                                b,
+                                concrete_decl,
                                 &root.module.identities,
                             )
                         })

@@ -302,19 +302,21 @@ impl Analysis<'_> {
         if machine != body.id {
             return Ok(None);
         }
-        let Some((block, position, source)) = body.blocks.iter().find_map(|block| {
-            block
-                .operations
-                .iter()
-                .enumerate()
-                .find_map(|(i, op)| match &op.kind {
-                    terminal_psi::OperationKind::EstablishAccessReference {
-                        source,
-                        resident: Some(_),
-                    } if op.id == operation => Some((block.id, i, source)),
-                    _ => None,
-                })
-        }) else {
+        let Some((block, position, source)) =
+            body.blocks.iter().find_map(|block| {
+                block.operations.iter().enumerate().find_map(
+                    |(operation_index, entry_operation)| match &entry_operation.kind {
+                        terminal_psi::OperationKind::EstablishAccessReference {
+                            source,
+                            resident: Some(_),
+                        } if entry_operation.id == operation => {
+                            Some((block.id, operation_index, source))
+                        }
+                        _ => None,
+                    },
+                )
+            })
+        else {
             return Ok(None);
         };
         let Some(mut path) = projection.captured_storage_path() else {
@@ -383,9 +385,9 @@ impl Analysis<'_> {
         let place = slot.owner.place;
         if slot.carrier != accessor.carrier
             || slot.path.first() != Some(&StructuralPathSegment::Field(accessor.field))
-            || !slot.path[1..].iter().all(|p| {
+            || !slot.path[1..].iter().all(|segment| {
                 matches!(
-                    p,
+                    segment,
                     StructuralPathSegment::FixedIndex(_)
                         | StructuralPathSegment::RuntimeIndex { .. }
                 )
@@ -428,7 +430,9 @@ impl Analysis<'_> {
                 reason: UnavailableReason::Use,
             }));
         }
-        if accessor.kind == Kind::Read && value.is_some_and(|v| !v.is_copyable()) {
+        if accessor.kind == Kind::Read
+            && value.is_some_and(|stored_value| !stored_value.is_copyable())
+        {
             return Err(Error::malformed(
                 "stable read cannot copy the resident field",
             ));
@@ -436,16 +440,16 @@ impl Analysis<'_> {
         if !vacant
             && settled
             && accessor.kind == Kind::Write
-            && let Some(v) = value
+            && let Some(stored_value) = value
         {
-            if v.multiplicity == terminal_psi::StructuralMultiplicity::Linear {
+            if stored_value.multiplicity == terminal_psi::StructuralMultiplicity::Linear {
                 return Err(Error::LinearReplacement(operation.id));
             }
             if !crate::discardable_store_value(
                 self.type_index,
-                v.id,
-                v.multiplicity,
-                v.owns_linear_claim,
+                stored_value.id,
+                stored_value.multiplicity,
+                stored_value.owns_linear_claim,
             ) {
                 return Err(Error::Violation {
                     detail: "stable write displaces a nondiscardable value; use swap",

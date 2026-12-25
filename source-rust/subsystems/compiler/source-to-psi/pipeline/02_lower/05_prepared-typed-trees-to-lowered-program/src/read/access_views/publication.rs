@@ -198,12 +198,15 @@ pub(crate) fn publish_access_view_inputs(
                     sig.parameters
                         .iter()
                         .enumerate()
-                        .filter(|(pos, ty)| {
-                            !sig.erased.contains(pos)
+                        .filter(|(position, ty)| {
+                            !sig.erased.contains(position)
                                 && (matches!(ty, ValueType::Record(..))
-                                    || sig.borrowed.iter().any(|b| b.position == *pos))
+                                    || sig
+                                        .borrowed
+                                        .iter()
+                                        .any(|borrowed_param| borrowed_param.position == *position))
                         })
-                        .map(|(pos, _)| pos)
+                        .map(|(position, _)| position)
                         .collect()
                 })
                 .unwrap_or_default();

@@ -255,8 +255,8 @@ fn ordered_plans(
     Vec<ServiceSchemaDigest>,
 ) {
     let mut entries: Vec<_> = entries.collect();
-    entries.sort_by(|(left, l, _), (right, r, _)| {
-        left.selection_order_with_fingerprints(plan_key(l), right, plan_key(r))
+    entries.sort_by(|(left, left_digest, _), (right, right_digest, _)| {
+        left.selection_order_with_fingerprints(plan_key(left_digest), right, plan_key(right_digest))
     });
     entries.into_iter().collect()
 }
@@ -431,22 +431,22 @@ impl SelectedProviderPlanFacts {
             requirement_identities.intern(plan.identities.text(row.requirement_identity));
         }
         self.identities = requirement_identities.build();
-        let mut lo = 0usize;
-        let mut hi = self.plans.len();
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
+        let mut low = 0usize;
+        let mut high = self.plans.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
             if plan.selection_order_with_fingerprints(
                 identity,
                 &self.plans[mid],
                 plan_key(&self.plan_digests[mid]),
             ) == std::cmp::Ordering::Less
             {
-                hi = mid;
+                high = mid;
             } else {
-                lo = mid + 1;
+                low = mid + 1;
             }
         }
-        let position = lo;
+        let position = low;
         let schema_digest = plan.schema_identity_digest();
         self.plans.insert(position, plan);
         self.plan_digests.insert(position, plan_digest);
@@ -498,12 +498,12 @@ impl SelectedProviderPlanFacts {
 
     pub fn plan_index_of(&self, plan: &ProviderPlan) -> Option<usize> {
         let base = self.plans.as_ptr() as usize;
-        let ptr = (plan as *const ProviderPlan) as usize;
+        let plan_address = (plan as *const ProviderPlan) as usize;
         let stride = std::mem::size_of::<ProviderPlan>();
-        if stride == 0 || ptr < base {
+        if stride == 0 || plan_address < base {
             return None;
         }
-        let offset = ptr - base;
+        let offset = plan_address - base;
         if !offset.is_multiple_of(stride) {
             return None;
         }
@@ -1381,15 +1381,15 @@ impl SelectedProviderPlanFacts {
                     let dense_pos = usize::try_from(id.get())
                         .ok()
                         .and_then(|raw| raw.checked_sub(1))
-                        .filter(|&idx| {
+                        .filter(|&index| {
                             module
                                 .interfaces
                                 .services
-                                .get(idx)
+                                .get(index)
                                 .is_some_and(|service| service.id == *id)
                         });
                     let position = match dense_pos {
-                        Some(idx) => idx,
+                        Some(index) => index,
                         None => lookup_sorted_by(&module.interfaces.services, |service| {
                             service.id.cmp(id)
                         })

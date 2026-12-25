@@ -78,11 +78,15 @@ impl From<&'static str> for NativeArtifactValidationError {
 }
 
 impl std::fmt::Display for NativeArtifactValidationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Invariant(reason) => f.write_str(reason),
+            Self::Invariant(reason) => formatter.write_str(reason),
             Self::ImageReplay(diagnostic) => {
-                write!(f, "native artifact image replay: {}", diagnostic.message)
+                write!(
+                    formatter,
+                    "native artifact image replay: {}",
+                    diagnostic.message
+                )
             }
         }
     }

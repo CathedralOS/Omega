@@ -238,9 +238,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     IntegerSign::Unsigned
                                 };
                                 match landing.landed_type.bit_width() {
-                                    Some(bits) => u16::try_from(bits)
-                                        .ok()
-                                        .and_then(|b| IntegerType::new(sign, b).ok()),
+                                    Some(bits) => u16::try_from(bits).ok().and_then(|bit_width| {
+                                        IntegerType::new(sign, bit_width).ok()
+                                    }),
                                     None => Some(IntegerType::unbounded(sign)),
                                 }
                             })
@@ -1033,10 +1033,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             return true;
                         }
                         self.context.package_schemas.iter().any(|schema| {
-                            schema.witnesses.iter().any(|&w| {
+                            schema.witnesses.iter().any(|&witness_id| {
                                 self.context
                                     .records
-                                    .get(w)
+                                    .get(witness_id)
                                     .is_some_and(|wrow| {
                                         !wrow.identity.is_empty()
                                             && row.identity.contains(wrow.identity.as_ref())
@@ -2061,10 +2061,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let has_omissions = authored_count < case_field_types.len();
                     if !literal.zero_omitted_fields
                         && has_omissions
-                        && let Some((missing_index, _)) = case_field_types
-                            .iter()
-                            .enumerate()
-                            .find(|(idx, _)| !fields.iter().any(|(present, _)| present == idx))
+                        && let Some((missing_index, _)) =
+                            case_field_types
+                                .iter()
+                                .enumerate()
+                                .find(|(field_index, _)| {
+                                    !fields.iter().any(|(present, _)| present == field_index)
+                                })
                         && let Some(field_name) = payload_names.get(missing_index)
                     {
                         return Err(crate::reject(
@@ -2323,7 +2326,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         && let Some((missing_index, _)) = record_field_types
                             .iter()
                             .enumerate()
-                            .find(|(idx, _)| !fields.iter().any(|(present, _)| present == idx))
+                            .find(|(field_index, _)| {
+                                !fields.iter().any(|(present, _)| present == field_index)
+                            })
                         && let Some(field_name) = metadata.field_names.get(missing_index)
                     {
                         return Err(crate::reject(
@@ -2437,7 +2442,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let recv_name = recv_ident.as_str(self.context.syntax);
                     let member_name = member.member.as_str(self.context.syntax);
                     let param_names = self.effective_type_parameter_names();
-                    if let Some(ordinal) = param_names.iter().position(|&n| n == recv_name)
+                    if let Some(ordinal) = param_names
+                        .iter()
+                        .position(|&param_name| param_name == recv_name)
                         && let Some(&raw_arg) = self.spec_type_args.get(ordinal)
                         && let Some(const_id) =
                             prepared_source::side_table::decode_spec_const_value(raw_arg)

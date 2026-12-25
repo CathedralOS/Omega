@@ -134,8 +134,8 @@ impl<'a> OverlayInterner<'a> {
         if let Some(id) = self.base.lookup(term) {
             return id;
         }
-        if let Some(pos) = self.extra.iter().position(|existing| existing == term) {
-            return AtomId((self.base.atoms.len() + pos) as u32);
+        if let Some(extra_index) = self.extra.iter().position(|existing| existing == term) {
+            return AtomId((self.base.atoms.len() + extra_index) as u32);
         }
         let id = AtomId((self.base.atoms.len() + self.extra.len()) as u32);
         self.extra.push(term.clone());
@@ -146,8 +146,8 @@ impl<'a> OverlayInterner<'a> {
         if let Some(id) = self.base.lookup(&term) {
             return id;
         }
-        if let Some(pos) = self.extra.iter().position(|existing| existing == &term) {
-            return AtomId((self.base.atoms.len() + pos) as u32);
+        if let Some(extra_index) = self.extra.iter().position(|existing| existing == &term) {
+            return AtomId((self.base.atoms.len() + extra_index) as u32);
         }
         let id = AtomId((self.base.atoms.len() + self.extra.len()) as u32);
         self.extra.push(term);
@@ -314,8 +314,10 @@ impl Form {
             }
             ScalarTerm::Integer { value, .. } => {
                 let constant = match *value {
-                    semantic_vocabulary::IntegerValue::Signed(v) => v,
-                    semantic_vocabulary::IntegerValue::Unsigned(v) => i128::try_from(v).ok()?,
+                    semantic_vocabulary::IntegerValue::Signed(signed) => signed,
+                    semantic_vocabulary::IntegerValue::Unsigned(unsigned) => {
+                        i128::try_from(unsigned).ok()?
+                    }
                 };
                 Some(Self {
                     atoms: Vec::new(),
@@ -444,8 +446,10 @@ impl Form {
             }
             ScalarTerm::Integer { value, .. } => {
                 let constant = match *value {
-                    semantic_vocabulary::IntegerValue::Signed(v) => v,
-                    semantic_vocabulary::IntegerValue::Unsigned(v) => i128::try_from(v).ok()?,
+                    semantic_vocabulary::IntegerValue::Signed(signed) => signed,
+                    semantic_vocabulary::IntegerValue::Unsigned(unsigned) => {
+                        i128::try_from(unsigned).ok()?
+                    }
                 };
                 Some(Self {
                     atoms: Vec::new(),
@@ -550,12 +554,14 @@ impl Form {
                 left,
                 right,
             } if exact_ring(scalar_type) => {
-                let mut tmp = AtomInterner::default();
-                Self::of_scalar(&mut tmp, scalar).is_some()
+                let mut interner = AtomInterner::default();
+                Self::of_scalar(&mut interner, scalar).is_some()
             }
             ScalarTerm::Integer { value, .. } => match *value {
                 semantic_vocabulary::IntegerValue::Signed(_) => true,
-                semantic_vocabulary::IntegerValue::Unsigned(v) => i128::try_from(v).is_ok(),
+                semantic_vocabulary::IntegerValue::Unsigned(unsigned) => {
+                    i128::try_from(unsigned).is_ok()
+                }
             },
             ScalarTerm::Value {
                 scalar_type: ScalarType::Integer(source_type),
@@ -616,25 +622,28 @@ impl Form {
 
     fn get(&self, id: AtomId) -> Option<i128> {
         self.atoms
-            .binary_search_by_key(&id, |&(k, _)| k)
+            .binary_search_by_key(&id, |&(atom_id, _)| atom_id)
             .ok()
-            .map(|i| self.atoms[i].1)
+            .map(|index| self.atoms[index].1)
     }
 
     fn add_atom(&mut self, id: AtomId, coeff: i128) -> Option<()> {
         if coeff == 0 {
             return Some(());
         }
-        match self.atoms.binary_search_by_key(&id, |&(k, _)| k) {
-            Ok(i) => {
-                let next = self.atoms[i].1.checked_add(coeff)?;
+        match self
+            .atoms
+            .binary_search_by_key(&id, |&(atom_id, _)| atom_id)
+        {
+            Ok(index) => {
+                let next = self.atoms[index].1.checked_add(coeff)?;
                 if next == 0 {
-                    self.atoms.remove(i);
+                    self.atoms.remove(index);
                 } else {
-                    self.atoms[i].1 = next;
+                    self.atoms[index].1 = next;
                 }
             }
-            Err(i) => self.atoms.insert(i, (id, coeff)),
+            Err(insert_index) => self.atoms.insert(insert_index, (id, coeff)),
         }
         Some(())
     }
@@ -671,37 +680,37 @@ impl Form {
             return self.add_atom(id, coeff.checked_mul(factor)?);
         }
         let mut merged = Vec::with_capacity(self.atoms.len() + other.atoms.len());
-        let (mut i, mut j) = (0, 0);
-        while i < self.atoms.len() && j < other.atoms.len() {
-            let (a_id, a_c) = self.atoms[i];
-            let (b_id, b_c) = other.atoms[j];
+        let (mut left_index, mut right_index) = (0, 0);
+        while left_index < self.atoms.len() && right_index < other.atoms.len() {
+            let (a_id, a_c) = self.atoms[left_index];
+            let (b_id, b_c) = other.atoms[right_index];
             match a_id.cmp(&b_id) {
                 Ordering::Less => {
                     merged.push((a_id, a_c));
-                    i += 1;
+                    left_index += 1;
                 }
                 Ordering::Greater => {
-                    let c = b_c.checked_mul(factor)?;
-                    if c != 0 {
-                        merged.push((b_id, c));
+                    let scaled = b_c.checked_mul(factor)?;
+                    if scaled != 0 {
+                        merged.push((b_id, scaled));
                     }
-                    j += 1;
+                    right_index += 1;
                 }
                 Ordering::Equal => {
-                    let c = a_c.checked_add(b_c.checked_mul(factor)?)?;
-                    if c != 0 {
-                        merged.push((a_id, c));
+                    let combined = a_c.checked_add(b_c.checked_mul(factor)?)?;
+                    if combined != 0 {
+                        merged.push((a_id, combined));
                     }
-                    i += 1;
-                    j += 1;
+                    left_index += 1;
+                    right_index += 1;
                 }
             }
         }
-        merged.extend_from_slice(&self.atoms[i..]);
-        for &(b_id, b_c) in &other.atoms[j..] {
-            let c = b_c.checked_mul(factor)?;
-            if c != 0 {
-                merged.push((b_id, c));
+        merged.extend_from_slice(&self.atoms[left_index..]);
+        for &(b_id, b_c) in &other.atoms[right_index..] {
+            let scaled = b_c.checked_mul(factor)?;
+            if scaled != 0 {
+                merged.push((b_id, scaled));
             }
         }
         self.atoms = merged;
@@ -742,10 +751,10 @@ fn diff_is_nonnegative(left: &Form, right: &Form) -> bool {
     if constant < 0 {
         return false;
     }
-    let (mut i, mut j, mut count) = (0, 0, 0usize);
-    while i < left.atoms.len() && j < right.atoms.len() {
-        let (a_id, a_c) = left.atoms[i];
-        let (b_id, b_c) = right.atoms[j];
+    let (mut left_index, mut right_index, mut count) = (0, 0, 0usize);
+    while left_index < left.atoms.len() && right_index < right.atoms.len() {
+        let (a_id, a_c) = left.atoms[left_index];
+        let (b_id, b_c) = right.atoms[right_index];
         match a_id.cmp(&b_id) {
             Ordering::Less => {
                 if a_c <= 0 {
@@ -755,40 +764,40 @@ fn diff_is_nonnegative(left: &Form, right: &Form) -> bool {
                 if count > 16 {
                     return false;
                 }
-                i += 1;
+                left_index += 1;
             }
             Ordering::Greater => {
-                let Some(c) = b_c.checked_neg() else {
+                let Some(negated) = b_c.checked_neg() else {
                     return false;
                 };
-                if c <= 0 {
+                if negated <= 0 {
                     return false;
                 }
                 count += 1;
                 if count > 16 {
                     return false;
                 }
-                j += 1;
+                right_index += 1;
             }
             Ordering::Equal => {
-                let Some(c) = a_c.checked_sub(b_c) else {
+                let Some(difference) = a_c.checked_sub(b_c) else {
                     return false;
                 };
-                if c < 0 {
+                if difference < 0 {
                     return false;
                 }
-                if c > 0 {
+                if difference > 0 {
                     count += 1;
                     if count > 16 {
                         return false;
                     }
                 }
-                i += 1;
-                j += 1;
+                left_index += 1;
+                right_index += 1;
             }
         }
     }
-    for &(_, a_c) in &left.atoms[i..] {
+    for &(_, a_c) in &left.atoms[left_index..] {
         if a_c <= 0 {
             return false;
         }
@@ -797,11 +806,11 @@ fn diff_is_nonnegative(left: &Form, right: &Form) -> bool {
             return false;
         }
     }
-    for &(_, b_c) in &right.atoms[j..] {
-        let Some(c) = b_c.checked_neg() else {
+    for &(_, b_c) in &right.atoms[right_index..] {
+        let Some(negated) = b_c.checked_neg() else {
             return false;
         };
-        if c <= 0 {
+        if negated <= 0 {
             return false;
         }
         count += 1;
@@ -908,9 +917,9 @@ impl CachedLinearSystem {
 
     fn is_bare_unaffected_relation(&self, proposition: &Proposition) -> bool {
         let (left, right) = match proposition {
-            Proposition::LessOrEqual(l, r)
-            | Proposition::LessThan(l, r)
-            | Proposition::Equal(l, r) => (l, r),
+            Proposition::LessOrEqual(left_term, right_term)
+            | Proposition::LessThan(left_term, right_term)
+            | Proposition::Equal(left_term, right_term) => (left_term, right_term),
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
@@ -996,11 +1005,11 @@ impl CachedLinearSystem {
                 continue;
             };
             let leading = previous.form.get(pivot)?;
-            let (mut a, mut b) = (leading.unsigned_abs(), value.unsigned_abs());
-            while b != 0 {
-                (a, b) = (b, a % b);
+            let (mut gcd_left, mut gcd_right) = (leading.unsigned_abs(), value.unsigned_abs());
+            while gcd_right != 0 {
+                (gcd_left, gcd_right) = (gcd_right, gcd_left % gcd_right);
             }
-            let divisor = i128::try_from(a).ok()?;
+            let divisor = i128::try_from(gcd_left).ok()?;
             let scale = leading.checked_div(divisor)?;
             let subtract = value.checked_div(divisor)?;
             row.form.scale_in_place(scale)?;
@@ -1473,11 +1482,15 @@ impl Prover<'_> {
                         IntegerMathTerm::Embed(_) | IntegerMathTerm::MathValue { .. }
                     ) && let Some(addend) = equations.iter().find_map(|eq| {
                         let check = |sum: &IntegerMathTerm| match sum {
-                            IntegerMathTerm::Add(a, b) if a.as_ref() == &terms[side] => {
-                                Some(b.as_ref().clone())
+                            IntegerMathTerm::Add(left_addend, right_addend)
+                                if left_addend.as_ref() == &terms[side] =>
+                            {
+                                Some(right_addend.as_ref().clone())
                             }
-                            IntegerMathTerm::Add(a, b) if b.as_ref() == &terms[side] => {
-                                Some(a.as_ref().clone())
+                            IntegerMathTerm::Add(left_addend, right_addend)
+                                if right_addend.as_ref() == &terms[side] =>
+                            {
+                                Some(left_addend.as_ref().clone())
                             }
                             IntegerMathTerm::IntegerLiteral(_)
                             | IntegerMathTerm::MathValue { .. }
@@ -1565,14 +1578,14 @@ impl Prover<'_> {
                         let (rel_lo, rel_hi) = match endpoint {
                             0 => {
                                 let new_op = match &original[side] {
-                                    IntegerMathTerm::Add(a, b) => {
-                                        if a.as_ref() == &other {
-                                            if b.as_ref() == &equation.left {
+                                    IntegerMathTerm::Add(left_addend, right_addend) => {
+                                        if left_addend.as_ref() == &other {
+                                            if right_addend.as_ref() == &equation.left {
                                                 &equation.right
                                             } else {
                                                 &equation.left
                                             }
-                                        } else if a.as_ref() == &equation.left {
+                                        } else if left_addend.as_ref() == &equation.left {
                                             &equation.right
                                         } else {
                                             &equation.left
@@ -1591,14 +1604,14 @@ impl Prover<'_> {
                             }
                             1 => {
                                 let new_op = match &original[side] {
-                                    IntegerMathTerm::Add(a, b) => {
-                                        if a.as_ref() == &other {
-                                            if b.as_ref() == &equation.left {
+                                    IntegerMathTerm::Add(left_addend, right_addend) => {
+                                        if left_addend.as_ref() == &other {
+                                            if right_addend.as_ref() == &equation.left {
                                                 &equation.right
                                             } else {
                                                 &equation.left
                                             }
-                                        } else if a.as_ref() == &equation.left {
+                                        } else if left_addend.as_ref() == &equation.left {
                                             &equation.right
                                         } else {
                                             &equation.left
@@ -1621,10 +1634,12 @@ impl Prover<'_> {
                         let out = self.closed_math_le(s_hi, &rel_hi)?;
                         let isolated = chain_math(chain_math(into, shifted)?, out)?;
                         let old_op = match &original[side] {
-                            IntegerMathTerm::Add(a, b) if a.as_ref() == &other => {
-                                b.as_ref().clone()
+                            IntegerMathTerm::Add(left_addend, right_addend)
+                                if left_addend.as_ref() == &other =>
+                            {
+                                right_addend.as_ref().clone()
                             }
-                            IntegerMathTerm::Add(a, _) => a.as_ref().clone(),
+                            IntegerMathTerm::Add(left_addend, _) => left_addend.as_ref().clone(),
                             IntegerMathTerm::IntegerLiteral(_)
                             | IntegerMathTerm::MathValue { .. }
                             | IntegerMathTerm::Embed(_)
@@ -1663,10 +1678,10 @@ impl Prover<'_> {
                     let untranslate = |relation: ProofNode, reverse: usize| {
                         let shifted = translate(relation, neg.clone())?;
                         let (s_lo, s_hi) = ends(&shifted)?;
-                        let lo = &original[reverse];
-                        let hi = &original[1 - reverse];
-                        let into = self.closed_math_le(lo, s_lo)?;
-                        let out = self.closed_math_le(s_hi, hi)?;
+                        let lower = &original[reverse];
+                        let upper = &original[1 - reverse];
+                        let into = self.closed_math_le(lower, s_lo)?;
+                        let out = self.closed_math_le(s_hi, upper)?;
                         chain_math(chain_math(into, shifted)?, out)
                     };
                     forward = untranslate(forward, 0)?;
@@ -1711,7 +1726,7 @@ impl Prover<'_> {
                 })
                 .flatten()
         })?;
-        u64::try_from(value).ok().filter(|&k| k < extent)
+        u64::try_from(value).ok().filter(|&index| index < extent)
     }
 
     fn build_linear_system_with(&self, linear_only: bool) -> Option<CachedLinearSystem> {
@@ -2406,7 +2421,7 @@ impl Prover<'_> {
                     ScalarTerm::ExactIntegerSubtract {
                         scalar_type,
                         left: end,
-                        right: off,
+                        right: offset,
                     },
                 ) if scalar_type.is_computational()
                     && pl.scalar_type().as_integer() == Some(*scalar_type) =>
@@ -2417,7 +2432,7 @@ impl Prover<'_> {
                     let Some(end_m) = IntegerMathTerm::embed(end.as_ref().clone()) else {
                         continue;
                     };
-                    let Some(off_m) = IntegerMathTerm::embed(off.as_ref().clone()) else {
+                    let Some(off_m) = IntegerMathTerm::embed(offset.as_ref().clone()) else {
                         continue;
                     };
                     let shifted = Proposition::IntegerMathLessOrEqual(
@@ -2620,7 +2635,7 @@ impl Prover<'_> {
             let goal_l_form = Form::of(&mut overlay, goal_l)?;
             let goal_r_form = Form::of(&mut overlay, goal_r)?;
             let mut matches_found = Vec::new();
-            for (pos, premise) in cached.premises.iter().enumerate() {
+            for (premise_index, premise) in cached.premises.iter().enumerate() {
                 if !diff_is_nonnegative(&premise.prem_l_form, &goal_l_form)
                     || !diff_is_nonnegative(&goal_r_form, &premise.prem_r_form)
                 {
@@ -2637,7 +2652,7 @@ impl Prover<'_> {
                 {
                     continue;
                 }
-                matches_found.push((pos, diff_left, diff_right));
+                matches_found.push((premise_index, diff_left, diff_right));
             }
             if matches_found.is_empty() {
                 return None;
@@ -2652,9 +2667,9 @@ impl Prover<'_> {
             )
         };
 
-        for (pos, diff_left, diff_right) in matches_found {
+        for (premise_index, diff_left, diff_right) in matches_found {
             let (index, prem_math, subtract_offset, prem_den, prem_l, prem_r) = {
-                let premise = &self.linear_order_premises()?.premises[pos];
+                let premise = &self.linear_order_premises()?.premises[premise_index];
                 (
                     premise.index,
                     premise.prem_math.clone(),
@@ -2696,7 +2711,7 @@ impl Prover<'_> {
             } else {
                 let eqs = values
                     .iter()
-                    .map(|&idx| self.compound_order_fact_arc(idx))
+                    .map(|&fact_index| self.compound_order_fact_arc(fact_index))
                     .collect();
                 node(
                     prem_den.clone(),
@@ -2724,7 +2739,7 @@ impl Prover<'_> {
             }
             let eqs = values
                 .iter()
-                .map(|&idx| self.compound_order_fact_arc(idx))
+                .map(|&fact_index| self.compound_order_fact_arc(fact_index))
                 .collect();
             return Some(node(
                 goal.clone(),
@@ -2788,11 +2803,13 @@ impl Prover<'_> {
             }
             let atom = {
                 let cached = self.linear_order_premises()?;
-                let idx = id.0 as usize;
-                if idx < cached.interner.atoms.len() {
-                    cached.interner.atoms[idx].clone()
+                let atom_index = id.0 as usize;
+                if atom_index < cached.interner.atoms.len() {
+                    cached.interner.atoms[atom_index].clone()
                 } else {
-                    extra_atoms.get(idx - cached.interner.atoms.len())?.clone()
+                    extra_atoms
+                        .get(atom_index - cached.interner.atoms.len())?
+                        .clone()
                 }
             };
             let atom_nonneg = self.nonnegative_math_atom(&atom)?;

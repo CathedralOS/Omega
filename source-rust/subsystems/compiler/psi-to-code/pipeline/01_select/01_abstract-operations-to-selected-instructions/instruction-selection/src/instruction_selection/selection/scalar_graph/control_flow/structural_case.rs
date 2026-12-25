@@ -508,25 +508,25 @@ mod tests {
 
     #[test]
     fn operation_result_dispatch_uses_aliased_pointer_when_present_and_local_slot_otherwise() {
-        let op = OperationId::new(7).unwrap();
+        let operation = OperationId::new(7).unwrap();
         let aliased = PlaceId::new(11).unwrap();
         let unaliased = PlaceId::new(12).unwrap();
-        let ptr = VirtualRegisterId(3);
-        let pointers = [(aliased, ptr)];
+        let pointer_reg = VirtualRegisterId(3);
+        let pointers = [(aliased, pointer_reg)];
 
         assert_eq!(
-            operation_result_dispatch_source(op, aliased, 16, &pointers),
+            operation_result_dispatch_source(operation, aliased, 16, &pointers),
             SelectedCaseDispatchSource::Borrowed {
                 place: aliased,
-                pointer: ptr,
+                pointer: pointer_reg,
                 byte_size: 16,
             }
         );
         assert_eq!(
-            operation_result_dispatch_source(op, unaliased, 16, &pointers),
+            operation_result_dispatch_source(operation, unaliased, 16, &pointers),
             SelectedCaseDispatchSource::Local {
                 slot: LocalStorageSlotId::Structural {
-                    operation: op,
+                    operation: operation,
                     place: unaliased,
                 },
             }

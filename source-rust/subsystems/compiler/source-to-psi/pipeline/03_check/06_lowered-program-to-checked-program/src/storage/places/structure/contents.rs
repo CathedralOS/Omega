@@ -1036,7 +1036,7 @@ impl<'a> Storage<'a> {
                 }
             }
             // Drop any `owner_places` entry already pushed by `push_formal_clause_owners`.
-            if owners.iter().any(|(b, _)| *b != entry) {
+            if owners.iter().any(|(block, _)| *block != entry) {
                 let mut formal_non_entry: Vec<(BlockId, ExactPlaceId)> = owners
                     .iter()
                     .filter(|(block, _)| *block != entry)
@@ -1063,7 +1063,7 @@ impl<'a> Storage<'a> {
             }
             owner_places.dedup();
         }
-        if !owners.is_empty() && owner_places.iter().any(|(b, _)| *b == entry) {
+        if !owners.is_empty() && owner_places.iter().any(|(block, _)| *block == entry) {
             let mut formal_entry_places = InlineBitset::new();
             for (block, owner) in &owners {
                 if *block == entry

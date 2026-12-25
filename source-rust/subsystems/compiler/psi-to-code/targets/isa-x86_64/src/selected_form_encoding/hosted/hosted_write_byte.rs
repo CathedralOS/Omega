@@ -65,8 +65,8 @@ pub fn encode_x86_64_selected_hosted_write_byte_form(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (reg, disp) = request(target, physical, kind, alternative, operands, displacement)?;
     let kernel = crate::hosted_kernel::hosted_kernel(target).ok_or(Error::EncodedFormMismatch)?;
-    let d = disp.to_le_bytes();
-    let w = kernel.write.to_le_bytes();
+    let disp_bytes = disp.to_le_bytes();
+    let write_bytes = kernel.write.to_le_bytes();
     // Spill the byte to the boundary slot `[rsp + disp]`, invoke `write(1, &slot, 1)`, and trap
     // with `ud2` on error: BSD/macOS kernels report failure via CF=1 (`jc` jumps straight to `ud2`),
     // while all targets require `rax > 0` (`test rax, rax; jg +2; ud2`).
@@ -76,10 +76,10 @@ pub fn encode_x86_64_selected_hosted_write_byte_form(
         0x88,
         0x84 | ((reg & 7) << 3),
         0x24,
-        d[0],
-        d[1],
-        d[2],
-        d[3],
+        disp_bytes[0],
+        disp_bytes[1],
+        disp_bytes[2],
+        disp_bytes[3],
         0xbf,
         1,
         0,
@@ -89,20 +89,20 @@ pub fn encode_x86_64_selected_hosted_write_byte_form(
         0x8d,
         0xb4,
         0x24,
-        d[0],
-        d[1],
-        d[2],
-        d[3],
+        disp_bytes[0],
+        disp_bytes[1],
+        disp_bytes[2],
+        disp_bytes[3],
         0xba,
         1,
         0,
         0,
         0,
         0xb8,
-        w[0],
-        w[1],
-        w[2],
-        w[3],
+        write_bytes[0],
+        write_bytes[1],
+        write_bytes[2],
+        write_bytes[3],
         0x0f,
         0x05,
     ]);

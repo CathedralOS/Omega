@@ -559,7 +559,10 @@ pub(crate) fn check_identity_table(
             }
         };
     for law in &table.laws {
-        let Some(law_supplier) = law.supplier.map(|s| (s.arena_index(), s.generation())) else {
+        let Some(law_supplier) = law
+            .supplier
+            .map(|supplier| (supplier.arena_index(), supplier.generation()))
+        else {
             continue;
         };
         let Some(entry_pos) = declarations.known(&Named::Law(law.instance, law.clause)) else {
@@ -1589,20 +1592,22 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         let equality = self.integer_equality(scalar_type)?;
         let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
         // Under the binders `x` (1) and `y` (0), then the premise (0).
-        let x = self.arena.insert(Term::Variable(1));
-        let y = self.arena.insert(Term::Variable(0));
-        let compared = self.arena.apply_arguments(equality, &[x, y]);
+        let first_arg = self.arena.insert(Term::Variable(1));
+        let second_arg = self.arena.insert(Term::Variable(0));
+        let compared = self
+            .arena
+            .apply_arguments(equality, &[first_arg, second_arg]);
         let premise = self.arena.insert(Term::Id {
             ty: boolean,
             left: compared,
             right: truth,
         });
-        let x = self.arena.insert(Term::Variable(2));
-        let y = self.arena.insert(Term::Variable(1));
+        let first_value = self.arena.insert(Term::Variable(2));
+        let second_value = self.arena.insert(Term::Variable(1));
         let conclusion = self.arena.insert(Term::Id {
             ty: subject,
-            left: x,
-            right: y,
+            left: first_value,
+            right: second_value,
         });
         let implication = self.arena.insert(Term::Pi {
             domain: premise,
@@ -1628,8 +1633,10 @@ impl<'a, B: crate::Bindings<Error = crate::Unbound> + ?Sized> Declarations<'a, B
         let boolean = self.carrier(ClauseCarrier::Scalar(ScalarType::Boolean))?;
         let equality = self.integer_equality(scalar_type)?;
         let truth = self.scalar(&ScalarTerm::Boolean(true), &[])?;
-        let x = self.arena.insert(Term::Variable(0));
-        let compared = self.arena.apply_arguments(equality, &[x, x]);
+        let subject_var = self.arena.insert(Term::Variable(0));
+        let compared = self
+            .arena
+            .apply_arguments(equality, &[subject_var, subject_var]);
         let outcome = self.arena.insert(Term::Id {
             ty: boolean,
             left: compared,

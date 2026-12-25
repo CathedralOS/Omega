@@ -284,12 +284,12 @@ pub(super) fn lower_authored_assembly(
         .blocks
         .iter()
         .enumerate()
-        .map(|(idx, block)| {
+        .map(|(block_index, block)| {
             block
                 .label
                 .as_ref()
                 .map(|ident| ident.as_str(lowerer.context.syntax).to_owned())
-                .unwrap_or_else(|| format!("asm_{idx}"))
+                .unwrap_or_else(|| format!("asm_{block_index}"))
         })
         .collect();
 
@@ -707,23 +707,23 @@ fn lower_block_instructions(
             | AsmInstructionShape::Test => {
                 let three_operand = contract.shape == AsmInstructionShape::SubtractThreeOperand;
                 let (dst_handle, left_handle, right_handle) = if three_operand {
-                    let [dst, left, right] = operand_handles.as_ref() else {
+                    let [destination, left, right] = operand_handles.as_ref() else {
                         return Err(reject(
                             lowerer.machine_id,
                             instr_source,
                             format!("assembly `{mnemonic}` requires three operands"),
                         ));
                     };
-                    (*dst, *left, *right)
+                    (*destination, *left, *right)
                 } else {
-                    let [dst, right] = operand_handles.as_ref() else {
+                    let [destination, right] = operand_handles.as_ref() else {
                         return Err(reject(
                             lowerer.machine_id,
                             instr_source,
                             format!("assembly `{mnemonic}` requires two operands"),
                         ));
                     };
-                    (*dst, *dst, *right)
+                    (*destination, *destination, *right)
                 };
                 check_no_zf_write(lowerer, dst_handle, instr_source)?;
                 let dst_reg =
@@ -1379,9 +1379,13 @@ fn lower_block_instructions(
                     lowerer.coerce_literal_expression(*vector_handle, &mut vec_expr, u8_ty);
                 }
                 let vector = match vec_expr.kind {
-                    ExpressionKind::Integer(IntegerValue::Unsigned(v)) => u8::try_from(v).ok(),
-                    ExpressionKind::Integer(IntegerValue::Signed(v)) if v >= 0 => {
-                        u8::try_from(v).ok()
+                    ExpressionKind::Integer(IntegerValue::Unsigned(unsigned_value)) => {
+                        u8::try_from(unsigned_value).ok()
+                    }
+                    ExpressionKind::Integer(IntegerValue::Signed(signed_value))
+                        if signed_value >= 0 =>
+                    {
+                        u8::try_from(signed_value).ok()
                     }
                     _ => None,
                 }
@@ -1546,9 +1550,9 @@ fn lower_block_instructions(
                         let name = bare_identifier(lowerer.context.syntax, *val_handle)?;
                         lowerer.context.machine_plans.iter().find_map(|plan| {
                             if let super::context::MachineSource::Item(item_handle) = plan.source
-                                && let syntax_trees::item::Item::Machine(m) =
+                                && let syntax_trees::item::Item::Machine(machine) =
                                     lowerer.context.syntax.items.item(item_handle)
-                                && m.name.as_str(lowerer.context.syntax) == name
+                                && machine.name.as_str(lowerer.context.syntax) == name
                             {
                                 Some(plan.machine_id)
                             } else {
@@ -1800,11 +1804,11 @@ fn lower_block_instructions(
                     (source_interrupt_control, interrupt_control),
                 ) = resolve_asm_dual_authority(lowerer, instr_source)?;
                 let lower_u64 = |lowerer: &mut BodyLowerer<'_, '_>,
-                                 h: ExpressionHandle|
+                                 operand_handle: ExpressionHandle|
                  -> Checked<Expression> {
-                    let mut expr = lowerer.lower_expression(h)?;
+                    let mut expr = lowerer.lower_expression(operand_handle)?;
                     if expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
-                        lowerer.coerce_literal_expression(h, &mut expr, u64_ty);
+                        lowerer.coerce_literal_expression(operand_handle, &mut expr, u64_ty);
                     }
                     if expr.result.and_then(ValueType::scalar) != Some(u64_scalar) {
                         return Err(reject(
@@ -1817,11 +1821,11 @@ fn lower_block_instructions(
                 };
                 let lower_array_borrow =
                     |lowerer: &mut BodyLowerer<'_, '_>,
-                     h: ExpressionHandle,
+                     operand_handle: ExpressionHandle,
                      count: u64,
                      label: &str|
                      -> Checked<(Expression, ReferenceAccess)> {
-                        let expr = lowerer.lower_expression(h)?;
+                        let expr = lowerer.lower_expression(operand_handle)?;
                         let ExpressionKind::Borrow {
                             place,
                             access,
@@ -2028,11 +2032,11 @@ fn emit_arithmetic_flags(
         result: Some(u64_ty),
         source,
     };
-    let masked_shift = |val: Expression, mask: u64, shift: u64| {
+    let masked_shift = |operand: Expression, mask: u64, shift: u64| {
         let masked = strict_bin(
             Strict::BitwiseAnd,
             None,
-            val,
+            operand,
             u32_literal(mask, source),
             u32_ty,
             source,
@@ -2424,8 +2428,8 @@ fn check_operand_targets(
     operands: &[ExpressionHandle],
     source: SourceOrigin,
 ) -> Checked<()> {
-    for &op in operands {
-        if let Some(name) = bare_identifier(lowerer.context.syntax, op)
+    for &operand in operands {
+        if let Some(name) = bare_identifier(lowerer.context.syntax, operand)
             && let Some((_, reg_target, _)) = scratch_register(name)
         {
             *contract_target = contract_target.intersect(reg_target).ok_or_else(|| {
@@ -2618,10 +2622,10 @@ fn lower_asm_scalar_term(
                 Some(ScalarType::Integer(ty)) => ty,
                 _ => u64_int,
             };
-            let raw = if let Some(u) = literal.value_u64() {
-                bignum::BigInt::from(u)
-            } else if let Some(i) = literal.value_i64() {
-                bignum::BigInt::from(i)
+            let raw = if let Some(unsigned_value) = literal.value_u64() {
+                bignum::BigInt::from(unsigned_value)
+            } else if let Some(signed_value) = literal.value_i64() {
+                bignum::BigInt::from(signed_value)
             } else {
                 return Err(reject(
                     lowerer.machine_id,
@@ -2649,8 +2653,10 @@ fn lower_asm_scalar_term(
                 .identifier_path_members(*members);
             if idents.len() == 1 {
                 let name = idents[0].as_str(lowerer.context.syntax);
-                if let Some(&(_, value_id, scalar_type)) =
-                    env.scalar_names.iter().find(|(n, _, _)| n.as_ref() == name)
+                if let Some(&(_, value_id, scalar_type)) = env
+                    .scalar_names
+                    .iter()
+                    .find(|(entry_name, _, _)| entry_name.as_ref() == name)
                 {
                     return Ok((ScalarTerm::value(value_id, scalar_type), scalar_type));
                 }
@@ -2693,11 +2699,11 @@ fn lower_asm_scalar_term(
                     _ => u64_int,
                 };
                 let raw = match const_val {
-                    prepared_source::side_table::PreparedConstValue::Uint(v) => {
-                        Some(bignum::BigInt::from(v))
+                    prepared_source::side_table::PreparedConstValue::Uint(unsigned_value) => {
+                        Some(bignum::BigInt::from(unsigned_value))
                     }
-                    prepared_source::side_table::PreparedConstValue::Int(v) => {
-                        Some(bignum::BigInt::from(v))
+                    prepared_source::side_table::PreparedConstValue::Int(signed_value) => {
+                        Some(bignum::BigInt::from(signed_value))
                     }
                     _ => None,
                 };
@@ -2744,7 +2750,7 @@ fn lower_asm_scalar_term(
                 && let Some(&(_, place_id, val_ty)) = env
                     .structural_names
                     .iter()
-                    .find(|(n, _, _)| n.as_ref() == name)
+                    .find(|(entry_name, _, _)| entry_name.as_ref() == name)
                 && let Some(ScalarType::Integer(int_ty)) = val_ty.scalar()
             {
                 return Ok((

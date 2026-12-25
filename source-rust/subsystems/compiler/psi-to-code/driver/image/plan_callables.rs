@@ -315,14 +315,19 @@ impl<'a> PrivateBodyDemand<'a> {
             };
             if identity.caller() != psi
                 || identity != row.callback_thunk_identity()
-                || !(callbacks
-                    .callbacks()
-                    .iter()
-                    .any(|c| matches(c.terminal_operation, c.placement_index, c.callback_function))
-                    || interrupts
-                        .entries()
-                        .iter()
-                        .any(|e| matches(e.operation, e.placement_index, e.callback_function)))
+                || !(callbacks.callbacks().iter().any(|callback| {
+                    matches(
+                        callback.terminal_operation,
+                        callback.placement_index,
+                        callback.callback_function,
+                    )
+                }) || interrupts.entries().iter().any(|entry| {
+                    matches(
+                        entry.operation,
+                        entry.placement_index,
+                        entry.callback_function,
+                    )
+                }))
             {
                 return Err(realization_error(
                     "callback body closure",

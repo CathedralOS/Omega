@@ -43,7 +43,7 @@ pub(crate) fn source_access(
             && function
                 .geometry()
                 .declaration(parameter.structural_type)
-                .is_ok_and(|d| d.shape.is_view_descriptor())
+                .is_ok_and(|descriptor| descriptor.shape.is_view_descriptor())
         {
             descriptor_value_access_in(
                 function.declarations(),
@@ -67,7 +67,7 @@ pub(crate) fn source_access(
         let access = if function
             .geometry()
             .declaration(result.structural_type)
-            .is_ok_and(|d| d.shape.is_view_descriptor())
+            .is_ok_and(|descriptor| descriptor.shape.is_view_descriptor())
         {
             crate::instruction_selection::selection::established_view_input::view_access(
                 function, place,

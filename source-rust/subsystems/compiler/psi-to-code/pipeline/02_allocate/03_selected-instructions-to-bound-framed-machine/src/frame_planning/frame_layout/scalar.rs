@@ -255,7 +255,7 @@ fn layout(
     let words = |count: usize| {
         u64::try_from(count)
             .ok()
-            .and_then(|n| n.checked_mul(WORD_BYTES))
+            .and_then(|word_count| word_count.checked_mul(WORD_BYTES))
             .ok_or(TargetFrameLayoutError::GeometryOverflow)
     };
     let (storage, (local_base, spill_base)) = place_storage(

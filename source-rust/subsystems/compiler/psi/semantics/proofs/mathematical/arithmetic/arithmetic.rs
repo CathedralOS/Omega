@@ -562,9 +562,9 @@ impl IntegerTheory {
             levels: Vec::new(),
         });
         let push_numeral = |declarations: &mut Vec<Declaration>, body: TermHandle| -> Option<u32> {
-            let pos = u32::try_from(declarations.len()).ok()?;
+            let declaration_index = u32::try_from(declarations.len()).ok()?;
             declarations.push(Declaration::definition(0, int_ty, body));
-            Some(pos)
+            Some(declaration_index)
         };
         let one_body = arena.insert(Term::Apply {
             function: odd_fn,
@@ -650,12 +650,12 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<IntegerCore> {
-        if let Some(c) = self.core {
-            return Some(c);
+        if let Some(core) = self.core {
+            return Some(core);
         }
-        let c = core::emit_core(arena, declarations)?;
-        self.core = Some(c);
-        Some(c)
+        let core = core::emit_core(arena, declarations)?;
+        self.core = Some(core);
+        Some(core)
     }
 
     pub fn ensure_order_laws(
@@ -663,13 +663,13 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerOrderLaws)> {
-        let c = self.ensure_core(arena, declarations)?;
-        if let Some(o) = self.order {
-            return Some((c, o));
+        let core = self.ensure_core(arena, declarations)?;
+        if let Some(order_laws) = self.order {
+            return Some((core, order_laws));
         }
-        let o = order::emit_order_laws(arena, declarations, c)?;
-        self.order = Some(o);
-        Some((c, o))
+        let order_laws = order::emit_order_laws(arena, declarations, core)?;
+        self.order = Some(order_laws);
+        Some((core, order_laws))
     }
 
     pub fn ensure_clamp_laws(
@@ -677,13 +677,13 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerOrderLaws, IntegerClampLaws)> {
-        let (c, o) = self.ensure_order_laws(arena, declarations)?;
+        let (core, order_laws) = self.ensure_order_laws(arena, declarations)?;
         if let Some(cl) = self.clamp {
-            return Some((c, o, cl));
+            return Some((core, order_laws, cl));
         }
-        let cl = clamp::emit_clamp_laws(arena, declarations, c, o)?;
+        let cl = clamp::emit_clamp_laws(arena, declarations, core, order_laws)?;
         self.clamp = Some(cl);
-        Some((c, o, cl))
+        Some((core, order_laws, cl))
     }
 
     pub fn ensure_compare_ops(
@@ -691,13 +691,13 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerCompareOps)> {
-        let c = self.ensure_core(arena, declarations)?;
+        let core = self.ensure_core(arena, declarations)?;
         if let Some(ops) = self.compare_ops {
-            return Some((c, ops));
+            return Some((core, ops));
         }
-        let ops = compare::emit_compare_ops(arena, declarations, c)?;
+        let ops = compare::emit_compare_ops(arena, declarations, core)?;
         self.compare_ops = Some(ops);
-        Some((c, ops))
+        Some((core, ops))
     }
 
     pub fn ensure_compare_laws(
@@ -711,13 +711,13 @@ impl IntegerTheory {
         IntegerCompareLaws,
     )> {
         let (_, ops) = self.ensure_compare_ops(arena, declarations)?;
-        let (c, o) = self.ensure_order_laws(arena, declarations)?;
+        let (core, order_laws) = self.ensure_order_laws(arena, declarations)?;
         if let Some(cmp) = self.compare {
-            return Some((c, o, ops, cmp));
+            return Some((core, order_laws, ops, cmp));
         }
-        let cmp = compare::emit_compare_laws(arena, declarations, c, o, ops)?;
+        let cmp = compare::emit_compare_laws(arena, declarations, core, order_laws, ops)?;
         self.compare = Some(cmp);
-        Some((c, o, ops, cmp))
+        Some((core, order_laws, ops, cmp))
     }
 
     pub fn ensure_mul_laws(
@@ -725,13 +725,13 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerOrderLaws, IntegerMulLaws)> {
-        let (c, o) = self.ensure_order_laws(arena, declarations)?;
-        if let Some(m) = self.mul {
-            return Some((c, o, m));
+        let (core, order_laws) = self.ensure_order_laws(arena, declarations)?;
+        if let Some(mul_laws) = self.mul {
+            return Some((core, order_laws, mul_laws));
         }
-        let m = mul::emit_mul_laws(arena, declarations, c, o)?;
-        self.mul = Some(m);
-        Some((c, o, m))
+        let mul_laws = mul::emit_mul_laws(arena, declarations, core, order_laws)?;
+        self.mul = Some(mul_laws);
+        Some((core, order_laws, mul_laws))
     }
 
     pub fn ensure_div_ops(
@@ -739,13 +739,13 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerDivOps)> {
-        let (c, cmp) = self.ensure_compare_ops(arena, declarations)?;
+        let (core, cmp) = self.ensure_compare_ops(arena, declarations)?;
         if let Some(ops) = self.div_ops {
-            return Some((c, ops));
+            return Some((core, ops));
         }
-        let ops = div::emit_div_ops(arena, declarations, c, cmp)?;
+        let ops = div::emit_div_ops(arena, declarations, core, cmp)?;
         self.div_ops = Some(ops);
-        Some((c, ops))
+        Some((core, ops))
     }
 
     pub fn ensure_div_laws(
@@ -761,13 +761,13 @@ impl IntegerTheory {
     )> {
         let (_, cmp) = self.ensure_compare_ops(arena, declarations)?;
         let (_, ops) = self.ensure_div_ops(arena, declarations)?;
-        let (c, o, m) = self.ensure_mul_laws(arena, declarations)?;
+        let (core, order_laws, mul_laws) = self.ensure_mul_laws(arena, declarations)?;
         if let Some(laws) = self.div {
-            return Some((c, o, m, ops, laws));
+            return Some((core, order_laws, mul_laws, ops, laws));
         }
-        let laws = div::emit_div_laws(arena, declarations, c, o, m, cmp, ops)?;
+        let laws = div::emit_div_laws(arena, declarations, core, order_laws, mul_laws, cmp, ops)?;
         self.div = Some(laws);
-        Some((c, o, m, ops, laws))
+        Some((core, order_laws, mul_laws, ops, laws))
     }
 
     pub fn ensure_wrap_laws(
@@ -775,13 +775,22 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerOrderLaws, IntegerWrapLaws)> {
-        let (c, o, m, ops, div_laws) = self.ensure_div_laws(arena, declarations)?;
+        let (core, order_laws, magnitude, ops, div_laws) =
+            self.ensure_div_laws(arena, declarations)?;
         if let Some(laws) = self.wrap {
-            return Some((c, o, laws));
+            return Some((core, order_laws, laws));
         }
-        let laws = div::emit_wrap_laws(arena, declarations, c, o, m, ops, div_laws)?;
+        let laws = div::emit_wrap_laws(
+            arena,
+            declarations,
+            core,
+            order_laws,
+            magnitude,
+            ops,
+            div_laws,
+        )?;
         self.wrap = Some(laws);
-        Some((c, o, laws))
+        Some((core, order_laws, laws))
     }
 
     pub fn ensure_floor_div_laws(
@@ -795,13 +804,23 @@ impl IntegerTheory {
         IntegerFloorDivLaws,
     )> {
         let (_, cmp) = self.ensure_compare_ops(arena, declarations)?;
-        let (c, o, m, ops, div_laws) = self.ensure_div_laws(arena, declarations)?;
+        let (core, order_laws, magnitude, ops, div_laws) =
+            self.ensure_div_laws(arena, declarations)?;
         if let Some(laws) = self.floor_div {
-            return Some((c, o, m, laws));
+            return Some((core, order_laws, magnitude, laws));
         }
-        let laws = div::emit_floor_div_laws(arena, declarations, c, o, m, cmp, ops, div_laws)?;
+        let laws = div::emit_floor_div_laws(
+            arena,
+            declarations,
+            core,
+            order_laws,
+            magnitude,
+            cmp,
+            ops,
+            div_laws,
+        )?;
         self.floor_div = Some(laws);
-        Some((c, o, m, laws))
+        Some((core, order_laws, magnitude, laws))
     }
 
     pub fn ensure_binary_add_laws(
@@ -809,13 +828,13 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerOrderLaws, IntegerBinaryAddLaws)> {
-        let (c, o) = self.ensure_order_laws(arena, declarations)?;
+        let (core, order_laws) = self.ensure_order_laws(arena, declarations)?;
         if let Some(laws) = self.binary_add {
-            return Some((c, o, laws));
+            return Some((core, order_laws, laws));
         }
-        let laws = bitwise::emit_binary_add_laws(arena, declarations, c, o)?;
+        let laws = bitwise::emit_binary_add_laws(arena, declarations, core, order_laws)?;
         self.binary_add = Some(laws);
-        Some((c, o, laws))
+        Some((core, order_laws, laws))
     }
 
     pub fn ensure_pow2_laws(
@@ -828,13 +847,13 @@ impl IntegerTheory {
         IntegerMulLaws,
         IntegerPow2Laws,
     )> {
-        let (c, o, m) = self.ensure_mul_laws(arena, declarations)?;
-        if let Some(p) = self.pow2 {
-            return Some((c, o, m, p));
+        let (core, order_laws, mul_laws) = self.ensure_mul_laws(arena, declarations)?;
+        if let Some(pow2_laws) = self.pow2 {
+            return Some((core, order_laws, mul_laws, pow2_laws));
         }
-        let p = pow2::emit_pow2_laws(arena, declarations, c, o, m)?;
-        self.pow2 = Some(p);
-        Some((c, o, m, p))
+        let pow2_laws = pow2::emit_pow2_laws(arena, declarations, core, order_laws, mul_laws)?;
+        self.pow2 = Some(pow2_laws);
+        Some((core, order_laws, mul_laws, pow2_laws))
     }
 
     pub fn ensure_bitwise_ops(
@@ -842,13 +861,13 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, IntegerBitwiseOps)> {
-        let c = self.ensure_core(arena, declarations)?;
+        let core = self.ensure_core(arena, declarations)?;
         if let Some(ops) = self.bitwise_ops {
-            return Some((c, ops));
+            return Some((core, ops));
         }
-        let ops = bitwise::emit_bitwise_ops(arena, declarations, c)?;
+        let ops = bitwise::emit_bitwise_ops(arena, declarations, core)?;
         self.bitwise_ops = Some(ops);
-        Some((c, ops))
+        Some((core, ops))
     }
 
     pub fn ensure_bitwise_laws(
@@ -865,13 +884,23 @@ impl IntegerTheory {
     )> {
         let (_, ops) = self.ensure_bitwise_ops(arena, declarations)?;
         let (_, _, ba) = self.ensure_binary_add_laws(arena, declarations)?;
-        let (c, o, m, p) = self.ensure_pow2_laws(arena, declarations)?;
+        let (core, order_laws, magnitude, pow2_laws) =
+            self.ensure_pow2_laws(arena, declarations)?;
         if let Some(laws) = self.bitwise {
-            return Some((c, o, m, p, ops, laws));
+            return Some((core, order_laws, magnitude, pow2_laws, ops, laws));
         }
-        let laws = bitwise::emit_bitwise_laws(arena, declarations, c, o, m, p, ops, ba)?;
+        let laws = bitwise::emit_bitwise_laws(
+            arena,
+            declarations,
+            core,
+            order_laws,
+            magnitude,
+            pow2_laws,
+            ops,
+            ba,
+        )?;
         self.bitwise = Some(laws);
-        Some((c, o, m, p, ops, laws))
+        Some((core, order_laws, magnitude, pow2_laws, ops, laws))
     }
 
     pub fn binary_ops(&self) -> Option<BinaryOps> {
@@ -924,14 +953,14 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(IntegerCore, BinaryOps, BinaryArithOps, BinaryIntBridge)> {
-        let c = self.ensure_core(arena, declarations)?;
+        let core = self.ensure_core(arena, declarations)?;
         let (ops, arith) = self.ensure_binary_arith_ops(arena, declarations)?;
         if let Some(bridge) = self.binary_bridge {
-            return Some((c, ops, arith, bridge));
+            return Some((core, ops, arith, bridge));
         }
-        let bridge = binary::emit_binary_int_bridge(arena, declarations, c, ops, arith)?;
+        let bridge = binary::emit_binary_int_bridge(arena, declarations, core, ops, arith)?;
         self.binary_bridge = Some(bridge);
-        Some((c, ops, arith, bridge))
+        Some((core, ops, arith, bridge))
     }
 
     pub fn ensure_binary_div_sqrt_ops(
@@ -939,7 +968,7 @@ impl IntegerTheory {
         arena: &mut TermArena,
         declarations: &mut Vec<Declaration>,
     ) -> Option<(BinaryOps, BinaryArithOps, BinaryIntBridge, BinaryDivSqrtOps)> {
-        let (c, o, m) = self.ensure_mul_laws(arena, declarations)?;
+        let (core, order_laws, mul_laws) = self.ensure_mul_laws(arena, declarations)?;
         let (_, cmp) = self.ensure_compare_ops(arena, declarations)?;
         let (_, _, ba) = self.ensure_binary_add_laws(arena, declarations)?;
         let (_, ops, arith, bridge) = self.ensure_binary_int_bridge(arena, declarations)?;
@@ -949,9 +978,9 @@ impl IntegerTheory {
         let bds = binary::emit_binary_div_sqrt_ops(
             arena,
             declarations,
-            c,
-            o,
-            m,
+            core,
+            order_laws,
+            mul_laws,
             cmp,
             ba,
             ops,
@@ -1877,15 +1906,15 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn var(&self, name: &str) -> TermHandle {
-        let idx = {
+        let de_bruijn_index = {
             let scope = self.scope.borrow();
-            let pos = scope
+            let binder_position = scope
                 .iter()
-                .rposition(|&s| s == name)
+                .rposition(|&entry| entry == name)
                 .unwrap_or_else(|| panic!("unbound variable `{name}` in scope {:?}", *scope));
-            (scope.len() - 1 - pos) as u32
+            (scope.len() - 1 - binder_position) as u32
         };
-        self.insert(Term::Variable(idx))
+        self.insert(Term::Variable(de_bruijn_index))
     }
 
     pub(super) fn c0(&self, declaration: u32) -> TermHandle {
@@ -1902,8 +1931,8 @@ impl<'a> Builder<'a> {
         })
     }
 
-    pub(super) fn type_n(&self, n: u32) -> TermHandle {
-        self.insert(Term::Sort(Sort::Type(Level::Constant(n))))
+    pub(super) fn type_n(&self, universe_level: u32) -> TermHandle {
+        self.insert(Term::Sort(Sort::Type(Level::Constant(universe_level))))
     }
 
     pub(super) fn empty(&self) -> TermHandle {
@@ -1975,10 +2004,10 @@ impl<'a> Builder<'a> {
         &self,
         name: &'static str,
         domain: TermHandle,
-        f: impl FnOnce(&Self) -> TermHandle,
+        build_codomain: impl FnOnce(&Self) -> TermHandle,
     ) -> TermHandle {
         self.enter_binder(name);
-        let codomain = f(self);
+        let codomain = build_codomain(self);
         self.finish_binder(Term::Pi { domain, codomain })
     }
 
@@ -1994,10 +2023,10 @@ impl<'a> Builder<'a> {
         &self,
         name: &'static str,
         domain: TermHandle,
-        f: impl FnOnce(&Self) -> TermHandle,
+        build_body: impl FnOnce(&Self) -> TermHandle,
     ) -> TermHandle {
         self.enter_binder(name);
-        let body = f(self);
+        let body = build_body(self);
         self.finish_binder(Term::Lambda { domain, body })
     }
 
@@ -2005,10 +2034,10 @@ impl<'a> Builder<'a> {
         &self,
         name: &'static str,
         domain: TermHandle,
-        f: impl FnOnce(&Self) -> TermHandle,
+        build_codomain: impl FnOnce(&Self) -> TermHandle,
     ) -> TermHandle {
         self.enter_binder(name);
-        let codomain = f(self);
+        let codomain = build_codomain(self);
         self.finish_binder(Term::Sigma { domain, codomain })
     }
 
@@ -2018,7 +2047,7 @@ impl<'a> Builder<'a> {
 
     /// `(λ (x : ty). x) term`: checks `term` against `ty` and infers `ty`.
     pub(super) fn ascribe(&self, ty: TermHandle, term: TermHandle) -> TermHandle {
-        let id_fn = self.lam("_asc", ty, |s| s.var("_asc"));
+        let id_fn = self.lam("_asc", ty, |builder| builder.var("_asc"));
         self.apps(id_fn, &[term])
     }
 
@@ -2034,17 +2063,24 @@ impl<'a> Builder<'a> {
         self.arena.borrow_mut().apply_arguments(head, args)
     }
 
-    pub(super) fn app1(&self, decl: u32, a: TermHandle) -> TermHandle {
-        let h = self.c0(decl);
+    pub(super) fn app1(&self, decl: u32, argument: TermHandle) -> TermHandle {
+        let head = self.c0(decl);
         self.insert(Term::Apply {
-            function: h,
-            argument: a,
+            function: head,
+            argument,
         })
     }
 
-    pub(super) fn app2(&self, decl: u32, a: TermHandle, b: TermHandle) -> TermHandle {
-        let h = self.c0(decl);
-        self.arena.borrow_mut().apply_binary(h, a, b)
+    pub(super) fn app2(
+        &self,
+        decl: u32,
+        first_argument: TermHandle,
+        second_argument: TermHandle,
+    ) -> TermHandle {
+        let head = self.c0(decl);
+        self.arena
+            .borrow_mut()
+            .apply_binary(head, first_argument, second_argument)
     }
 
     pub(super) fn id(&self, ty: TermHandle, left: TermHandle, right: TermHandle) -> TermHandle {
@@ -2074,49 +2110,49 @@ impl<'a> Builder<'a> {
     pub(super) fn sym(
         &self,
         ty: TermHandle,
-        a: TermHandle,
-        b: TermHandle,
+        left_term: TermHandle,
+        right_term: TermHandle,
         eq: TermHandle,
     ) -> TermHandle {
-        let motive = self.lam("_sym_x", ty, |s| {
-            let ty1 = s.shift(ty, 0, 1);
-            let a1 = s.shift(a, 0, 1);
-            let x = s.var("_sym_x");
-            let dom = s.id(ty1, a1, x);
-            s.lam("_sym_p", dom, |s| {
-                let ty2 = s.shift(ty, 0, 2);
-                let a2 = s.shift(a, 0, 2);
-                let x = s.var("_sym_x");
-                s.id(ty2, x, a2)
+        let motive = self.lam("_sym_x", ty, |builder| {
+            let ty1 = builder.shift(ty, 0, 1);
+            let a1 = builder.shift(left_term, 0, 1);
+            let bound_term = builder.var("_sym_x");
+            let dom = builder.id(ty1, a1, bound_term);
+            builder.lam("_sym_p", dom, |builder| {
+                let ty2 = builder.shift(ty, 0, 2);
+                let a2 = builder.shift(left_term, 0, 2);
+                let bound_term = builder.var("_sym_x");
+                builder.id(ty2, bound_term, a2)
             })
         });
-        let base = self.refl(ty, a);
-        self.id_elim(motive, base, b, eq)
+        let base = self.refl(ty, left_term);
+        self.id_elim(motive, base, right_term, eq)
     }
 
     /// `trans : Id ty a b -> Id ty b c -> Id ty a c`.
     pub(super) fn trans(
         &self,
         ty: TermHandle,
-        a: TermHandle,
-        b: TermHandle,
-        c: TermHandle,
+        first_term: TermHandle,
+        second_term: TermHandle,
+        third_term: TermHandle,
         eq_ab: TermHandle,
         eq_bc: TermHandle,
     ) -> TermHandle {
-        let motive = self.lam("_tr_x", ty, |s| {
-            let ty1 = s.shift(ty, 0, 1);
-            let b1 = s.shift(b, 0, 1);
-            let x = s.var("_tr_x");
-            let dom = s.id(ty1, b1, x);
-            s.lam("_tr_p", dom, |s| {
-                let ty2 = s.shift(ty, 0, 2);
-                let a2 = s.shift(a, 0, 2);
-                let x = s.var("_tr_x");
-                s.id(ty2, a2, x)
+        let motive = self.lam("_tr_x", ty, |builder| {
+            let ty1 = builder.shift(ty, 0, 1);
+            let b1 = builder.shift(second_term, 0, 1);
+            let bound_term = builder.var("_tr_x");
+            let dom = builder.id(ty1, b1, bound_term);
+            builder.lam("_tr_p", dom, |builder| {
+                let ty2 = builder.shift(ty, 0, 2);
+                let a2 = builder.shift(first_term, 0, 2);
+                let bound_term = builder.var("_tr_x");
+                builder.id(ty2, a2, bound_term)
             })
         });
-        self.id_elim(motive, eq_ab, c, eq_bc)
+        self.id_elim(motive, eq_ab, third_term, eq_bc)
     }
 
     /// Chain of identity transitivity steps: `[(next_endpoint, eq_step), ...]`.
@@ -2127,12 +2163,12 @@ impl<'a> Builder<'a> {
         steps: &[(TermHandle, TermHandle)],
     ) -> TermHandle {
         let mut iter = steps.iter();
-        let &(mut cur, mut acc) = iter.next().expect("nonempty transitivity chain");
+        let &(mut current, mut accumulated) = iter.next().expect("nonempty transitivity chain");
         for &(next, step) in iter {
-            acc = self.trans(ty, start, cur, next, acc, step);
-            cur = next;
+            accumulated = self.trans(ty, start, current, next, accumulated, step);
+            current = next;
         }
-        acc
+        accumulated
     }
 
     /// `cong f : Id arg_ty from to -> Id res_ty (f from) (f to)`.
@@ -2146,25 +2182,25 @@ impl<'a> Builder<'a> {
         eq: TermHandle,
     ) -> TermHandle {
         let f_from = self.apps(f_fn, &[from]);
-        let motive = self.lam("_cg_x", arg_ty, |s| {
-            let arg_ty1 = s.shift(arg_ty, 0, 1);
-            let from1 = s.shift(from, 0, 1);
-            let x = s.var("_cg_x");
-            let dom = s.id(arg_ty1, from1, x);
-            s.lam("_cg_p", dom, |s| {
-                let res_ty2 = s.shift(res_ty, 0, 2);
-                let f_from2 = s.shift(f_from, 0, 2);
-                let f_fn2 = s.shift(f_fn, 0, 2);
-                let x = s.var("_cg_x");
-                let fx = s.apps(f_fn2, &[x]);
-                s.id(res_ty2, f_from2, fx)
+        let motive = self.lam("_cg_x", arg_ty, |builder| {
+            let arg_ty1 = builder.shift(arg_ty, 0, 1);
+            let from1 = builder.shift(from, 0, 1);
+            let bound_term = builder.var("_cg_x");
+            let dom = builder.id(arg_ty1, from1, bound_term);
+            builder.lam("_cg_p", dom, |builder| {
+                let res_ty2 = builder.shift(res_ty, 0, 2);
+                let f_from2 = builder.shift(f_from, 0, 2);
+                let f_fn2 = builder.shift(f_fn, 0, 2);
+                let bound_term = builder.var("_cg_x");
+                let fx = builder.apps(f_fn2, &[bound_term]);
+                builder.id(res_ty2, f_from2, fx)
             })
         });
         let base = self.refl(res_ty, f_from);
         self.id_elim(motive, base, to, eq)
     }
 
-    /// Transport `val : P from` along `eq : Id ty from to` to `P to`.
+    /// Transport `value : P from` along `eq : Id ty from to` to `P to`.
     pub(super) fn transport(
         &self,
         ty: TermHandle,
@@ -2172,20 +2208,20 @@ impl<'a> Builder<'a> {
         from: TermHandle,
         to: TermHandle,
         eq: TermHandle,
-        val: TermHandle,
+        value: TermHandle,
     ) -> TermHandle {
-        let motive = self.lam("_tp_x", ty, |s| {
-            let ty1 = s.shift(ty, 0, 1);
-            let from1 = s.shift(from, 0, 1);
-            let x = s.var("_tp_x");
-            let dom = s.id(ty1, from1, x);
-            s.lam("_tp_p", dom, |s| {
-                let pred2 = s.shift(pred, 0, 2);
-                let x = s.var("_tp_x");
-                s.apps(pred2, &[x])
+        let motive = self.lam("_tp_x", ty, |builder| {
+            let ty1 = builder.shift(ty, 0, 1);
+            let from1 = builder.shift(from, 0, 1);
+            let bound_term = builder.var("_tp_x");
+            let dom = builder.id(ty1, from1, bound_term);
+            builder.lam("_tp_p", dom, |builder| {
+                let pred2 = builder.shift(pred, 0, 2);
+                let bound_term = builder.var("_tp_x");
+                builder.apps(pred2, &[bound_term])
             })
         });
-        self.id_elim(motive, val, to, eq)
+        self.id_elim(motive, value, to, eq)
     }
 
     /// Tagged sum `Σ(b : Two). caseTwo (λ_. Type 0) zero one b`, matching `bounded_denotation`.
@@ -2193,12 +2229,12 @@ impl<'a> Builder<'a> {
         let two = self.two();
         let t0 = self.type_n(0);
         let motive = self.lam("_ts_b", two, |_| t0);
-        self.sigma("_ts_tag", two, |s| {
-            let tag = s.var("_ts_tag");
-            let z1 = s.shift(zero, 0, 1);
-            let o1 = s.shift(one, 0, 1);
-            let m1 = s.shift(motive, 0, 1);
-            s.case_two(m1, z1, o1, tag)
+        self.sigma("_ts_tag", two, |builder| {
+            let tag = builder.var("_ts_tag");
+            let z1 = builder.shift(zero, 0, 1);
+            let o1 = builder.shift(one, 0, 1);
+            let m1 = builder.shift(motive, 0, 1);
+            builder.case_two(m1, z1, o1, tag)
         })
     }
 }
@@ -2210,15 +2246,15 @@ pub(super) fn push_def(
     build_body: impl FnOnce(&Builder<'_>) -> TermHandle,
 ) -> Option<u32> {
     let (ty, body) = {
-        let b = Builder::new(arena);
-        let ty = build_ty(&b);
-        debug_assert!(b.scope.borrow().is_empty());
-        let body = build_body(&b);
+        let builder = Builder::new(arena);
+        let ty = build_ty(&builder);
+        debug_assert!(builder.scope.borrow().is_empty());
+        let body = build_body(&builder);
         (ty, body)
     };
-    let pos = u32::try_from(declarations.len()).ok()?;
+    let declaration_index = u32::try_from(declarations.len()).ok()?;
     declarations.push(Declaration::definition(0, ty, body));
-    Some(pos)
+    Some(declaration_index)
 }
 
 pub(super) fn push_inductive(

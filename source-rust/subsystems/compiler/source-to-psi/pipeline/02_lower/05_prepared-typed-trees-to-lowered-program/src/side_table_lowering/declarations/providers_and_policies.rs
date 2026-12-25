@@ -131,8 +131,8 @@ pub(super) fn plan_specialized_provider_conformance_members(
         Vec<semantic_vocabulary::BoundaryMachineId>,
     > = arena::FlatFnvMap::new();
     for plan in &context.machine_plans {
-        if let Some(idx) = plan.synthetic_spec
-            && let Some(boundary_id) = context.synthetic_conformance_specs[idx].boundary_id
+        if let Some(spec_index) = plan.synthetic_spec
+            && let Some(boundary_id) = context.synthetic_conformance_specs[spec_index].boundary_id
         {
             if let Some(entries) = planned_by_source.get_mut(plan.source) {
                 entries.push(boundary_id);
@@ -302,8 +302,10 @@ pub(super) fn plan_specialized_provider_conformance_members(
                                 if let Some(&(_, value)) = boundary_spec
                                     .const_overrides
                                     .iter()
-                                    .find(|&&(idx, _)| idx == trait_idx)
-                                    && !mapped_consts.iter().any(|&(idx, _)| idx == conf_idx)
+                                    .find(|&&(param_index, _)| param_index == trait_idx)
+                                    && !mapped_consts
+                                        .iter()
+                                        .any(|&(param_index, _)| param_index == conf_idx)
                                 {
                                     mapped_consts.push((conf_idx, value));
                                 }
@@ -341,8 +343,10 @@ pub(super) fn plan_specialized_provider_conformance_members(
                         if let Some(&(_, value)) = boundary_spec
                             .const_overrides
                             .iter()
-                            .find(|&&(idx, _)| idx == src_idx)
-                            && !mapped_consts.iter().any(|&(idx, _)| idx == dst_idx)
+                            .find(|&&(param_index, _)| param_index == src_idx)
+                            && !mapped_consts
+                                .iter()
+                                .any(|&(param_index, _)| param_index == dst_idx)
                         {
                             mapped_consts.push((dst_idx, value));
                         }
@@ -388,7 +392,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                         };
                         let pinned_in_override = mapped_const_overrides
                             .iter()
-                            .any(|&(idx, _)| idx == conf_idx);
+                            .any(|&(param_index, _)| param_index == conf_idx);
                         let pinned_in_type_arg = mapped_type_args
                             .get(conf_idx)
                             .copied()
@@ -466,7 +470,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
             let symbolic_method_consts: Vec<(usize, u64)> = mapped_const_overrides
                 .iter()
                 .copied()
-                .filter(|&(idx, _)| idx >= conformance_type_params.len())
+                .filter(|&(param_index, _)| param_index >= conformance_type_params.len())
                 .collect();
             context.synthetic_conformance_specs.push(
                 super::super::context::SyntheticConformanceSpec {
@@ -512,8 +516,8 @@ pub(super) fn plan_specialized_provider_conformance_members(
             }
             if !symbolic_const_params.is_empty() {
                 let already_symbolic = context.plans_for_source(member_source).any(|plan| {
-                    plan.synthetic_spec.is_some_and(|idx| {
-                        !context.synthetic_conformance_specs[idx]
+                    plan.synthetic_spec.is_some_and(|spec_index| {
+                        !context.synthetic_conformance_specs[spec_index]
                             .symbolic_const_params
                             .is_empty()
                     })
@@ -635,8 +639,8 @@ pub(super) fn plan_specialized_calling_policy_members(
             continue;
         };
         let already_planned = context.plans_for_source(member_source).any(|plan| {
-            plan.synthetic_spec.is_some_and(|idx| {
-                context.synthetic_conformance_specs[idx].calling_policy_owner_trait
+            plan.synthetic_spec.is_some_and(|spec_index| {
+                context.synthetic_conformance_specs[spec_index].calling_policy_owner_trait
                     == Some(spec.owner_trait_symbol)
             })
         });

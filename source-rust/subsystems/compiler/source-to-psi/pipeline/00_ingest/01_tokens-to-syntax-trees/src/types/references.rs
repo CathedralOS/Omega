@@ -527,7 +527,7 @@ fn fixed_array_length(trees: &mut SyntaxTrees, expression: ExpressionHandle) -> 
             // Preserve other radices and oversized values for constant evaluation.
             if let Some(length) = value
                 .decimal_value_i128()
-                .and_then(|n| usize::try_from(n).ok())
+                .and_then(|decimal_value| usize::try_from(decimal_value).ok())
             {
                 return FixedArrayLength::Literal(length);
             }

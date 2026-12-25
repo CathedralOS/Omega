@@ -464,9 +464,9 @@ impl<'a> DescriptorDataflow<'a> {
                 let is_type_parameter = self
                     .type_index
                     .position(produced.structural_type)
-                    .is_some_and(|pos| {
+                    .is_some_and(|position| {
                         matches!(
-                            self.type_index.get(pos).shape,
+                            self.type_index.get(position).shape,
                             StructuralTypeShape::TypeParameter
                         )
                     });

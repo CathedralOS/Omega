@@ -1018,7 +1018,7 @@ fn float_transfer(
         && !function
             .memory_accesses
             .iter()
-            .any(|a| a.instruction == instruction.id)
+            .any(|access| access.instruction == instruction.id)
 }
 
 fn word_spill(function: &crate::SelectedFunctionContracts, slot: LocalStorageSlotId) -> bool {

@@ -1093,25 +1093,27 @@ fn try_resolve_parallel_copy(
     last_r3_disp: &mut Option<u64>,
     last_r8_disp: &mut Option<u64>,
 ) -> Option<usize> {
-    let mut k = 0usize;
+    let mut copy_count = 0usize;
     while let Some(Instruction::Mov(Register::Fixed(staging), Register::Fixed(source))) =
-        slice.get(k).copied()
+        slice.get(copy_count).copied()
     {
-        if staging != super::FIRST_STAGING.checked_add(k as u8)? || source >= super::FIRST_STAGING {
+        if staging != super::FIRST_STAGING.checked_add(copy_count as u8)?
+            || source >= super::FIRST_STAGING
+        {
             break;
         }
-        k += 1;
+        copy_count += 1;
     }
-    if k == 0 || slice.len() < k * 2 {
+    if copy_count == 0 || slice.len() < copy_count * 2 {
         return None;
     }
-    let mut pairs: Vec<(u8, u8)> = Vec::with_capacity(k);
-    for index in 0..k {
+    let mut pairs: Vec<(u8, u8)> = Vec::with_capacity(copy_count);
+    for index in 0..copy_count {
         let Instruction::Mov(Register::Fixed(_), Register::Fixed(source)) = slice[index] else {
             return None;
         };
         let Instruction::Mov(Register::Fixed(destination), Register::Fixed(staging)) =
-            slice[k + index]
+            slice[copy_count + index]
         else {
             return None;
         };
@@ -1126,8 +1128,8 @@ fn try_resolve_parallel_copy(
         }
         pairs.push((destination, source));
     }
-    let tail = &slice[k * 2..];
-    for index in 0..k {
+    let tail = &slice[copy_count * 2..];
+    for index in 0..copy_count {
         if !is_dead_in_block(
             Register::Fixed(super::FIRST_STAGING + index as u8),
             tail,
@@ -1164,7 +1166,7 @@ fn try_resolve_parallel_copy(
             }
         }
     }
-    Some(k * 2)
+    Some(copy_count * 2)
 }
 
 fn mark_used_registers(instruction: Instruction, used: &mut [bool; 256]) {

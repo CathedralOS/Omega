@@ -423,9 +423,11 @@ pub(crate) fn validate_call_machine(
         .invocation_contract(machine.id, operation.id)
         .is_some()
     {
-        for i in 0..contract.structural_parameters.len() {
-            if let Some(published) = packages.borrowed_argument(machine.id, operation.id, i) {
-                parameters.to_mut()[i].structural_type = published;
+        for parameter_index in 0..contract.structural_parameters.len() {
+            if let Some(published) =
+                packages.borrowed_argument(machine.id, operation.id, parameter_index)
+            {
+                parameters.to_mut()[parameter_index].structural_type = published;
             }
         }
     }

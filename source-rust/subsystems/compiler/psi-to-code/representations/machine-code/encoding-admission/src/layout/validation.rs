@@ -375,17 +375,17 @@ pub fn derive_order(
         let mut chain_tail: Vec<u32> = (0..count as u32).collect();
         for root in 0..count {
             if preceding[root] == NONE_BLOCK {
-                let mut cur = root;
-                visited[cur] = true;
-                while following[cur] != NONE_BLOCK {
-                    let next = following[cur] as usize;
+                let mut current = root;
+                visited[current] = true;
+                while following[current] != NONE_BLOCK {
+                    let next = following[current] as usize;
                     if std::mem::replace(&mut visited[next], true) {
                         return Err(invalid());
                     }
-                    cur = next;
+                    current = next;
                 }
-                chain_head[cur] = root as u32;
-                chain_tail[root] = cur as u32;
+                chain_head[current] = root as u32;
+                chain_tail[root] = current as u32;
             }
         }
         let link_jump = |source: usize,

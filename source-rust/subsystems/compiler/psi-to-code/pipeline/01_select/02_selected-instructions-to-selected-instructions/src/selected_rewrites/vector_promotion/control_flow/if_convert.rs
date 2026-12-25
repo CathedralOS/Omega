@@ -95,8 +95,8 @@ impl<K: U32Id, V> FromIterator<(K, V)> for DenseIdMap<K, V> {
         let iter = iter.into_iter();
         let (lower, _) = iter.size_hint();
         let mut map = Self::with_capacity(lower);
-        for (k, v) in iter {
-            map.insert(k, v);
+        for (entry_key, entry_value) in iter {
+            map.insert(entry_key, entry_value);
         }
         map
     }
@@ -150,8 +150,8 @@ impl<K: U32Id> FromIterator<K> for DenseIdSet<K> {
         let iter = iter.into_iter();
         let (lower, _) = iter.size_hint();
         let mut set = Self::with_capacity(lower);
-        for k in iter {
-            set.insert(k);
+        for entry_key in iter {
+            set.insert(entry_key);
         }
         set
     }
@@ -253,49 +253,51 @@ impl SmallVregSet {
     }
 
     #[inline]
-    fn insert(&mut self, v: VirtualRegisterId) {
+    fn insert(&mut self, register: VirtualRegisterId) {
         if !self.overflow.is_empty() {
-            if self.overflow.last().is_none_or(|last| *last < v) {
-                self.overflow.push(v);
+            if self.overflow.last().is_none_or(|last| *last < register) {
+                self.overflow.push(register);
                 return;
             }
-            if let Err(pos) = self.overflow.binary_search(&v) {
-                self.overflow.insert(pos, v);
+            if let Err(insert_index) = self.overflow.binary_search(&register) {
+                self.overflow.insert(insert_index, register);
             }
             return;
         }
         let len = self.inline_len as usize;
-        if len == 0 || self.inline[len - 1] < v {
+        if len == 0 || self.inline[len - 1] < register {
             if len < SMALL_VREG_INLINE_CAP {
-                self.inline[len] = v;
+                self.inline[len] = register;
                 self.inline_len = (len + 1) as u8;
             } else {
                 self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
                 self.overflow.extend_from_slice(&self.inline);
-                self.overflow.push(v);
+                self.overflow.push(register);
                 self.inline_len = 0;
             }
             return;
         }
-        let Err(pos) = self.inline[..len].binary_search(&v) else {
+        let Err(insert_index) = self.inline[..len].binary_search(&register) else {
             return;
         };
         if len < SMALL_VREG_INLINE_CAP {
-            self.inline.copy_within(pos..len, pos + 1);
-            self.inline[pos] = v;
+            self.inline.copy_within(insert_index..len, insert_index + 1);
+            self.inline[insert_index] = register;
             self.inline_len = (len + 1) as u8;
         } else {
             self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
-            self.overflow.extend_from_slice(&self.inline[..pos]);
-            self.overflow.push(v);
-            self.overflow.extend_from_slice(&self.inline[pos..]);
+            self.overflow
+                .extend_from_slice(&self.inline[..insert_index]);
+            self.overflow.push(register);
+            self.overflow
+                .extend_from_slice(&self.inline[insert_index..]);
             self.inline_len = 0;
         }
     }
 
     #[inline]
-    fn contains(&self, v: &VirtualRegisterId) -> bool {
-        self.as_slice().binary_search(v).is_ok()
+    fn contains(&self, register: &VirtualRegisterId) -> bool {
+        self.as_slice().binary_search(register).is_ok()
     }
 
     #[inline]
@@ -304,8 +306,8 @@ impl SmallVregSet {
     }
 
     fn extend(&mut self, iter: impl IntoIterator<Item = VirtualRegisterId>) {
-        for v in iter {
-            self.insert(v);
+        for register in iter {
+            self.insert(register);
         }
     }
 
@@ -316,30 +318,33 @@ impl SmallVregSet {
         other: &Self,
         mut predicate: impl FnMut(VirtualRegisterId) -> bool,
     ) -> bool {
-        let a = self.as_slice();
-        let b = other.as_slice();
-        let (mut i, mut j) = (0, 0);
-        while i < a.len() && j < b.len() {
-            match a[i].cmp(&b[j]) {
+        let left_slice = self.as_slice();
+        let right_slice = other.as_slice();
+        let (mut left_index, mut right_index) = (0, 0);
+        while left_index < left_slice.len() && right_index < right_slice.len() {
+            match left_slice[left_index].cmp(&right_slice[right_index]) {
                 std::cmp::Ordering::Less => {
-                    if !predicate(a[i]) {
+                    if !predicate(left_slice[left_index]) {
                         return false;
                     }
-                    i += 1;
+                    left_index += 1;
                 }
                 std::cmp::Ordering::Greater => {
-                    if !predicate(b[j]) {
+                    if !predicate(right_slice[right_index]) {
                         return false;
                     }
-                    j += 1;
+                    right_index += 1;
                 }
                 std::cmp::Ordering::Equal => {
-                    i += 1;
-                    j += 1;
+                    left_index += 1;
+                    right_index += 1;
                 }
             }
         }
-        a[i..].iter().chain(&b[j..]).all(|&v| predicate(v))
+        left_slice[left_index..]
+            .iter()
+            .chain(&right_slice[right_index..])
+            .all(|&register| predicate(register))
     }
 
     /// Returns true when the symmetric difference of `self` and `other` is non-empty.
@@ -383,13 +388,19 @@ impl SmallVregRemap {
         } else {
             &self.inline[..self.inline_len as usize]
         };
-        entries.iter().find_map(|&(k, v)| (k == key).then_some(v))
+        entries
+            .iter()
+            .find_map(|&(entry_key, entry_value)| (entry_key == key).then_some(entry_value))
     }
 
     #[inline]
     fn insert(&mut self, key: VirtualRegisterId, value: VirtualRegisterId) {
         if !self.overflow.is_empty() {
-            if let Some((_, existing)) = self.overflow.iter_mut().find(|(k, _)| *k == key) {
+            if let Some((_, existing)) = self
+                .overflow
+                .iter_mut()
+                .find(|(entry_key, _)| *entry_key == key)
+            {
                 *existing = value;
             } else {
                 self.overflow.push((key, value));
@@ -397,7 +408,10 @@ impl SmallVregRemap {
             return;
         }
         let len = self.inline_len as usize;
-        if let Some((_, existing)) = self.inline[..len].iter_mut().find(|(k, _)| *k == key) {
+        if let Some((_, existing)) = self.inline[..len]
+            .iter_mut()
+            .find(|(entry_key, _)| *entry_key == key)
+        {
             *existing = value;
             return;
         }

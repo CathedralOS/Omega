@@ -133,32 +133,32 @@ pub(super) fn mentions(arena: &TermArena, operation: TermHandle, term: TermHandl
             .any(|child| mentions(arena, operation, child))
 }
 
-/// Instantiates `law` at `(x, y, z)`, oriented from product to sum.
+/// Instantiates `law` at `(first, second, third)`, oriented from product to sum.
 pub(super) fn distributivity(
     arena: &mut TermArena,
     law: &Distribution,
-    x: TermHandle,
-    y: TermHandle,
-    z: TermHandle,
+    first: TermHandle,
+    second: TermHandle,
+    third: TermHandle,
 ) -> Equality {
     let (product, sum) = if law.from_left {
-        let inner = arena.apply_binary(law.inner, y, z);
-        let left = arena.apply_binary(law.outer, x, y);
-        let right = arena.apply_binary(law.outer, x, z);
+        let inner = arena.apply_binary(law.inner, second, third);
+        let left = arena.apply_binary(law.outer, first, second);
+        let right = arena.apply_binary(law.outer, first, third);
         (
-            arena.apply_binary(law.outer, x, inner),
+            arena.apply_binary(law.outer, first, inner),
             arena.apply_binary(law.inner, left, right),
         )
     } else {
-        let inner = arena.apply_binary(law.inner, x, y);
-        let left = arena.apply_binary(law.outer, x, z);
-        let right = arena.apply_binary(law.outer, y, z);
+        let inner = arena.apply_binary(law.inner, first, second);
+        let left = arena.apply_binary(law.outer, first, third);
+        let right = arena.apply_binary(law.outer, second, third);
         (
-            arena.apply_binary(law.outer, inner, z),
+            arena.apply_binary(law.outer, inner, third),
             arena.apply_binary(law.inner, left, right),
         )
     };
-    let proof = arena.apply_arguments(law.law, &[x, y, z]);
+    let proof = arena.apply_arguments(law.law, &[first, second, third]);
     if law.product_first {
         Equality {
             carrier: law.carrier,
@@ -236,11 +236,13 @@ pub(super) fn next_expansion(
             (first, second)
         };
         let rule = if law.from_left {
-            let (y, z) = operands_of(arena, law.inner, second).ok_or(SearchError::NoProof)?;
-            distributivity(arena, law, first, y, z)
+            let (inner_left, inner_right) =
+                operands_of(arena, law.inner, second).ok_or(SearchError::NoProof)?;
+            distributivity(arena, law, first, inner_left, inner_right)
         } else {
-            let (x, y) = operands_of(arena, law.inner, first).ok_or(SearchError::NoProof)?;
-            distributivity(arena, law, x, y, second)
+            let (inner_left, inner_right) =
+                operands_of(arena, law.inner, first).ok_or(SearchError::NoProof)?;
+            distributivity(arena, law, inner_left, inner_right, second)
         };
         let mut steps = Vec::with_capacity(2);
         if let Some(rule) = swap {
@@ -301,22 +303,41 @@ pub(super) fn order(arena: &TermArena, left: TermHandle, right: TermHandle) -> s
         | Term::BoxIntro { .. }
         | Term::BoxElim { .. } => 20,
     };
-    let (a, b) = (arena.get(left), arena.get(right));
-    let by_shape = rank(&a).cmp(&rank(&b)).then_with(|| match (&a, &b) {
-        (Term::Variable(a), Term::Variable(b)) => a.cmp(b),
-        (Term::Constant { declaration: a, .. }, Term::Constant { declaration: b, .. }) => a.cmp(b),
-        _ => Ordering::Equal,
-    });
+    let (left_term, right_term) = (arena.get(left), arena.get(right));
+    let by_shape =
+        rank(&left_term)
+            .cmp(&rank(&right_term))
+            .then_with(|| match (&left_term, &right_term) {
+                (Term::Variable(left_index), Term::Variable(right_index)) => {
+                    left_index.cmp(right_index)
+                }
+                (
+                    Term::Constant {
+                        declaration: left_decl,
+                        ..
+                    },
+                    Term::Constant {
+                        declaration: right_decl,
+                        ..
+                    },
+                ) => left_decl.cmp(right_decl),
+                _ => Ordering::Equal,
+            });
     if by_shape != Ordering::Equal {
         return by_shape;
     }
-    let mut pairs = a.children().zip(b.children());
+    let mut pairs = left_term.children().zip(right_term.children());
     let by_children = pairs
         .by_ref()
-        .map(|(a, b)| order(arena, a, b))
+        .map(|(left_child, right_child)| order(arena, left_child, right_child))
         .find(|ordering| *ordering != Ordering::Equal)
         .unwrap_or(Ordering::Equal);
-    by_children.then_with(|| a.children().count().cmp(&b.children().count()))
+    by_children.then_with(|| {
+        left_term
+            .children()
+            .count()
+            .cmp(&right_term.children().count())
+    })
 }
 
 pub(super) fn associativity(
@@ -393,9 +414,9 @@ pub(super) fn next_rearrangement(
     if let Some((license, first, second)) = licensed(arena, licenses, term) {
         let license = *license;
         // Regroup op(op(x, y), z) -> op(x, op(y, z)).
-        if let Some((inner, x, y)) = licensed(arena, licenses, first)
+        if let Some((inner, inner_left, inner_right)) = licensed(arena, licenses, first)
             && arena.structurally_equal(inner.operation, license.operation)
-            && let Some(rule) = associativity(arena, &license, x, y, second)
+            && let Some(rule) = associativity(arena, &license, inner_left, inner_right, second)
         {
             return Ok(Some(vec![Step {
                 slots: slots.clone(),
@@ -715,14 +736,17 @@ pub(super) fn arrangements(
             if !without_into(arena, &op_factors, &first, &mut scale_buf) {
                 continue;
             }
-            scale_buf.sort_by(|&a, &b| order(arena, a, b));
+            scale_buf
+                .sort_by(|&left_factor, &right_factor| order(arena, left_factor, right_factor));
             let already_known = scale_offsets.windows(2).any(|span| {
                 let known = &scale_values[span[0] as usize..span[1] as usize];
                 known.len() == scale_buf.len()
                     && known
                         .iter()
                         .zip(&scale_buf)
-                        .all(|(&a, &b)| arena.structurally_equal(a, b))
+                        .all(|(&known_factor, &scale_factor)| {
+                            arena.structurally_equal(known_factor, scale_factor)
+                        })
             });
             if scale_buf.is_empty() || already_known {
                 continue;

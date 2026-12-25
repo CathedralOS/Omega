@@ -161,8 +161,8 @@ impl<'geometry> NativeCallProjection<'geometry> {
         for (ordinal, parameter) in parameters.iter().enumerate() {
             let duplicate_identity = match &sorted_identities {
                 Some(indexed) => {
-                    let pos = indexed.partition_point(|&(id, _)| id < parameter.identity);
-                    indexed.get(pos).is_some_and(|&(id, first_index)| {
+                    let position = indexed.partition_point(|&(id, _)| id < parameter.identity);
+                    indexed.get(position).is_some_and(|&(id, first_index)| {
                         id == parameter.identity && first_index < ordinal
                     })
                 }
@@ -419,18 +419,18 @@ mod projection_tests {
 
         // Positive & Negative 6: > 8 opaque rows exercise the sorted duplicate index.
         let mut distinct_rows: Vec<_> = (0..12u64)
-            .map(|i| {
+            .map(|row_index| {
                 let mut row = valid_row.clone();
-                row.application_report_fingerprint = 100 + i;
+                row.application_report_fingerprint = 100 + row_index;
                 row
             })
             .collect();
         build(distinct_rows.clone()).validate().unwrap();
         distinct_rows[10] = distinct_rows[3].clone();
-        let err = build(distinct_rows)
+        let error = build(distinct_rows)
             .validate()
             .expect_err("duplicate opaque row above threshold must reject");
-        assert!(err.contains("repeats an opaque representation row"));
+        assert!(error.contains("repeats an opaque representation row"));
     }
 
     #[test]
@@ -450,10 +450,10 @@ mod projection_tests {
         assert_eq!(projection.parameter_ordinal(15).unwrap(), Some(14));
 
         large[12].identity = large[4].identity;
-        let err = NativeCallProjection::new(&large, 16, Some(5))
+        let error = NativeCallProjection::new(&large, 16, Some(5))
             .err()
             .expect("duplicate identity above threshold must reject");
-        assert!(err.contains("repeats an identity"));
+        assert!(error.contains("repeats an identity"));
     }
 }
 
@@ -646,10 +646,12 @@ impl BoundaryCallingApplication {
                 && bindings[position - 1].static_machine_ordinal >= binding.static_machine_ordinal;
             let duplicate_binder = match &sorted_binders {
                 Some(indexed) => {
-                    let pos = indexed.partition_point(|&(id, _)| id < binding.binder);
-                    indexed.get(pos).is_some_and(|&(id, first_index)| {
-                        id == binding.binder && first_index < position
-                    })
+                    let binder_position = indexed.partition_point(|&(id, _)| id < binding.binder);
+                    indexed
+                        .get(binder_position)
+                        .is_some_and(|&(id, first_index)| {
+                            id == binding.binder && first_index < position
+                        })
                 }
                 None => bindings[..position]
                     .iter()
@@ -683,9 +685,11 @@ impl BoundaryCallingApplication {
             }
             bindings.iter().any(|binding| {
                 let key = (binding.binder, binding.requirement);
-                let pos = context_keys.partition_point(|candidate| *candidate < key);
-                !(context_keys.get(pos) == Some(&key)
-                    && context_keys.get(pos + 1).is_none_or(|next| *next != key))
+                let key_position = context_keys.partition_point(|candidate| *candidate < key);
+                !(context_keys.get(key_position) == Some(&key)
+                    && context_keys
+                        .get(key_position + 1)
+                        .is_none_or(|next| *next != key))
             })
         } else {
             bindings.iter().any(|binding| {

@@ -66,12 +66,12 @@ fn validate_registers(form: AtomicForm, regs: &[u8]) -> Result<(), Error> {
     if regs.len() != usize::from(form.operand_count()) {
         return Err(Error::OperandCountMismatch);
     }
-    if regs.iter().any(|&r| r > 15) {
+    if regs.iter().any(|&register| register > 15) {
         return Err(Error::EncodedFormMismatch);
     }
     for out in form.output_operands() {
-        let idx = usize::from(out);
-        if regs[..idx].contains(&regs[idx]) {
+        let index = usize::from(out);
+        if regs[..index].contains(&regs[index]) {
             return Err(Error::EncodedFormMismatch);
         }
     }
@@ -91,8 +91,8 @@ fn validate_registers(form: AtomicForm, regs: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-fn append_atomic_load(bytes: &mut Vec<u8>, bits: u16, dst: u8, base: u8) {
-    append_prefixes(bytes, bits, false, false, bits != 32, dst, base);
+fn append_atomic_load(bytes: &mut Vec<u8>, bits: u16, destination: u8, base: u8) {
+    append_prefixes(bytes, bits, false, false, bits != 32, destination, base);
     if bits <= 16 {
         bytes.push(0x0f);
     }
@@ -101,7 +101,7 @@ fn append_atomic_load(bytes: &mut Vec<u8>, bits: u16, dst: u8, base: u8) {
         16 => 0xb7,
         _ => 0x8b,
     });
-    append_mem_modrm(bytes, dst, base);
+    append_mem_modrm(bytes, destination, base);
 }
 
 pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
@@ -138,10 +138,10 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             append_atomic_load(&mut bytes, bits, regs[1], base);
         }
         Op::Store => {
-            let src = regs[1];
-            append_prefixes(&mut bytes, bits, false, true, bits == 64, src, base);
+            let source = regs[1];
+            append_prefixes(&mut bytes, bits, false, true, bits == 64, source, base);
             bytes.push(if bits == 8 { 0x88 } else { 0x89 });
-            append_mem_modrm(&mut bytes, src, base);
+            append_mem_modrm(&mut bytes, source, base);
             // Trailing `mfence` provides sequential-consistency ordering on x86-64 TSO.
             bytes.extend([0x0f, 0xae, 0xf0]);
         }
@@ -156,23 +156,26 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             }
         }
         Op::Swap => {
-            let dst = regs[2];
-            rr64(&mut bytes, 0x89, regs[1], dst);
+            let destination = regs[2];
+            rr64(&mut bytes, 0x89, regs[1], destination);
             // `xchg` with a memory operand implicitly asserts `LOCK` on x86-64.
-            append_prefixes(&mut bytes, bits, false, true, bits == 64, dst, base);
+            append_prefixes(&mut bytes, bits, false, true, bits == 64, destination, base);
             bytes.push(if bits == 8 { 0x86 } else { 0x87 });
-            append_mem_modrm(&mut bytes, dst, base);
+            append_mem_modrm(&mut bytes, destination, base);
         }
         Op::FetchAdd | Op::FetchSub => {
-            let dst = regs[2];
-            rr64(&mut bytes, 0x89, regs[1], dst);
+            let destination = regs[2];
+            rr64(&mut bytes, 0x89, regs[1], destination);
             if form.operation == Op::FetchSub {
-                append_prefixes(&mut bytes, bits, false, true, bits == 64, 0, dst);
-                bytes.extend([if bits == 8 { 0xf6 } else { 0xf7 }, modrm(3, 3, dst)]);
+                append_prefixes(&mut bytes, bits, false, true, bits == 64, 0, destination);
+                bytes.extend([
+                    if bits == 8 { 0xf6 } else { 0xf7 },
+                    modrm(3, 3, destination),
+                ]);
             }
-            append_prefixes(&mut bytes, bits, true, true, bits == 64, dst, base);
+            append_prefixes(&mut bytes, bits, true, true, bits == 64, destination, base);
             bytes.extend([0x0f, if bits == 8 { 0xc0 } else { 0xc1 }]);
-            append_mem_modrm(&mut bytes, dst, base);
+            append_mem_modrm(&mut bytes, destination, base);
         }
         Op::FetchAnd | Op::FetchOr | Op::FetchXor => {
             append_atomic_load(&mut bytes, bits, 0, base);

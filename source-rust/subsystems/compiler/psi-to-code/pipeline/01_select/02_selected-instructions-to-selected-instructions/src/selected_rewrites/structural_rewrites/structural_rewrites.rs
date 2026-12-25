@@ -310,7 +310,7 @@ pub(crate) fn run_structural_rewrites_in_place(
     let has_packed_vector = rewrites.contains(&StructuralRewrite::PackedVectorPromotion);
     let merged_search_policy = has_packed_vector
         .then(|| {
-            rewrites.iter().find_map(|r| match *r {
+            rewrites.iter().find_map(|rewrite| match *rewrite {
                 StructuralRewrite::GraphSearch(policy) => Some(policy),
                 StructuralRewrite::ScalarCleanup
                 | StructuralRewrite::PackedVectorPromotion

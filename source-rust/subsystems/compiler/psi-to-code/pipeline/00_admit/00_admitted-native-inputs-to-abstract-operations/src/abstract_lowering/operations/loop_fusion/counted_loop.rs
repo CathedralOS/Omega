@@ -80,8 +80,8 @@ pub(super) fn recognize_counted_loop(
     // and `condition` must be `IntegerLessThan { left: iv_header, right: bound }`.
     let mut iv_header = None;
     let mut bound = None;
-    for op in &header.operations[..header.operations.len() - 1] {
-        if !is_pure_header_op(op) {
+    for operation in &header.operations[..header.operations.len() - 1] {
+        if !is_pure_header_op(operation) {
             return None;
         }
         if let AbstractOperation::IntegerLessThan {
@@ -89,7 +89,7 @@ pub(super) fn recognize_counted_loop(
             left,
             right,
             ..
-        } = op
+        } = operation
             && *result == *condition
         {
             iv_header = Some(*left);
@@ -100,7 +100,10 @@ pub(super) fn recognize_counted_loop(
     let bound = bound?;
 
     // `iv_header` must be a scalar parameter of `header` with integer type.
-    let iv_param = header.parameters.iter().find(|p| p.value == iv_header)?;
+    let iv_param = header
+        .parameters
+        .iter()
+        .find(|parameter| parameter.value == iv_header)?;
     let ScalarType::Integer(iv_type) = iv_param.scalar_type else {
         return None;
     };
@@ -133,7 +136,7 @@ pub(super) fn recognize_counted_loop(
     // Backedge must bind `iv_header` to `iv_next = iv_body + 1` (or `iv_header + 1`).
     let iv_next = *backedge_scalar_bindings.get(&iv_header)?;
     let mut found_inc = false;
-    for op in &body.operations[..body.operations.len() - 1] {
+    for operation in &body.operations[..body.operations.len() - 1] {
         if let AbstractOperation::IntegerArithmetic {
             result,
             scalar_type,
@@ -141,7 +144,7 @@ pub(super) fn recognize_counted_loop(
             left,
             right,
             ..
-        } = op
+        } = operation
             && *result == iv_next
             && *scalar_type == iv_type
             && arithmetic.operator() == IntegerArithmeticOperator::Add
@@ -224,14 +227,14 @@ pub(super) fn check_legality_and_plan(
 
     // Fail closed if `block_entry_claims` references any eliminated block's structural places.
     let mut eliminated_blocks: FlatSet<BlockId> = [l2.header, l2.body].into_iter().collect();
-    if let Some(b) = bridge {
-        eliminated_blocks.insert(b);
+    if let Some(bridge_block) = bridge {
+        eliminated_blocks.insert(bridge_block);
     }
     let mut eliminated_places: FlatSet<PlaceId> = FlatSet::new();
     for &bid in &eliminated_blocks {
         if let Some(blk) = function.block(bid) {
-            for p in &blk.structural_parameters {
-                eliminated_places.insert(p.place);
+            for parameter in &blk.structural_parameters {
+                eliminated_places.insert(parameter.place);
             }
         }
     }
@@ -264,12 +267,12 @@ pub(super) fn check_legality_and_plan(
                 place_decls,
             )?;
             hoisted_bridge_ops.reserve(bridge_body_ops.len());
-            for op in bridge_body_ops {
-                if !is_pure_header_op(op) {
+            for operation in bridge_body_ops {
+                if !is_pure_header_op(operation) {
                     return None;
                 }
                 // Any operand used by a hoisted bridge op must not depend on L1's body or iv1.
-                let mut op_copy = op.clone();
+                let mut op_copy = operation.clone();
                 if !remap_bridge_op_for_hoist(
                     &mut op_copy,
                     l1,
@@ -286,65 +289,65 @@ pub(super) fn check_legality_and_plan(
     }
 
     // Build scalar origin map: trace loop-invariant parameters of H1, bridge, H2 back to pre-L1 values.
-    let resolve_scalar_origin = |v: ValueId| -> ValueId {
-        let mut cur = v;
+    let resolve_scalar_origin = |value: ValueId| -> ValueId {
+        let mut current = value;
         for _ in 0..8 {
-            if let Some(&prev) = l2.body_scalar_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l2.body_scalar_bindings.get(&current) {
+                current = prev;
                 continue;
             }
-            if let Some(&prev) = l2.entry_scalar_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l2.entry_scalar_bindings.get(&current) {
+                current = prev;
                 continue;
             }
-            if let Some(&prev) = bridge_scalar_map.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = bridge_scalar_map.get(&current) {
+                current = prev;
                 continue;
             }
-            if let Some(&prev) = l1.body_scalar_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l1.body_scalar_bindings.get(&current) {
+                current = prev;
                 continue;
             }
             // The producer's exit counter is not its initial zero.
-            if cur == l1.iv_header {
+            if current == l1.iv_header {
                 break;
             }
-            if let Some(&prev) = l1.entry_scalar_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l1.entry_scalar_bindings.get(&current) {
+                current = prev;
                 continue;
             }
             break;
         }
-        cur
+        current
     };
 
     // Build canonical root-place map across H1, B1, bridge, H2, B2.
-    let resolve_place_root = |p: PlaceId| -> PlaceId {
-        let mut cur = p;
+    let resolve_place_root = |place: PlaceId| -> PlaceId {
+        let mut current = place;
         for _ in 0..8 {
-            if let Some(&prev) = l2.body_place_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l2.body_place_bindings.get(&current) {
+                current = prev;
                 continue;
             }
-            if let Some(&prev) = l2.entry_place_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l2.entry_place_bindings.get(&current) {
+                current = prev;
                 continue;
             }
-            if let Some(&prev) = bridge_place_map.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = bridge_place_map.get(&current) {
+                current = prev;
                 continue;
             }
-            if let Some(&prev) = l1.body_place_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l1.body_place_bindings.get(&current) {
+                current = prev;
                 continue;
             }
-            if let Some(&prev) = l1.entry_place_bindings.get(&cur) {
-                cur = prev;
+            if let Some(&prev) = l1.entry_place_bindings.get(&current) {
+                current = prev;
                 continue;
             }
             break;
         }
-        cur
+        current
     };
 
     // Verify no aliasing among distinct structural parameters of H1 or H2.
@@ -354,22 +357,22 @@ pub(super) fn check_legality_and_plan(
     let b2_block = function.block(l2.body)?;
 
     let mut h1_root_to_place: FlatMap<PlaceId, PlaceId> = FlatMap::new();
-    for p in &h1_block.structural_parameters {
-        let root = resolve_place_root(p.place);
-        if h1_root_to_place.insert(root, p.place).is_some() {
+    for parameter in &h1_block.structural_parameters {
+        let root = resolve_place_root(parameter.place);
+        if h1_root_to_place.insert(root, parameter.place).is_some() {
             return None;
         }
     }
     let mut b1_root_to_place: FlatMap<PlaceId, PlaceId> = FlatMap::new();
-    for p in &b1_block.structural_parameters {
-        let root = resolve_place_root(p.place);
-        if b1_root_to_place.insert(root, p.place).is_some() {
+    for parameter in &b1_block.structural_parameters {
+        let root = resolve_place_root(parameter.place);
+        if b1_root_to_place.insert(root, parameter.place).is_some() {
             return None;
         }
     }
     let mut h2_roots: FlatSet<PlaceId> = FlatSet::new();
-    for p in &h2_block.structural_parameters {
-        let root = resolve_place_root(p.place);
+    for parameter in &h2_block.structural_parameters {
+        let root = resolve_place_root(parameter.place);
         if !h2_roots.insert(root) {
             return None;
         }
@@ -404,10 +407,10 @@ pub(super) fn check_legality_and_plan(
             if block.block == l2.header || block.block == l2.body {
                 continue;
             }
-            for op in &block.operations {
+            for operation in &block.operations {
                 let mut leaked = false;
-                visit_used_scalar_values(op, |v| {
-                    if h2_defined_ops.contains(&v) {
+                visit_used_scalar_values(operation, |value| {
+                    if h2_defined_ops.contains(&value) {
                         leaked = true;
                     }
                 });
@@ -418,10 +421,10 @@ pub(super) fn check_legality_and_plan(
         }
         // Also ensure H2's pure ops other than `cond2` are not used in B2 (or if they are
         // pure constants/lengths, fail closed unless unused in B2).
-        for op in &b2_block.operations {
+        for operation in &b2_block.operations {
             let mut uses_h2_op = false;
-            visit_used_scalar_values(op, |v| {
-                if h2_defined_ops.contains(&v) {
+            visit_used_scalar_values(operation, |value| {
+                if h2_defined_ops.contains(&value) {
                     uses_h2_op = true;
                 }
             });
@@ -465,32 +468,34 @@ pub(super) fn check_legality_and_plan(
     let mut b1_last_write_at_iv: FlatMap<PlaceId, (ValueId, Option<ScalarType>)> = FlatMap::new();
     let mut b1_scalar_types: Option<FlatMap<ValueId, ScalarType>> = None;
 
-    for op in &b1_block.operations[..b1_block.operations.len() - 1] {
-        if !is_allowed_body_op(op) {
+    for operation in &b1_block.operations[..b1_block.operations.len() - 1] {
+        if !is_allowed_body_op(operation) {
             return None;
         }
         if let Some(access) =
-            classify_memory_access(op, l1.iv_header, l1.iv_body, &resolve_place_root)?
+            classify_memory_access(operation, l1.iv_header, l1.iv_body, &resolve_place_root)?
         {
             if access.kind == AccessKind::Write && access.index == IndexKind::Iv {
                 let scalar_types = b1_scalar_types.get_or_insert_with(|| {
                     let mut rows = Vec::with_capacity(function.parameters.len());
-                    for p in &function.parameters {
-                        rows.push((p.value, p.scalar_type));
+                    for parameter in &function.parameters {
+                        rows.push((parameter.value, parameter.scalar_type));
                     }
                     for block in &function.blocks {
-                        for p in &block.parameters {
-                            rows.push((p.value, p.scalar_type));
+                        for parameter in &block.parameters {
+                            rows.push((parameter.value, parameter.scalar_type));
                         }
                         for block_op in &block.operations {
-                            if let Some((v, ty)) = defined_scalar_value_and_type(block_op) {
-                                rows.push((v, ty));
+                            if let Some((value, ty)) = defined_scalar_value_and_type(block_op) {
+                                rows.push((value, ty));
                             }
                         }
                     }
                     FlatMap::from_rows(rows)
                 });
-                if let Some((written_val, written_ty)) = written_scalar_value(op, scalar_types) {
+                if let Some((written_val, written_ty)) =
+                    written_scalar_value(operation, scalar_types)
+                {
                     b1_last_write_at_iv.insert(access.root_place, (written_val, written_ty));
                 } else {
                     b1_last_write_at_iv.remove(&access.root_place);
@@ -502,12 +507,12 @@ pub(super) fn check_legality_and_plan(
         }
     }
 
-    for op in &b2_block.operations[..b2_block.operations.len() - 1] {
-        if !is_allowed_body_op(op) {
+    for operation in &b2_block.operations[..b2_block.operations.len() - 1] {
+        if !is_allowed_body_op(operation) {
             return None;
         }
         if let Some(access) =
-            classify_memory_access(op, l2.iv_header, l2.iv_body, &resolve_place_root)?
+            classify_memory_access(operation, l2.iv_header, l2.iv_body, &resolve_place_root)?
             && loop2_access_has_dependence_conflict(&b1_place_access_flags, &access)
         {
             return None;
@@ -516,9 +521,9 @@ pub(super) fn check_legality_and_plan(
 
     // Build scalar and place remappings for B2 -> B1 and for H1.when_false -> E2.
     let mut h1_origin_to_h1_param: FlatMap<ValueId, ValueId> = FlatMap::new();
-    for p in &h1_block.parameters {
-        if p.value != l1.iv_header {
-            h1_origin_to_h1_param.insert(resolve_scalar_origin(p.value), p.value);
+    for parameter in &h1_block.parameters {
+        if parameter.value != l1.iv_header {
+            h1_origin_to_h1_param.insert(resolve_scalar_origin(parameter.value), parameter.value);
         }
     }
     let mut h1_param_to_b1_param: FlatMap<ValueId, ValueId> = FlatMap::new();
@@ -526,12 +531,12 @@ pub(super) fn check_legality_and_plan(
         h1_param_to_b1_param.insert(arg, bp);
     }
 
-    let map_h2_scalar_to_h1 = |v: ValueId| -> Option<ValueId> {
-        if v == l2.iv_header {
+    let map_h2_scalar_to_h1 = |value: ValueId| -> Option<ValueId> {
+        if value == l2.iv_header {
             return Some(l1.iv_header);
         }
-        // Check if `v` was initialized from a value in L1/bridge/outer scope.
-        let origin = resolve_scalar_origin(v);
+        // Check if `value` was initialized from a value in L1/bridge/outer scope.
+        let origin = resolve_scalar_origin(value);
         if depends_on_producer(origin) {
             return None;
         }
@@ -552,8 +557,8 @@ pub(super) fn check_legality_and_plan(
         Some(origin)
     };
 
-    let map_place_to_h1 = |p: PlaceId| -> Option<PlaceTarget> {
-        let root = resolve_place_root(p);
+    let map_place_to_h1 = |place: PlaceId| -> Option<PlaceTarget> {
+        let root = resolve_place_root(place);
         if let Some(&h1_p) = h1_root_to_place.get(&root) {
             return Some(PlaceTarget {
                 place: h1_p,
@@ -570,8 +575,8 @@ pub(super) fn check_legality_and_plan(
         })
     };
 
-    let map_place_to_b1 = |p: PlaceId| -> Option<PlaceTarget> {
-        let root = resolve_place_root(p);
+    let map_place_to_b1 = |place: PlaceId| -> Option<PlaceTarget> {
+        let root = resolve_place_root(place);
         if let Some(&b1_p) = b1_root_to_place.get(&root) {
             return Some(PlaceTarget {
                 place: b1_p,
@@ -595,22 +600,22 @@ pub(super) fn check_legality_and_plan(
 
     let mut exit_value_map = FlatMap::new();
     let mut exit_place_map = FlatMap::new();
-    for p in &h2_block.parameters {
-        exit_value_map.insert(p.value, map_h2_scalar_to_h1(p.value)?);
+    for parameter in &h2_block.parameters {
+        exit_value_map.insert(parameter.value, map_h2_scalar_to_h1(parameter.value)?);
     }
-    for p in &h2_block.structural_parameters {
-        exit_place_map.insert(p.place, map_place_to_h1(p.place)?);
+    for parameter in &h2_block.structural_parameters {
+        exit_place_map.insert(parameter.place, map_place_to_h1(parameter.place)?);
     }
     if let Some(bridge_id) = bridge
         && let Some(bridge_block) = function.block(bridge_id)
     {
-        for p in &bridge_block.parameters {
-            let arg = *bridge_scalar_map.get(&p.value)?;
-            exit_value_map.insert(p.value, arg);
+        for parameter in &bridge_block.parameters {
+            let arg = *bridge_scalar_map.get(&parameter.value)?;
+            exit_value_map.insert(parameter.value, arg);
         }
-        for p in &bridge_block.structural_parameters {
-            let arg = *bridge_place_map.get(&p.place)?;
-            exit_place_map.insert(p.place, map_place_to_h1(arg)?);
+        for parameter in &bridge_block.structural_parameters {
+            let arg = *bridge_place_map.get(&parameter.place)?;
+            exit_place_map.insert(parameter.place, map_place_to_h1(arg)?);
         }
     }
 
@@ -618,62 +623,62 @@ pub(super) fn check_legality_and_plan(
     let mut body2_value_map = exit_value_map.clone();
     body2_value_map.insert(l2.iv_header, l1.iv_body);
     body2_value_map.insert(l2.iv_body, l1.iv_body);
-    for p in &b2_block.parameters {
-        if p.value == l2.iv_body {
+    for parameter in &b2_block.parameters {
+        if parameter.value == l2.iv_body {
             continue;
         }
-        let h2_arg = *l2.body_scalar_bindings.get(&p.value)?;
+        let h2_arg = *l2.body_scalar_bindings.get(&parameter.value)?;
         let h1_val = map_h2_scalar_to_h1(h2_arg)?;
         let b1_val = h1_param_to_b1_param.get(&h1_val).copied().unwrap_or(h1_val);
-        body2_value_map.insert(p.value, b1_val);
+        body2_value_map.insert(parameter.value, b1_val);
     }
-    for p in &h2_block.parameters {
-        if p.value == l2.iv_header {
+    for parameter in &h2_block.parameters {
+        if parameter.value == l2.iv_header {
             continue;
         }
-        let h1_val = map_h2_scalar_to_h1(p.value)?;
+        let h1_val = map_h2_scalar_to_h1(parameter.value)?;
         let b1_val = h1_param_to_b1_param.get(&h1_val).copied().unwrap_or(h1_val);
-        body2_value_map.insert(p.value, b1_val);
+        body2_value_map.insert(parameter.value, b1_val);
     }
 
     let mut body2_place_map = FlatMap::new();
-    for p in &h2_block.structural_parameters {
-        body2_place_map.insert(p.place, map_place_to_b1(p.place)?);
+    for parameter in &h2_block.structural_parameters {
+        body2_place_map.insert(parameter.place, map_place_to_b1(parameter.place)?);
     }
-    for p in &b2_block.structural_parameters {
-        body2_place_map.insert(p.place, map_place_to_b1(p.place)?);
+    for parameter in &b2_block.structural_parameters {
+        body2_place_map.insert(parameter.place, map_place_to_b1(parameter.place)?);
     }
     if let Some(bridge_id) = bridge
         && let Some(bridge_block) = function.block(bridge_id)
     {
-        for p in &bridge_block.structural_parameters {
-            body2_place_map.insert(p.place, map_place_to_b1(p.place)?);
+        for parameter in &bridge_block.structural_parameters {
+            body2_place_map.insert(parameter.place, map_place_to_b1(parameter.place)?);
         }
     }
 
     // Plan SSA forwarding for same-index producer-consumer reads in B2, and mark iv2_next to skip.
     let mut body2_skip_indices = FlatSet::new();
     let mut live_forwarded = b1_last_write_at_iv;
-    for (idx, op) in b2_block.operations[..b2_block.operations.len() - 1]
+    for (index, operation) in b2_block.operations[..b2_block.operations.len() - 1]
         .iter()
         .enumerate()
     {
-        if defined_scalar_value(op) == Some(l2.iv_next) {
-            body2_skip_indices.insert(idx);
+        if defined_scalar_value(operation) == Some(l2.iv_next) {
+            body2_skip_indices.insert(index);
             continue;
         }
         if let Some(access) =
-            classify_memory_access(op, l2.iv_header, l2.iv_body, &resolve_place_root)?
+            classify_memory_access(operation, l2.iv_header, l2.iv_body, &resolve_place_root)?
         {
             match access.kind {
                 AccessKind::Read if access.index == IndexKind::Iv => {
                     if let Some((forwarded_val, forwarded_ty)) =
                         live_forwarded.get(&access.root_place).copied()
-                        && let Some((read_val, read_ty)) = read_scalar_result(op)
+                        && let Some((read_val, read_ty)) = read_scalar_result(operation)
                         && forwarded_ty.is_some_and(|ft| ft == read_ty)
                     {
                         body2_value_map.insert(read_val, forwarded_val);
-                        body2_skip_indices.insert(idx);
+                        body2_skip_indices.insert(index);
                     }
                 }
                 AccessKind::Write => {
@@ -751,7 +756,7 @@ fn build_bridge_hoist_maps(
             .get(&pre_val)
             .copied()
             .flatten()
-            .is_some_and(|b| l1_blocks.contains(&b))
+            .is_some_and(|block_id| l1_blocks.contains(&block_id))
         {
             return None;
         }
@@ -786,7 +791,7 @@ fn build_bridge_hoist_maps(
 }
 
 fn remap_bridge_op_for_hoist(
-    op: &mut AbstractOperation,
+    operation: &mut AbstractOperation,
     l1: &CountedLoop,
     scalar_map: &FlatMap<ValueId, ValueId>,
     place_map: &FlatMap<PlaceId, PlaceTarget>,
@@ -795,17 +800,17 @@ fn remap_bridge_op_for_hoist(
 ) -> bool {
     // Check that no used scalar is defined inside L1 (except remapped ones).
     let mut ok = true;
-    visit_used_scalar_values(op, |v| {
-        if v == l1.iv_header
-            || v == l1.iv_body
-            || v == l1.iv_next
-            || v == l1.cond
-            || (!scalar_map.contains_key(&v)
+    visit_used_scalar_values(operation, |value| {
+        if value == l1.iv_header
+            || value == l1.iv_body
+            || value == l1.iv_next
+            || value == l1.cond
+            || (!scalar_map.contains_key(&value)
                 && defs
-                    .get(&v)
+                    .get(&value)
                     .copied()
                     .flatten()
-                    .is_some_and(|b| l1_blocks.contains(&b)))
+                    .is_some_and(|block_id| l1_blocks.contains(&block_id)))
         {
             ok = false;
         }
@@ -813,17 +818,17 @@ fn remap_bridge_op_for_hoist(
     if !ok {
         return false;
     }
-    substitute_op(op, scalar_map, place_map)
+    substitute_op(operation, scalar_map, place_map)
 }
 
 pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
     // 1. Hoist pure bridge operations into L1's preheader (before its terminator).
     if !plan.hoisted_bridge_ops.is_empty()
-        && let Ok(idx) = function
+        && let Ok(preheader_index) = function
             .blocks
-            .binary_search_by_key(&plan.l1.preheader, |b| b.block)
+            .binary_search_by_key(&plan.l1.preheader, |block| block.block)
     {
-        let ops = &mut function.blocks[idx].operations;
+        let ops = &mut function.blocks[preheader_index].operations;
         let term = ops.pop().expect("preheader has terminator");
         ops.extend(plan.hoisted_bridge_ops.into_vec());
         ops.push(term);
@@ -832,18 +837,18 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
     // 2. Collect transformed B2 operations to append into B1.
     let b2_idx = function
         .blocks
-        .binary_search_by_key(&plan.l2.body, |b| b.block)
+        .binary_search_by_key(&plan.l2.body, |block| block.block)
         .expect("B2 exists");
     let mut b2_ops_to_append = Vec::new();
     let b2_len = function.blocks[b2_idx].operations.len();
-    for (idx, op) in function.blocks[b2_idx].operations[..b2_len - 1]
+    for (operation_index, operation) in function.blocks[b2_idx].operations[..b2_len - 1]
         .iter()
         .enumerate()
     {
-        if plan.body2_skip_indices.contains(&idx) {
+        if plan.body2_skip_indices.contains(&operation_index) {
             continue;
         }
-        let mut cloned = op.clone();
+        let mut cloned = operation.clone();
         let ok = substitute_op(&mut cloned, &plan.body2_value_map, &plan.body2_place_map);
         debug_assert!(ok, "allowed B2 op must support substitution");
         b2_ops_to_append.push(cloned);
@@ -852,7 +857,7 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
     // 3. Append transformed B2 operations into B1 before B1's backedge Jump.
     let b1_idx = function
         .blocks
-        .binary_search_by_key(&plan.l1.body, |b| b.block)
+        .binary_search_by_key(&plan.l1.body, |block| block.block)
         .expect("B1 exists");
     {
         let ops = &mut function.blocks[b1_idx].operations;
@@ -863,9 +868,9 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
 
     // 4. Rewrite H1's `when_false` edge to jump directly to L2's exit `E2`.
     let mut new_when_false = plan.l2.exit_successor.clone();
-    for b in &mut new_when_false.bindings {
-        if let Some(&mapped) = plan.exit_value_map.get(&b.argument) {
-            b.argument = mapped;
+    for binding in &mut new_when_false.bindings {
+        if let Some(&mapped) = plan.exit_value_map.get(&binding.argument) {
+            binding.argument = mapped;
         }
     }
     for sb in &mut new_when_false.structural_bindings {
@@ -882,7 +887,7 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
     }
     let h1_idx = function
         .blocks
-        .binary_search_by_key(&plan.l1.header, |b| b.block)
+        .binary_search_by_key(&plan.l1.header, |block| block.block)
         .expect("H1 exists");
     if let Some(AbstractOperation::Conditional { when_false, .. }) =
         function.blocks[h1_idx].operations.last_mut()
@@ -892,10 +897,12 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
 
     // 5. Remove eliminated blocks (`bridge`, `H2`, `B2`), preserving strictly increasing BlockId order.
     let mut removed: FlatSet<BlockId> = [plan.l2.header, plan.l2.body].into_iter().collect();
-    if let Some(b) = plan.bridge {
-        removed.insert(b);
+    if let Some(bridge_block) = plan.bridge {
+        removed.insert(bridge_block);
     }
-    function.blocks.retain(|b| !removed.contains(&b.block));
+    function
+        .blocks
+        .retain(|block| !removed.contains(&block.block));
 
     // 6. Remap any remaining references to eliminated H2/bridge parameters in surviving blocks.
     if !plan.exit_value_map.is_empty() || !plan.exit_place_map.is_empty() {
@@ -903,8 +910,9 @@ pub(super) fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {
             if block.block == plan.l1.header || block.block == plan.l1.body {
                 continue;
             }
-            for op in &mut block.operations {
-                let substituted = substitute_op(op, &plan.exit_value_map, &plan.exit_place_map);
+            for operation in &mut block.operations {
+                let substituted =
+                    substitute_op(operation, &plan.exit_value_map, &plan.exit_place_map);
                 debug_assert!(
                     substituted,
                     "plan_fusion must validate surviving block substitution before apply_fusion"

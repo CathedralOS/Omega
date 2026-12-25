@@ -79,7 +79,7 @@ fn field_homes(
             if !operation
                 .result
                 .structural()
-                .is_some_and(|r| !(r.structural_type != member.record))
+                .is_some_and(|result| !(result.structural_type != member.record))
             {
                 continue;
             }
@@ -259,9 +259,9 @@ pub(crate) fn opened_call_homes(
     else {
         return homes;
     };
-    for (i, arg) in structural_arguments.iter().enumerate() {
+    for (argument_index, arg) in structural_arguments.iter().enumerate() {
         if checked
-            .borrowed_argument(machine.id, operation.id, i)
+            .borrowed_argument(machine.id, operation.id, argument_index)
             .is_none()
         {
             continue;

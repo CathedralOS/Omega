@@ -192,16 +192,16 @@ impl FunctionCallTables {
                     ));
                 }
             }
-            rows.sort_unstable_by_key(|&(op, _)| op);
+            rows.sort_unstable_by_key(|&(operation, _)| operation);
             let mut compacted: Vec<(OperationId, OperationCut)> = Vec::with_capacity(rows.len());
-            for (op, cut) in rows {
+            for (operation, cut) in rows {
                 if let Some((previous_op, previous_cut)) = compacted.last_mut()
-                    && *previous_op == op
+                    && *previous_op == operation
                 {
                     *previous_cut = OperationCut::Ambiguous;
                     continue;
                 }
-                compacted.push((op, cut));
+                compacted.push((operation, cut));
             }
             OperationCutMap::Sorted(compacted.into_boxed_slice())
         };

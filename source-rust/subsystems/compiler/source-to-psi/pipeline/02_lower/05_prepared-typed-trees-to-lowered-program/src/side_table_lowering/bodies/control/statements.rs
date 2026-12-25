@@ -1367,8 +1367,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         )?;
                                         let target = self.lower_transition_target(arm.target)?;
                                         let guard = match cond {
-                                            Some(c) if is_last => ArmGuard::Final(c),
-                                            Some(c) => ArmGuard::When(c),
+                                            Some(condition) if is_last => {
+                                                ArmGuard::Final(condition)
+                                            }
+                                            Some(condition) => ArmGuard::When(condition),
                                             None => ArmGuard::Always,
                                         };
                                         (guard, target)
@@ -1403,8 +1405,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             arm_origin,
                                         );
                                         let guard = match cond {
-                                            Some(c) if is_last => ArmGuard::Final(c),
-                                            Some(c) => ArmGuard::When(c),
+                                            Some(condition) if is_last => {
+                                                ArmGuard::Final(condition)
+                                            }
+                                            Some(condition) => ArmGuard::When(condition),
                                             None => ArmGuard::Always,
                                         };
                                         (guard, target)
@@ -1441,8 +1445,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             arm_origin,
                                         );
                                         let guard = match cond {
-                                            Some(c) if is_last => ArmGuard::Final(c),
-                                            Some(c) => ArmGuard::When(c),
+                                            Some(condition) if is_last => {
+                                                ArmGuard::Final(condition)
+                                            }
+                                            Some(condition) => ArmGuard::When(condition),
                                             None => ArmGuard::Always,
                                         };
                                         (guard, target)
@@ -1499,8 +1505,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         )?;
                                         let target = self.lower_transition_target(arm.target)?;
                                         let guard = match cond {
-                                            Some(c) if is_last => ArmGuard::Final(c),
-                                            Some(c) => ArmGuard::When(c),
+                                            Some(condition) if is_last => {
+                                                ArmGuard::Final(condition)
+                                            }
+                                            Some(condition) => ArmGuard::When(condition),
                                             None => ArmGuard::Always,
                                         };
                                         (guard, target)
@@ -1913,24 +1921,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .machine_plan(self.machine_id)
                             .and_then(|plan| {
                                 let decl = self.context.machine_decl(plan.source)?;
-                                let m = decl.name.as_str(self.context.syntax).to_owned();
-                                let s = self
+                                let machine_label =
+                                    decl.name.as_str(self.context.syntax).to_owned();
+                                let state_label = self
                                     .context
                                     .syntax
                                     .items
                                     .state_handles(decl.states)
                                     .get(plan.state_index)
-                                    .map(|&h| {
+                                    .map(|&state_handle| {
                                         self.context
                                             .syntax
                                             .items
-                                            .state(h)
+                                            .state(state_handle)
                                             .name
                                             .as_str(self.context.syntax)
                                             .to_owned()
                                     })
                                     .unwrap_or_else(|| "entry".to_owned());
-                                Some((m, s))
+                                Some((machine_label, state_label))
                             })
                             .unwrap_or_else(|| ("machine".to_owned(), "entry".to_owned()));
                         return Err(crate::reject(

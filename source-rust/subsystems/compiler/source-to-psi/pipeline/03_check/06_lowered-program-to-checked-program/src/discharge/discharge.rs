@@ -299,7 +299,7 @@ impl PassOneMachineHints {
             .filter_map(|(index, (_, _, hint))| {
                 u32::try_from(index)
                     .ok()
-                    .map(|idx| (hasher.hash_one(&hint.goal), idx))
+                    .map(|hint_index| (hasher.hash_one(&hint.goal), hint_index))
             })
             .collect();
         if by_goal.len() > 1 && !by_goal.is_sorted() {
@@ -770,7 +770,7 @@ fn claims_summary_for_machine(
         claims
             .binary_search_by_key(&id, |(machine, _)| *machine)
             .ok()
-            .map(|pos| &claims[pos].1)
+            .map(|claim_index| &claims[claim_index].1)
     };
     match row {
         Some(Ok(plan)) => (true, plan.entry_claims.len(), plan.block_entry_claims.len()),

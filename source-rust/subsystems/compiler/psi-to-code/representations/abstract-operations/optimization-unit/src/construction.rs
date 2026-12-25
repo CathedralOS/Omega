@@ -1753,12 +1753,25 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut Vec<Pla
             places.extend([result.place, left.place, right.place]);
         }
         O::PackedIntegerTernary {
-            a, b, c, result, ..
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            result,
+            ..
         }
         | O::PackedFloatTernary {
-            a, b, c, result, ..
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            result,
+            ..
         } => {
-            places.extend([result.place, a.place, b.place, c.place]);
+            places.extend([
+                result.place,
+                first_operand.place,
+                second_operand.place,
+                third_operand.place,
+            ]);
         }
         O::StructuralLeafCopy { source, result, .. } => {
             places.push(*source);

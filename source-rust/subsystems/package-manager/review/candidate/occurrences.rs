@@ -681,7 +681,9 @@ impl<'pass> PackageReviewRound<'pass> {
             .closure
             .graph()
             .package_position(root)
-            .and_then(|pos| self.review_positions[pos][purpose_slot(DependencyPurpose::Product)])
+            .and_then(|position| {
+                self.review_positions[position][purpose_slot(DependencyPurpose::Product)]
+            })
             .filter(|&index| {
                 self.reviews.get(index).is_some_and(|review| {
                     &review.key == root && review.build_handoff.purpose().is_product()

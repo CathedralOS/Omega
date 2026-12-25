@@ -269,13 +269,13 @@ fn lease_publication_anchor(
     if text(field.declaration_identity) != Some("toolchain::Publication::anchor")
         || field.relevance.is_erased()
         || field.storage.is_some()
-        || !module.structural_type(referent).is_some_and(|t| {
+        || !module.structural_type(referent).is_some_and(|referent_type| {
             matches!(
-                t.shape,
-                StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(i))
-                    if i.sign() == semantic_vocabulary::IntegerSign::Unsigned
-                        && i.bits() == Some(8)
-                        && !i.is_address()
+                referent_type.shape,
+                StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(integer))
+                    if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && integer.bits() == Some(8)
+                        && !integer.is_address()
             )
         })
     {
@@ -511,13 +511,17 @@ fn check_lease_carrier(
     // ReadyActivation has [backing?, Args, R, Entry, Plan] (4 or 5 operands).
     // SuspensionLease has [backing?, slot?, Args, R, Mode, Payload, Reply, Entry, Plan] (7..=9 operands).
     let (r_args, r_out, r_entry, r_plan) = match ready_args.as_slice() {
-        [a, r, e, p] | [_, a, r, e, p] => (*a, *r, *e, *p),
+        [args, result, entry, plan] | [_, args, result, entry, plan] => {
+            (*args, *result, *entry, *plan)
+        }
         _ => return Err("ready owner has unexpected generic operands"),
     };
     let (l_args, l_out, l_mode, l_payload, l_reply, l_entry, l_plan) = match lease_args.as_slice() {
-        [a, r, m, pay, rep, e, p]
-        | [_, a, r, m, pay, rep, e, p]
-        | [_, _, a, r, m, pay, rep, e, p] => (*a, *r, *m, *pay, *rep, *e, *p),
+        [args, result, mode, payload, reply, entry, plan]
+        | [_, args, result, mode, payload, reply, entry, plan]
+        | [_, _, args, result, mode, payload, reply, entry, plan] => {
+            (*args, *result, *mode, *payload, *reply, *entry, *plan)
+        }
         _ => return Err("suspension lease has unexpected generic operands"),
     };
     if (l_args, l_out, l_entry, l_plan) != (r_args, r_out, r_entry, r_plan)
@@ -574,7 +578,7 @@ pub fn open_lease_shape(
         module
             .identities
             .text(id)
-            .filter(|s| !s.is_empty())
+            .filter(|name| !name.is_empty())
             .ok_or("open_lease has an unresolved binder")
     };
     let mode_text = text(*mode_id)?;
@@ -803,7 +807,7 @@ pub fn lease_get_shape(
         module
             .identities
             .text(id)
-            .filter(|s| !s.is_empty())
+            .filter(|name| !name.is_empty())
             .ok_or("lease get has an unresolved binder")
     };
     let (args, out, mode, mode_text, payload, reply, identity, plan) = if mutable_access {
@@ -906,8 +910,14 @@ pub fn lease_get_shape(
         _ => return Err("lease get carrier lost its reply operand"),
     };
     let mut type_args = [""; 5];
-    let arg_count = if let Some(m) = mode_text {
-        type_args = [text(args)?, text(out)?, m, declared_payload, declared_reply];
+    let arg_count = if let Some(mode_value) = mode_text {
+        type_args = [
+            text(args)?,
+            text(out)?,
+            mode_value,
+            declared_payload,
+            declared_reply,
+        ];
         5
     } else {
         type_args[0] = text(args)?;
@@ -1028,7 +1038,7 @@ pub fn resume_lease_shape(
         module
             .identities
             .text(id)
-            .filter(|s| !s.is_empty())
+            .filter(|name| !name.is_empty())
             .ok_or("SuspensionLease::resume has an unresolved binder")
     };
     let mode_text = text(*mode_id)?;

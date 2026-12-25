@@ -46,10 +46,10 @@ fn request(
 
 fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
     let [base, index, reg] = req.regs;
-    let mut buf = [0u8; 11];
+    let mut buffer = [0u8; 11];
     let mut len = 0usize;
-    let mut push = |b: u8| {
-        buf[len] = b;
+    let mut push = |byte: u8| {
+        buffer[len] = byte;
         len += 1;
     };
     if req.access.is_store() {
@@ -111,12 +111,12 @@ fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
         0 => {}
         1 => push(req.access.byte_offset as u8),
         _ => {
-            for b in req.access.byte_offset.to_le_bytes() {
-                push(b);
+            for byte in req.access.byte_offset.to_le_bytes() {
+                push(byte);
             }
         }
     }
-    (buf, len)
+    (buffer, len)
 }
 
 fn finish(
@@ -178,8 +178,8 @@ pub(super) fn encode(
     displacement: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let req = request(physical, kind, alternative, operands, displacement)?;
-    let (buf, len) = encode_bytes(req);
-    Ok(finish(req, operands, buf[..len].to_vec()))
+    let (buffer, len) = encode_bytes(req);
+    Ok(finish(req, operands, buffer[..len].to_vec()))
 }
 
 pub(super) fn validate(
@@ -194,8 +194,8 @@ pub(super) fn validate(
     if bytes.is_empty() {
         return Err(Error::MalformedEncoding);
     }
-    let (buf, len) = encode_bytes(req);
-    if bytes != &buf[..len] {
+    let (buffer, len) = encode_bytes(req);
+    if bytes != &buffer[..len] {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(finish(req, operands, bytes.to_vec()))

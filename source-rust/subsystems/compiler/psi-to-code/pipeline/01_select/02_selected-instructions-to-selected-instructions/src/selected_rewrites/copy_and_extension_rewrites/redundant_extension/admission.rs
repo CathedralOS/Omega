@@ -98,13 +98,21 @@ fn producer_normalization(
 
 const fn identity(extension: Extension, normalization: Normalization) -> bool {
     match (extension, normalization) {
-        (Extension::Zero { width }, Normalization::ZeroExtended { width: n }) => n <= width,
-        (Extension::Zero { width: 32 }, Normalization::MeaningfulLow { width: n }) => n <= 32,
+        (Extension::Zero { width }, Normalization::ZeroExtended { width: known_width }) => {
+            known_width <= width
+        }
+        (Extension::Zero { width: 32 }, Normalization::MeaningfulLow { width: known_width }) => {
+            known_width <= 32
+        }
         (Extension::Zero { .. }, Normalization::MeaningfulLow { .. }) => false,
         (Extension::Zero { width }, Normalization::Pattern(pattern)) => pattern < (1u64 << width),
         (Extension::Zero { .. }, Normalization::SignExtended { .. }) => false,
-        (Extension::Sign { width }, Normalization::SignExtended { width: n }) => n <= width,
-        (Extension::Sign { width }, Normalization::ZeroExtended { width: n }) => n < width,
+        (Extension::Sign { width }, Normalization::SignExtended { width: known_width }) => {
+            known_width <= width
+        }
+        (Extension::Sign { width }, Normalization::ZeroExtended { width: known_width }) => {
+            known_width < width
+        }
         (Extension::Sign { width }, Normalization::Pattern(pattern)) => {
             let shift = 64 - width as u32;
             (((pattern << shift) as i64) >> shift) as u64 == pattern

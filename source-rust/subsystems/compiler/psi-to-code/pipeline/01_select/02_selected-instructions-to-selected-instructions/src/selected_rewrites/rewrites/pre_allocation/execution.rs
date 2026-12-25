@@ -523,13 +523,14 @@ pub(crate) fn is_compare_publisher(kind: SelectedInstructionKind) -> bool {
 
 fn published_flag_units(instruction: &SelectedInstruction) -> usize {
     let mut count = 0usize;
-    for (idx, unit) in instruction.implicit_defs.iter().enumerate() {
-        if !instruction.implicit_defs[..idx].contains(unit) {
+    for (def_index, unit) in instruction.implicit_defs.iter().enumerate() {
+        if !instruction.implicit_defs[..def_index].contains(unit) {
             count += 1;
         }
     }
-    for (idx, unit) in instruction.clobbers.iter().enumerate() {
-        if !instruction.implicit_defs.contains(unit) && !instruction.clobbers[..idx].contains(unit)
+    for (clobber_index, unit) in instruction.clobbers.iter().enumerate() {
+        if !instruction.implicit_defs.contains(unit)
+            && !instruction.clobbers[..clobber_index].contains(unit)
         {
             count += 1;
         }

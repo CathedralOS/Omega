@@ -595,7 +595,7 @@ pub(crate) fn validate_scalar_structural_field(
         .or_else(|| {
             machine
                 .operations()
-                .filter_map(|p| p.result.structural().map(|l| (p, l)))
+                .filter_map(|producer| producer.result.structural().map(|local| (producer, local)))
                 .find(|(_, local)| local.place == *source)
         });
     let (observed_root, access, custody_ok, err_msg) = if let Some((producer, local)) =
@@ -603,7 +603,7 @@ pub(crate) fn validate_scalar_structural_field(
     {
         let (root, access) = match module
             .structural_type(local.structural_type)
-            .map(|d| &d.shape)
+            .map(|declaration| &declaration.shape)
         {
             Some(StructuralTypeShape::Reference { referent, access }) => (*referent, *access),
             _ => (
@@ -636,7 +636,7 @@ pub(crate) fn validate_scalar_structural_field(
             .block(&block)?
             .structural_parameters
             .get(position as usize)
-            .filter(|p| p.place == *source && p.position == position)
+            .filter(|parameter| parameter.place == *source && parameter.position == position)
     }) {
         let owned = owns_observed_storage(module, parameter.structural_type, parameter.access);
         let ok = (owned || parameter.multiplicity != StructuralMultiplicity::Linear)

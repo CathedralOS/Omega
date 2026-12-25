@@ -816,7 +816,10 @@ impl<'a> Prover<'a> {
                         return Ok(node(
                             goal.clone(),
                             ProofRule::ConjunctionIntroduction(
-                                proofs.into_iter().map(|p| Arc::new(p.unwrap())).collect(),
+                                proofs
+                                    .into_iter()
+                                    .map(|proof| Arc::new(proof.unwrap()))
+                                    .collect(),
                             ),
                         ));
                     }
@@ -863,7 +866,10 @@ impl<'a> Prover<'a> {
                     return Ok(node(
                         goal.clone(),
                         ProofRule::ConjunctionIntroduction(
-                            proofs.into_iter().map(|p| Arc::new(p.unwrap())).collect(),
+                            proofs
+                                .into_iter()
+                                .map(|proof| Arc::new(proof.unwrap()))
+                                .collect(),
                         ),
                     ));
                 }

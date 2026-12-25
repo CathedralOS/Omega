@@ -988,54 +988,102 @@ fn same_rank_computation(
         ) => left == right,
         (
             OperationKind::ExactIntegerAdd {
-                left: a, right: b, ..
+                left: first_left,
+                right: first_right,
+                ..
             },
             OperationKind::ExactIntegerAdd {
-                left: c, right: d, ..
+                left: second_left,
+                right: second_right,
+                ..
             },
         )
         | (
-            OperationKind::SaturatingIntegerAdd { left: a, right: b },
-            OperationKind::SaturatingIntegerAdd { left: c, right: d },
+            OperationKind::SaturatingIntegerAdd {
+                left: first_left,
+                right: first_right,
+            },
+            OperationKind::SaturatingIntegerAdd {
+                left: second_left,
+                right: second_right,
+            },
         )
         | (
-            OperationKind::WrappingIntegerAdd { left: a, right: b },
-            OperationKind::WrappingIntegerAdd { left: c, right: d },
+            OperationKind::WrappingIntegerAdd {
+                left: first_left,
+                right: first_right,
+            },
+            OperationKind::WrappingIntegerAdd {
+                left: second_left,
+                right: second_right,
+            },
         )
         | (
             OperationKind::ExactIntegerSubtract {
-                left: a, right: b, ..
+                left: first_left,
+                right: first_right,
+                ..
             },
             OperationKind::ExactIntegerSubtract {
-                left: c, right: d, ..
+                left: second_left,
+                right: second_right,
+                ..
             },
         )
         | (
-            OperationKind::SaturatingIntegerSubtract { left: a, right: b },
-            OperationKind::SaturatingIntegerSubtract { left: c, right: d },
+            OperationKind::SaturatingIntegerSubtract {
+                left: first_left,
+                right: first_right,
+            },
+            OperationKind::SaturatingIntegerSubtract {
+                left: second_left,
+                right: second_right,
+            },
         )
         | (
-            OperationKind::WrappingIntegerSubtract { left: a, right: b },
-            OperationKind::WrappingIntegerSubtract { left: c, right: d },
+            OperationKind::WrappingIntegerSubtract {
+                left: first_left,
+                right: first_right,
+            },
+            OperationKind::WrappingIntegerSubtract {
+                left: second_left,
+                right: second_right,
+            },
         )
         | (
             OperationKind::ExactIntegerMultiply {
-                left: a, right: b, ..
+                left: first_left,
+                right: first_right,
+                ..
             },
             OperationKind::ExactIntegerMultiply {
-                left: c, right: d, ..
+                left: second_left,
+                right: second_right,
+                ..
             },
         )
         | (
-            OperationKind::SaturatingIntegerMultiply { left: a, right: b },
-            OperationKind::SaturatingIntegerMultiply { left: c, right: d },
+            OperationKind::SaturatingIntegerMultiply {
+                left: first_left,
+                right: first_right,
+            },
+            OperationKind::SaturatingIntegerMultiply {
+                left: second_left,
+                right: second_right,
+            },
         )
         | (
-            OperationKind::WrappingIntegerMultiply { left: a, right: b },
-            OperationKind::WrappingIntegerMultiply { left: c, right: d },
+            OperationKind::WrappingIntegerMultiply {
+                left: first_left,
+                right: first_right,
+            },
+            OperationKind::WrappingIntegerMultiply {
+                left: second_left,
+                right: second_right,
+            },
         ) => {
-            same_rank_computation(values, operations, *a, *c, budget)
-                && same_rank_computation(values, operations, *b, *d, budget)
+            same_rank_computation(values, operations, *first_left, *second_left, budget)
+                && same_rank_computation(values, operations, *first_right, *second_right, budget)
         }
         _ => false,
     }

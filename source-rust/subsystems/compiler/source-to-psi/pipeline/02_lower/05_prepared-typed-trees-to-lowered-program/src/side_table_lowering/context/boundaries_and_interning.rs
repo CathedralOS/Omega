@@ -704,7 +704,7 @@ impl<'a> SideTableContext<'a> {
             return existing_id;
         }
         let len_label = match length {
-            ArrayExtent::Literal(n) => format!("{n}"),
+            ArrayExtent::Literal(literal_length) => format!("{literal_length}"),
             ArrayExtent::Application(app) => format!("app#{}", app.get()),
             ArrayExtent::Parameter { .. } => "param".to_owned(),
         };

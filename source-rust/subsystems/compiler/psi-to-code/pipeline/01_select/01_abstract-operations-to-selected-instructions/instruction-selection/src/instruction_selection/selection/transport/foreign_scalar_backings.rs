@@ -599,13 +599,13 @@ mod coordinate_bucket_tests {
         for step in 1usize..=24 {
             let source = arg(step as u64 + 1, &[1]);
             let place = source.place;
-            let idx = coordinates.len();
+            let bucket_index = coordinates.len();
             coordinates.push(Coordinate {
                 function: step % 4,
                 source,
                 backing: false,
             });
-            index.record(&coordinates, idx, step % 4, place);
+            index.record(&coordinates, bucket_index, step % 4, place);
         }
         assert!(!index.slots.is_empty());
         assert_eq!(index.find_exact(&coordinates, 0, &arg(1, &[0])), Some(0));

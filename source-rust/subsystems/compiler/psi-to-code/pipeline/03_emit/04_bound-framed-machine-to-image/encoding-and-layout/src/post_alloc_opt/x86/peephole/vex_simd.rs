@@ -132,8 +132,8 @@ pub(super) fn is_vec_dead_from(
         if row.bytes.is_empty() {
             continue;
         }
-        let d = decode_x86_64(&row.bytes);
-        if !d.is_barrier {
+        let decoded = decode_x86_64(&row.bytes);
+        if !decoded.is_barrier {
             // Pure GPR instruction does not read or write XMM/YMM/ZMM registers.
             continue;
         }
@@ -281,12 +281,12 @@ pub(super) fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-pub(super) fn insert_high_lane(dst: u8, low: u8, high: u8) -> EncodedInsn16 {
+pub(super) fn insert_high_lane(destination: u8, low: u8, high: u8) -> EncodedInsn16 {
     // VINSERTF128 ymm_dst, ymm_low, xmm_high, 1 (AVX, like the reload).
     let mut bytes = EncodedInsn16::empty();
     VexPrefix {
         evex: false,
-        r: dst >> 3,
+        r: destination >> 3,
         x: 0,
         b: high >> 3,
         map: 3,
@@ -298,7 +298,7 @@ pub(super) fn insert_high_lane(dst: u8, low: u8, high: u8) -> EncodedInsn16 {
         modrm_idx: 4,
     }
     .emit(&mut bytes);
-    bytes.extend_from_slice(&[0xc0 | (dst & 7) << 3 | (high & 7), 1]);
+    bytes.extend_from_slice(&[0xc0 | (destination & 7) << 3 | (high & 7), 1]);
     bytes
 }
 
@@ -339,14 +339,14 @@ pub(in crate::post_alloc_opt) fn forward_stack_lanes(
     let mut changed = false;
     // Visit later addresses first. Splitting a reload creates a compound
     // span that must remain a barrier to the SIMD decoder.
-    for i in (0..rows.len()).rev() {
-        let Some((ptr, addr)) = match_lea64(&rows[i].bytes) else {
+    for row_index in (0..rows.len()).rev() {
+        let Some((pointer_reg, addr)) = match_lea64(&rows[row_index].bytes) else {
             continue;
         };
         let Some((4, start)) = addr.base_and_offset() else {
             continue;
         };
-        if ptr == 4 || start < 0 {
+        if pointer_reg == 4 || start < 0 {
             continue;
         }
         let mut output = None;
@@ -354,14 +354,14 @@ pub(in crate::post_alloc_opt) fn forward_stack_lanes(
         let mut count = 0usize;
         let mut overwritten = 0u32;
         let mut may_alias = false;
-        for (distance, row) in rows[i + 1..].iter_mut().enumerate() {
+        for (distance, row) in rows[row_index + 1..].iter_mut().enumerate() {
             match vector_move(&row.bytes) {
-                Some(VectorMove::StoreLane(4, offset, src))
+                Some(VectorMove::StoreLane(4, offset, source_reg))
                     if overwritten == 0
                         && count < lanes.len()
                         && offset == start + 16 * count as i64 =>
                 {
-                    lanes[count] = src;
+                    lanes[count] = source_reg;
                     count += 1;
                 }
                 Some(VectorMove::StoreWide(base, offset)) if overwritten != 0 => {
@@ -374,8 +374,8 @@ pub(in crate::post_alloc_opt) fn forward_stack_lanes(
                         break;
                     }
                 }
-                Some(VectorMove::LoadWide(base, offset, dst))
-                    if base == ptr && offset >= 0 && offset % 16 == 0 =>
+                Some(VectorMove::LoadWide(base, offset, destination_reg))
+                    if base == pointer_reg && offset >= 0 && offset % 16 == 0 =>
                 {
                     let lane = (offset / 16) as usize;
                     if lane + 1 >= count {
@@ -392,8 +392,8 @@ pub(in crate::post_alloc_opt) fn forward_stack_lanes(
                     if overwritten & ((1 << low) | (1 << high)) != 0 {
                         break;
                     }
-                    insert_high_lane(dst, low, high).write_into(&mut row.bytes);
-                    overwritten |= 1 << dst;
+                    insert_high_lane(destination_reg, low, high).write_into(&mut row.bytes);
+                    overwritten |= 1 << destination_reg;
                     changed = true;
                 }
                 // Before the first store only the stack pointer and the
@@ -404,7 +404,7 @@ pub(in crate::post_alloc_opt) fn forward_stack_lanes(
                     if let Some((reg, address)) = match_lea64(&row.bytes)
                         && let Some((4, offset)) = address.base_and_offset()
                         && reg != 4
-                        && reg != ptr
+                        && reg != pointer_reg
                     {
                         output = Some((reg, offset));
                     } else if decode_vex_simd_gpr_reads(&row.bytes).is_none() {

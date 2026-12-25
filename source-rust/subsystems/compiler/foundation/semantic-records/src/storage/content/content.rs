@@ -196,11 +196,13 @@ fn eq_content_projection_scalar_iterative(
             continue;
         }
         let equal = match (left, right) {
-            (SubjectField(a), SubjectField(b))
-            | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a == b,
-            (Natural(a), Natural(b)) => a == b,
-            (Successor(a), Successor(b)) => {
-                current = (a.as_ref(), b.as_ref());
+            (SubjectField(left_value), SubjectField(right_value))
+            | (RuntimeScalarEmbedding(left_value), RuntimeScalarEmbedding(right_value)) => {
+                left_value == right_value
+            }
+            (Natural(left_value), Natural(right_value)) => left_value == right_value,
+            (Successor(left_value), Successor(right_value)) => {
+                current = (left_value.as_ref(), right_value.as_ref());
                 continue;
             }
             (Add(l1, r1), Add(l2, r2))
@@ -236,10 +238,14 @@ fn eq_content_projection_scalar_bounded(
     }
     let next_depth = depth - 1;
     match (left, right) {
-        (SubjectField(a), SubjectField(b))
-        | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a == b,
-        (Natural(a), Natural(b)) => a == b,
-        (Successor(a), Successor(b)) => eq_content_projection_scalar_bounded(a, b, next_depth),
+        (SubjectField(left_value), SubjectField(right_value))
+        | (RuntimeScalarEmbedding(left_value), RuntimeScalarEmbedding(right_value)) => {
+            left_value == right_value
+        }
+        (Natural(left_value), Natural(right_value)) => left_value == right_value,
+        (Successor(left_value), Successor(right_value)) => {
+            eq_content_projection_scalar_bounded(left_value, right_value, next_depth)
+        }
         (Add(l1, r1), Add(l2, r2))
         | (Subtract(l1, r1), Subtract(l2, r2))
         | (Multiply(l1, r1), Multiply(l2, r2)) => {
@@ -291,11 +297,13 @@ fn cmp_content_projection_scalar_iterative(
             return rank;
         }
         let order = match (left, right) {
-            (SubjectField(a), SubjectField(b))
-            | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a.cmp(b),
-            (Natural(a), Natural(b)) => a.cmp(b),
-            (Successor(a), Successor(b)) => {
-                current = (a.as_ref(), b.as_ref());
+            (SubjectField(left_value), SubjectField(right_value))
+            | (RuntimeScalarEmbedding(left_value), RuntimeScalarEmbedding(right_value)) => {
+                left_value.cmp(right_value)
+            }
+            (Natural(left_value), Natural(right_value)) => left_value.cmp(right_value),
+            (Successor(left_value), Successor(right_value)) => {
+                current = (left_value.as_ref(), right_value.as_ref());
                 continue;
             }
             (Add(l1, r1), Add(l2, r2))
@@ -336,10 +344,14 @@ fn cmp_content_projection_scalar_bounded(
     }
     let next_depth = depth - 1;
     match (left, right) {
-        (SubjectField(a), SubjectField(b))
-        | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a.cmp(b),
-        (Natural(a), Natural(b)) => a.cmp(b),
-        (Successor(a), Successor(b)) => cmp_content_projection_scalar_bounded(a, b, next_depth),
+        (SubjectField(left_value), SubjectField(right_value))
+        | (RuntimeScalarEmbedding(left_value), RuntimeScalarEmbedding(right_value)) => {
+            left_value.cmp(right_value)
+        }
+        (Natural(left_value), Natural(right_value)) => left_value.cmp(right_value),
+        (Successor(left_value), Successor(right_value)) => {
+            cmp_content_projection_scalar_bounded(left_value, right_value, next_depth)
+        }
         (Add(l1, r1), Add(l2, r2))
         | (Subtract(l1, r1), Subtract(l2, r2))
         | (Multiply(l1, r1), Multiply(l2, r2)) => {

@@ -106,7 +106,7 @@ pub(in crate::encoding::encode::membership) fn ordinal(value: &str) -> Result<()
         }
         parsed = parsed
             .checked_mul(10)
-            .and_then(|acc| acc.checked_add(u32::from(byte - b'0')))
+            .and_then(|accumulator| accumulator.checked_add(u32::from(byte - b'0')))
             .ok_or(Error::MalformedIdentity)?;
     }
     Ok(())

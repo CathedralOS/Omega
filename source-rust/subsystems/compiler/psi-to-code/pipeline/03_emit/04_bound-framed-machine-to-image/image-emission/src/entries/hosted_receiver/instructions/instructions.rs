@@ -80,7 +80,7 @@ fn expected_addresses(
             .ok_or_else(invalid)?,
         bss_address
             .checked_add(partitions.stack_offset)
-            .and_then(|v| v.checked_add(partitions.stack_byte_count))
+            .and_then(|value| value.checked_add(partitions.stack_byte_count))
             .ok_or_else(invalid)?,
         bss_address
             .checked_add(partitions.allocation_offset)

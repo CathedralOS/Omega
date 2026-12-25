@@ -100,13 +100,20 @@ fn record_into(bytes: &mut Vec<u8>, node: &SchemaNode) {
             span(bytes, 20, value.multiplicity.as_bytes());
             // Published schema images reserve this empty span at word 22.
             span(bytes, 22, &[]);
-            span_numbers(bytes, 24, value.members.iter().map(|h| h.index() as u64));
+            span_numbers(
+                bytes,
+                24,
+                value.members.iter().map(|handle| handle.index() as u64),
+            );
             span_numbers(bytes, 26, value.retired_identities.iter().copied());
             if !value.parameter_references.is_empty() {
                 span_numbers(
                     bytes,
                     28,
-                    value.parameter_references.iter().map(|h| h.index() as u64),
+                    value
+                        .parameter_references
+                        .iter()
+                        .map(|handle| handle.index() as u64),
                 );
             }
             let params_start = bytes.len() as u64;
@@ -138,7 +145,10 @@ fn record_into(bytes: &mut Vec<u8>, node: &SchemaNode) {
             span_numbers(
                 bytes,
                 28,
-                value.nominal_references.iter().map(|h| h.index() as u64),
+                value
+                    .nominal_references
+                    .iter()
+                    .map(|handle| handle.index() as u64),
             );
         }
         SchemaNode::Case(value) => {
@@ -151,7 +161,10 @@ fn record_into(bytes: &mut Vec<u8>, node: &SchemaNode) {
             span_numbers(
                 bytes,
                 24,
-                value.payload_fields.iter().map(|h| h.index() as u64),
+                value
+                    .payload_fields
+                    .iter()
+                    .map(|handle| handle.index() as u64),
             );
             span_numbers(bytes, 26, value.retired_payload_identities.iter().copied());
         }

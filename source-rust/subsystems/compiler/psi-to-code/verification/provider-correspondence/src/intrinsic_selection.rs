@@ -141,7 +141,7 @@ pub fn visit_selected_intrinsics<'a, S: AsRef<str>>(
             index
                 .binary_search_by_key(&requirement, |(name, _)| *name)
                 .ok()
-                .and_then(|pos| index[pos].1)
+                .and_then(|entry_position| index[entry_position].1)
         } else {
             let mut matching_boundaries = boundaries
                 .iter()

@@ -70,9 +70,9 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
         .hardware_entry()
         .is_some_and(AssemblyHardwareEntry::enters_with_user_gs);
     if !enters_with_user_gs
-        && !machine.operations().any(|op| {
+        && !machine.operations().any(|operation| {
             matches!(
-                op.kind,
+                operation.kind,
                 OperationKind::RegisterAccess {
                     event: RegisterAccessEvent::SwapGsBase,
                     ..
@@ -87,7 +87,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
         .blocks
         .iter()
         .enumerate()
-        .all(|(i, b)| b.id.get() == (i as u64) + 1);
+        .all(|(index, block)| block.id.get() == (index as u64) + 1);
     let sorted_blocks: Vec<(BlockId, usize)> = if dense_blocks || machine.blocks.len() <= 8 {
         Vec::new()
     } else {
@@ -95,7 +95,7 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
             .blocks
             .iter()
             .enumerate()
-            .map(|(i, b)| (b.id, i))
+            .map(|(index, block)| (block.id, index))
             .collect();
         // Stable sort preserves first-match semantics of `Iterator::position`.
         if !entries.is_sorted_by_key(|&(id, _)| id) {
@@ -109,13 +109,13 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
             return (slot < machine.blocks.len()).then_some(slot);
         }
         if !sorted_blocks.is_empty() {
-            let pos = sorted_blocks.partition_point(|&(bid, _)| bid < id);
+            let position = sorted_blocks.partition_point(|&(bid, _)| bid < id);
             return sorted_blocks
-                .get(pos)
+                .get(position)
                 .filter(|&&(bid, _)| bid == id)
-                .map(|&(_, idx)| idx);
+                .map(|&(_, index)| index);
         }
-        machine.blocks.iter().position(|b| b.id == id)
+        machine.blocks.iter().position(|block| block.id == id)
     };
     let Some(entry_idx) = block_index(machine.entry) else {
         return Ok(());
@@ -129,11 +129,11 @@ fn validate_machine(machine: &TerminalMachine) -> Checked<()> {
     });
     let mut worklist = vec![entry_idx];
 
-    while let Some(idx) = worklist.pop() {
-        let Some(mut regime) = entry_states[idx] else {
+    while let Some(current_index) = worklist.pop() {
+        let Some(mut regime) = entry_states[current_index] else {
             continue;
         };
-        let block = &machine.blocks[idx];
+        let block = &machine.blocks[current_index];
         let mut halted = false;
         for operation in &block.operations {
             match &operation.kind {

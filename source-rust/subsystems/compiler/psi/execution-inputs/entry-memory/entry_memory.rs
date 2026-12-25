@@ -413,7 +413,9 @@ fn initialize_record(
         let bytes = contents
             .get(start..end)
             .ok_or("private entry RAM field lies outside its allocation")?;
-        let overlaps = (start..end).any(|pos| (initialized[pos >> 6] & (1u64 << (pos & 63))) != 0);
+        let overlaps = (start..end).any(|bit_position| {
+            (initialized[bit_position >> 6] & (1u64 << (bit_position & 63))) != 0
+        });
         if overlaps || projection.logical_scalar != scalar {
             return Err(
                 "private entry RAM field encoding overlaps or changes its scalar carrier".into(),
@@ -508,8 +510,8 @@ fn initialize_record(
             byte_width: width,
             value,
         });
-        for pos in start..end {
-            initialized[pos >> 6] |= 1u64 << (pos & 63);
+        for byte_position in start..end {
+            initialized[byte_position >> 6] |= 1u64 << (byte_position & 63);
         }
     }
     if initializers.len() > 1 {

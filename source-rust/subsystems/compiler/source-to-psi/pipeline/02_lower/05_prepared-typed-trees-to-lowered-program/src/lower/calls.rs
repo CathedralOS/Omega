@@ -399,13 +399,13 @@ pub(crate) fn publish_write_frames(
                         let services = &module.interfaces.services;
                         let row = usize::try_from(service.get() - 1)
                             .ok()
-                            .and_then(|pos| services.get(pos))
+                            .and_then(|service_index| services.get(service_index))
                             .filter(|row| row.id == service)
                             .or_else(|| {
                                 services
                                     .binary_search_by_key(&service, |row| row.id)
                                     .ok()
-                                    .map(|pos| &services[pos])
+                                    .map(|service_index| &services[service_index])
                             })?;
                         module.identities.text(row.identity)
                     },

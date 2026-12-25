@@ -212,22 +212,22 @@ pub(super) fn data_auto_cleanup_symbol(
     policy: &StaticMachineArgument,
 ) -> Result<Option<u32>, Vec<Diagnostic>> {
     let ast = &declarations.syntax.ast;
-    let err = || unavailable("the resolved cleanup machine");
+    let unavailable_error = || unavailable("the resolved cleanup machine");
     let extract_callable = |expr: ExpressionHandle| -> Result<u32, Vec<Diagnostic>> {
         let Some([target]) = call_arguments(declarations, files, expr, REFLECT_MODULE, "callable")
         else {
-            return Err(err());
+            return Err(unavailable_error());
         };
         declarations
             .syntax
             .resolved
             .expression_symbol(&declarations.syntax.dense_index, *target)
             .map(|sym| sym.raw())
-            .ok_or_else(err)
+            .ok_or_else(unavailable_error)
     };
     if let Some(application) = policy.application.as_ref() {
         if application.member.is_valid() || !application.lifetime_arguments.is_empty() {
-            return Err(err());
+            return Err(unavailable_error());
         }
         return match application.arguments.as_ref() {
             [cleanup]
@@ -239,7 +239,7 @@ pub(super) fn data_auto_cleanup_symbol(
                     "DroppedBy",
                 ) =>
             {
-                let expr = argument_value(declarations, cleanup).ok_or_else(err)?;
+                let expr = argument_value(declarations, cleanup).ok_or_else(unavailable_error)?;
                 Ok(Some(extract_callable(expr)?))
             }
             [_] if library_member(declarations, files, &policy.path, LAYOUT_MODULE, "IssuedBy")
@@ -270,15 +270,15 @@ pub(super) fn data_auto_cleanup_symbol(
             {
                 Ok(None)
             }
-            _ => Err(err()),
+            _ => Err(unavailable_error()),
         };
     }
     let [alias] = policy.path.as_ref() else {
-        return Err(err());
+        return Err(unavailable_error());
     };
     let alias_name = alias.as_str(ast);
     let caller_source = alias.source_span().source_id;
-    let caller_file = files.get(caller_source).ok_or_else(err)?;
+    let caller_file = files.get(caller_source).ok_or_else(unavailable_error)?;
     let mut matches = ast
         .root_item_handles()
         .iter()
@@ -310,7 +310,7 @@ pub(super) fn data_auto_cleanup_symbol(
             Some(witness)
         });
     let (Some(witness), None) = (matches.next(), matches.next()) else {
-        return Err(err());
+        return Err(unavailable_error());
     };
     let mut plan_machines = ast
         .items
@@ -326,10 +326,10 @@ pub(super) fn data_auto_cleanup_symbol(
             | ConformanceMember::Selection { .. } => None,
         });
     let (Some(plan_machine), None) = (plan_machines.next(), plan_machines.next()) else {
-        return Err(err());
+        return Err(unavailable_error());
     };
     let [state_handle] = ast.items.state_handles(plan_machine.states) else {
-        return Err(err());
+        return Err(unavailable_error());
     };
     let statements = ast
         .items
@@ -346,7 +346,7 @@ pub(super) fn data_auto_cleanup_symbol(
             )
         {
             if found.is_some() {
-                return Err(err());
+                return Err(unavailable_error());
             }
             found = Some(extract_callable(*cleanup_expr)?);
         }
@@ -767,7 +767,7 @@ fn review_named_access_policy(
                             };
                             let index = index_lit
                                 .value_bignum()
-                                .and_then(|v| v.to_string().parse::<usize>().ok())
+                                .and_then(|value| value.to_string().parse::<usize>().ok())
                                 .ok_or_else(domain_err)?;
                             if index != observations.len() {
                                 return Err(domain_err());
@@ -799,7 +799,7 @@ fn review_named_access_policy(
                             };
                             let count = count_lit
                                 .value_bignum()
-                                .and_then(|v| v.to_string().parse::<usize>().ok())
+                                .and_then(|value| value.to_string().parse::<usize>().ok())
                                 .ok_or_else(domain_err)?;
                             explicit_field_count = Some(count);
                             continue;
@@ -1681,7 +1681,7 @@ pub(super) fn populate_domain_uses(
                         if (other_name == full_path || other_name == leaf_name)
                             && files
                                 .file_at(other.name.source_span())
-                                .is_some_and(|f| f.source_id == owner_file.source_id)
+                                .is_some_and(|file| file.source_id == owner_file.source_id)
                             && let Some(other_sym) =
                                 syntax.resolved.item_symbol(&syntax.dense_index, candidate)
                         {

@@ -248,9 +248,9 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
             .kind
             .call_target()
             .and_then(|_| self.calls.find(instruction.id));
-        if record.is_some_and(|r| {
+        if record.is_some_and(|call_record| {
             Some(selected_instructions::SelectedCallTarget::from_native(
-                r.call.target,
+                call_record.call.target,
             )) != instruction.kind.call_target()
         }) {
             return Err(MachineEffectError::ConstraintEffectMismatch {
@@ -448,11 +448,11 @@ impl<'a> SortedCalls<'a> {
             Self::Borrowed(calls) => calls
                 .binary_search_by_key(&instruction, |call| call.instruction)
                 .ok()
-                .map(|i| &calls[i]),
+                .map(|call_index| &calls[call_index]),
             Self::Sorted(calls) => calls
                 .binary_search_by_key(&instruction, |call| call.instruction)
                 .ok()
-                .map(|i| calls[i]),
+                .map(|call_index| calls[call_index]),
         }
     }
 }
@@ -495,14 +495,20 @@ impl<'a> ForeignCallIndex<'a> {
             Self::Borrowed(calls) => calls
                 .binary_search_by_key(&instruction.id, |call| call.instruction)
                 .ok()
-                .is_some_and(|pos| {
-                    (pos == 0 || calls[pos - 1].instruction != instruction.id)
-                        && (pos + 1 == calls.len() || calls[pos + 1].instruction != instruction.id)
+                .is_some_and(|call_position| {
+                    (call_position == 0 || calls[call_position - 1].instruction != instruction.id)
+                        && (call_position + 1 == calls.len()
+                            || calls[call_position + 1].instruction != instruction.id)
                 }),
-            Self::SortedIds(ids) => ids.binary_search(&instruction.id).ok().is_some_and(|pos| {
-                (pos == 0 || ids[pos - 1] != instruction.id)
-                    && (pos + 1 == ids.len() || ids[pos + 1] != instruction.id)
-            }),
+            Self::SortedIds(ids) => {
+                ids.binary_search(&instruction.id)
+                    .ok()
+                    .is_some_and(|id_position| {
+                        (id_position == 0 || ids[id_position - 1] != instruction.id)
+                            && (id_position + 1 == ids.len()
+                                || ids[id_position + 1] != instruction.id)
+                    })
+            }
         };
         is_unique.then_some(record)
     }

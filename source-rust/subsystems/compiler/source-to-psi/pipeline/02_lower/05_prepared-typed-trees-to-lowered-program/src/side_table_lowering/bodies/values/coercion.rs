@@ -1353,7 +1353,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             };
             if let Some(access) = borrowed
                 .iter()
-                .find_map(|&(pos, acc)| (pos == position).then_some(acc))
+                .find_map(|&(borrowed_index, borrowed_access)| {
+                    (borrowed_index == position).then_some(borrowed_access)
+                })
                 && (!matches!(arg_expr.kind, ExpressionKind::Borrow { .. })
                     || is_reinterpreting_borrow)
             {
@@ -1803,7 +1805,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && let Some(ValueType::Record(actual, qualification, regions)) = expr.result
             && self
                 .result_type
-                .is_some_and(|ret| qualification == ret.qualification())
+                .is_some_and(|result_type| qualification == result_type.qualification())
             && let Some(element) = self.mutable_slice_element(actual, ref_rec_id)
         {
             let source = expr.source;

@@ -259,7 +259,7 @@ impl<'a> Scope<'a> {
                 };
                 let data_file = files
                     .file_at(data.name.source_span())
-                    .filter(|f| files.source_is_selected(f.source_id))
+                    .filter(|file| files.source_is_selected(file.source_id))
                     .ok_or_else(incomplete)?;
                 if self.public_owner().is_some()
                     && !data.is_public
@@ -271,8 +271,8 @@ impl<'a> Scope<'a> {
                     .items
                     .data_members(data.members)
                     .iter()
-                    .filter_map(|m| match m {
-                        DataMember::Variant(v) => Some(v),
+                    .filter_map(|member| match member {
+                        DataMember::Variant(variant) => Some(variant),
                         DataMember::Field(_) | DataMember::Retired(_) => None,
                     })
                     .nth(ordinal as usize)
@@ -305,7 +305,7 @@ impl<'a> Scope<'a> {
                         syntax
                             .resolved
                             .variant_owner(sym)
-                            .map(|(p, o)| (p, Some(o)))
+                            .map(|(owner, ordinal)| (owner, Some(ordinal)))
                             .or(Some((sym, None)))
                     })
                     .ok_or_else(incomplete)?;
@@ -320,7 +320,7 @@ impl<'a> Scope<'a> {
                 };
                 let data_file = files
                     .file_at(data.name.source_span())
-                    .filter(|f| files.source_is_selected(f.source_id))
+                    .filter(|file| files.source_is_selected(file.source_id))
                     .ok_or_else(incomplete)?;
                 if self.public_owner().is_some()
                     && !data.is_public
@@ -343,16 +343,16 @@ impl<'a> Scope<'a> {
                         .items
                         .data_members(data.members)
                         .iter()
-                        .filter_map(|m| match m {
-                            DataMember::Variant(v) => Some(v),
+                        .filter_map(|member| match member {
+                            DataMember::Variant(variant) => Some(variant),
                             DataMember::Field(_) | DataMember::Retired(_) => None,
                         })
                         .nth(ord as usize)
                         .ok_or_else(incomplete)?;
-                    let mut c = data_identity.clone();
-                    c.path.push_str("::");
-                    c.path.push_str(variant.name.as_str(ast));
-                    Some(c)
+                    let mut case_identity = data_identity.clone();
+                    case_identity.path.push_str("::");
+                    case_identity.path.push_str(variant.name.as_str(ast));
+                    Some(case_identity)
                 } else {
                     None
                 };
@@ -611,8 +611,10 @@ impl<'a> Scope<'a> {
                             == Some(symbol)
                         {
                             match member {
-                                syntax_trees::item::ConformanceMember::Machine(m)
-                                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
+                                syntax_trees::item::ConformanceMember::Machine(member)
+                                | syntax_trees::item::ConformanceMember::Synthesized(member) => {
+                                    Some(member)
+                                }
                                 syntax_trees::item::ConformanceMember::TraitDefault { .. }
                                 | syntax_trees::item::ConformanceMember::Selection { .. } => None,
                             }
@@ -635,7 +637,7 @@ impl<'a> Scope<'a> {
                     .items
                     .state_handles(callee.states)
                     .first()
-                    .map(|&s| ast.items.state(s))
+                    .map(|&state_handle| ast.items.state(state_handle))
                     .ok_or_else(incomplete)?;
                 if !state.return_type.is_valid() {
                     return Err(incomplete());
@@ -829,7 +831,7 @@ impl<'a> Scope<'a> {
                 .ok_or_else(incomplete)?;
             let data_file = files
                 .file_at(feature_data.name.source_span())
-                .filter(|f| files.source_is_selected(f.source_id))
+                .filter(|file| files.source_is_selected(file.source_id))
                 .ok_or_else(incomplete)?;
             let data_path = format!(
                 "{}::{}",

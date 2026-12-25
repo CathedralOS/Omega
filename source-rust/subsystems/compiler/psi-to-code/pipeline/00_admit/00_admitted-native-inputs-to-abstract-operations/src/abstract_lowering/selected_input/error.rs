@@ -26,42 +26,56 @@ pub enum ArtifactLoweringError {
 }
 
 impl std::fmt::Display for ArtifactLoweringError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TargetContext(reason) => f.write_str(reason),
-            Self::Lowering(error) => write!(f, "{error}"),
+            Self::TargetContext(reason) => formatter.write_str(reason),
+            Self::Lowering(error) => write!(formatter, "{error}"),
             Self::AccessViewEstablishmentUnexpected { machine, position } => {
-                write!(f, "unexpected access view at {machine:?} input {position}")
+                write!(
+                    formatter,
+                    "unexpected access view at {machine:?} input {position}"
+                )
             }
             Self::AccessViewEstablishmentDuplicate { machine, position } => {
-                write!(f, "duplicate access view at {machine:?} input {position}")
+                write!(
+                    formatter,
+                    "duplicate access view at {machine:?} input {position}"
+                )
             }
             Self::AccessViewEstablishmentBackingUndeclared(ty) => {
-                write!(f, "access view backing type {ty:?} is undeclared")
+                write!(formatter, "access view backing type {ty:?} is undeclared")
             }
             Self::AccessViewEstablishmentQualificationUndeclared(domain) => {
-                write!(f, "access view qualification {domain:?} is undeclared")
+                write!(
+                    formatter,
+                    "access view qualification {domain:?} is undeclared"
+                )
             }
             Self::AccessViewEstablishmentQualificationCarrier(domain) => {
                 write!(
-                    f,
+                    formatter,
                     "access view qualification {domain:?} has a different carrier"
                 )
             }
             Self::AccessViewEstablishmentAliasing(identity) => {
-                write!(f, "exclusive access views overlap on referent {identity}")
+                write!(
+                    formatter,
+                    "exclusive access views overlap on referent {identity}"
+                )
             }
             Self::AccessViewInputsRequireCustodyLowering => {
-                f.write_str("entry access view requires checked custody")
+                formatter.write_str("entry access view requires checked custody")
             }
             Self::AccessViewEstablishmentQualificationsNonCanonical => {
-                f.write_str("access view qualifications are noncanonical")
+                formatter.write_str("access view qualifications are noncanonical")
             }
             Self::AccessViewEstablishmentRangeUnresolved => {
-                f.write_str("access view range is unresolved")
+                formatter.write_str("access view range is unresolved")
             }
             #[cfg(test)]
-            Self::TargetSelectionRequired => f.write_str("a default machine entry is required"),
+            Self::TargetSelectionRequired => {
+                formatter.write_str("a default machine entry is required")
+            }
         }
     }
 }

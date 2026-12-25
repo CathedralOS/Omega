@@ -358,20 +358,20 @@ impl Normalization {
             if other == id {
                 self.key_count -= 1;
                 let mut empty = slot;
-                let mut cur = (empty + 1) & mask;
+                let mut cursor = (empty + 1) & mask;
                 loop {
-                    let cur_stored = self.key_buckets[cur];
+                    let cur_stored = self.key_buckets[cursor];
                     if cur_stored == 0 {
                         self.key_buckets[empty] = 0;
                         return;
                     }
                     let cur_id = (cur_stored - 1) as usize;
                     let home = Self::hash_value(&self.active_keys[cur_id]) & mask;
-                    if empty.wrapping_sub(home) & mask < cur.wrapping_sub(home) & mask {
+                    if empty.wrapping_sub(home) & mask < cursor.wrapping_sub(home) & mask {
                         self.key_buckets[empty] = cur_stored;
-                        empty = cur;
+                        empty = cursor;
                     }
-                    cur = (cur + 1) & mask;
+                    cursor = (cursor + 1) & mask;
                 }
             }
             if self.active_keys[other] == self.active_keys[id] {

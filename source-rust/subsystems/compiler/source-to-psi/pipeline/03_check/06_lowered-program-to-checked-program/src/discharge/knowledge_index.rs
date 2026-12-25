@@ -88,12 +88,16 @@ fn filter_invalidated_cpu_supports(
         return;
     }
     rows.retain(|&row_idx| {
-        let idx = row_idx as usize;
-        let mentions_cpu = shared.propositions[idx]
+        let row_slot = row_idx as usize;
+        let mentions_cpu = shared.propositions[row_slot]
             .as_ref()
             .is_some_and(proposition_mentions_cpu_supports);
         !mentions_cpu
-            || !graph.vector_control_write_between(shared.row_points[idx], used_block, used_pos)
+            || !graph.vector_control_write_between(
+                shared.row_points[row_slot],
+                used_block,
+                used_pos,
+            )
     });
 }
 
@@ -112,13 +116,13 @@ pub(super) fn definition(
     values: &[ValueId],
 ) -> (bool, Option<ValueId>) {
     match row.justification {
-        Justification::OperationSemantics(op) => {
+        Justification::OperationSemantics(operation_id) => {
             let mut defined = None;
             for &value in values {
                 if matches!(
-                    tables.values.get(value).map(|v| v.origin),
+                    tables.values.get(value).map(|entry| entry.origin),
                     Some(terminal_check_tables::values::ValueOrigin::Operation(origin))
-                        if origin == op
+                        if origin == operation_id
                 ) {
                     match defined {
                         None => defined = Some(value),
@@ -161,7 +165,7 @@ pub(crate) enum NarrowedKnowledge<Assumption = Proposition> {
 
 #[derive(Clone, Copy)]
 struct BlockKnowledgeRow {
-    pos: usize,
+    position: usize,
     row_idx: u32,
 }
 
@@ -169,7 +173,7 @@ struct BlockKnowledgeRow {
 enum RowLocation {
     Block {
         block: semantic_vocabulary::BlockId,
-        pos: usize,
+        position: usize,
     },
     EdgeDominated {
         target: semantic_vocabulary::BlockId,
@@ -181,7 +185,7 @@ enum RowLocation {
 #[derive(Clone, Copy)]
 struct ValueRowRef {
     traversal_start: usize,
-    pos: usize,
+    position: usize,
     row_idx: u32,
 }
 
@@ -304,18 +308,18 @@ struct UsePoint<'graph> {
     graph: &'graph Graph,
     point: ProgramPoint,
     block: BlockId,
-    pos: usize,
+    position: usize,
     dominance: &'graph terminal_semantics::control_graph::DominanceInterval,
 }
 
 impl<'graph> UsePoint<'graph> {
     fn locate(graph: &'graph Graph, point: ProgramPoint) -> Checked<Self> {
-        let (block, pos, dominance) = graph.locate_with_dominance_info(point)?;
+        let (block, position, dominance) = graph.locate_with_dominance_info(point)?;
         Ok(Self {
             graph,
             point,
             block,
-            pos,
+            position,
             dominance,
         })
     }
@@ -337,11 +341,11 @@ impl NarrowingWalk<'_> {
             graph,
             point,
             block,
-            pos,
+            position,
             dominance,
         } = self.use_point;
         self.shared
-            .dominates_row(graph, row_idx as usize, point, block, pos, dominance)
+            .dominates_row(graph, row_idx as usize, point, block, position, dominance)
     }
 
     /// Follows pending values until no reachable row is left. Appended rows
@@ -349,14 +353,14 @@ impl NarrowingWalk<'_> {
     fn follow(&self, scratch: &mut NarrowingScratch) -> Checked<()> {
         let use_order = (
             self.use_point.dominance.traversal_start(),
-            self.use_point.pos,
+            self.use_point.position,
         );
         while !scratch.pending_values.is_empty() {
             while let Some(value) = scratch.pending_values.pop() {
                 let (start, end) = self.value_ranges[value as usize];
                 let entries = &self.value_rows[start as usize..end as usize];
                 let limit = entries
-                    .partition_point(|entry| (entry.traversal_start, entry.pos) <= use_order);
+                    .partition_point(|entry| (entry.traversal_start, entry.position) <= use_order);
                 for entry in &entries[..limit] {
                     if scratch.considered_rows.mark(entry.row_idx)
                         && self.dominates(entry.row_idx)?
@@ -456,9 +460,9 @@ impl SharedKnowledgeIndex {
     #[inline]
     pub(crate) fn row_prop_hash(&self, row_id: KnowledgeId, proposition: &Proposition) -> u64 {
         use std::hash::BuildHasher;
-        if let Ok(idx) = usize::try_from(row_id.get() - 1)
-            && self.row_ids.get(idx) == Some(&row_id)
-            && let Some(slot) = self.row_prop_hashes.get(idx)
+        if let Ok(row_slot) = usize::try_from(row_id.get() - 1)
+            && self.row_ids.get(row_slot) == Some(&row_id)
+            && let Some(slot) = self.row_prop_hashes.get(row_slot)
         {
             let cached = slot.load(std::sync::atomic::Ordering::Relaxed);
             if cached != 0 {
@@ -566,15 +570,15 @@ impl SharedKnowledgeIndex {
             row_is_axiom.push(is_axiom);
             let (location, sort_start, sort_pos) = match knowledge_row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
-                    let (block, pos, dom) =
+                    let (block, position, dom) =
                         graph.locate_with_dominance_info(knowledge_row.available_from)?;
                     let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
                     block_row_offsets[slot + 1] += 1;
-                    raw_block_rows.push((slot, BlockKnowledgeRow { pos, row_idx }));
+                    raw_block_rows.push((slot, BlockKnowledgeRow { position, row_idx }));
                     (
-                        RowLocation::Block { block, pos },
+                        RowLocation::Block { block, position },
                         dom.traversal_start(),
-                        pos,
+                        position,
                     )
                 }
                 ProgramPoint::Edge(edge) => {
@@ -603,17 +607,17 @@ impl SharedKnowledgeIndex {
                 }
                 if !complete || values.is_empty() {
                     always_kept.push(row_idx);
-                    for &val in values {
-                        distinct_values.push(val);
-                        flat_raw_vals.push(val);
+                    for &value in values {
+                        distinct_values.push(value);
+                        flat_raw_vals.push(value);
                     }
                     row_def_raw.push(None);
                     row_seeds_constraint.push(false);
                 } else {
-                    for &val in values {
-                        distinct_values.push(val);
-                        flat_raw_vals.push(val);
-                        raw_row_vals.push((val, sort_start, sort_pos, row_idx));
+                    for &value in values {
+                        distinct_values.push(value);
+                        flat_raw_vals.push(value);
+                        raw_row_vals.push((value, sort_start, sort_pos, row_idx));
                     }
                     let seeds = defined.is_none()
                         && !matches!(knowledge_row.justification, Justification::FormalType);
@@ -636,18 +640,24 @@ impl SharedKnowledgeIndex {
             edge_target_offsets[slot + 1] += edge_target_offsets[slot];
         }
         let mut block_cursor = block_row_offsets[..block_count].to_vec();
-        let mut block_rows = vec![BlockKnowledgeRow { pos: 0, row_idx: 0 }; raw_block_rows.len()];
+        let mut block_rows = vec![
+            BlockKnowledgeRow {
+                position: 0,
+                row_idx: 0
+            };
+            raw_block_rows.len()
+        ];
         for (slot, row) in raw_block_rows {
-            let pos = block_cursor[slot] as usize;
+            let write_index = block_cursor[slot] as usize;
             block_cursor[slot] += 1;
-            block_rows[pos] = row;
+            block_rows[write_index] = row;
         }
         for slot in 0..block_count {
             let start = block_row_offsets[slot] as usize;
             let end = block_row_offsets[slot + 1] as usize;
             let slice = &mut block_rows[start..end];
-            if slice.len() > 1 && !slice.is_sorted_by_key(|row| (row.pos, row.row_idx)) {
-                slice.sort_unstable_by_key(|row| (row.pos, row.row_idx));
+            if slice.len() > 1 && !slice.is_sorted_by_key(|row| (row.position, row.row_idx)) {
+                slice.sort_unstable_by_key(|row| (row.position, row.row_idx));
             }
         }
         let mut edge_target_rows = if raw_edge_target_rows.is_empty() {
@@ -656,9 +666,9 @@ impl SharedKnowledgeIndex {
             let mut edge_cursor = edge_target_offsets[..block_count].to_vec();
             let mut flat = vec![0u32; raw_edge_target_rows.len()];
             for (slot, row_idx) in raw_edge_target_rows {
-                let pos = edge_cursor[slot] as usize;
+                let write_index = edge_cursor[slot] as usize;
                 edge_cursor[slot] += 1;
-                flat[pos] = row_idx;
+                flat[write_index] = row_idx;
             }
             flat
         };
@@ -701,35 +711,35 @@ impl SharedKnowledgeIndex {
         }
         let max_val_slot = distinct_values
             .last()
-            .and_then(|val| usize::try_from(val.get() - 1).ok())
+            .and_then(|value| usize::try_from(value.get() - 1).ok())
             .unwrap_or(0);
         let mut val_dense =
             if !distinct_values.is_empty() && max_val_slot <= distinct_values.len() * 4 + 64 {
                 let mut map = vec![u32::MAX; max_val_slot + 1];
-                for (dense, &val) in distinct_values.iter().enumerate() {
-                    map[usize::try_from(val.get() - 1).expect("bounded value id")] = dense as u32;
+                for (dense, &value) in distinct_values.iter().enumerate() {
+                    map[usize::try_from(value.get() - 1).expect("bounded value id")] = dense as u32;
                 }
                 map
             } else {
                 Vec::new()
             };
-        let lookup_val = |val: ValueId| -> Option<u32> {
+        let lookup_val = |value: ValueId| -> Option<u32> {
             if !val_dense.is_empty() {
-                let slot = usize::try_from(val.get() - 1).ok()?;
+                let slot = usize::try_from(value.get() - 1).ok()?;
                 let mapped = *val_dense.get(slot)?;
                 (mapped != u32::MAX).then_some(mapped)
             } else {
                 distinct_values
-                    .binary_search(&val)
+                    .binary_search(&value)
                     .ok()
-                    .map(|idx| idx as u32)
+                    .map(|found_index| found_index as u32)
             }
         };
 
         let mut val_row_ranges = vec![(0u32, 0u32); distinct_values.len()];
         let mut counts = vec![0u32; distinct_values.len()];
-        for &(val, _, _, _) in &raw_row_vals {
-            if let Some(dense) = lookup_val(val) {
+        for &(value, _, _, _) in &raw_row_vals {
+            if let Some(dense) = lookup_val(value) {
                 counts[dense as usize] += 1;
             }
         }
@@ -745,18 +755,18 @@ impl SharedKnowledgeIndex {
         let mut val_rows = vec![
             ValueRowRef {
                 traversal_start: 0,
-                pos: 0,
+                position: 0,
                 row_idx: 0,
             };
             offset as usize
         ];
-        for (val, traversal_start, pos, row_idx) in raw_row_vals {
-            if let Some(dense) = lookup_val(val) {
+        for (value, traversal_start, position, row_idx) in raw_row_vals {
+            if let Some(dense) = lookup_val(value) {
                 let slot = write_pos[dense as usize] as usize;
                 write_pos[dense as usize] += 1;
                 val_rows[slot] = ValueRowRef {
                     traversal_start,
-                    pos,
+                    position,
                     row_idx,
                 };
             }
@@ -764,11 +774,12 @@ impl SharedKnowledgeIndex {
         for &(start, end) in &val_row_ranges {
             let slice = &mut val_rows[start as usize..end as usize];
             if slice.len() > 1
-                && !slice
-                    .is_sorted_by_key(|entry| (entry.traversal_start, entry.pos, entry.row_idx))
+                && !slice.is_sorted_by_key(|entry| {
+                    (entry.traversal_start, entry.position, entry.row_idx)
+                })
             {
                 slice.sort_unstable_by_key(|entry| {
-                    (entry.traversal_start, entry.pos, entry.row_idx)
+                    (entry.traversal_start, entry.position, entry.row_idx)
                 });
             }
         }
@@ -777,8 +788,8 @@ impl SharedKnowledgeIndex {
         let mut row_vals = Vec::with_capacity(flat_raw_vals.len());
         for &(raw_start, raw_end) in &row_val_slices {
             let out_start = row_vals.len() as u32;
-            for &val in &flat_raw_vals[raw_start as usize..raw_end as usize] {
-                if let Some(dense) = lookup_val(val) {
+            for &value in &flat_raw_vals[raw_start as usize..raw_end as usize] {
+                if let Some(dense) = lookup_val(value) {
                     row_vals.push(dense);
                 }
             }
@@ -793,8 +804,8 @@ impl SharedKnowledgeIndex {
         let mut def_counts = vec![0u32; val_count];
         let mut total_defs = 0u32;
         for (row_idx, def) in row_def_raw.into_iter().enumerate() {
-            if let Some(val) = def
-                && let Some(dense) = lookup_val(val)
+            if let Some(value) = def
+                && let Some(dense) = lookup_val(value)
             {
                 row_def_dense[row_idx] = dense;
                 def_counts[dense as usize] += 1;
@@ -841,12 +852,12 @@ impl SharedKnowledgeIndex {
                 while let Some(dense) = constraint_work.pop() {
                     let (d_start, d_end) = val_def_ranges[dense as usize];
                     for &row_idx in &val_def_rows[d_start as usize..d_end as usize] {
-                        let idx = row_idx as usize;
-                        if reaches[idx] {
+                        let row_slot = row_idx as usize;
+                        if reaches[row_slot] {
                             continue;
                         }
-                        reaches[idx] = true;
-                        let (v_start, v_end) = row_val_ranges[idx];
+                        reaches[row_slot] = true;
+                        let (v_start, v_end) = row_val_ranges[row_slot];
                         for &operand in &row_vals[v_start as usize..v_end as usize] {
                             if !val_constrained[operand as usize] {
                                 val_constrained[operand as usize] = true;
@@ -864,11 +875,11 @@ impl SharedKnowledgeIndex {
             for (dense, &(start, end)) in val_row_ranges.iter().enumerate() {
                 let cone_start = cone_rows.len() as u32;
                 for &entry in &val_rows[start as usize..end as usize] {
-                    let idx = entry.row_idx as usize;
-                    let def = row_def_dense[idx];
+                    let row_slot = entry.row_idx as usize;
+                    let def = row_def_dense[row_slot];
                     if def == u32::MAX
                         || def == dense as u32
-                        || (!def_reaches_constraint.is_empty() && def_reaches_constraint[idx])
+                        || (!def_reaches_constraint.is_empty() && def_reaches_constraint[row_slot])
                     {
                         cone_rows.push(entry);
                     }
@@ -942,16 +953,16 @@ impl SharedKnowledgeIndex {
         &self.row_vals[start as usize..end as usize]
     }
 
-    fn lookup_val(&self, val: ValueId) -> Option<u32> {
+    fn lookup_val(&self, value: ValueId) -> Option<u32> {
         if !self.val_dense.is_empty() {
-            let slot = usize::try_from(val.get() - 1).ok()?;
+            let slot = usize::try_from(value.get() - 1).ok()?;
             let mapped = *self.val_dense.get(slot)?;
             (mapped != u32::MAX).then_some(mapped)
         } else {
             self.distinct_values
-                .binary_search(&val)
+                .binary_search(&value)
                 .ok()
-                .map(|idx| idx as u32)
+                .map(|found_index| found_index as u32)
         }
     }
 
@@ -993,9 +1004,9 @@ impl SharedKnowledgeIndex {
         used_dom: &terminal_semantics::control_graph::DominanceInterval,
     ) -> Checked<bool> {
         match self.row_locations[row_idx] {
-            RowLocation::Block { block, pos } => {
+            RowLocation::Block { block, position } => {
                 if block == used_block {
-                    Ok(pos <= used_pos)
+                    Ok(position <= used_pos)
                 } else {
                     Ok(graph.dominance_of(block)?.dominates(used_dom))
                 }
@@ -1029,7 +1040,7 @@ impl SharedKnowledgeIndex {
         let mut total = self.strict_dom_block_count[used_slot]
             + self
                 .block_rows_of(used_slot)
-                .partition_point(|row| row.pos <= used_pos);
+                .partition_point(|row| row.position <= used_pos);
         for &row_idx in &self.extra_rows {
             if self.dominates_row(
                 graph,
@@ -1111,12 +1122,12 @@ impl SharedKnowledgeIndex {
         let mut assumptions = Vec::with_capacity(assumption_count);
         let mut axioms = Vec::with_capacity(axiom_count);
         for &row_idx in rows {
-            let idx = row_idx as usize;
-            let row = self.row_ids[idx];
-            let proposition = self.propositions[idx]
+            let row_slot = row_idx as usize;
+            let row = self.row_ids[row_slot];
+            let proposition = self.propositions[row_slot]
                 .as_ref()
                 .expect("validated proposition");
-            if self.row_is_axiom[idx] {
+            if self.row_is_axiom[row_slot] {
                 axiom_rows.push(row);
                 axioms.push(proposition.clone());
             } else {
@@ -1188,20 +1199,20 @@ impl KnowledgeIndex {
         let mut dense_vals = Vec::with_capacity(values.len());
         let mut pending_new_vals: Vec<(ValueId, usize)> = Vec::new();
         let dense_limit = (shared.distinct_values.len() + values.len()) * 4 + 64;
-        for &val in values {
-            if let Some(dense) = shared.lookup_val(val) {
+        for &value in values {
+            if let Some(dense) = shared.lookup_val(value) {
                 dense_vals.push(dense);
             } else if !shared.val_dense.is_empty()
-                && let Ok(slot) = usize::try_from(val.get() - 1)
+                && let Ok(slot) = usize::try_from(value.get() - 1)
                 && slot < dense_limit
             {
-                let next_dense = if let Some(pos) =
-                    pending_new_vals.iter().position(|(seen, _)| *seen == val)
+                let next_dense = if let Some(pending_index) =
+                    pending_new_vals.iter().position(|(seen, _)| *seen == value)
                 {
-                    (shared.distinct_values.len() + pos) as u32
+                    (shared.distinct_values.len() + pending_index) as u32
                 } else {
                     let assigned = (shared.distinct_values.len() + pending_new_vals.len()) as u32;
-                    pending_new_vals.push((val, slot));
+                    pending_new_vals.push((value, slot));
                     assigned
                 };
                 dense_vals.push(next_dense);
@@ -1217,7 +1228,7 @@ impl KnowledgeIndex {
         if row_idx == u32::MAX {
             return Ok(false);
         }
-        let (_, pos, _) = graph.locate_with_dominance_info(knowledge_row.available_from)?;
+        let (_, position, _) = graph.locate_with_dominance_info(knowledge_row.available_from)?;
         if !pending_new_vals.is_empty() {
             let max_slot = pending_new_vals
                 .iter()
@@ -1227,9 +1238,9 @@ impl KnowledgeIndex {
             if max_slot >= shared.val_dense.len() {
                 shared.val_dense.resize(max_slot + 1, u32::MAX);
             }
-            for (val, slot) in pending_new_vals {
+            for (value, slot) in pending_new_vals {
                 let dense = shared.distinct_values.len() as u32;
-                shared.distinct_values.push(val);
+                shared.distinct_values.push(value);
                 shared.val_dense[slot] = dense;
                 shared.val_row_ranges.push((0, 0));
                 shared.cone_val_row_ranges.push((0, 0));
@@ -1247,7 +1258,9 @@ impl KnowledgeIndex {
         shared
             .row_prop_hashes
             .push(std::sync::atomic::AtomicU64::new(0));
-        shared.row_locations.push(RowLocation::Block { block, pos });
+        shared
+            .row_locations
+            .push(RowLocation::Block { block, position });
         shared.row_is_incomplete.push(!complete);
         shared.row_val_ranges.push((val_start, val_end));
         if !complete {
@@ -1408,7 +1421,7 @@ impl KnowledgeIndex {
             let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
             let rows = shared.block_rows_of(slot);
             if block == used_block {
-                let limit = rows.partition_point(|row| row.pos <= used_pos);
+                let limit = rows.partition_point(|row| row.position <= used_pos);
                 for row in &rows[..limit] {
                     self.scratch.kept_rows.push(row.row_idx);
                 }
@@ -1491,11 +1504,11 @@ impl KnowledgeIndex {
         let slot = usize::try_from(used_block.get() - 1).unwrap_or(usize::MAX);
         let edge_seeds = self.shared.edge_target_rows_of(slot);
         let block_rows = self.shared.block_rows_of(slot);
-        let block_limit = block_rows.partition_point(|row| row.pos <= used_pos);
+        let block_limit = block_rows.partition_point(|row| row.position <= used_pos);
         let has_extra_seed = self.shared.extra_rows.iter().any(|&row_idx| {
             matches!(
                 self.shared.row_locations[row_idx as usize],
-                RowLocation::Block { block: row_block, pos } if row_block == used_block && pos <= used_pos
+                RowLocation::Block { block: row_block, position } if row_block == used_block && position <= used_pos
             )
         });
         if edge_seeds.is_empty() && block_limit == 0 && !has_extra_seed {
@@ -1524,7 +1537,7 @@ impl KnowledgeIndex {
         for &row_idx in &shared.extra_rows {
             if matches!(
                 shared.row_locations[row_idx as usize],
-                RowLocation::Block { block: row_block, pos } if row_block == used_block && pos <= used_pos
+                RowLocation::Block { block: row_block, position } if row_block == used_block && position <= used_pos
             ) {
                 seed_row(row_idx);
             }
@@ -1554,10 +1567,12 @@ impl KnowledgeIndex {
         let known = shared.materialize_borrowed(&scratch.kept_rows);
         let mut seed_positions = Vec::with_capacity(seed_ids.len());
         for seed_id in seed_ids {
-            if let Ok(pos) = known.assumption_rows.binary_search(&seed_id) {
-                seed_positions.push(pos);
-            } else if let Some(pos) = known.assumption_rows.iter().position(|&id| id == seed_id) {
-                seed_positions.push(pos);
+            if let Ok(seed_index) = known.assumption_rows.binary_search(&seed_id) {
+                seed_positions.push(seed_index);
+            } else if let Some(seed_index) =
+                known.assumption_rows.iter().position(|&id| id == seed_id)
+            {
+                seed_positions.push(seed_index);
             }
         }
         Ok(Some((known, seed_positions)))
@@ -1715,12 +1730,12 @@ impl KnowledgeIndex {
         let shared = &*self.shared;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
         let mut disconnected = Vec::new();
-        let mut cur = Some(used_block);
-        while let Some(block) = cur {
+        let mut cursor = Some(used_block);
+        while let Some(block) = cursor {
             let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
             let rows = shared.block_rows_of(slot);
             let limit = if block == used_block {
-                rows.partition_point(|row| row.pos <= used_pos)
+                rows.partition_point(|row| row.position <= used_pos)
             } else {
                 rows.len()
             };
@@ -1734,7 +1749,7 @@ impl KnowledgeIndex {
                     disconnected.push(row_idx);
                 }
             }
-            cur = graph.immediate_dominator(block)?;
+            cursor = graph.immediate_dominator(block)?;
         }
         if let ProgramPoint::Edge(used_edge) = point {
             let start = shared

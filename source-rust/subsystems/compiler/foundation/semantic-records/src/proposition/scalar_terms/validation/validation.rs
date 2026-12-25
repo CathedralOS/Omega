@@ -124,7 +124,7 @@ impl ScalarTerm {
     #[inline]
     fn validate_leaf_or_bounded<C: ValidationContext>(
         &self,
-        ctx: C,
+        context: C,
         depth: u8,
     ) -> Result<ScalarType, PropositionError> {
         match self {
@@ -132,7 +132,7 @@ impl ScalarTerm {
                 if matches!(scalar_type, ScalarType::Callable(_)) {
                     return Err(PropositionError::OpaqueCallableInProof);
                 }
-                ctx.check_value(*id, *scalar_type)?;
+                context.check_value(*id, *scalar_type)?;
                 Ok(*scalar_type)
             }
             Self::Application { scalar_type, .. } => {
@@ -159,18 +159,18 @@ impl ScalarTerm {
             | Self::WideInteger { .. }
             | crate::scalar_term_predicate_quint_pattern!(..)
             | crate::scalar_term_unary_operand!()
-            | crate::scalar_term_binary_operands!() => self.validate_bounded_in(ctx, depth),
+            | crate::scalar_term_binary_operands!() => self.validate_bounded_in(context, depth),
         }
     }
 
     fn validate_bounded_in<C: ValidationContext>(
         &self,
-        ctx: C,
+        context: C,
         depth: u8,
     ) -> Result<ScalarType, PropositionError> {
         if depth == 0 {
             self.validate_iterative()?;
-            ctx.validate_deep_context(self)?;
+            context.validate_deep_context(self)?;
             return Ok(self.scalar_type());
         }
         let next = depth - 1;
@@ -179,7 +179,7 @@ impl ScalarTerm {
                 if matches!(scalar_type, ScalarType::Callable(_)) {
                     return Err(PropositionError::OpaqueCallableInProof);
                 }
-                ctx.check_value(*id, *scalar_type)?;
+                context.check_value(*id, *scalar_type)?;
                 Ok(*scalar_type)
             }
             Self::Application { scalar_type, .. } => {
@@ -202,7 +202,7 @@ impl ScalarTerm {
             Self::Boolean(_) => Ok(ScalarType::Boolean),
             Self::IeeeFloatLiteral(value) => Ok(ScalarType::IeeeFloat(value.format())),
             Self::BooleanField { root, version, .. } => {
-                ctx.check_field_place(*root, Some(*version))?;
+                context.check_field_place(*root, Some(*version))?;
                 Ok(ScalarType::Boolean)
             }
             Self::IntegerField {
@@ -211,7 +211,7 @@ impl ScalarTerm {
                 scalar_type,
                 ..
             } => {
-                ctx.check_field_place(*root, Some(*version))?;
+                context.check_field_place(*root, Some(*version))?;
                 Ok(ScalarType::Integer(*scalar_type))
             }
             Self::IeeeFloatField {
@@ -220,17 +220,17 @@ impl ScalarTerm {
                 format,
                 ..
             } => {
-                ctx.check_field_place(*root, Some(*version))?;
+                context.check_field_place(*root, Some(*version))?;
                 Ok(ScalarType::IeeeFloat(*format))
             }
             Self::ViewExtent {
                 root, scalar_type, ..
             } => {
-                ctx.check_field_place(*root, None)?;
+                context.check_field_place(*root, None)?;
                 Ok(ScalarType::Integer(*scalar_type))
             }
             Self::ByteSequencePredicate { root, .. } => {
-                ctx.check_field_place(*root, None)?;
+                context.check_field_place(*root, None)?;
                 Ok(ScalarType::Boolean)
             }
             Self::WideInteger { scalar_type, value } => {
@@ -246,7 +246,7 @@ impl ScalarTerm {
                 ..
             } => {
                 for argument in arguments {
-                    argument.validate_leaf_or_bounded(ctx, next)?;
+                    argument.validate_leaf_or_bounded(context, next)?;
                 }
                 if matches!(scalar_type, ScalarType::Callable(_)) {
                     return Err(PropositionError::OpaqueCallableInProof);
@@ -258,7 +258,7 @@ impl ScalarTerm {
                 path,
                 scalar_type,
             } => {
-                ctx.check_place(*root)?;
+                context.check_place(*root)?;
                 // We validate every index subterm first and defer reporting an
                 // invalid index type until after the structural/canonicality
                 // checks below, matching the error precedence of
@@ -266,7 +266,7 @@ impl ScalarTerm {
                 let mut invalid_index_ty = None;
                 for segment in path {
                     if let super::ScalarReadProjection::Index(index) = segment {
-                        let index_ty = index.validate_leaf_or_bounded(ctx, next)?;
+                        let index_ty = index.validate_leaf_or_bounded(context, next)?;
                         if invalid_index_ty.is_none()
                             && index_ty
                                 .as_integer()
@@ -308,7 +308,7 @@ impl ScalarTerm {
                 Ok(*scalar_type)
             }
             Self::BooleanNot { operand } => {
-                let operand_ty = operand.validate_leaf_or_bounded(ctx, next)?;
+                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
                 if !matches!(operand_ty, ScalarType::BooleanBits(_)) {
                     return Err(PropositionError::BooleanNotTypeMismatch(operand_ty));
                 }
@@ -319,7 +319,7 @@ impl ScalarTerm {
                 target_type,
                 operand,
             } => {
-                let operand_ty = operand.validate_leaf_or_bounded(ctx, next)?;
+                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::Integer(*source_type);
                 if operand_ty != expected || !source_type.can_exact_cast_to(*target_type) {
                     return Err(PropositionError::IntegerExactCastTypeMismatch {
@@ -331,8 +331,8 @@ impl ScalarTerm {
                 Ok(ScalarType::Integer(*target_type))
             }
             Self::BooleanEqual { left, right } => {
-                let left_ty = left.validate_leaf_or_bounded(ctx, next)?;
-                let right_ty = right.validate_leaf_or_bounded(ctx, next)?;
+                let left_ty = left.validate_leaf_or_bounded(context, next)?;
+                let right_ty = right.validate_leaf_or_bounded(context, next)?;
                 if !matches!(left_ty, ScalarType::BooleanBits(_))
                     || !matches!(right_ty, ScalarType::BooleanBits(_))
                 {
@@ -358,13 +358,13 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(ctx, next)?;
-                let right_ty = right.validate_leaf_or_bounded(ctx, next)?;
+                let left_ty = left.validate_leaf_or_bounded(context, next)?;
+                let right_ty = right.validate_leaf_or_bounded(context, next)?;
                 validate_integer_comparison_operand_types(*scalar_type, left_ty, right_ty)?;
                 Ok(ScalarType::Boolean)
             }
             Self::IeeeFloatBits { format, operand } => {
-                let operand_ty = operand.validate_leaf_or_bounded(ctx, next)?;
+                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::IeeeFloat(*format);
                 if operand_ty != expected {
                     return Err(PropositionError::MismatchedScalarTypes {
@@ -378,7 +378,7 @@ impl ScalarTerm {
                 scalar_type,
                 operand,
             } => {
-                let operand_ty = operand.validate_leaf_or_bounded(ctx, next)?;
+                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::Integer(*scalar_type);
                 if scalar_type.width().is_none() {
                     return Err(PropositionError::WordOperationRequiresWidth);
@@ -396,7 +396,7 @@ impl ScalarTerm {
                 target_type,
                 operand,
             } => {
-                let operand_ty = operand.validate_leaf_or_bounded(ctx, next)?;
+                let operand_ty = operand.validate_leaf_or_bounded(context, next)?;
                 let expected = ScalarType::Integer(*source_type);
                 if operand_ty != expected || !source_type.can_widen_to(*target_type) {
                     return Err(PropositionError::IntegerWidenTypeMismatch {
@@ -472,8 +472,8 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(ctx, next)?;
-                let right_ty = right.validate_leaf_or_bounded(ctx, next)?;
+                let left_ty = left.validate_leaf_or_bounded(context, next)?;
+                let right_ty = right.validate_leaf_or_bounded(context, next)?;
                 validate_word_operand_types(*scalar_type, left_ty, right_ty)?;
                 Ok(ScalarType::Integer(*scalar_type))
             }
@@ -501,8 +501,8 @@ impl ScalarTerm {
                 value,
                 count,
             } => {
-                let value_ty = value.validate_leaf_or_bounded(ctx, next)?;
-                let count_ty = count.validate_leaf_or_bounded(ctx, next)?;
+                let value_ty = value.validate_leaf_or_bounded(context, next)?;
+                let count_ty = count.validate_leaf_or_bounded(context, next)?;
                 validate_integer_shift_operand_types(*value_type, *count_type, value_ty, count_ty)?;
                 Ok(ScalarType::Integer(*value_type))
             }
@@ -511,8 +511,8 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(ctx, next)?;
-                let right_ty = right.validate_leaf_or_bounded(ctx, next)?;
+                let left_ty = left.validate_leaf_or_bounded(context, next)?;
+                let right_ty = right.validate_leaf_or_bounded(context, next)?;
                 validate_exact_integer_operand_types(
                     *scalar_type,
                     left_ty,
@@ -526,8 +526,8 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(ctx, next)?;
-                let right_ty = right.validate_leaf_or_bounded(ctx, next)?;
+                let left_ty = left.validate_leaf_or_bounded(context, next)?;
+                let right_ty = right.validate_leaf_or_bounded(context, next)?;
                 validate_exact_integer_operand_types(
                     *scalar_type,
                     left_ty,
@@ -551,8 +551,8 @@ impl ScalarTerm {
                 left,
                 right,
             } => {
-                let left_ty = left.validate_leaf_or_bounded(ctx, next)?;
-                let right_ty = right.validate_leaf_or_bounded(ctx, next)?;
+                let left_ty = left.validate_leaf_or_bounded(context, next)?;
+                let right_ty = right.validate_leaf_or_bounded(context, next)?;
                 validate_integer_operand_types(*scalar_type, left_ty, right_ty)?;
                 Ok(ScalarType::Integer(*scalar_type))
             }

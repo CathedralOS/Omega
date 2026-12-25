@@ -511,10 +511,11 @@ impl SideTableSymbolIndex {
                     }
                     let scan_product_modules =
                         |entries: &[(SourceId, u32)], groups: &[Vec<SymbolId>]| {
-                            let start =
-                                entries.partition_point(|&(src, _)| src.0 < record.source_id.0);
-                            for &(src, group_index) in &entries[start..] {
-                                if src.0 != record.source_id.0 {
+                            let start = entries.partition_point(|&(entry_source, _)| {
+                                entry_source.0 < record.source_id.0
+                            });
+                            for &(entry_source, group_index) in &entries[start..] {
+                                if entry_source.0 != record.source_id.0 {
                                     break;
                                 }
                                 let Some(product_modules) = groups.get(group_index as usize) else {

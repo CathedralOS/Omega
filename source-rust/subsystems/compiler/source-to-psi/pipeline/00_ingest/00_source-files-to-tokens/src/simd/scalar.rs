@@ -10,9 +10,9 @@ pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
     let mut colon = 0u64;
     let mut has_complex = false;
     let mut has_digit = false;
-    for (i, &b) in chunk.iter().enumerate() {
-        let bit = 1u64 << i;
-        match b {
+    for (byte_index, &byte) in chunk.iter().enumerate() {
+        let bit = 1u64 << byte_index;
+        match byte {
             b' ' | b'\t' | b'\r' | b'\n' => ws |= bit,
             b'0'..=b'9' => {
                 ident_cont |= bit;
@@ -42,8 +42,8 @@ pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
 #[inline]
 pub(crate) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
     let mut mask = 0u64;
-    for (i, &b) in chunk.iter().enumerate() {
-        match b {
+    for (byte_index, &byte) in chunk.iter().enumerate() {
+        match byte {
             b' '
             | b'\t'
             | b'\r'
@@ -79,7 +79,7 @@ pub(crate) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
             | b'%'
             | b'<'
             | b'.' => {}
-            _ => mask |= 1u64 << i,
+            _ => mask |= 1u64 << byte_index,
         }
     }
     mask
@@ -91,12 +91,12 @@ pub(crate) unsafe fn compact_mask64_raw(mask: u64, chunk_base: u32, mut out: *mu
     unsafe {
         let start = out;
         let bytes = mask.to_le_bytes();
-        for (group, &b) in bytes.iter().enumerate() {
-            let cnt = *POPCNT_LUT.get_unchecked(b as usize) as usize;
-            let offsets = COMPACT_SHUFFLE_LUT.0.get_unchecked(b as usize);
+        for (group, &mask_byte) in bytes.iter().enumerate() {
+            let bit_count = *POPCNT_LUT.get_unchecked(mask_byte as usize) as usize;
+            let offsets = COMPACT_SHUFFLE_LUT.0.get_unchecked(mask_byte as usize);
             let base = chunk_base.wrapping_add((group as u32) * 8);
-            for &off in offsets.iter().take(cnt) {
-                *out = base.wrapping_add(off as u32);
+            for &bit_offset in offsets.iter().take(bit_count) {
+                *out = base.wrapping_add(bit_offset as u32);
                 out = out.add(1);
             }
         }
@@ -110,7 +110,7 @@ pub(crate) unsafe fn compact_mask64_raw(mask: u64, chunk_base: u32, mut out: *mu
 )))]
 #[inline]
 pub(super) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
-    bytes.iter().position(|&b| b == needle)
+    bytes.iter().position(|&byte| byte == needle)
 }
 
 #[cfg(not(any(
@@ -118,17 +118,25 @@ pub(super) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
     target_arch = "x86_64"
 )))]
 #[inline]
-pub(super) fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
-    bytes.iter().position(|&byte| byte == a || byte == b)
-}
-
-#[cfg(not(any(
-    all(target_arch = "aarch64", target_endian = "little"),
-    target_arch = "x86_64"
-)))]
-#[inline]
-pub(super) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usize> {
+pub(super) fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -> Option<usize> {
     bytes
         .iter()
-        .position(|&byte| byte == a || byte == b || byte == c || byte == d)
+        .position(|&byte| byte == first_byte || byte == second_byte)
+}
+
+#[cfg(not(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+)))]
+#[inline]
+pub(super) fn find_byte4(
+    first_byte: u8,
+    second_byte: u8,
+    third_byte: u8,
+    fourth_byte: u8,
+    bytes: &[u8],
+) -> Option<usize> {
+    bytes.iter().position(|&byte| {
+        byte == first_byte || byte == second_byte || byte == third_byte || byte == fourth_byte
+    })
 }

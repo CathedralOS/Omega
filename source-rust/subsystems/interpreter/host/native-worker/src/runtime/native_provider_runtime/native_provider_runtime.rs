@@ -81,10 +81,10 @@ pub struct NativeProviderError {
     pub status: Option<ExitStatus>,
 }
 impl std::fmt::Display for NativeProviderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "native provider: {}", self.reason)?;
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "native provider: {}", self.reason)?;
         if let Some(status) = self.status {
-            write!(f, " ({status})")?;
+            write!(formatter, " ({status})")?;
         }
         Ok(())
     }
@@ -421,13 +421,13 @@ impl NativeProviderProcess {
         arguments: &[NativeArgument<'_>],
     ) -> Result<Packet, NativeProviderError> {
         self.installed_result_storage(adapter)?;
-        let payload_bytes: usize = arguments.iter().fold(16usize, |acc, argument| {
+        let payload_bytes: usize = arguments.iter().fold(16usize, |total, argument| {
             let entry_bytes = match argument {
                 NativeArgument::Value(value) => 9usize.saturating_add(value.len()),
                 NativeArgument::Borrowed { .. } => 17usize,
                 NativeArgument::ByteView { .. } => 25usize,
             };
-            acc.saturating_add(entry_bytes)
+            total.saturating_add(entry_bytes)
         });
         let mut packet = Packet::with_capacity(3, payload_bytes);
         packet.number(adapter.ordinal);

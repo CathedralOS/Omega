@@ -182,14 +182,14 @@ fn find_block_domain(
     ranges
         .block_domains
         .get(block.0 as usize)
-        .filter(|d| d.block == block)
-        .map(|d| (block.0 as usize, d))
+        .filter(|domain| domain.block == block)
+        .map(|domain| (block.0 as usize, domain))
         .or_else(|| {
             ranges
                 .block_domains
                 .iter()
                 .enumerate()
-                .find(|(_, d)| d.block == block)
+                .find(|(_, domain)| domain.block == block)
         })
 }
 
@@ -225,12 +225,11 @@ impl<'a> PressureSite<'a> {
     // Lexicographic distance ensures crossing an exit always costs more
     // than any number of live-range points within the loop.
     pub(super) fn distance(&self, range: &VirtualLiveRange) -> Option<(u32, u64)> {
-        if !self
-            .ranges
-            .fragments(range)
-            .iter()
-            .any(|f| f.block == self.block.block && f.start <= self.point && self.point < f.end)
-        {
+        if !self.ranges.fragments(range).iter().any(|fragment| {
+            fragment.block == self.block.block
+                && fragment.start <= self.point
+                && self.point < fragment.end
+        }) {
             return None;
         }
         let mut best = (u32::MAX, u64::MAX);
@@ -241,7 +240,7 @@ impl<'a> PressureSite<'a> {
         // allocating any Dijkstra scratch state.
         let occurrences = self.ranges.occurrences(range);
         let occurrences_sorted = occurrences.len() > BINARY_SEARCH_THRESHOLD
-            && occurrences.is_sorted_by_key(|o| o.point);
+            && occurrences.is_sorted_by_key(|occurrence| occurrence.point);
         if let Some(occ) = first_occurrence_in_span(
             occurrences,
             occurrences_sorted,
@@ -269,14 +268,18 @@ impl<'a> PressureSite<'a> {
         let edge_connectors = self.ranges.edge_connectors(range);
         let connectors = if edge_connectors.len() <= BINARY_SEARCH_THRESHOLD {
             ConnectorLookup::Linear(edge_connectors)
-        } else if edge_connectors.is_sorted_by_key(|e| e.source) {
+        } else if edge_connectors.is_sorted_by_key(|connector| connector.source) {
             ConnectorLookup::SortedSlice(edge_connectors)
         } else {
             scratch.sorted_connectors.clear();
+            scratch.sorted_connectors.extend(
+                edge_connectors
+                    .iter()
+                    .map(|connector| (connector.source, connector.target)),
+            );
             scratch
                 .sorted_connectors
-                .extend(edge_connectors.iter().map(|e| (e.source, e.target)));
-            scratch.sorted_connectors.sort_unstable_by_key(|&(s, _)| s);
+                .sort_unstable_by_key(|&(source, _)| source);
             ConnectorLookup::SortedScratch
         };
         let mut has_start_connector = false;
@@ -298,16 +301,23 @@ impl<'a> PressureSite<'a> {
         } = &mut *scratch;
         let has_range_transfers = !transfers_by_argument.is_empty();
         connectors.for_each_target(sorted_connectors, self.block.block, |edge_target| {
-            let Some((idx, target)) = find_block_domain(self.ranges, edge_target) else {
+            let Some((domain_index, target)) = find_block_domain(self.ranges, edge_target) else {
                 return;
             };
             let cost = (
                 self.topology.exits_on((self.block.block, target.block)),
                 start_end,
             );
-            if cost < best && (visited.mark(idx as u32) || cost < distances[idx]) {
-                distances[idx] = cost;
-                queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
+            if cost < best && (visited.mark(domain_index as u32) || cost < distances[domain_index])
+            {
+                distances[domain_index] = cost;
+                queue.push(Reverse((
+                    cost.0,
+                    cost.1,
+                    domain_index,
+                    target.block,
+                    target.start,
+                )));
             }
         });
 
@@ -347,13 +357,22 @@ impl<'a> PressureSite<'a> {
                 }
             }
             connectors.for_each_target(sorted_connectors, block, |edge_target| {
-                let Some((idx, target)) = find_block_domain(self.ranges, edge_target) else {
+                let Some((domain_index, target)) = find_block_domain(self.ranges, edge_target)
+                else {
                     return;
                 };
                 let cost = (exits + self.topology.exits_on((block, target.block)), end);
-                if cost < best && (visited.mark(idx as u32) || cost < distances[idx]) {
-                    distances[idx] = cost;
-                    queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
+                if cost < best
+                    && (visited.mark(domain_index as u32) || cost < distances[domain_index])
+                {
+                    distances[domain_index] = cost;
+                    queue.push(Reverse((
+                        cost.0,
+                        cost.1,
+                        domain_index,
+                        target.block,
+                        target.start,
+                    )));
                 }
             });
         }
@@ -368,12 +387,12 @@ pub(super) fn range_for(
     ranges
         .virtual_registers
         .get(reg.0 as usize)
-        .filter(|r| r.virtual_register == reg)
+        .filter(|range| range.virtual_register == reg)
         .or_else(|| {
             ranges
                 .virtual_registers
                 .iter()
-                .find(|r| r.virtual_register == reg)
+                .find(|range| range.virtual_register == reg)
         })
 }
 
@@ -431,15 +450,15 @@ mod tests {
             access,
         };
         let make_ranges_with_occs = |occs: Vec<VirtualOccurrence>| {
-            let mut r = ranges.clone();
-            r.virtual_occurrences = occs.into_boxed_slice();
-            r.virtual_fragments = vec![LiveRangeFragment {
+            let mut updated_ranges = ranges.clone();
+            updated_ranges.virtual_occurrences = occs.into_boxed_slice();
+            updated_ranges.virtual_fragments = vec![LiveRangeFragment {
                 block,
                 start: domain.start,
                 end: domain.end,
             }]
             .into_boxed_slice();
-            r.virtual_edge_connectors = vec![LiveRangeEdgeConnector {
+            updated_ranges.virtual_edge_connectors = vec![LiveRangeEdgeConnector {
                 source: block,
                 target: block,
                 terminator: SelectedInstructionId(19),
@@ -447,7 +466,7 @@ mod tests {
                 psi_edge: None,
             }]
             .into_boxed_slice();
-            r
+            updated_ranges
         };
         let make_range = |occ_len: usize| VirtualLiveRange {
             virtual_register: VirtualRegisterId(1),
@@ -662,11 +681,11 @@ mod tests {
     fn indexed_occurrences_connectors_and_transfers_match_above_binary_search_threshold() {
         let block_count = 24u32;
         let domains: Vec<BlockPointDomain> = (0..block_count)
-            .map(|b| BlockPointDomain {
-                block: SelectedBlockId(b),
-                source_block: BlockId::new(u64::from(b + 1)).unwrap(),
-                start: LiveRangePoint(b * 10),
-                end: LiveRangePoint((b + 1) * 10),
+            .map(|block_index| BlockPointDomain {
+                block: SelectedBlockId(block_index),
+                source_block: BlockId::new(u64::from(block_index + 1)).unwrap(),
+                start: LiveRangePoint(block_index * 10),
+                end: LiveRangePoint((block_index + 1) * 10),
             })
             .collect();
         let ranges = FunctionLiveRanges {
@@ -683,14 +702,16 @@ mod tests {
             tied_pairs: vec![],
             edge_transfers: (0..20u32)
                 .rev()
-                .map(|i| selected_instructions::EdgeRegisterTransfer {
-                    source: SelectedBlockId(i + 1),
-                    target: SelectedBlockId(i + 2),
-                    psi_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-                    argument: VirtualRegisterId(if i == 19 { 7 } else { 99 }),
-                    parameter: VirtualRegisterId(100),
-                    class: RegisterClassId(0),
-                })
+                .map(
+                    |transfer_index| selected_instructions::EdgeRegisterTransfer {
+                        source: SelectedBlockId(transfer_index + 1),
+                        target: SelectedBlockId(transfer_index + 2),
+                        psi_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                        argument: VirtualRegisterId(if transfer_index == 19 { 7 } else { 99 }),
+                        parameter: VirtualRegisterId(100),
+                        class: RegisterClassId(0),
+                    },
+                )
                 .collect(),
             copy_affinities: vec![],
             consecutive_tuples: vec![],
@@ -710,16 +731,16 @@ mod tests {
         // where block 18 has BOTH Def and Use at point 183 (Use must win at same point!).
         let mut connectors: Vec<LiveRangeEdgeConnector> = (0..20u32)
             .rev()
-            .map(|b| LiveRangeEdgeConnector {
-                source: SelectedBlockId(b),
-                target: SelectedBlockId(b + 1),
-                terminator: SelectedInstructionId(b * 10 + 9),
+            .map(|block_index| LiveRangeEdgeConnector {
+                source: SelectedBlockId(block_index),
+                target: SelectedBlockId(block_index + 1),
+                terminator: SelectedInstructionId(block_index * 10 + 9),
                 polarity_ordinal: 0,
                 psi_edge: None,
             })
             .collect();
         let mut occs: Vec<VirtualOccurrence> = (0..17u32)
-            .map(|k| occurrence(210 + k, RegisterOperandAccess::Use))
+            .map(|offset| occurrence(210 + offset, RegisterOperandAccess::Use))
             .collect();
         occs.insert(0, occurrence(183, RegisterOperandAccess::Def));
         occs.insert(1, occurrence(183, RegisterOperandAccess::Use));
@@ -734,7 +755,7 @@ mod tests {
         }]
         .into_boxed_slice();
         let mut edge_slab = connectors.clone();
-        connectors.sort_by_key(|e| e.source);
+        connectors.sort_by_key(|connector| connector.source);
         edge_slab.extend(connectors);
         ranges.virtual_edge_connectors = edge_slab.into_boxed_slice();
         let site = PressureSite {

@@ -152,8 +152,9 @@ pub struct StatementNameResolution<Name: 'static> {
 }
 
 impl<Name> std::fmt::Debug for StatementNameResolution<Name> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TableNamePath")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TableNamePath")
             .field("unresolved_name", &self.unresolved_name)
             .field("receiver_symbol", &self.receiver_symbol)
             .field("members", &self.members)
@@ -214,8 +215,9 @@ pub struct ExpressionNameResolution<Name: 'static, StaticArg: 'static> {
 }
 
 impl<Name, StaticArg> std::fmt::Debug for ExpressionNameResolution<Name, StaticArg> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TableNamePath")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TableNamePath")
             .field("members", &self.members)
             .field("member_symbols", &self.member_symbols)
             .field("head_symbol", &self.head_symbol)

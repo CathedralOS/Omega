@@ -501,11 +501,11 @@ impl DarwinFilesystem {
 
     pub fn lseek(&self, guest: i32, offset: i64, whence: i32) -> io::Result<i64> {
         let fd = self.descriptor(guest)?;
-        let pos = unsafe { libc::lseek(fd, offset, whence) };
-        if pos < 0 {
+        let new_offset = unsafe { libc::lseek(fd, offset, whence) };
+        if new_offset < 0 {
             Err(io::Error::last_os_error())
         } else {
-            Ok(pos)
+            Ok(new_offset)
         }
     }
 

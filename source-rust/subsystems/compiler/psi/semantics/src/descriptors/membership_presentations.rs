@@ -151,7 +151,7 @@ impl<'domains> DomainPresentationIndex<'domains> {
             self.sparse_by_id
                 .binary_search_by_key(&domain_id, |(id, _)| *id)
                 .ok()
-                .map(|pos| self.sparse_by_id[pos].1)
+                .map(|entry_index| self.sparse_by_id[entry_index].1)
         }
     }
 

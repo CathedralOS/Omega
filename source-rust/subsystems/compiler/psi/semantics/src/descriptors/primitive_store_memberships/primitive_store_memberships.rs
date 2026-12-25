@@ -117,10 +117,10 @@ impl IntrinsicMemberships {
             };
             let carrier = required.carrier();
             let required = StructuralFieldType::RefinedScalar(Box::new(required));
-            let start = restrictions.partition_point(|&(c, _)| c < carrier);
+            let start = restrictions.partition_point(|&(entry_carrier, _)| entry_carrier < carrier);
             let entailed_by = restrictions[start..]
                 .iter()
-                .take_while(|&&(c, _)| c == carrier)
+                .take_while(|&&(entry_carrier, _)| entry_carrier == carrier)
                 .filter(|&&(_, restriction)| crate::scalar_field_entails(restriction, &required))
                 .map(|&(_, restriction)| restriction.clone())
                 .collect();

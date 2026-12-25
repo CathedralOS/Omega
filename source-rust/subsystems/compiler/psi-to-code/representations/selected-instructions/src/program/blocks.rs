@@ -211,10 +211,10 @@ impl SparseBitSet {
 
     #[inline]
     fn test(&self, id: u32) -> bool {
-        let Some(idx) = self.find_word(id >> 6) else {
+        let Some(word_index) = self.find_word(id >> 6) else {
             return false;
         };
-        (self.0[idx].1 & (1u64 << (id & 63))) != 0
+        (self.0[word_index].1 & (1u64 << (id & 63))) != 0
     }
 
     #[inline]
@@ -234,7 +234,9 @@ impl SparseBitSet {
 
     #[inline]
     fn max_word_count(&self) -> usize {
-        self.0.last().map_or(0, |&(w, _)| w as usize + 1)
+        self.0
+            .last()
+            .map_or(0, |&(word_index, _)| word_index as usize + 1)
     }
 
     #[inline]

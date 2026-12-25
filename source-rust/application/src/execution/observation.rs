@@ -43,8 +43,8 @@ fn append_sanitized_tsv_field(output: &mut String, field: &str) {
         .bytes()
         .any(|byte| matches!(byte, b'\t' | b'\r' | b'\n'))
     {
-        for ch in field.chars() {
-            output.push(match ch {
+        for character in field.chars() {
+            output.push(match character {
                 '\t' | '\r' | '\n' => ' ',
                 other => other,
             });

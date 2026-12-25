@@ -78,10 +78,10 @@ impl<'a> super::super::Storage<'a> {
                     return;
                 };
                 let op_count = self.lowered.blocks[block_idx].operations.len();
-                let pos = at.1 as usize;
-                if pos < op_count {
+                let operation_index = at.1 as usize;
+                if operation_index < op_count {
                     events.push((block_idx, at.1, LoanCheckEvent::Operation));
-                } else if pos == op_count {
+                } else if operation_index == op_count {
                     events.push((block_idx, at.1, LoanCheckEvent::Terminator));
                 }
             };
@@ -116,9 +116,9 @@ impl<'a> super::super::Storage<'a> {
             }
             events.dedup();
         }
-        for &(block_idx, pos, event) in events.iter() {
+        for &(block_idx, position, event) in events.iter() {
             let block = &self.lowered.blocks[block_idx];
-            let at = (block.id, pos);
+            let at = (block.id, position);
             match event {
                 LoanCheckEvent::Release { release_idx } => {
                     let concerns = prepared.release_ops[release_idx].concerns;
@@ -130,7 +130,8 @@ impl<'a> super::super::Storage<'a> {
                     }
                 }
                 LoanCheckEvent::Operation => {
-                    let effects = prepared.operation_effects(self, references, block_idx, pos)?;
+                    let effects =
+                        prepared.operation_effects(self, references, block_idx, position)?;
                     let concerns = effects.concerns;
                     for (place, backing, touch) in &effects.touches {
                         if let Some(conflict) = self.prepared_conflict(
@@ -161,7 +162,8 @@ impl<'a> super::super::Storage<'a> {
                     }
                 }
                 LoanCheckEvent::Terminator => {
-                    let effects = prepared.terminator_effects(self, references, block_idx, pos)?;
+                    let effects =
+                        prepared.terminator_effects(self, references, block_idx, position)?;
                     let concerns = effects.concerns;
                     for (place, backing, touch) in &effects.touches {
                         if let Some(conflict) = self.prepared_conflict(
@@ -323,8 +325,8 @@ impl<'a> super::super::Storage<'a> {
             && let Some((DescriptorPathSegment::Referent, before)) = place.segments.split_last()
             && backing.is_pure_storage()
             && let Some(touched) = backing.storage()
-            && post_loans.formed_at(at).iter().any(|&idx| {
-                let argument = &formed[idx];
+            && post_loans.formed_at(at).iter().any(|&loan_index| {
+                let argument = &formed[loan_index];
                 argument
                     .from
                     .as_ref()
@@ -344,8 +346,8 @@ impl<'a> super::super::Storage<'a> {
         // that payload, not the captured element whose field holds the view.
         if matches!(touch, Touch::Read | Touch::Change | Touch::Replace)
             && !place.segments.contains(&DescriptorPathSegment::Referent)
-            && post_loans.holding_at(at).iter().any(|&idx| {
-                let payload = &formed[idx];
+            && post_loans.holding_at(at).iter().any(|&loan_index| {
+                let payload = &formed[loan_index];
                 payload.lifetime.as_ref().is_some_and(|life| {
                     life.authorized
                         .get(&at)
@@ -535,8 +537,9 @@ impl<'a> super::super::Storage<'a> {
                         },
                     };
                     raw_by_action.push((action_key, entry));
-                    if let Ok(pos) = flow.binary_search_by_key(&action_key, |(key, _)| *key) {
-                        let step = &flow[pos].1;
+                    if let Ok(flow_index) = flow.binary_search_by_key(&action_key, |(key, _)| *key)
+                    {
+                        let step = &flow[flow_index].1;
                         // A payload formation is not a carrier transfer. Both
                         // rosters follow authority derivations, with MAY union
                         // and MUST requiring every inverse source spelling.
@@ -829,8 +832,8 @@ impl<'a> super::super::Storage<'a> {
         for candidate_place in candidates_places {
             let Some(descriptor) = candidate_place.descriptor_location() else {
                 let query = self.lineage_contents_query(&candidate_place, concerns)?;
-                let candidates = holding.iter().filter_map(|&idx| {
-                    let loan = &formed[idx];
+                let candidates = holding.iter().filter_map(|&loan_index| {
+                    let loan = &formed[loan_index];
                     loan.lifetime.as_ref().map(|life| (loan.obligation, life))
                 });
                 match terminal_semantics::borrowed_contents_loan_sources(
@@ -880,11 +883,13 @@ impl<'a> super::super::Storage<'a> {
                 .then(|| references.location(self.machine, at, &descriptor))
                 .flatten()
                 .filter(|resolved| resolved != &descriptor);
-            let matches_descriptor = |names: &terminal_semantics::descriptor_results::FlatIdSet<
-                DescriptorLocation,
-            >| {
-                names.contains(&descriptor) || resolved.as_ref().is_some_and(|r| names.contains(r))
-            };
+            let matches_descriptor =
+                |names: &terminal_semantics::descriptor_results::FlatIdSet<DescriptorLocation>| {
+                    names.contains(&descriptor)
+                        || resolved
+                            .as_ref()
+                            .is_some_and(|resolved_location| names.contains(resolved_location))
+                };
             for &candidate_idx in holding {
                 let candidate = &formed[candidate_idx];
                 if exclusive_descendant && !candidate.access.is_exclusive() {
@@ -901,8 +906,8 @@ impl<'a> super::super::Storage<'a> {
                     return Ok(true);
                 }
             }
-            let candidates = holding.iter().filter_map(|&idx| {
-                let loan = &formed[idx];
+            let candidates = holding.iter().filter_map(|&loan_index| {
+                let loan = &formed[loan_index];
                 loan.lifetime.as_ref().map(|life| (loan.obligation, life))
             });
             // Most accesses have one loan authorized on every incoming edge.
@@ -1156,8 +1161,8 @@ impl<'a> super::super::Storage<'a> {
                             references,
                             at,
                             &descriptor,
-                            active_loans.at(at).filter_map(|idx| {
-                                let loan = &formed[idx];
+                            active_loans.at(at).filter_map(|loan_index| {
+                                let loan = &formed[loan_index];
                                 loan.lifetime.as_ref().map(|life| (loan.obligation, life))
                             }),
                         )

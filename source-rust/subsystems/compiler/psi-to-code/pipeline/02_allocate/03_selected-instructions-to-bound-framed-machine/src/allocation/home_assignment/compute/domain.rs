@@ -132,8 +132,8 @@ pub(crate) fn build_domains_reusing<'a>(
     let mut domains = Vec::with_capacity(legality.virtual_registers.len());
     validate_and_group_tied_components(function, legality, ranges, scratch)?;
     let vregs = &legality.virtual_registers;
-    for pos in 0..vregs.len() {
-        let first_idx = scratch.member_head[pos];
+    for register_position in 0..vregs.len() {
+        let first_idx = scratch.member_head[register_position];
         if first_idx == u32::MAX {
             continue;
         }
@@ -201,8 +201,8 @@ fn validate_and_group_tied_components(
         positions
             .get(id.0 as usize)
             .copied()
-            .filter(|&pos| pos != u32::MAX)
-            .map(|pos| pos as usize)
+            .filter(|&position| position != u32::MAX)
+            .map(|position| position as usize)
     };
     for tie in &ranges.tied_pairs {
         let (Some(used), Some(defined)) = (
@@ -243,16 +243,16 @@ fn validate_and_group_tied_components(
     scratch.member_next.resize(vlen, u32::MAX);
     // Iterate in reverse so prepending to each intrusive list preserves
     // ascending `legality.virtual_registers` order within every component.
-    for pos in (0..vlen).rev() {
-        let register = &legality.virtual_registers[pos];
+    for register_position in (0..vlen).rev() {
+        let register = &legality.virtual_registers[register_position];
         let leader = components.leader(register.virtual_register);
         let leader_pos = if leader == register.virtual_register {
-            pos
+            register_position
         } else {
             get_pos(leader).expect("component leader is a declared virtual register")
         };
-        scratch.member_next[pos] = scratch.member_head[leader_pos];
-        scratch.member_head[leader_pos] = pos as u32;
+        scratch.member_next[register_position] = scratch.member_head[leader_pos];
+        scratch.member_head[leader_pos] = register_position as u32;
     }
     let clobbered_leaders = &mut scratch.clobbered_leaders;
     clobbered_leaders.clear();
@@ -286,12 +286,12 @@ fn validate_and_group_tied_components(
     if !clobbered_leaders.is_empty() || check_interference {
         let vregs = &legality.virtual_registers;
         let has_member = |head: u32, reg: VirtualRegisterId| {
-            let mut idx = head;
-            while idx != u32::MAX {
-                if vregs[idx as usize].virtual_register == reg {
+            let mut member_index = head;
+            while member_index != u32::MAX {
+                if vregs[member_index as usize].virtual_register == reg {
                     return true;
                 }
-                idx = scratch.member_next[idx as usize];
+                member_index = scratch.member_next[member_index as usize];
             }
             false
         };
@@ -303,7 +303,7 @@ fn validate_and_group_tied_components(
             let has_extra = scratch.member_next[head as usize] != u32::MAX;
             if !clobbered_leaders.is_empty() {
                 let member_leader = components.leader(leader.virtual_register);
-                if let Ok(pos) =
+                if let Ok(entry_position) =
                     clobbered_leaders.binary_search_by_key(&member_leader, |&(id, _, _)| id)
                 {
                     if has_extra
@@ -317,7 +317,7 @@ fn validate_and_group_tied_components(
                             edge: edge.psi_edge.get(),
                         });
                     }
-                    let (_, lower, higher) = clobbered_leaders[pos];
+                    let (_, lower, higher) = clobbered_leaders[entry_position];
                     return Err(RegisterHomeError::TiedRegistersInterfere {
                         function,
                         lower: lower.0,
@@ -385,9 +385,9 @@ fn build_domain<'a>(
         }
     } else if extra.len() > 1 {
         let mut min_idx = 0usize;
-        for idx in 1..extra.len() {
-            if extra[idx].virtual_register < extra[min_idx].virtual_register {
-                min_idx = idx;
+        for member_index in 1..extra.len() {
+            if extra[member_index].virtual_register < extra[min_idx].virtual_register {
+                min_idx = member_index;
             }
         }
         if extra[min_idx].virtual_register < leader.virtual_register {
@@ -766,7 +766,10 @@ mod fast_path_tests {
         let (first, cands) = build_domain(0, &merged2, &mut leader, &mut extra).unwrap();
         assert_eq!(leader.virtual_register, VirtualRegisterId(2));
         assert_eq!(
-            extra.iter().map(|m| m.virtual_register).collect::<Vec<_>>(),
+            extra
+                .iter()
+                .map(|member| member.virtual_register)
+                .collect::<Vec<_>>(),
             vec![VirtualRegisterId(5)]
         );
         assert_eq!(first, LiveRangePoint(4));
@@ -790,7 +793,7 @@ mod fast_path_tests {
         assert_eq!(
             extra4
                 .iter()
-                .map(|m| m.virtual_register)
+                .map(|member| member.virtual_register)
                 .collect::<Vec<_>>(),
             vec![
                 VirtualRegisterId(4),

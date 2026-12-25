@@ -637,8 +637,8 @@ pub(super) fn unique_layout_rows(
     let total: usize = layout
         .functions()
         .iter()
-        .flat_map(|f| &f.blocks)
-        .map(|b| b.instructions.len())
+        .flat_map(|function| &function.blocks)
+        .map(|block| block.instructions.len())
         .sum();
     let mut rows = Vec::with_capacity(total);
     for function in layout.functions() {

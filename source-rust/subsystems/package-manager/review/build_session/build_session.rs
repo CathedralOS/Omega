@@ -64,8 +64,9 @@ pub struct PackageBuildSession {
 }
 
 impl std::fmt::Debug for PackageBuildSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PackageBuildSession")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PackageBuildSession")
             .field("root", &self.root)
             .field("active", &self.active)
             .finish_non_exhaustive()

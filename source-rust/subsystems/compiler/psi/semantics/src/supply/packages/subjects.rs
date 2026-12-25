@@ -103,7 +103,10 @@ pub(super) fn copies_value_at(
 
 fn position(machine: &TerminalMachine, id: OperationId) -> Option<DescriptorPosition> {
     machine.blocks.iter().find_map(|block| {
-        let offset = block.operations.iter().position(|op| op.id == id)?;
+        let offset = block
+            .operations
+            .iter()
+            .position(|operation| operation.id == id)?;
         Some((block.id, u32::try_from(offset).ok()?))
     })
 }
@@ -111,11 +114,11 @@ fn position(machine: &TerminalMachine, id: OperationId) -> Option<DescriptorPosi
 fn with_history(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    op: &Operation,
+    operation: &Operation,
     record: StructuralTypeId,
     check: impl FnOnce(&mut StorageHistory<'_>) -> bool,
 ) -> bool {
-    let Some(now) = position(machine, op.id) else {
+    let Some(now) = position(machine, operation.id) else {
         return false;
     };
     let Ok(graph) = terminal_borrowed_storage_graph_from(module, [machine.id], &[]) else {
@@ -199,24 +202,27 @@ impl StorageHistory<'_> {
         right: &[Observation],
         requires_copy: bool,
     ) -> bool {
-        let (Some(a), Some(b)) = (left.first(), right.first()) else {
+        let (Some(first_left), Some(first_right)) = (left.first(), right.first()) else {
             return false;
         };
-        if requires_copy && a.home == b.home {
+        if requires_copy && first_left.home == first_right.home {
             return false;
         }
-        left.iter()
-            .any(|a| right.iter().any(|b| self.same_value(a, b)))
+        left.iter().any(|left_observation| {
+            right
+                .iter()
+                .any(|right_observation| self.same_value(left_observation, right_observation))
+        })
     }
 
-    fn same_value(&mut self, a: &Observation, b: &Observation) -> bool {
-        if a.home != b.home {
+    fn same_value(&mut self, left: &Observation, right: &Observation) -> bool {
+        if left.home != right.home {
             return false;
         }
-        if a.at == b.at {
+        if left.at == right.at {
             return true;
         }
-        let target = DescriptorPayloadTarget::current(a.home.clone());
+        let target = DescriptorPayloadTarget::current(left.home.clone());
         let mut unchanged = |from, to| {
             require_unchanged_between_inputs(
                 self.types,
@@ -229,17 +235,17 @@ impl StorageHistory<'_> {
             )
             .is_ok()
         };
-        if unchanged(a.at, b.at) || unchanged(b.at, a.at) {
+        if unchanged(left.at, right.at) || unchanged(right.at, left.at) {
             return true;
         }
         // Neither branch-local read need dominate the other. Both must still
         // see the value supplied by the same parameter or producing instruction.
-        let Some(place) = self.machine.structural_place(a.home.root) else {
+        let Some(place) = self.machine.structural_place(left.home.root) else {
             return false;
         };
         match place.kind {
             semantic_vocabulary::StructuralPlaceKind::Parameter { .. } => {
-                [a.at, b.at].into_iter().all(|at| {
+                [left.at, right.at].into_iter().all(|at| {
                     require_unchanged_entry_storage(
                         self.types,
                         self.graph,
@@ -255,7 +261,7 @@ impl StorageHistory<'_> {
                 let Some(definition) = position(self.machine, producer) else {
                     return false;
                 };
-                [a.at, b.at].into_iter().all(|at| {
+                [left.at, right.at].into_iter().all(|at| {
                     require_unchanged_observed_storage(
                         self.types,
                         self.graph,

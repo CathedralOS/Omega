@@ -209,11 +209,11 @@ impl Denotation {
             data,
             entry,
             two,
-            |s, _, case| {
+            |denotation, _, case| {
                 Ok(if case == tested {
-                    s.two_zero
+                    denotation.two_zero
                 } else {
-                    s.two_one
+                    denotation.two_one
                 })
             },
             scrutinee,
@@ -386,9 +386,9 @@ impl Denotation {
             &data,
             entry,
             carrier,
-            |s, data, case| {
+            |denotation, data, case| {
                 Ok(if case == read {
-                    data.field(&mut s.arena, case, position as u32, 0)
+                    data.field(&mut denotation.arena, case, position as u32, 0)
                 } else {
                     zero
                 })

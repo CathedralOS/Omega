@@ -119,7 +119,7 @@ impl LoanOccurrences {
     fn first_unclaimed(&self) -> Option<ObligationId> {
         let mut first = 0;
         self.rows
-            .chunk_by(|a, b| a.0 == b.0)
+            .chunk_by(|first, second| first.0 == second.0)
             .filter_map(|group| {
                 let unclaimed = group.get(self.next[first] - first).map(|row| row.1);
                 first += group.len();
@@ -240,15 +240,16 @@ impl Formed {
     /// exactly the same backing. If neither loan survives at the other's
     /// formation, they cannot govern the same execution of the joined use.
     fn can_govern_same_use(&self, storage: &Storage, parent: &Self) -> bool {
-        if let (Some(a), Some(b)) = (self.lineage.storage(), parent.lineage.storage())
-            && !crate::places::overlap(&storage.field_overlaps, a, b)
+        if let (Some(self_storage), Some(parent_storage)) =
+            (self.lineage.storage(), parent.lineage.storage())
+            && !crate::places::overlap(&storage.field_overlaps, self_storage, parent_storage)
         {
             return false;
         }
         if self.formed_in != parent.formed_in
-            && let (Some(a), Some(b)) = (&self.lifetime, &parent.lifetime)
-            && !holds(a, &parent.at)
-            && !holds(b, &self.at)
+            && let (Some(self_lifetime), Some(parent_lifetime)) = (&self.lifetime, &parent.lifetime)
+            && !holds(self_lifetime, &parent.at)
+            && !holds(parent_lifetime, &self.at)
         {
             return false;
         }
@@ -319,8 +320,8 @@ impl CleanupCohorts {
             let placeholder = raw_by_loan[0].1;
             let mut entries = vec![placeholder; total];
             for (loan_idx, site) in raw_by_loan {
-                let dst = cursor[loan_idx as usize] as usize;
-                entries[dst] = site;
+                let destination = cursor[loan_idx as usize] as usize;
+                entries[destination] = site;
                 cursor[loan_idx as usize] += 1;
             }
             (offsets, entries)
@@ -367,11 +368,11 @@ impl CleanupCohorts {
     }
 
     fn entries_for_action(&self, action: (EdgeId, u32)) -> &[CleanupEntry] {
-        let Ok(pos) = self.action_keys.binary_search(&action) else {
+        let Ok(action_index) = self.action_keys.binary_search(&action) else {
             return &[];
         };
-        let start = self.action_offsets[pos] as usize;
-        let end = self.action_offsets[pos + 1] as usize;
+        let start = self.action_offsets[action_index] as usize;
+        let end = self.action_offsets[action_index + 1] as usize;
         &self.action_entries[start..end]
     }
 }
@@ -969,8 +970,8 @@ impl<'a> super::Storage<'a> {
     /// captured window and one element of its backing array.
     pub(super) fn selected_cells_are_disjoint(
         &self,
-        a: &Backing,
-        b: &Backing,
+        first: &Backing,
+        second: &Backing,
         point: ProgramPoint,
         concerns: Construct,
         prove: &mut impl FnMut(
@@ -980,10 +981,10 @@ impl<'a> super::Storage<'a> {
             IndexSelector,
         ) -> Checked<bool>,
     ) -> Checked<bool> {
-        if let Some((left, right)) = a.competing_indices(b) {
+        if let Some((left, right)) = first.competing_indices(second) {
             return prove(point, IndexRelation::Distinct, left, right);
         }
-        for (window, cell) in [(a, b), (b, a)] {
+        for (window, cell) in [(first, second), (second, first)] {
             if let Some((point, start, end, index)) =
                 self.array_window_and_element(window, cell, point, concerns)?
             {
@@ -996,8 +997,8 @@ impl<'a> super::Storage<'a> {
 
     fn proved_distinct_elements(
         &self,
-        a: &LoanRegion,
-        b: &LoanRegion,
+        first: &LoanRegion,
+        second: &LoanRegion,
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
         prove: &mut impl FnMut(
             ProgramPoint,
@@ -1006,28 +1007,34 @@ impl<'a> super::Storage<'a> {
             IndexSelector,
         ) -> Checked<bool>,
     ) -> Checked<bool> {
-        let (true, true, Some(a), Some(b)) = (
-            a.is_pure_storage(),
-            b.is_pure_storage(),
-            a.storage(),
-            b.storage(),
+        let (true, true, Some(first_storage), Some(second_storage)) = (
+            first.is_pure_storage(),
+            second.is_pure_storage(),
+            first.storage(),
+            second.storage(),
         ) else {
             return Ok(false);
         };
         let point = self.block_point(at.0, at.1 as usize)?;
-        if self.selected_cells_are_disjoint(a, b, point, Construct::Machine, prove)? {
+        if self.selected_cells_are_disjoint(
+            first_storage,
+            second_storage,
+            point,
+            Construct::Machine,
+            prove,
+        )? {
             return Ok(true);
         }
         if let Some(((left_start, left_end), (right_start, right_end), captured)) =
-            a.competing_windows(b)
+            first_storage.competing_windows(second_storage)
         {
             // Inline range endpoints (for example `items[2..4]`) are evaluated
             // between `EstablishMutableElementView` and `ElementViewSubslice` in
             // the same block, with only pure length/constant ops in between.
             let mut proof_pos = at;
-            for pos in captured.into_iter().flatten() {
-                if pos.0 == at.0 && pos.1 > proof_pos.1 {
-                    proof_pos = pos;
+            for captured_position in captured.into_iter().flatten() {
+                if captured_position.0 == at.0 && captured_position.1 > proof_pos.1 {
+                    proof_pos = captured_position;
                 }
             }
             let window_point = self.block_point(proof_pos.0, proof_pos.1 as usize)?;

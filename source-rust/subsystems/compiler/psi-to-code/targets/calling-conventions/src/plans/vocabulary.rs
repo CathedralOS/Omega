@@ -692,21 +692,21 @@ impl CallingPolicy {
         const RISCV_LP64D: [MachineRegister; 36] = {
             let mut regs = [MachineRegister::RiscvX(0); 36];
             let mut cursor = 0usize;
-            let mut n = 0u8;
-            while n < 32 {
-                if crate::riscv_caller_saved(n) {
-                    regs[cursor] = MachineRegister::RiscvX(n);
+            let mut register_number = 0u8;
+            while register_number < 32 {
+                if crate::riscv_caller_saved(register_number) {
+                    regs[cursor] = MachineRegister::RiscvX(register_number);
                     cursor += 1;
                 }
-                n += 1;
+                register_number += 1;
             }
-            let mut f = 0u8;
-            while f < 32 {
-                if crate::riscv_float_caller_saved(f) {
-                    regs[cursor] = MachineRegister::RiscvF(f);
+            let mut float_register = 0u8;
+            while float_register < 32 {
+                if crate::riscv_float_caller_saved(float_register) {
+                    regs[cursor] = MachineRegister::RiscvF(float_register);
                     cursor += 1;
                 }
-                f += 1;
+                float_register += 1;
             }
             assert!(cursor == 36);
             regs
@@ -723,14 +723,14 @@ impl CallingPolicy {
         const ALPHA: [MachineRegister; 246] = {
             let mut regs = [MachineRegister::Alpha(0); 246];
             let mut cursor = 0usize;
-            let mut n = 0u16;
-            while n <= u8::MAX as u16 {
-                let reg = n as u8;
-                if crate::alpha_caller_saved(reg) {
-                    regs[cursor] = MachineRegister::Alpha(reg);
+            let mut register_number = 0u16;
+            while register_number <= u8::MAX as u16 {
+                let register = register_number as u8;
+                if crate::alpha_caller_saved(register) {
+                    regs[cursor] = MachineRegister::Alpha(register);
                     cursor += 1;
                 }
-                n += 1;
+                register_number += 1;
             }
             assert!(cursor == 246);
             regs
@@ -802,8 +802,13 @@ impl CallPlan {
             && self
                 .parameters
                 .iter()
-                .flat_map(|p| &p.locations)
-                .any(|l| matches!(l.direct_register(), Some(MachineRegister::Aarch64X(9..=15))))
+                .flat_map(|parameter| &parameter.locations)
+                .any(|location| {
+                    matches!(
+                        location.direct_register(),
+                        Some(MachineRegister::Aarch64X(9..=15))
+                    )
+                })
     }
 }
 
@@ -1295,15 +1300,15 @@ mod integer_shape_tests {
 
         let rv = CallingPolicy::RiscvLp64d.ordinary_clobbers();
         assert_eq!(rv.as_slice().len(), 36);
-        assert!(rv.as_slice().windows(2).all(|w| w[0] < w[1]));
-        for n in 0..32u8 {
+        assert!(rv.as_slice().windows(2).all(|pair| pair[0] < pair[1]));
+        for register_number in 0..32u8 {
             assert_eq!(
-                rv.contains(MachineRegister::RiscvX(n)),
-                crate::riscv_caller_saved(n)
+                rv.contains(MachineRegister::RiscvX(register_number)),
+                crate::riscv_caller_saved(register_number)
             );
             assert_eq!(
-                rv.contains(MachineRegister::RiscvF(n)),
-                crate::riscv_float_caller_saved(n)
+                rv.contains(MachineRegister::RiscvF(register_number)),
+                crate::riscv_float_caller_saved(register_number)
             );
         }
 
@@ -1323,11 +1328,11 @@ mod integer_shape_tests {
 
         let alpha = CallingPolicy::Alpha.ordinary_clobbers();
         assert_eq!(alpha.as_slice().len(), 246);
-        assert!(alpha.as_slice().windows(2).all(|w| w[0] < w[1]));
-        for n in 0..=u8::MAX {
+        assert!(alpha.as_slice().windows(2).all(|pair| pair[0] < pair[1]));
+        for register_number in 0..=u8::MAX {
             assert_eq!(
-                alpha.contains(MachineRegister::Alpha(n)),
-                crate::alpha_caller_saved(n)
+                alpha.contains(MachineRegister::Alpha(register_number)),
+                crate::alpha_caller_saved(register_number)
             );
         }
     }

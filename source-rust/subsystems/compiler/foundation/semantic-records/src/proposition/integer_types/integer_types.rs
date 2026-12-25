@@ -717,18 +717,18 @@ impl IntegerType {
         left: i128,
         right: i128,
 
-        op: impl Fn(i128, i128) -> Option<i128>,
+        operation: impl Fn(i128, i128) -> Option<i128>,
         on_overflow: Option<IntegerValue>,
     ) -> Option<IntegerValue> {
         if self.bits()? > 128 {
-            let result = IntegerValue::Signed(op(left, right)?);
+            let result = IntegerValue::Signed(operation(left, right)?);
             return self.admits(result).then_some(result);
         }
         let minimum = self.signed_minimum()?;
         if left == minimum && right == -1 {
             on_overflow
         } else {
-            let result = IntegerValue::Signed(op(left, right)?);
+            let result = IntegerValue::Signed(operation(left, right)?);
             self.admits(result).then_some(result)
         }
     }
@@ -1140,17 +1140,17 @@ impl IntegerType {
             return Some(value.clone());
         }
         let modulus = bignum::BigInt::from_u64(1).shl_bits(bits);
-        let (_, mut rem) = value.div_rem(&modulus)?;
-        if rem.is_negative() {
-            rem = rem.add(&modulus);
+        let (_, mut remainder) = value.div_rem(&modulus)?;
+        if remainder.is_negative() {
+            remainder = remainder.add(&modulus);
         }
         if self.sign == IntegerSign::Signed {
             let half = bignum::BigInt::from_u64(1).shl_bits(bits - 1);
-            if rem >= half {
-                rem = rem.sub(&modulus);
+            if remainder >= half {
+                remainder = remainder.sub(&modulus);
             }
         }
-        Some(rem)
+        Some(remainder)
     }
 
     pub fn saturate_big(self, value: &bignum::BigInt) -> Option<bignum::BigInt> {
@@ -1354,11 +1354,11 @@ impl IntegerType {
 
     fn wrapping_shift_count_big(self, count: &bignum::BigInt) -> Option<usize> {
         let width = bignum::BigInt::from_u64(u64::from(self.bits()?));
-        let (_, mut rem) = count.div_rem(&width)?;
-        if rem.is_negative() {
-            rem = rem.add(&width);
+        let (_, mut remainder) = count.div_rem(&width)?;
+        if remainder.is_negative() {
+            remainder = remainder.add(&width);
         }
-        usize::try_from(rem.to_u64()?).ok()
+        usize::try_from(remainder.to_u64()?).ok()
     }
 
     fn exact_shift_count_big(self, count: &bignum::BigInt) -> Option<usize> {

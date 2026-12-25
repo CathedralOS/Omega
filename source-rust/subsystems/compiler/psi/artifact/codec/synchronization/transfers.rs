@@ -216,7 +216,7 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildTransfer], portable: 
                         if (matches!(transfer, BuildTransfer::Wait(_))
                             && decl.result != BoundaryMachineResult::Unit)
                             || !matches!(
-                                decl.declaration.as_ref().map(|c| c.execution),
+                                decl.declaration.as_ref().map(|callable| callable.execution),
                                 Some(CheckedBoundaryExecution::Provider)
                             )
                         {

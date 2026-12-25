@@ -477,12 +477,12 @@ impl SideTableSymbolIndex {
         &self,
         selected: SymbolId,
     ) -> Option<symbol_resolved_trees::side_table::BuildCall> {
-        if let Some(op) = self
+        if let Some(operation) = self
             .build_members
             .iter()
             .find_map(|&(symbol, operation)| (symbol == selected).then_some(operation))
         {
-            return Some(op);
+            return Some(operation);
         }
         self.installed.as_ref().and_then(|prefix| {
             prefix

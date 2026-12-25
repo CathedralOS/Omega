@@ -637,7 +637,7 @@ fn establish_in_fragments(
                 *reg
             }
         } else {
-            let mut acc: Option<VirtualRegisterId> = None;
+            let mut accumulator: Option<VirtualRegisterId> = None;
             for (rel_offset, width, reg, scalar) in entries {
                 let gpr = if builder.registers[reg.0 as usize].class != builder.class {
                     let (kind, key) =
@@ -676,7 +676,7 @@ fn establish_in_fragments(
                         true,
                     )?
                 };
-                acc = Some(match acc {
+                accumulator = Some(match accumulator {
                     None => positioned,
                     Some(prev) => super::super::fragmented_scalar::binary(
                         builder,
@@ -688,7 +688,7 @@ fn establish_in_fragments(
                     )?,
                 });
             }
-            acc.ok_or_else(invalid)?
+            accumulator.ok_or_else(invalid)?
         };
         builder
             .transport
@@ -786,8 +786,8 @@ fn merge_covered_ranges(ranges: &[(u32, u32)], byte_size: u32) -> Vec<(u32, u32)
 }
 
 fn is_fully_covered(merged: &[(u32, u32)], start: u32, end: u32) -> bool {
-    let idx = merged.partition_point(|&(s, _)| s <= start);
-    idx > 0 && merged[idx - 1].1 >= end
+    let entry_index = merged.partition_point(|&(interval_start, _)| interval_start <= start);
+    entry_index > 0 && merged[entry_index - 1].1 >= end
 }
 
 fn uncovered_zero_chunks(byte_size: u32, merged: &[(u32, u32)]) -> Vec<(u32, u8)> {

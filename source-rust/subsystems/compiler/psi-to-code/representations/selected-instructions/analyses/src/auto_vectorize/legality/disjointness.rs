@@ -80,9 +80,9 @@ pub(in crate::auto_vectorize) fn resolve_memory_place(
         return Some(access.place);
     }
     // Cap forwarding hops at 8 so a cyclic copy chain terminates fail-closed.
-    let mut cur = base.root_vreg();
+    let mut current = base.root_vreg();
     for _ in 0..8 {
-        if let Some(vreg) = function.virtual_register(cur) {
+        if let Some(vreg) = function.virtual_register(current) {
             match vreg.origin {
                 VirtualRegisterOrigin::StructuralParameter { place, .. }
                 | VirtualRegisterOrigin::StructuralObservation { place, .. }
@@ -96,14 +96,14 @@ pub(in crate::auto_vectorize) fn resolve_memory_place(
                 | VirtualRegisterOrigin::InstructionResult { .. } => {}
             }
         }
-        let Some((def_inst_id, next)) = place_index.copy_or_load0_def(function, cur) else {
+        let Some((def_inst_id, next)) = place_index.copy_or_load0_def(function, current) else {
             break;
         };
         if let Some(access) = place_index.access(function, def_inst_id) {
             return Some(access.place);
         }
-        if next != cur {
-            cur = next;
+        if next != current {
+            current = next;
         } else {
             break;
         }

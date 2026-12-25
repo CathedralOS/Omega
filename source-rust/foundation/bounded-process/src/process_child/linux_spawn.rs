@@ -141,7 +141,7 @@ fn resolve_program_candidates(
     }
     let mut candidates = Vec::new();
     if let Some(path) = path_value {
-        for dir in path.as_bytes().split(|&b| b == b':') {
+        for dir in path.as_bytes().split(|&byte| byte == b':') {
             let base: &[u8] = if dir.is_empty() { b"." } else { dir };
             let needs_slash = !base.ends_with(b"/");
             let mut full =
@@ -183,15 +183,15 @@ fn trampoline_memfd() -> io::Result<RawFd> {
         let owned = if owned.as_raw_fd() >= 4 {
             owned
         } else {
-            rustix::io::fcntl_dupfd_cloexec(&owned, 4).map_err(|err| err.raw_os_error())?
+            rustix::io::fcntl_dupfd_cloexec(&owned, 4).map_err(|error| error.raw_os_error())?
         };
         let mut offset = 0usize;
         while offset < TRAMPOLINE_ELF.len() {
             match rustix::io::write(&owned, &TRAMPOLINE_ELF[offset..]) {
                 Ok(0) => return Err(libc::EIO),
-                Ok(n) => offset += n,
+                Ok(written) => offset += written,
                 Err(rustix::io::Errno::INTR) => continue,
-                Err(err) => return Err(err.raw_os_error()),
+                Err(error) => return Err(error.raw_os_error()),
             }
         }
         let seals =
@@ -403,17 +403,17 @@ impl LinuxTrampolineChild {
         drop(child_stderr);
         drop(ctrl_child);
 
-        if let Err(err) = send_launch_spec(&mut ctrl_parent, &spec) {
+        if let Err(error) = send_launch_spec(&mut ctrl_parent, &spec) {
             drop(ctrl_parent);
             reap_pid(helper_pid);
-            return Err(err);
+            return Err(error);
         }
 
         let mut spawn_reply = [0u8; 8];
-        if let Err(err) = ctrl_parent.read_exact(&mut spawn_reply) {
+        if let Err(error) = ctrl_parent.read_exact(&mut spawn_reply) {
             drop(ctrl_parent);
             reap_pid(helper_pid);
-            return Err(err);
+            return Err(error);
         }
         let reply_kind = i32::from_le_bytes(spawn_reply[0..4].try_into().unwrap());
         let pid_or_errno = i32::from_le_bytes(spawn_reply[4..8].try_into().unwrap());
@@ -431,10 +431,10 @@ impl LinuxTrampolineChild {
             ));
         }
 
-        if let Err(err) = ctrl_parent.set_nonblocking(true) {
+        if let Err(error) = ctrl_parent.set_nonblocking(true) {
             drop(ctrl_parent);
             reap_pid(helper_pid);
-            return Err(err);
+            return Err(error);
         }
 
         Ok(Self {
@@ -475,8 +475,8 @@ impl LinuxTrampolineChild {
             ));
         }
         // SAFETY: `self.target_pid` is a validated positive process-group leader PID.
-        let res = unsafe { libc::killpg(self.target_pid, libc::SIGKILL) };
-        if res == 0 {
+        let kill_result = unsafe { libc::killpg(self.target_pid, libc::SIGKILL) };
+        if kill_result == 0 {
             Ok(())
         } else {
             Err(io::Error::last_os_error())

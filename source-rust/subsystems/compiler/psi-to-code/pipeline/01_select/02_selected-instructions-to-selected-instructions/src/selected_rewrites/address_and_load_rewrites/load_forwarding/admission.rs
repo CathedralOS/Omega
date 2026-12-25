@@ -759,10 +759,10 @@ fn load_reuse_source(
             } else if let Some(target_idx) = forwarded.sequence_index {
                 index == target_idx && row.byte_offset == forwarded.byte_offset
             } else if let Some(landed) = facts.constant(index)
-                && let Some(pos) = u64::from(row.byte_offset).checked_add(landed)
-                && let Ok(pos) = u32::try_from(pos)
+                && let Some(wide_position) = u64::from(row.byte_offset).checked_add(landed)
+                && let Ok(byte_position) = u32::try_from(wide_position)
             {
-                pos == forwarded.byte_offset
+                byte_position == forwarded.byte_offset
             } else {
                 false
             }

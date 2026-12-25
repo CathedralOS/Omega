@@ -273,8 +273,8 @@ fn find_sorted_slot_by<T>(
         return Err(1);
     }
     match sorted[1..last_index].binary_search_by(cmp) {
-        Ok(idx) => Ok(1 + idx),
-        Err(idx) => Err(1 + idx),
+        Ok(entry_index) => Ok(1 + entry_index),
+        Err(entry_index) => Err(1 + entry_index),
     }
 }
 
@@ -657,18 +657,18 @@ fn field_initializers(
     let mut path = vec![StructuralPathSegment::Field(field.identity)];
     path.extend_from_slice(member.path);
     for block in &machine.blocks {
-        for (index, op) in block.operations.iter().enumerate() {
+        for (index, operation) in block.operations.iter().enumerate() {
             let Some(concrete) = checked
-                .field_type(machine.id, op.id, member.field)
+                .field_type(machine.id, operation.id, member.field)
                 .and_then(StructuralFieldType::as_structural)
             else {
                 continue;
             };
-            let Some(result) = op.result.structural() else {
+            let Some(result) = operation.result.structural() else {
                 continue;
             };
             if result.structural_type != member.record
-                || !matches!(op.kind, OperationKind::EstablishRecord { .. })
+                || !matches!(operation.kind, OperationKind::EstablishRecord { .. })
             {
                 continue;
             }
@@ -686,8 +686,8 @@ fn field_initializers(
             }
         }
     }
-    if writes.len() > 1 && !writes.is_sorted_by_key(|(pos, _)| *pos) {
-        writes.sort_unstable_by_key(|(pos, _)| *pos);
+    if writes.len() > 1 && !writes.is_sorted_by_key(|(position, _)| *position) {
+        writes.sort_unstable_by_key(|(position, _)| *position);
     }
     writes
 }
@@ -806,8 +806,12 @@ fn reaching_source(
                 let Some(step) = row.flow.get(&position) else {
                     return Vec::new();
                 };
-                if let Ok(idx) = find_sorted_slot_by(initializers, |(p, _)| p.cmp(&position)) {
-                    let (stored, referent) = &initializers[idx].1;
+                if let Ok(initializer_index) =
+                    find_sorted_slot_by(initializers, |(candidate_position, _)| {
+                        candidate_position.cmp(&position)
+                    })
+                {
+                    let (stored, referent) = &initializers[initializer_index].1;
                     return vec![(stored.clone(), Source::Initializer(*referent))];
                 }
                 if let Some(call) = row.direct_call(position)

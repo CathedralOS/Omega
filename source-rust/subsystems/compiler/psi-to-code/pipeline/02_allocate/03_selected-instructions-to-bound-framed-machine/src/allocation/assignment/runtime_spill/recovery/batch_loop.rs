@@ -231,9 +231,9 @@ pub(super) fn recover_over(
             let next_selected = rewrite.selected();
             let next_fns = &next_selected.selected_plan().functions;
             base_fns.len() != next_fns.len()
-                || (0..base_fns.len()).any(|idx| {
-                    !base_fns.shares_function_storage(next_fns, idx)
-                        && base_fns[idx] != next_fns[idx]
+                || (0..base_fns.len()).any(|function_index| {
+                    !base_fns.shares_function_storage(next_fns, function_index)
+                        && base_fns[function_index] != next_fns[function_index]
                 })
         };
         #[cfg(feature = "allocation-research")]
@@ -317,8 +317,8 @@ fn recover_over_unsealed(
                                   ipra_eligible: bool,
                                   preserve_arg_regs: bool|
          -> Result<(), RuntimeSpillAllocationError> {
-            let (avoid_mask, avoid_views) = if preserve_arg_regs && let Some(ctx) = &ipra_ctx {
-                ctx.argument_views(selected_plan, legality_functions[index].machine)
+            let (avoid_mask, avoid_views) = if preserve_arg_regs && let Some(context) = &ipra_ctx {
+                context.argument_views(selected_plan, legality_functions[index].machine)
             } else {
                 (RegisterMask::EMPTY, &[][..])
             };
@@ -330,13 +330,13 @@ fn recover_over_unsealed(
                 ));
             }
             let selected = selected_plan.functions.get(index);
-            let refined = ipra_ctx.as_ref().zip(selected).and_then(|(ctx, sel)| {
+            let refined = ipra_ctx.as_ref().zip(selected).and_then(|(context, sel)| {
                 match crate::allocation::assignment::home_assignment::compute::ipra::refine_caller_legality(
                     sel,
                     legality,
                     ranges,
                     physical,
-                    ctx,
+                    context,
                     home_reuse.ipra(),
                 ) {
                     std::borrow::Cow::Owned(refined) => Some(refined),
@@ -345,7 +345,7 @@ fn recover_over_unsealed(
             });
             if home_reuse.has_matching(env_id, index, legality, refined.as_ref(), ranges) {
                 if ipra_eligible
-                    && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
+                    && let (Some(context), Some(sel)) = (&ipra_ctx, selected)
                     && home_reuse.ipra().get(sel.machine).is_none()
                     && let Some(homes) = home_reuse.cached_homes(index).cloned()
                 {
@@ -353,16 +353,16 @@ fn recover_over_unsealed(
                         sel,
                         &homes,
                         physical,
-                        ctx,
+                        context,
                         selected_plan.uses_private_windows_x64(sel.machine),
                     );
                 }
                 return Ok(());
             }
-            if let Some((err, mut local_pressure)) =
+            if let Some((error, mut local_pressure)) =
                 home_reuse.take_matching_failure(env_id, index, legality, refined.as_ref(), ranges)
             {
-                let remapped_err = remap_home_error_function(err, 0);
+                let remapped_err = remap_home_error_function(error, 0);
                 local_pressure.reverse();
                 local_pressure.pop();
                 for item in &mut local_pressure {
@@ -386,12 +386,12 @@ fn recover_over_unsealed(
                 },
             );
             if let Some(homes) = collect_placement(index, placement, &mut failing)? {
-                if ipra_eligible && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected) {
+                if ipra_eligible && let (Some(context), Some(sel)) = (&ipra_ctx, selected) {
                     home_reuse.ipra_mut().record_function(
                         sel,
                         &homes,
                         physical,
-                        ctx,
+                        context,
                         selected_plan.uses_private_windows_x64(sel.machine),
                     );
                 }
@@ -431,7 +431,7 @@ fn recover_over_unsealed(
         let base_plan = base_selected.selected_plan();
         let opt_unit = base_selected.optimization_unit_identity();
         let work_sched = base_selected.work_schedule_identity();
-        let build_job = |(func_idx, err, pending): (
+        let build_job = |(func_idx, error, pending): (
             usize,
             crate::allocation::RegisterHomeError,
             Vec<crate::allocation::RegisterHomeError>,
@@ -439,7 +439,7 @@ fn recover_over_unsealed(
             let prog = single_function_program(base_plan, opt_unit, work_sched, func_idx);
             let single_facts =
                 initial_facts.single_function(std::sync::Arc::clone(&prog.plan), func_idx);
-            (func_idx, prog, single_facts, err, pending)
+            (func_idx, prog, single_facts, error, pending)
         };
         let callees = ipra_ctx
             .as_ref()
@@ -447,7 +447,7 @@ fn recover_over_unsealed(
         #[cfg(feature = "allocation-research")]
         let callees =
             callees.filter(|_| std::env::var_os("OMEGA_RESEARCH_ISOLATED_RECOVERY").is_none());
-        failing.sort_unstable_by_key(|(idx, _, _)| *idx);
+        failing.sort_unstable_by_key(|(function_index, _, _)| *function_index);
         let mut recovery_scratch = single_function::SingleFunctionRecoveryScratch::default();
         let mut recovered: Vec<(
             usize,
@@ -455,13 +455,13 @@ fn recover_over_unsealed(
         )> = failing
             .into_iter()
             .map(build_job)
-            .map(|(func_idx, prog, facts, err, pending)| {
-                let res = single_function::recover_with_callees(
+            .map(|(func_idx, prog, facts, error, pending)| {
+                let recovery_result = single_function::recover_with_callees(
                     single_function::SingleFunctionRecoveryInput {
                         function_index: func_idx,
                         initial_program: prog,
                         initial_facts: facts,
-                        initial_failure: err,
+                        initial_failure: error,
                         pending_pressure: pending,
                         environment,
                         availability,
@@ -471,7 +471,7 @@ fn recover_over_unsealed(
                     search,
                     &mut recovery_scratch,
                 );
-                (func_idx, res)
+                (func_idx, recovery_result)
             })
             .collect();
         recovered.sort_unstable_by_key(|(func_idx, _)| *func_idx);

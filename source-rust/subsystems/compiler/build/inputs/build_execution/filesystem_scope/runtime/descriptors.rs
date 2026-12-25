@@ -115,7 +115,7 @@ impl BuildFilesystemRuntime {
                     |directory, file, _| {
                         Ok(directory
                             .open_read(file)
-                            .and_then(|mut f| f.read(&mut buffer[..count as usize])))
+                            .and_then(|mut file| file.read(&mut buffer[..count as usize])))
                     },
                 )
                 .map(|result| result.map(|bytes| bytes as u64));

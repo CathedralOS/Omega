@@ -76,7 +76,7 @@ fn run() -> Result<bool, String> {
     let inputs = args
         .map(|arg| {
             arg.into_string()
-                .map(|s| (s.into_bytes(), BuildSourceCaptureObligation::Required))
+                .map(|source| (source.into_bytes(), BuildSourceCaptureObligation::Required))
                 .map_err(|_| "source input requires UTF-8")
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -89,12 +89,13 @@ fn run() -> Result<bool, String> {
     package_compilation::toolchain_library::configure(Path::new(
         &std::env::var_os("OMEGA_LIBRARY_ROOT").ok_or("missing library root")?,
     ))?;
-    let profile = target::TargetProfile::from_omega_target_name(None).map_err(|e| e.to_string())?;
+    let profile =
+        target::TargetProfile::from_omega_target_name(None).map_err(|error| error.to_string())?;
     let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
         "sample-fixture-host",
         false,
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|error| error.to_string())?;
     let diagnostics = |rows: Vec<diagnostics::Diagnostic>| {
         rows.iter()
             .map(ToString::to_string)
@@ -114,7 +115,7 @@ fn run() -> Result<bool, String> {
             },
             Default::default(),
         )
-        .map_err(|e| diagnostics(e.into_diagnostics()))?
+        .map_err(|error| diagnostics(error.into_diagnostics()))?
         .artifact
         else {
             return Err("missing native product".into());
@@ -128,7 +129,7 @@ fn run() -> Result<bool, String> {
             },
             Default::default(),
         )
-        .map_err(|e| diagnostics(e.into_diagnostics()))?
+        .map_err(|error| diagnostics(error.into_diagnostics()))?
         .artifact
         else {
             return Err("missing runtime product".into());
@@ -138,7 +139,7 @@ fn run() -> Result<bool, String> {
     let native = product.retained_native_program();
     let artifact = native
         .as_ref()
-        .map(|n| n.psi_artifact())
+        .map(|native_program| native_program.psi_artifact())
         .or_else(|| product.artifact())
         .ok_or("missing Psi artifact")?;
     let runtime = product
@@ -173,7 +174,7 @@ fn run() -> Result<bool, String> {
                         adapter.locator().locator(),
                     ))
         });
-        let mut worker = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        let mut worker = Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
         worker.stdin(Stdio::null());
         (
             TerminalNativeServiceDelegation::MatchingHost,
@@ -192,7 +193,7 @@ fn run() -> Result<bool, String> {
             provisions: Some(runtime.execution()),
             provider_proposal: None,
             x86_flags: terminal_runtime::capture_host_x86_flags(target)
-                .map_err(|e| e.to_string())?,
+                .map_err(|error| error.to_string())?,
             cpu_features: None,
             memory_ordering:
                 terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
@@ -209,7 +210,7 @@ fn run() -> Result<bool, String> {
         },
         product.retained_native_artifact(),
     );
-    omega::observation::write(&directory, &result.into()).map_err(|e| e.to_string())
+    omega::observation::write(&directory, &result.into()).map_err(|error| error.to_string())
 }
 
 // Target-specific allow-list for the standard C `memset` symbol used by

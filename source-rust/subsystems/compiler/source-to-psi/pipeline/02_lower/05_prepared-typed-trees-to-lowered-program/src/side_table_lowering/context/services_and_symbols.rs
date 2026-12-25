@@ -151,8 +151,8 @@ impl<'a> SideTableContext<'a> {
         }
         if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
             return match self.prepared.const_value(const_id)? {
-                PreparedConstValue::Uint(v) => Some(v),
-                PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                PreparedConstValue::Uint(uint_value) => Some(uint_value),
+                PreparedConstValue::Int(int_value) if int_value >= 0 => Some(int_value as u64),
                 _ => None,
             };
         }
@@ -179,9 +179,9 @@ impl<'a> SideTableContext<'a> {
             .type_parameters(conformance.type_parameters);
         let conf_tparam_syms: Vec<u32> = conf_tparams
             .iter()
-            .map(|p| {
+            .map(|parameter| {
                 self.resolved
-                    .parameter_symbol(p.name.source_span())
+                    .parameter_symbol(parameter.name.source_span())
                     .map_or(0, SymbolId::raw)
             })
             .collect();
@@ -198,7 +198,7 @@ impl<'a> SideTableContext<'a> {
                     conf_tparam_syms
                         .iter()
                         .position(|&sym| sym != 0 && sym == row.data_first)
-                        .and_then(|pos| conformance_args.get(pos).copied())
+                        .and_then(|position| conformance_args.get(position).copied())
                         .or_else(|| conformance_args.get(row.data_second as usize).copied())
                         .unwrap_or(arg_ty.raw())
                 } else {
@@ -224,8 +224,10 @@ impl<'a> SideTableContext<'a> {
                     let id = self
                         .resolved
                         .conformance_member_symbol(owner_symbol, ordinal)
-                        .and_then(|m| self.resolved.selected_machine(m))
-                        .map(|s| super::CanonicalConformanceMember::Selected(s.raw()))
+                        .and_then(|member_symbol| self.resolved.selected_machine(member_symbol))
+                        .map(|selected_symbol| {
+                            super::CanonicalConformanceMember::Selected(selected_symbol.raw())
+                        })
                         .unwrap_or(super::CanonicalConformanceMember::OwnMember(
                             owner_symbol,
                             ordinal,
@@ -255,7 +257,7 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        members.sort_by(|a, b| a.0.cmp(&b.0));
+        members.sort_by(|left, right| left.0.cmp(&right.0));
         Some(CanonicalGenericArg::ConformanceValue {
             trait_symbol,
             trait_args,
@@ -563,10 +565,12 @@ impl<'a> SideTableContext<'a> {
                 .find_map(|&(slot, value)| (slot == row.data_second as usize).then_some(value)),
             TypeKind::Data => {
                 let symbol_id = row.data_first;
-                if let Some(val) = self.prepared.symbol_const_value(symbol_id) {
-                    return match val {
-                        PreparedConstValue::Uint(v) => Some(v),
-                        PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                if let Some(const_value) = self.prepared.symbol_const_value(symbol_id) {
+                    return match const_value {
+                        PreparedConstValue::Uint(uint_value) => Some(uint_value),
+                        PreparedConstValue::Int(int_value) if int_value >= 0 => {
+                            Some(int_value as u64)
+                        }
                         _ => None,
                     };
                 }
@@ -602,18 +606,18 @@ impl<'a> SideTableContext<'a> {
         if depth >= 16 {
             return None;
         }
-        let from_prepared = |val: PreparedConstValue| match val {
+        let from_prepared = |const_value: PreparedConstValue| match const_value {
             PreparedConstValue::Uint(length) => Some(length),
             PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
             _ => None,
         };
         if let Some(expr_slot) = self.dense_index.expression_slot(expr_handle)
-            && let Some(val) = self
+            && let Some(extent_value) = self
                 .prepared
                 .expression_const_value(expr_slot)
                 .and_then(from_prepared)
         {
-            return Some(val);
+            return Some(extent_value);
         }
         match self.syntax.expressions.expression(expr_handle) {
             syntax_trees::expression::ExpressionNode::Integer(lit) => lit.value_u64(),
@@ -662,12 +666,12 @@ impl<'a> SideTableContext<'a> {
                     syntax_trees::expression::BinaryOperator::BitwiseAnd => Some(lhs & rhs),
                     syntax_trees::expression::BinaryOperator::BitwiseOr => Some(lhs | rhs),
                     syntax_trees::expression::BinaryOperator::BitwiseXor => Some(lhs ^ rhs),
-                    syntax_trees::expression::BinaryOperator::ShiftLeft => {
-                        u32::try_from(rhs).ok().and_then(|s| lhs.checked_shl(s))
-                    }
-                    syntax_trees::expression::BinaryOperator::ShiftRight => {
-                        u32::try_from(rhs).ok().and_then(|s| lhs.checked_shr(s))
-                    }
+                    syntax_trees::expression::BinaryOperator::ShiftLeft => u32::try_from(rhs)
+                        .ok()
+                        .and_then(|shift_amount| lhs.checked_shl(shift_amount)),
+                    syntax_trees::expression::BinaryOperator::ShiftRight => u32::try_from(rhs)
+                        .ok()
+                        .and_then(|shift_amount| lhs.checked_shr(shift_amount)),
                     _ => None,
                 }
             }
@@ -679,7 +683,7 @@ impl<'a> SideTableContext<'a> {
                     specialization,
                     &[],
                 )? {
-                    EvaluatedConstArg::U64(v) => Some(v),
+                    EvaluatedConstArg::U64(uint_value) => Some(uint_value),
                     _ => None,
                 }
             }
@@ -714,10 +718,12 @@ impl<'a> SideTableContext<'a> {
         if depth >= 16 || !expr_handle.is_valid() {
             return None;
         }
-        let from_prepared = |val: PreparedConstValue| match val {
-            PreparedConstValue::Uint(v) => Some(EvaluatedConstArg::U64(v)),
-            PreparedConstValue::Int(v) if v >= 0 => Some(EvaluatedConstArg::U64(v as u64)),
-            PreparedConstValue::Bool(b) => Some(EvaluatedConstArg::Bool(b)),
+        let from_prepared = |const_value: PreparedConstValue| match const_value {
+            PreparedConstValue::Uint(uint_value) => Some(EvaluatedConstArg::U64(uint_value)),
+            PreparedConstValue::Int(int_value) if int_value >= 0 => {
+                Some(EvaluatedConstArg::U64(int_value as u64))
+            }
+            PreparedConstValue::Bool(bool_value) => Some(EvaluatedConstArg::Bool(bool_value)),
             PreparedConstValue::NullaryCase { symbol_id } => {
                 Some(EvaluatedConstArg::Machine(symbol_id))
             }
@@ -725,12 +731,12 @@ impl<'a> SideTableContext<'a> {
         };
         if env.is_empty()
             && let Some(expr_slot) = self.dense_index.expression_slot(expr_handle)
-            && let Some(val) = self
+            && let Some(evaluated_arg) = self
                 .prepared
                 .expression_const_value(expr_slot)
                 .and_then(from_prepared)
         {
-            return Some(val);
+            return Some(evaluated_arg);
         }
         if let Some(sym) = self
             .resolved
@@ -763,7 +769,11 @@ impl<'a> SideTableContext<'a> {
                 }
                 if let [single] = self.syntax.expressions.identifier_path_members(*members) {
                     let name = single.as_str(self.syntax);
-                    if let Some(&(_, _, bound)) = env.iter().rev().find(|&&(_, n, _)| n == name) {
+                    if let Some(&(_, _, bound)) = env
+                        .iter()
+                        .rev()
+                        .find(|&&(_, bound_name, _)| bound_name == name)
+                    {
                         return Some(bound);
                     }
                 }
@@ -842,13 +852,13 @@ impl<'a> SideTableContext<'a> {
                             syntax_trees::expression::BinaryOperator::ShiftLeft => {
                                 u32::try_from(rhs)
                                     .ok()
-                                    .and_then(|s| lhs.checked_shl(s))
+                                    .and_then(|shift_amount| lhs.checked_shl(shift_amount))
                                     .map(EvaluatedConstArg::U64)
                             }
                             syntax_trees::expression::BinaryOperator::ShiftRight => {
                                 u32::try_from(rhs)
                                     .ok()
-                                    .and_then(|s| lhs.checked_shr(s))
+                                    .and_then(|shift_amount| lhs.checked_shr(shift_amount))
                                     .map(EvaluatedConstArg::U64)
                             }
                             syntax_trees::expression::BinaryOperator::Equal => {
@@ -938,8 +948,10 @@ impl<'a> SideTableContext<'a> {
                             return Some(EvaluatedConstArg::U64(u64::from(row.data_second)));
                         }
                     }
-                    if let Some(&(_, _, EvaluatedConstArg::U64(bits))) =
-                        env.iter().rev().find(|&&(_, n, _)| n == "__carrier_width")
+                    if let Some(&(_, _, EvaluatedConstArg::U64(bits))) = env
+                        .iter()
+                        .rev()
+                        .find(|&&(_, bound_name, _)| bound_name == "__carrier_width")
                     {
                         return Some(EvaluatedConstArg::U64(bits));
                     }
@@ -969,7 +981,7 @@ impl<'a> SideTableContext<'a> {
                     && let Some(&(_, _, EvaluatedConstArg::Machine(bound_machine))) = env
                         .iter()
                         .rev()
-                        .find(|&&(_, n, _)| n == single.as_str(self.syntax))
+                        .find(|&&(_, bound_name, _)| bound_name == single.as_str(self.syntax))
                 {
                     bound_machine
                 } else {
@@ -1113,11 +1125,11 @@ impl<'a> SideTableContext<'a> {
                         self.resolved.parameter_symbol(param.name.source_span())
                     {
                         if let Some(lit) = &static_arg.const_literal {
-                            if let Some(val) = lit.value_u64() {
+                            if let Some(literal_value) = lit.value_u64() {
                                 callee_env.push((
                                     Some(param_sym),
                                     param.name.as_str(self.syntax),
-                                    EvaluatedConstArg::U64(val),
+                                    EvaluatedConstArg::U64(literal_value),
                                 ));
                             }
                         } else if static_arg.type_reference.is_valid() {
@@ -1125,7 +1137,7 @@ impl<'a> SideTableContext<'a> {
                                 self.syntax
                                     .type_references
                                     .type_reference(static_arg.type_reference)
-                                && let Some(val) = self.evaluate_const_arg_in_env(
+                                && let Some(evaluated_arg) = self.evaluate_const_arg_in_env(
                                     *arg_expr,
                                     use_alias_const_params,
                                     depth + 1,
@@ -1136,14 +1148,16 @@ impl<'a> SideTableContext<'a> {
                                 callee_env.push((
                                     Some(param_sym),
                                     param.name.as_str(self.syntax),
-                                    val,
+                                    evaluated_arg,
                                 ));
                             } else if let Some(sym) = self
                                 .resolved
                                 .type_symbol(self.dense_index, static_arg.type_reference)
                             {
-                                if let Some(&(_, _, bound)) =
-                                    env.iter().rev().find(|&&(p, _, _)| p == Some(sym))
+                                if let Some(&(_, _, bound)) = env
+                                    .iter()
+                                    .rev()
+                                    .find(|&&(bound_symbol, _, _)| bound_symbol == Some(sym))
                                 {
                                     callee_env.push((
                                         Some(param_sym),
@@ -1154,7 +1168,7 @@ impl<'a> SideTableContext<'a> {
                                     && let Some(&(_, value)) = self
                                         .active_alias_const_params
                                         .iter()
-                                        .find(|&&(p, _)| p == sym)
+                                        .find(|&&(param_symbol, _)| param_symbol == sym)
                                 {
                                     callee_env.push((
                                         Some(param_sym),
@@ -1162,13 +1176,13 @@ impl<'a> SideTableContext<'a> {
                                         EvaluatedConstArg::U64(value),
                                     ));
                                 } else if let Some((machine, arguments)) = specialization
-                                    && let Some(val) =
+                                    && let Some(const_arg) =
                                         self.const_arg_for_symbol(machine, sym, arguments)
                                 {
                                     callee_env.push((
                                         Some(param_sym),
                                         param.name.as_str(self.syntax),
-                                        val,
+                                        const_arg,
                                     ));
                                 } else if let Some(bound_item) = self.item_for_symbol(sym.raw())
                                     && matches!(
@@ -1186,8 +1200,10 @@ impl<'a> SideTableContext<'a> {
                         } else if let [single] = static_arg.path.as_ref() {
                             let arg_name = single.as_str(self.syntax);
                             let arg_source = single.source_span().source_id;
-                            if let Some(&(_, _, bound)) =
-                                env.iter().rev().find(|&&(_, n, _)| n == arg_name)
+                            if let Some(&(_, _, bound)) = env
+                                .iter()
+                                .rev()
+                                .find(|&&(_, bound_name, _)| bound_name == arg_name)
                             {
                                 callee_env.push((
                                     Some(param_sym),
@@ -1201,14 +1217,17 @@ impl<'a> SideTableContext<'a> {
                                     .items
                                     .type_parameters(active_span)
                                     .iter()
-                                    .find(|p| p.name.as_str(self.syntax) == arg_name)
-                                    .and_then(|p| {
-                                        self.resolved.parameter_symbol(p.name.source_span())
+                                    .find(|type_param| {
+                                        type_param.name.as_str(self.syntax) == arg_name
+                                    })
+                                    .and_then(|type_param| {
+                                        self.resolved
+                                            .parameter_symbol(type_param.name.source_span())
                                     })
                                 && let Some(&(_, value)) = self
                                     .active_alias_const_params
                                     .iter()
-                                    .find(|&&(p, _)| p == alias_param_sym)
+                                    .find(|&&(param_symbol, _)| param_symbol == alias_param_sym)
                             {
                                 callee_env.push((
                                     Some(param_sym),
@@ -1222,17 +1241,20 @@ impl<'a> SideTableContext<'a> {
                                     .items
                                     .type_parameters(active_span)
                                     .iter()
-                                    .find(|p| p.name.as_str(self.syntax) == arg_name)
-                                    .and_then(|p| {
-                                        self.resolved.parameter_symbol(p.name.source_span())
+                                    .find(|type_param| {
+                                        type_param.name.as_str(self.syntax) == arg_name
                                     })
-                                && let Some(val) =
+                                    .and_then(|type_param| {
+                                        self.resolved
+                                            .parameter_symbol(type_param.name.source_span())
+                                    })
+                                && let Some(const_arg) =
                                     self.const_arg_for_symbol(machine, active_sym, arguments)
                             {
                                 callee_env.push((
                                     Some(param_sym),
                                     param.name.as_str(self.syntax),
-                                    val,
+                                    const_arg,
                                 ));
                             } else if let Some(sym) = self
                                 .root_machine_symbol_in_source(arg_source, arg_name)
@@ -1255,14 +1277,14 @@ impl<'a> SideTableContext<'a> {
                 for (&param_handle, &arg_handle) in state_params.iter().zip(arg_handles.iter()) {
                     let param = self.syntax.items.state_parameter(param_handle);
                     let param_sym = self.resolved.parameter_symbol(param.name.source_span());
-                    let val = self.evaluate_const_arg_in_env(
+                    let evaluated_arg = self.evaluate_const_arg_in_env(
                         arg_handle,
                         use_alias_const_params,
                         depth + 1,
                         specialization,
                         env,
                     )?;
-                    callee_env.push((param_sym, param.name.as_str(self.syntax), val));
+                    callee_env.push((param_sym, param.name.as_str(self.syntax), evaluated_arg));
                 }
                 self.evaluate_const_arg_in_env(body_expr, false, depth + 1, None, &callee_env)
             }

@@ -74,58 +74,61 @@ pub enum X86InstalledTableEncodingError {
 }
 
 impl std::fmt::Display for X86InstalledTableEncodingError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::UnsupportedRegisters => f.write_str("installed table operand registers differ from the explicit fixed-register contract"),
-            Self::InvalidGdtExtent => f.write_str("GDT extent must contain whole eight-byte entries and fit its 16-bit limit"),
-            Self::InvalidIdtExtent => f.write_str("IDT extent must contain 1 through 256 complete 16-byte gates"),
-            Self::Encoding(e) => write!(f, "installed table instruction encoding failed: {e}"),
-            Self::ReplayMismatch => f.write_str("installed table bytes differ from the retained operand and geometry checks"),
+            Self::UnsupportedRegisters => formatter.write_str("installed table operand registers differ from the explicit fixed-register contract"),
+            Self::InvalidGdtExtent => formatter.write_str("GDT extent must contain whole eight-byte entries and fit its 16-bit limit"),
+            Self::InvalidIdtExtent => formatter.write_str("IDT extent must contain 1 through 256 complete 16-byte gates"),
+            Self::Encoding(error) => write!(formatter, "installed table instruction encoding failed: {error}"),
+            Self::ReplayMismatch => formatter.write_str("installed table bytes differ from the retained operand and geometry checks"),
         }
     }
 }
 impl std::error::Error for X86InstalledTableEncodingError {}
 type Err = X86InstalledTableEncodingError;
 
-fn check_gdt(g: X86InstalledCpuStateGeometry) -> Result<(), Err> {
-    if !(8..=65_536).contains(&g.gdt_bytes) || !g.gdt_bytes.is_multiple_of(8) {
+fn check_gdt(geometry: X86InstalledCpuStateGeometry) -> Result<(), Err> {
+    if !(8..=65_536).contains(&geometry.gdt_bytes) || !geometry.gdt_bytes.is_multiple_of(8) {
         return Err(Err::InvalidGdtExtent);
     }
     Ok(())
 }
 
 fn cpu_stream(
-    r: X86InstalledCpuStateRegisters,
-    g: X86InstalledCpuStateGeometry,
+    registers: X86InstalledCpuStateRegisters,
+    geometry: X86InstalledCpuStateGeometry,
     keep_sel: bool,
 ) -> Result<Vec<(Option<Label>, Step)>, Err> {
-    if r != X86InstalledCpuStateRegisters::FIXED {
+    if registers != X86InstalledCpuStateRegisters::FIXED {
         return Err(Err::UnsupportedRegisters);
     }
-    check_gdt(g)?;
-    Ok(cpu_state_steps(g.gdt_bytes, keep_sel))
+    check_gdt(geometry)?;
+    Ok(cpu_state_steps(geometry.gdt_bytes, keep_sel))
 }
 
 fn commit_stream(
-    r: X86InstalledTaskCommitRegisters,
-    g: X86InstalledCpuStateGeometry,
+    registers: X86InstalledTaskCommitRegisters,
+    geometry: X86InstalledCpuStateGeometry,
 ) -> Result<Vec<(Option<Label>, Step)>, Err> {
-    if r != X86InstalledTaskCommitRegisters::FIXED {
+    if registers != X86InstalledTaskCommitRegisters::FIXED {
         return Err(Err::UnsupportedRegisters);
     }
-    let mut s = cpu_stream(r.cpu, g, true)?;
+    let mut stream = cpu_stream(registers.cpu, geometry, true)?;
     // Strip the trailing 4-step boolean epilogue (`Imm(1), Br(Done), Refused: Imm(0), Done: End`)
     // so a passing CPU-state check falls directly into clearing the TSS Busy bit and `ltr`.
-    s.truncate(s.len() - 4);
-    s.extend([(None, Step::ClearBusy), (None, Step::Imm(8, g.gdt_bytes))]);
-    let remap = |l| match l {
+    stream.truncate(stream.len() - 4);
+    stream.extend([
+        (None, Step::ClearBusy),
+        (None, Step::Imm(8, geometry.gdt_bytes)),
+    ]);
+    let remap = |label| match label {
         Label::Refused => Label::ActRefused,
         Label::Done => Label::ActDone,
         other @ Label::Resumed | other @ Label::ActRefused | other @ Label::ActDone => other,
     };
     for (lbl, step) in activation() {
         let step = match step {
-            Step::Br(c, l) => Step::Br(c, remap(l)),
+            Step::Br(condition, label) => Step::Br(condition, remap(label)),
             other @ Step::Cs
             | other @ Step::Flags
             | other @ Step::Sgdt
@@ -154,23 +157,23 @@ fn commit_stream(
             | other @ Step::Str(_)
             | other @ Step::End => other,
         };
-        s.push((lbl.map(remap), step));
+        stream.push((lbl.map(remap), step));
     }
-    s.extend([
+    stream.extend([
         (None, Step::ImmOp(7, 0, 0)),
         (None, Step::Br(0x85, Label::Done)),
         (None, Step::Stop),
         (Some(Label::Refused), Step::Stop),
         (Some(Label::Done), Step::End),
     ]);
-    Ok(s)
+    Ok(stream)
 }
 
 fn pub_stream(
-    r: X86InstalledTablePublicationRegisters,
+    registers: X86InstalledTablePublicationRegisters,
     table_bytes: u32,
 ) -> Result<Vec<(Option<Label>, Step)>, Err> {
-    if r != X86InstalledTablePublicationRegisters::FIXED {
+    if registers != X86InstalledTablePublicationRegisters::FIXED {
         return Err(Err::UnsupportedRegisters);
     }
     if !(16..=4096).contains(&table_bytes) || !table_bytes.is_multiple_of(16) {
@@ -185,20 +188,20 @@ fn pub_stream(
 }
 
 pub fn encode_x86_64_installed_cpu_state_check(
-    r: X86InstalledCpuStateRegisters,
-    g: X86InstalledCpuStateGeometry,
+    registers: X86InstalledCpuStateRegisters,
+    geometry: X86InstalledCpuStateGeometry,
 ) -> Result<Vec<u8>, Err> {
-    assemble_labeled_stream(&cpu_stream(r, g, false)?, emit).map_err(Err::Encoding)
+    assemble_labeled_stream(&cpu_stream(registers, geometry, false)?, emit).map_err(Err::Encoding)
 }
 pub fn encode_x86_64_installed_task_commit(
-    r: X86InstalledTaskCommitRegisters,
-    g: X86InstalledCpuStateGeometry,
+    registers: X86InstalledTaskCommitRegisters,
+    geometry: X86InstalledCpuStateGeometry,
 ) -> Result<Vec<u8>, Err> {
-    assemble_labeled_stream(&commit_stream(r, g)?, emit).map_err(Err::Encoding)
+    assemble_labeled_stream(&commit_stream(registers, geometry)?, emit).map_err(Err::Encoding)
 }
 pub fn encode_x86_64_installed_table_publication(
-    r: X86InstalledTablePublicationRegisters,
+    registers: X86InstalledTablePublicationRegisters,
     table_bytes: u32,
 ) -> Result<Vec<u8>, Err> {
-    assemble_labeled_stream(&pub_stream(r, table_bytes)?, emit).map_err(Err::Encoding)
+    assemble_labeled_stream(&pub_stream(registers, table_bytes)?, emit).map_err(Err::Encoding)
 }

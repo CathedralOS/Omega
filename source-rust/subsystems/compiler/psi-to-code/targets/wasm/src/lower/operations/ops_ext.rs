@@ -31,36 +31,38 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
     arguments: &[ValueId],
     structural_arguments: &[terminal_psi::StructuralArgument],
     result: Option<&AbstractBoundaryResult>,
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    if let Some(builtin) = ctx.compiler_builtins.get(&boundary).copied() {
+    if let Some(builtin) = context.compiler_builtins.get(&boundary).copied() {
         match builtin {
             target_vocabulary::CompilerBuiltinExecution::WasmMemoryGrow => {
-                let delta_local = ctx.alloc_local(ValType::I64);
+                let delta_local = context.alloc_local(ValType::I64);
                 if let Some(&arg0) = arguments.first() {
-                    ctx.push_value_as_i64(arg0, out);
+                    context.push_value_as_i64(arg0, out);
                 } else {
                     out.push(Instruction::I64Const(0));
                 }
                 out.push(Instruction::LocalSet(delta_local));
-                let old_pages = ctx.tmp_i64_a;
-                let new_end = ctx.tmp_addr_a;
+                let old_pages = context.tmp_i64_a;
+                let new_end = context.tmp_addr_a;
                 crate::wasm::memory64::emit_wasm_memory_grow(
-                    ctx.is_memory64,
+                    context.is_memory64,
                     delta_local,
                     old_pages,
                     new_end,
                     out,
                 );
-                if let Some(AbstractBoundaryResult::Scalar(res)) = result {
-                    let vt = scalar_to_val_type(res.scalar_type, ctx.is_memory64);
-                    let dst = ctx.bind_value(res.value, vt);
-                    ctx.value_scalars.insert(res.value, res.scalar_type);
+                if let Some(AbstractBoundaryResult::Scalar(scalar_result)) = result {
+                    let vt = scalar_to_val_type(scalar_result.scalar_type, context.is_memory64);
+                    let destination = context.bind_value(scalar_result.value, vt);
+                    context
+                        .value_scalars
+                        .insert(scalar_result.value, scalar_result.scalar_type);
                     if vt == ValType::I32 {
-                        crate::wasm::memory64::emit_checked_u64_to_i32(ctx.tmp_i64_b, out);
+                        crate::wasm::memory64::emit_checked_u64_to_i32(context.tmp_i64_b, out);
                     }
-                    out.push(Instruction::LocalSet(dst));
+                    out.push(Instruction::LocalSet(destination));
                 } else {
                     out.push(Instruction::Drop);
                 }
@@ -70,10 +72,13 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
             | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64
             | target_vocabulary::CompilerBuiltinExecution::WasmAtomicNotify => {
                 let (addr_loc, scalar_arg_start) = if let Some(sa) = structural_arguments.first() {
-                    (ctx.resolve_structural_arg_ptr(sa.place, &sa.path, out), 0)
+                    (
+                        context.resolve_structural_arg_ptr(sa.place, &sa.path, out),
+                        0,
+                    )
                 } else if let Some(&arg0) = arguments.first() {
-                    ctx.push_value_as_addr(arg0, out);
-                    let loc = ctx.alloc_local(ctx.addr_ty);
+                    context.push_value_as_addr(arg0, out);
+                    let loc = context.alloc_local(context.addr_ty);
                     out.push(Instruction::LocalSet(loc));
                     (loc, 1)
                 } else {
@@ -83,16 +88,16 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                 };
                 match builtin {
                     target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32 => {
-                        let exp_loc = ctx.alloc_local(ValType::I32);
-                        if let Some(&v) = arguments.get(scalar_arg_start) {
-                            ctx.push_arg_as_type(v, ValType::I32, out);
+                        let exp_loc = context.alloc_local(ValType::I32);
+                        if let Some(&arg_value) = arguments.get(scalar_arg_start) {
+                            context.push_arg_as_type(arg_value, ValType::I32, out);
                         } else {
                             out.push(Instruction::I32Const(0));
                         }
                         out.push(Instruction::LocalSet(exp_loc));
-                        let to_loc = ctx.alloc_local(ValType::I64);
-                        if let Some(&v) = arguments.get(scalar_arg_start + 1) {
-                            ctx.push_arg_as_type(v, ValType::I64, out);
+                        let to_loc = context.alloc_local(ValType::I64);
+                        if let Some(&arg_value) = arguments.get(scalar_arg_start + 1) {
+                            context.push_arg_as_type(arg_value, ValType::I64, out);
                         } else {
                             out.push(Instruction::I64Const(-1));
                         }
@@ -101,21 +106,21 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                             addr_loc,
                             exp_loc,
                             to_loc,
-                            ctx.is_memory64,
+                            context.is_memory64,
                             out,
                         );
                     }
                     target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64 => {
-                        let exp_loc = ctx.alloc_local(ValType::I64);
-                        if let Some(&v) = arguments.get(scalar_arg_start) {
-                            ctx.push_arg_as_type(v, ValType::I64, out);
+                        let exp_loc = context.alloc_local(ValType::I64);
+                        if let Some(&arg_value) = arguments.get(scalar_arg_start) {
+                            context.push_arg_as_type(arg_value, ValType::I64, out);
                         } else {
                             out.push(Instruction::I64Const(0));
                         }
                         out.push(Instruction::LocalSet(exp_loc));
-                        let to_loc = ctx.alloc_local(ValType::I64);
-                        if let Some(&v) = arguments.get(scalar_arg_start + 1) {
-                            ctx.push_arg_as_type(v, ValType::I64, out);
+                        let to_loc = context.alloc_local(ValType::I64);
+                        if let Some(&arg_value) = arguments.get(scalar_arg_start + 1) {
+                            context.push_arg_as_type(arg_value, ValType::I64, out);
                         } else {
                             out.push(Instruction::I64Const(-1));
                         }
@@ -124,14 +129,14 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                             addr_loc,
                             exp_loc,
                             to_loc,
-                            ctx.is_memory64,
+                            context.is_memory64,
                             out,
                         );
                     }
                     target_vocabulary::CompilerBuiltinExecution::WasmAtomicNotify => {
-                        let cnt_loc = ctx.alloc_local(ValType::I32);
-                        if let Some(&v) = arguments.get(scalar_arg_start) {
-                            ctx.push_arg_as_type(v, ValType::I32, out);
+                        let cnt_loc = context.alloc_local(ValType::I32);
+                        if let Some(&arg_value) = arguments.get(scalar_arg_start) {
+                            context.push_arg_as_type(arg_value, ValType::I32, out);
                         } else {
                             out.push(Instruction::I32Const(1));
                         }
@@ -139,7 +144,7 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                         crate::wasm::atomics::emit_atomic_notify(
                             addr_loc,
                             cnt_loc,
-                            ctx.is_memory64,
+                            context.is_memory64,
                             out,
                         );
                     }
@@ -160,14 +165,16 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                         ..
                     } => unreachable!(),
                 }
-                if let Some(AbstractBoundaryResult::Scalar(res)) = result {
-                    let vt = scalar_to_val_type(res.scalar_type, ctx.is_memory64);
-                    let dst = ctx.bind_value(res.value, vt);
-                    ctx.value_scalars.insert(res.value, res.scalar_type);
+                if let Some(AbstractBoundaryResult::Scalar(scalar_result)) = result {
+                    let vt = scalar_to_val_type(scalar_result.scalar_type, context.is_memory64);
+                    let destination = context.bind_value(scalar_result.value, vt);
+                    context
+                        .value_scalars
+                        .insert(scalar_result.value, scalar_result.scalar_type);
                     if vt == ValType::I64 {
                         out.push(Instruction::I64ExtendI32S);
                     }
-                    out.push(Instruction::LocalSet(dst));
+                    out.push(Instruction::LocalSet(destination));
                 } else {
                     out.push(Instruction::Drop);
                 }
@@ -177,14 +184,16 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                 operation,
                 format,
             } => {
-                emit_nearest_ieee_float_arithmetic(ctx, operation, format, arguments, result, out)?;
+                emit_nearest_ieee_float_arithmetic(
+                    context, operation, format, arguments, result, out,
+                )?;
                 return Ok(());
             }
             target_vocabulary::CompilerBuiltinExecution::CoreResident(
                 operation @ (CoreResidentOperation::BorrowSlice
                 | CoreResidentOperation::BorrowSliceMut),
             ) => {
-                return emit_resident_slice(ctx, operation, arguments, result, out);
+                return emit_resident_slice(context, operation, arguments, result, out);
             }
             target_vocabulary::CompilerBuiltinExecution::CoreResident(_)
             | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut => {
@@ -198,7 +207,7 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
                 )]);
             }
             target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
-                if ctx.fixed_activations.contains_key(&boundary) => {}
+                if context.fixed_activations.contains_key(&boundary) => {}
             other @ target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
             | other @ target_vocabulary::CompilerBuiltinExecution::StaticInterrupt { .. }
             | other @ target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. }
@@ -217,9 +226,9 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
         }
     }
 
-    let fixed_activations = ctx.fixed_activations;
-    let import_plan = ctx.import_plan;
-    let fn_metas = ctx.fn_metas;
+    let fixed_activations = context.fixed_activations;
+    let import_plan = context.import_plan;
+    let fn_metas = context.fn_metas;
     if let Some(fixed_call) = fixed_activations.get(&boundary) {
         crate::wasm::lower::coroutine::lower_fixed_activation_boundary_call(
             fixed_call,
@@ -227,72 +236,85 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
             arguments,
             structural_arguments,
             result,
-            ctx,
+            context,
             out,
         )?;
     } else if let Some(imp) = import_plan.get_by_boundary(boundary) {
-        for (i, &arg_v) in arguments.iter().enumerate() {
-            let vt = imp.sig.params.get(i).copied().unwrap_or(ValType::I32);
-            ctx.push_arg_as_type(arg_v, vt, out);
+        for (arg_index, &arg_v) in arguments.iter().enumerate() {
+            let vt = imp
+                .sig
+                .params
+                .get(arg_index)
+                .copied()
+                .unwrap_or(ValType::I32);
+            context.push_arg_as_type(arg_v, vt, out);
         }
         for sa in structural_arguments {
-            let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
-            if off > 0 {
-                emit_addr_const(off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+            let (field_offset, _, _) = context.resolve_projection_addr(sa.place, &sa.path, out);
+            if field_offset > 0 {
+                emit_addr_const(field_offset, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
         }
         out.push(Instruction::Call(imp.func_idx));
-        if let Some(AbstractBoundaryResult::Scalar(res)) = result {
+        if let Some(AbstractBoundaryResult::Scalar(scalar_result)) = result {
             let res_vt = imp.sig.results.first().copied().unwrap_or(ValType::I32);
-            let dst = ctx.bind_value(res.value, res_vt);
-            ctx.value_scalars.insert(res.value, res.scalar_type);
-            out.push(Instruction::LocalSet(dst));
+            let destination = context.bind_value(scalar_result.value, res_vt);
+            context
+                .value_scalars
+                .insert(scalar_result.value, scalar_result.scalar_type);
+            out.push(Instruction::LocalSet(destination));
         } else {
             for _ in 0..imp.sig.results.len() {
                 out.push(Instruction::Drop);
             }
         }
     } else if let Some(site) = invocation_site
-        && let Some(callee_mid) =
-            lookup_installed_call(ctx.installed_calls, ctx.meta.machine_id, site, boundary)
+        && let Some(callee_mid) = lookup_installed_call(
+            context.installed_calls,
+            context.meta.machine_id,
+            site,
+            boundary,
+        )
         && let Some(callee_meta) = fn_metas.get(&callee_mid)
     {
-        for (i, &arg_v) in arguments.iter().enumerate() {
+        for (arg_index, &arg_v) in arguments.iter().enumerate() {
             let vt = callee_meta
                 .sig
                 .params
-                .get(i)
+                .get(arg_index)
                 .copied()
                 .unwrap_or(ValType::I32);
-            ctx.push_arg_as_type(arg_v, vt, out);
+            context.push_arg_as_type(arg_v, vt, out);
         }
         for sa in structural_arguments {
-            let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
-            if off > 0 {
-                emit_addr_const(off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+            let (field_offset, _, _) = context.resolve_projection_addr(sa.place, &sa.path, out);
+            if field_offset > 0 {
+                emit_addr_const(field_offset, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
         }
         if callee_meta.sret_size.is_some()
             && let Some(AbstractBoundaryResult::Structural(sret)) = result
         {
-            ctx.place_types.insert(sret.place, sret.structural_type);
-            ctx.record_place_ptr(sret.place, out);
+            context.place_types.insert(sret.place, sret.structural_type);
+            context.record_place_ptr(sret.place, out);
         }
         out.push(Instruction::Call(callee_meta.wasm_func_idx));
-        if let Some(AbstractBoundaryResult::Scalar(res)) = result {
-            let vt = scalar_to_val_type(res.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(res.value, vt);
-            ctx.value_scalars.insert(res.value, res.scalar_type);
-            out.push(Instruction::LocalSet(dst));
+        if let Some(AbstractBoundaryResult::Scalar(scalar_result)) = result {
+            let vt = scalar_to_val_type(scalar_result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(scalar_result.value, vt);
+            context
+                .value_scalars
+                .insert(scalar_result.value, scalar_result.scalar_type);
+            out.push(Instruction::LocalSet(destination));
         } else {
             for _ in 0..callee_meta.sig.results.len() {
                 out.push(Instruction::Drop);
             }
         }
     } else {
-        let bm = ctx.body_plan.boundary_machine(boundary);
+        let bm = context.body_plan.boundary_machine(boundary);
         return Err(vec![Diagnostic::error(format!(
             "wasm target cannot emit unadmitted boundary call {boundary:?} (zero ambient imports): decl={bm:?}"
         ))]);
@@ -303,7 +325,7 @@ pub(in crate::wasm::lower) fn lower_boundary_call_inner(
 // The last three scalar operands describe the checked region. Only the
 // runtime base and element count belong in the two-word view descriptor.
 fn emit_resident_slice(
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     operation: CoreResidentOperation,
     arguments: &[ValueId],
     result: Option<&AbstractBoundaryResult>,
@@ -318,25 +340,28 @@ fn emit_resident_slice(
             "resident slice requires a base, count, three region operands and a slice result",
         )]);
     };
-    let address = matches!(ctx.value_scalars.get(base),
+    let address = matches!(context.value_scalars.get(base),
         Some(ScalarType::Integer(ty)) if ty.is_address());
-    let length = matches!(ctx.value_scalars.get(count),
+    let length = matches!(context.value_scalars.get(count),
         Some(ScalarType::Integer(ty)) if ty.sign() == IntegerSign::Unsigned && ty.bits() == Some(64));
-    let (Some(&(pointer, address_ty)), Some(&(count_local, ValType::I64))) =
-        (ctx.value_locals.get(base), ctx.value_locals.get(count))
-    else {
+    let (Some(&(pointer, address_ty)), Some(&(count_local, ValType::I64))) = (
+        context.value_locals.get(base),
+        context.value_locals.get(count),
+    ) else {
         return Err(vec![Diagnostic::error(
             "resident slice operands have no compatible locals",
         )]);
     };
-    if !address || address_ty != ctx.addr_ty || !length {
+    if !address || address_ty != context.addr_ty || !length {
         return Err(vec![Diagnostic::error(
             "resident slice requires an address and a u64 element count",
         )]);
     }
-    let shape =
-        terminal_psi::find_structural_type(&ctx.body_plan.structural_types, view.structural_type)
-            .map(|decl| &decl.shape);
+    let shape = terminal_psi::find_structural_type(
+        &context.body_plan.structural_types,
+        view.structural_type,
+    )
+    .map(|decl| &decl.shape);
     let access = match shape {
         Some(
             StructuralTypeShape::ElementView { access, .. }
@@ -363,16 +388,16 @@ fn emit_resident_slice(
         )]);
     }
 
-    ctx.place_types.insert(view.place, view.structural_type);
-    let descriptor = ctx.alloc_local(ctx.addr_ty);
-    ctx.record_place_ptr(view.place, out);
+    context.place_types.insert(view.place, view.structural_type);
+    let descriptor = context.alloc_local(context.addr_ty);
+    context.record_place_ptr(view.place, out);
     out.push(Instruction::LocalSet(descriptor));
-    let elements = if ctx.is_memory64 {
+    let elements = if context.is_memory64 {
         count_local
     } else {
         // Trap on an oversized count before either descriptor store.
-        let local = ctx.alloc_local(ctx.addr_ty);
-        ctx.push_value_as_addr(*count, out);
+        let local = context.alloc_local(context.addr_ty);
+        context.push_value_as_addr(*count, out);
         out.push(Instruction::LocalSet(local));
         local
     };
@@ -381,7 +406,7 @@ fn emit_resident_slice(
         0,
         pointer,
         elements,
-        ctx.is_memory64,
+        context.is_memory64,
         out,
     );
     Ok(())
@@ -441,7 +466,7 @@ fn adapt_atomic_result_type(
 
 pub(in crate::wasm::lower) fn lower_atomic_event(
     event: &AbstractAtomicEvent,
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
     use crate::wasm::atomics::*;
@@ -454,10 +479,11 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             "atomic operation missing target location",
         )]);
     };
-    let (off, tip_ty, tip_scalar) = ctx.resolve_projection_addr(location.root, &location.path, out);
-    if off > 0 {
-        emit_addr_const(off, ctx.is_memory64, out);
-        emit_addr_add(ctx.is_memory64, out);
+    let (location_offset, tip_ty, tip_scalar) =
+        context.resolve_projection_addr(location.root, &location.path, out);
+    if location_offset > 0 {
+        emit_addr_const(location_offset, context.is_memory64, out);
+        emit_addr_add(context.is_memory64, out);
     }
 
     let fallback_scalar = match event {
@@ -465,13 +491,13 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
         AbstractAtomicEvent::ReadModifyWrite { prior, .. } => Some(prior.scalar_type),
         AbstractAtomicEvent::Swap { prior, .. } => Some(prior.scalar_type),
         AbstractAtomicEvent::CompareExchange { observed, .. } => Some(observed.scalar_type),
-        AbstractAtomicEvent::Store { value, .. } => ctx.value_scalars.get(value).copied(),
+        AbstractAtomicEvent::Store { value, .. } => context.value_scalars.get(value).copied(),
         AbstractAtomicEvent::CompareExchangeOnce { expected, .. } => {
-            ctx.value_scalars.get(expected).copied()
+            context.value_scalars.get(expected).copied()
         }
         AbstractAtomicEvent::Fence { .. } => None,
     };
-    let scalar = ctx.resolve_atomic_scalar(tip_ty, tip_scalar.or(fallback_scalar));
+    let scalar = context.resolve_atomic_scalar(tip_ty, tip_scalar.or(fallback_scalar));
     // Wasm Threads has no 128-bit atomic instructions; fail closed rather than emitting a
     // non-atomic or locking fallback.
     if matches!(scalar, Some(ScalarType::Integer(integer)) if integer.bits() == Some(128)) {
@@ -480,7 +506,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
         )]);
     }
     let (byte_size, _align_log2, is_64, is_signed) =
-        atomic_scalar_geometry(scalar, ctx.is_memory64);
+        atomic_scalar_geometry(scalar, context.is_memory64);
     let memarg = Some(MemArg::new(u32::from(byte_size), 0));
     let op_vt = if is_64 { ValType::I64 } else { ValType::I32 };
 
@@ -488,9 +514,11 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
     // without allocating a single-use `addr_loc` scratch local.
     match event {
         AbstractAtomicEvent::Load { result, .. } => {
-            let res_vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(result.value, res_vt);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
+            let res_vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(result.value, res_vt);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
             let subop = match byte_size {
                 1 => SUBOP_I32_ATOMIC_LOAD8_U,
                 2 => SUBOP_I32_ATOMIC_LOAD16_U,
@@ -498,8 +526,8 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 _ => SUBOP_I64_ATOMIC_LOAD,
             };
             out.push(atomic_instruction(subop, memarg));
-            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, ctx.tmp_i64_b, out);
-            out.push(Instruction::LocalSet(dst));
+            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, context.tmp_i64_b, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractAtomicEvent::Store { value, .. } => {
             let subop = match byte_size {
@@ -508,7 +536,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 4 => SUBOP_I32_ATOMIC_STORE,
                 _ => SUBOP_I64_ATOMIC_STORE,
             };
-            ctx.push_arg_as_type(*value, op_vt, out);
+            context.push_arg_as_type(*value, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
         }
         AbstractAtomicEvent::ReadModifyWrite {
@@ -517,9 +545,9 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             prior,
             ..
         } => {
-            let res_vt = scalar_to_val_type(prior.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(prior.value, res_vt);
-            ctx.value_scalars.insert(prior.value, prior.scalar_type);
+            let res_vt = scalar_to_val_type(prior.scalar_type, context.is_memory64);
+            let destination = context.bind_value(prior.value, res_vt);
+            context.value_scalars.insert(prior.value, prior.scalar_type);
             let subop = match (operation, byte_size) {
                 (AbstractAtomicReadModifyWrite::FetchAdd, 1) => SUBOP_I32_ATOMIC_RMW8_ADD_U,
                 (AbstractAtomicReadModifyWrite::FetchAdd, 2) => SUBOP_I32_ATOMIC_RMW16_ADD_U,
@@ -542,25 +570,25 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 (AbstractAtomicReadModifyWrite::FetchXor, 4) => SUBOP_I32_ATOMIC_RMW_XOR,
                 (AbstractAtomicReadModifyWrite::FetchXor, _) => SUBOP_I64_ATOMIC_RMW_XOR,
             };
-            ctx.push_arg_as_type(*operand, op_vt, out);
+            context.push_arg_as_type(*operand, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
-            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, ctx.tmp_i64_b, out);
-            out.push(Instruction::LocalSet(dst));
+            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, context.tmp_i64_b, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractAtomicEvent::Swap { value, prior, .. } => {
-            let res_vt = scalar_to_val_type(prior.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(prior.value, res_vt);
-            ctx.value_scalars.insert(prior.value, prior.scalar_type);
+            let res_vt = scalar_to_val_type(prior.scalar_type, context.is_memory64);
+            let destination = context.bind_value(prior.value, res_vt);
+            context.value_scalars.insert(prior.value, prior.scalar_type);
             let subop = match byte_size {
                 1 => SUBOP_I32_ATOMIC_RMW8_XCHG_U,
                 2 => SUBOP_I32_ATOMIC_RMW16_XCHG_U,
                 4 => SUBOP_I32_ATOMIC_RMW_XCHG,
                 _ => SUBOP_I64_ATOMIC_RMW_XCHG,
             };
-            ctx.push_arg_as_type(*value, op_vt, out);
+            context.push_arg_as_type(*value, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
-            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, ctx.tmp_i64_b, out);
-            out.push(Instruction::LocalSet(dst));
+            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, context.tmp_i64_b, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractAtomicEvent::CompareExchange {
             expected,
@@ -568,9 +596,10 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             observed,
             ..
         } => {
-            let res_vt = scalar_to_val_type(observed.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(observed.value, res_vt);
-            ctx.value_scalars
+            let res_vt = scalar_to_val_type(observed.scalar_type, context.is_memory64);
+            let destination = context.bind_value(observed.value, res_vt);
+            context
+                .value_scalars
                 .insert(observed.value, observed.scalar_type);
             let subop = match byte_size {
                 1 => SUBOP_I32_ATOMIC_RMW8_CMPXCHG_U,
@@ -578,11 +607,11 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 4 => SUBOP_I32_ATOMIC_RMW_CMPXCHG,
                 _ => SUBOP_I64_ATOMIC_RMW_CMPXCHG,
             };
-            ctx.push_arg_as_type(*expected, op_vt, out);
-            ctx.push_arg_as_type(*replacement, op_vt, out);
+            context.push_arg_as_type(*expected, op_vt, out);
+            context.push_arg_as_type(*replacement, op_vt, out);
             out.push(atomic_instruction(subop, memarg));
-            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, ctx.tmp_i64_b, out);
-            out.push(Instruction::LocalSet(dst));
+            adapt_atomic_result_type(byte_size, is_64, is_signed, res_vt, context.tmp_i64_b, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractAtomicEvent::CompareExchangeOnce {
             expected,
@@ -590,7 +619,8 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             outcome,
             ..
         } => {
-            ctx.place_types
+            context
+                .place_types
                 .insert(outcome.place, outcome.structural_type);
             let subop = match byte_size {
                 1 => SUBOP_I32_ATOMIC_RMW8_CMPXCHG_U,
@@ -599,31 +629,37 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 _ => SUBOP_I64_ATOMIC_RMW_CMPXCHG,
             };
             let (mismatched_tag, mismatched_off, exchanged_tag, exchanged_off, is_observing) =
-                if let Some(layout) = ctx.layouts.get(outcome.structural_type)
+                if let Some(layout) = context.layouts.get(outcome.structural_type)
                     && let crate::wasm::memory::WasmTypeLayoutKind::Sum { cases, .. } = &layout.kind
                 {
-                    let m_tag = cases.first().map_or(0i32, |c| c.tag_value as i32);
-                    let m_off = cases
+                    let m_tag = cases
                         .first()
-                        .and_then(|c| c.fields.first().map(|f| f.offset));
-                    let e_tag = cases.get(1).map_or(1i32, |c| c.tag_value as i32);
-                    let e_off = cases
+                        .map_or(0i32, |case_layout| case_layout.tag_value as i32);
+                    let m_off = cases.first().and_then(|case_layout| {
+                        case_layout.fields.first().map(|field| field.offset)
+                    });
+                    let e_tag = cases
                         .get(1)
-                        .and_then(|c| c.fields.first().map(|f| f.offset));
-                    let obs = cases.get(1).is_some_and(|c| c.fields.is_empty());
+                        .map_or(1i32, |case_layout| case_layout.tag_value as i32);
+                    let e_off = cases.get(1).and_then(|case_layout| {
+                        case_layout.fields.first().map(|field| field.offset)
+                    });
+                    let obs = cases
+                        .get(1)
+                        .is_some_and(|case_layout| case_layout.fields.is_empty());
                     (m_tag, m_off, e_tag, e_off, obs)
                 } else {
                     (0, Some(4), 1, None, true)
                 };
 
-            let out_ptr = ctx.alloc_local(ctx.addr_ty);
-            ctx.record_place_ptr(outcome.place, out);
+            let out_ptr = context.alloc_local(context.addr_ty);
+            context.record_place_ptr(outcome.place, out);
             out.push(Instruction::LocalSet(out_ptr));
 
             // Stack holds `[addr]`; push `expected` and tee into `exp_loc`, then push
             // `replacement` (teeing into `rep_loc` only if the mismatch branch stores it).
-            let exp_loc = ctx.alloc_local(op_vt);
-            ctx.push_arg_as_type(*expected, op_vt, out);
+            let exp_loc = context.alloc_local(op_vt);
+            context.push_arg_as_type(*expected, op_vt, out);
             if byte_size == 1 {
                 out.push(Instruction::I32Const(0xFF));
                 out.push(Instruction::I32And);
@@ -634,19 +670,19 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             out.push(Instruction::LocalTee(exp_loc));
 
             let rep_loc = if !is_observing && mismatched_off.is_some() {
-                let loc = ctx.alloc_local(op_vt);
-                ctx.push_arg_as_type(*replacement, op_vt, out);
+                let loc = context.alloc_local(op_vt);
+                context.push_arg_as_type(*replacement, op_vt, out);
                 out.push(Instruction::LocalTee(loc));
                 Some(loc)
             } else {
-                ctx.push_arg_as_type(*replacement, op_vt, out);
+                context.push_arg_as_type(*replacement, op_vt, out);
                 None
             };
 
             out.push(atomic_instruction(subop, memarg));
             let prior_loc = if exchanged_off.is_some() || (is_observing && mismatched_off.is_some())
             {
-                let loc = ctx.alloc_local(op_vt);
+                let loc = context.alloc_local(op_vt);
                 out.push(Instruction::LocalTee(loc));
                 Some(loc)
             } else {
@@ -663,14 +699,14 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             out.push(Instruction::LocalGet(out_ptr));
             out.push(Instruction::I32Const(exchanged_tag));
             out.push(Instruction::I32Store(MemArg::new(4, 0)));
-            if let (Some(off), Some(prior_loc)) = (exchanged_off, prior_loc) {
+            if let (Some(field_offset), Some(prior_loc)) = (exchanged_off, prior_loc) {
                 out.push(Instruction::LocalGet(out_ptr));
                 out.push(Instruction::LocalGet(prior_loc));
                 sign_extend_subword_atomic(byte_size, is_signed, out);
                 emit_scalar_store(
                     scalar.unwrap_or(ScalarType::Boolean),
-                    off,
-                    ctx.is_memory64,
+                    field_offset,
+                    context.is_memory64,
                     out,
                 );
             }
@@ -678,7 +714,7 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
             out.push(Instruction::LocalGet(out_ptr));
             out.push(Instruction::I32Const(mismatched_tag));
             out.push(Instruction::I32Store(MemArg::new(4, 0)));
-            if let Some(off) = mismatched_off {
+            if let Some(field_offset) = mismatched_off {
                 out.push(Instruction::LocalGet(out_ptr));
                 if is_observing {
                     if let Some(prior_loc) = prior_loc {
@@ -690,8 +726,8 @@ pub(in crate::wasm::lower) fn lower_atomic_event(
                 }
                 emit_scalar_store(
                     scalar.unwrap_or(ScalarType::Boolean),
-                    off,
-                    ctx.is_memory64,
+                    field_offset,
+                    context.is_memory64,
                     out,
                 );
             }
@@ -707,12 +743,12 @@ pub(in crate::wasm::lower) fn emit_record_field_inits(
     struct_ty: StructuralTypeId,
     case_hint: Option<semantic_vocabulary::StructuralCaseId>,
     fields: &[RecordFieldInitializer],
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
 ) {
     for init in fields {
-        let Some((off, sz, fty)) =
-            resolve_field_in_layout(ctx.layouts, struct_ty, case_hint, init.field)
+        let Some((field_offset, field_size, fty)) =
+            resolve_field_in_layout(context.layouts, struct_ty, case_hint, init.field)
         else {
             continue;
         };
@@ -721,37 +757,37 @@ pub(in crate::wasm::lower) fn emit_record_field_inits(
             RecordFieldValue::PendingScalar { value } | RecordFieldValue::Scalar { value, .. } => {
                 if let Some(sc) = fty
                     .scalar_type()
-                    .or_else(|| ctx.value_scalars.get(value).copied())
+                    .or_else(|| context.value_scalars.get(value).copied())
                 {
-                    let vt = scalar_to_val_type(sc, ctx.is_memory64);
-                    let vloc = ctx.ensure_value_as_type(*value, vt, out);
-                    ctx.record_place_ptr(dst_place, out);
+                    let vt = scalar_to_val_type(sc, context.is_memory64);
+                    let vloc = context.ensure_value_as_type(*value, vt, out);
+                    context.record_place_ptr(dst_place, out);
                     out.push(Instruction::LocalGet(vloc));
-                    emit_scalar_store(sc, off, ctx.is_memory64, out);
+                    emit_scalar_store(sc, field_offset, context.is_memory64, out);
                 }
             }
             RecordFieldValue::Structural(arg) => {
-                if sz == 0 {
+                if field_size == 0 {
                     continue;
                 }
-                ctx.record_place_ptr(dst_place, out);
-                if off > 0 {
-                    emit_addr_const(off, ctx.is_memory64, out);
-                    emit_addr_add(ctx.is_memory64, out);
+                context.record_place_ptr(dst_place, out);
+                if field_offset > 0 {
+                    emit_addr_const(field_offset, context.is_memory64, out);
+                    emit_addr_add(context.is_memory64, out);
                 }
-                let (soff, _, _) = ctx.resolve_projection_addr(arg.place, &arg.path, out);
+                let (soff, _, _) = context.resolve_projection_addr(arg.place, &arg.path, out);
                 if soff > 0 {
-                    emit_addr_const(soff, ctx.is_memory64, out);
-                    emit_addr_add(ctx.is_memory64, out);
+                    emit_addr_const(soff, context.is_memory64, out);
+                    emit_addr_add(context.is_memory64, out);
                 }
-                emit_memory_copy_const_len(sz, ctx.is_memory64, out);
+                emit_memory_copy_const_len(field_size, context.is_memory64, out);
             }
         }
     }
 }
 
 pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     operation: target_vocabulary::IeeeFloatArithmeticOperation,
     format: IeeeFloatFormat,
     arguments: &[ValueId],
@@ -766,19 +802,21 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
         IeeeFloatFormat::Binary32 => ValType::F32,
         IeeeFloatFormat::Binary64 => ValType::F64,
     };
-    let arg_at = |idx: usize| -> Result<ValueId, Vec<Diagnostic>> {
-        arguments.get(idx).copied().ok_or_else(|| {
+    let arg_at = |arg_index: usize| -> Result<ValueId, Vec<Diagnostic>> {
+        arguments.get(arg_index).copied().ok_or_else(|| {
             vec![Diagnostic::error(format!(
-                "missing operand {idx} for scalar IEEE float operation {operation:?}"
+                "missing operand {arg_index} for scalar IEEE float operation {operation:?}"
             ))]
         })
     };
-    let store_scalar = |ctx: &mut FnLowerCtx<'_>, out: &mut Vec<Instruction>| {
-        if let Some(AbstractBoundaryResult::Scalar(res)) = result {
-            let vt = scalar_to_val_type(res.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(res.value, vt);
-            ctx.value_scalars.insert(res.value, res.scalar_type);
-            out.push(Instruction::LocalSet(dst));
+    let store_scalar = |context: &mut FnLowerCtx<'_>, out: &mut Vec<Instruction>| {
+        if let Some(AbstractBoundaryResult::Scalar(scalar_result)) = result {
+            let vt = scalar_to_val_type(scalar_result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(scalar_result.value, vt);
+            context
+                .value_scalars
+                .insert(scalar_result.value, scalar_result.scalar_type);
+            out.push(Instruction::LocalSet(destination));
         } else {
             out.push(Instruction::Drop);
         }
@@ -786,10 +824,10 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
 
     match operation {
         Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
-            let a = arg_at(0)?;
-            let b = arg_at(1)?;
-            ctx.push_arg_as_type(a, fvt, out);
-            ctx.push_arg_as_type(b, fvt, out);
+            let left_arg = arg_at(0)?;
+            let right_arg = arg_at(1)?;
+            context.push_arg_as_type(left_arg, fvt, out);
+            context.push_arg_as_type(right_arg, fvt, out);
             out.push(match (format, operation) {
                 (IeeeFloatFormat::Binary32, Op::Add) => Instruction::F32Add,
                 (IeeeFloatFormat::Binary32, Op::Subtract) => Instruction::F32Sub,
@@ -801,14 +839,14 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                 (IeeeFloatFormat::Binary64, Op::Divide) => Instruction::F64Div,
                 _ => unreachable!(),
             });
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::Minimum | Op::Maximum => {
-            let a_loc = ctx.alloc_local(fvt);
-            let b_loc = ctx.alloc_local(fvt);
-            ctx.push_arg_as_type(arg_at(0)?, fvt, out);
+            let a_loc = context.alloc_local(fvt);
+            let b_loc = context.alloc_local(fvt);
+            context.push_arg_as_type(arg_at(0)?, fvt, out);
             out.push(Instruction::LocalSet(a_loc));
-            ctx.push_arg_as_type(arg_at(1)?, fvt, out);
+            context.push_arg_as_type(arg_at(1)?, fvt, out);
             out.push(Instruction::LocalSet(b_loc));
             out.push(Instruction::LocalGet(a_loc));
             out.push(Instruction::LocalGet(b_loc));
@@ -822,10 +860,10 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                 _ => unreachable!(),
             });
             out.push(Instruction::Select);
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::Negate | Op::SquareRoot => {
-            ctx.push_arg_as_type(arg_at(0)?, fvt, out);
+            context.push_arg_as_type(arg_at(0)?, fvt, out);
             out.push(match (format, operation) {
                 (IeeeFloatFormat::Binary32, Op::Negate) => Instruction::F32Neg,
                 (IeeeFloatFormat::Binary32, Op::SquareRoot) => Instruction::F32Sqrt,
@@ -833,41 +871,41 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                 (IeeeFloatFormat::Binary64, Op::SquareRoot) => Instruction::F64Sqrt,
                 _ => unreachable!(),
             });
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::MultiplyThenAdd => {
-            ctx.push_arg_as_type(arg_at(0)?, fvt, out);
-            ctx.push_arg_as_type(arg_at(1)?, fvt, out);
+            context.push_arg_as_type(arg_at(0)?, fvt, out);
+            context.push_arg_as_type(arg_at(1)?, fvt, out);
             out.push(if format == IeeeFloatFormat::Binary32 {
                 Instruction::F32Mul
             } else {
                 Instruction::F64Mul
             });
-            ctx.push_arg_as_type(arg_at(2)?, fvt, out);
+            context.push_arg_as_type(arg_at(2)?, fvt, out);
             out.push(if format == IeeeFloatFormat::Binary32 {
                 Instruction::F32Add
             } else {
                 Instruction::F64Add
             });
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::ConvertFormat => {
             let src_vt = match format {
                 IeeeFloatFormat::Binary32 => ValType::F64,
                 IeeeFloatFormat::Binary64 => ValType::F32,
             };
-            ctx.push_arg_as_type(arg_at(0)?, src_vt, out);
+            context.push_arg_as_type(arg_at(0)?, src_vt, out);
             out.push(match format {
                 IeeeFloatFormat::Binary32 => Instruction::F32DemoteF64,
                 IeeeFloatFormat::Binary64 => Instruction::F64PromoteF32,
             });
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::FromInteger(carrier) => {
             let arg = arg_at(0)?;
             match carrier {
                 Carrier::I8 | Carrier::I16 | Carrier::I32 => {
-                    ctx.push_arg_as_type(arg, ValType::I32, out);
+                    context.push_arg_as_type(arg, ValType::I32, out);
                     if carrier == Carrier::I8 {
                         out.push(Instruction::I32Extend8S);
                     } else if carrier == Carrier::I16 {
@@ -880,7 +918,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     });
                 }
                 Carrier::U8 | Carrier::U16 | Carrier::U32 => {
-                    ctx.push_arg_as_type(arg, ValType::I32, out);
+                    context.push_arg_as_type(arg, ValType::I32, out);
                     if carrier == Carrier::U8 {
                         out.push(Instruction::I32Const(0xFF));
                         out.push(Instruction::I32And);
@@ -895,7 +933,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     });
                 }
                 Carrier::I64 => {
-                    ctx.push_arg_as_type(arg, ValType::I64, out);
+                    context.push_arg_as_type(arg, ValType::I64, out);
                     out.push(if format == IeeeFloatFormat::Binary32 {
                         Instruction::F32ConvertI64S
                     } else {
@@ -903,7 +941,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     });
                 }
                 Carrier::U64 => {
-                    ctx.push_arg_as_type(arg, ValType::I64, out);
+                    context.push_arg_as_type(arg, ValType::I64, out);
                     out.push(if format == IeeeFloatFormat::Binary32 {
                         Instruction::F32ConvertI64U
                     } else {
@@ -911,10 +949,10 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     });
                 }
             }
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::TruncateToInteger { target, domain } => {
-            ctx.push_arg_as_type(arg_at(0)?, fvt, out);
+            context.push_arg_as_type(arg_at(0)?, fvt, out);
             match (domain, format, target) {
                 (
                     Domain::Exact | Domain::Saturating,
@@ -1004,18 +1042,18 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     } else {
                         (-32768i32, 32767i32)
                     };
-                    let v = ctx.alloc_local(ValType::I32);
-                    out.push(Instruction::LocalSet(v));
+                    let value_local = context.alloc_local(ValType::I32);
+                    out.push(Instruction::LocalSet(value_local));
                     out.push(Instruction::I32Const(min));
-                    out.push(Instruction::LocalGet(v));
-                    out.push(Instruction::LocalGet(v));
+                    out.push(Instruction::LocalGet(value_local));
+                    out.push(Instruction::LocalGet(value_local));
                     out.push(Instruction::I32Const(min));
                     out.push(Instruction::I32LtS);
                     out.push(Instruction::Select);
-                    out.push(Instruction::LocalSet(v));
+                    out.push(Instruction::LocalSet(value_local));
                     out.push(Instruction::I32Const(max));
-                    out.push(Instruction::LocalGet(v));
-                    out.push(Instruction::LocalGet(v));
+                    out.push(Instruction::LocalGet(value_local));
+                    out.push(Instruction::LocalGet(value_local));
                     out.push(Instruction::I32Const(max));
                     out.push(Instruction::I32GtS);
                     out.push(Instruction::Select);
@@ -1026,11 +1064,11 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     } else {
                         65535i32
                     };
-                    let v = ctx.alloc_local(ValType::I32);
-                    out.push(Instruction::LocalSet(v));
+                    let value_local = context.alloc_local(ValType::I32);
+                    out.push(Instruction::LocalSet(value_local));
                     out.push(Instruction::I32Const(max));
-                    out.push(Instruction::LocalGet(v));
-                    out.push(Instruction::LocalGet(v));
+                    out.push(Instruction::LocalGet(value_local));
+                    out.push(Instruction::LocalGet(value_local));
                     out.push(Instruction::I32Const(max));
                     out.push(Instruction::I32GtU);
                     out.push(Instruction::Select);
@@ -1042,8 +1080,8 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     } else {
                         (32768i32, 65535i32)
                     };
-                    let v = ctx.alloc_local(ValType::I32);
-                    out.push(Instruction::LocalTee(v));
+                    let value_local = context.alloc_local(ValType::I32);
+                    out.push(Instruction::LocalTee(value_local));
                     out.push(Instruction::I32Const(bias));
                     out.push(Instruction::I32Add);
                     out.push(Instruction::I32Const(span));
@@ -1051,7 +1089,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     out.push(Instruction::If(BlockType::Empty));
                     out.push(Instruction::Unreachable);
                     out.push(Instruction::End);
-                    out.push(Instruction::LocalGet(v));
+                    out.push(Instruction::LocalGet(value_local));
                 }
                 (Domain::Trapping, Carrier::U8 | Carrier::U16) => {
                     let max = if target == Carrier::U8 {
@@ -1059,22 +1097,22 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     } else {
                         65535i32
                     };
-                    let v = ctx.alloc_local(ValType::I32);
-                    out.push(Instruction::LocalTee(v));
+                    let value_local = context.alloc_local(ValType::I32);
+                    out.push(Instruction::LocalTee(value_local));
                     out.push(Instruction::I32Const(max));
                     out.push(Instruction::I32GtU);
                     out.push(Instruction::If(BlockType::Empty));
                     out.push(Instruction::Unreachable);
                     out.push(Instruction::End);
-                    out.push(Instruction::LocalGet(v));
+                    out.push(Instruction::LocalGet(value_local));
                 }
                 _ => {}
             }
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::Compare(cmp) => {
-            ctx.push_arg_as_type(arg_at(0)?, fvt, out);
-            ctx.push_arg_as_type(arg_at(1)?, fvt, out);
+            context.push_arg_as_type(arg_at(0)?, fvt, out);
+            context.push_arg_as_type(arg_at(1)?, fvt, out);
             out.push(match (format, cmp) {
                 (IeeeFloatFormat::Binary32, IeeeFloatComparisonOperation::Equal) => {
                     Instruction::F32Eq
@@ -1113,14 +1151,14 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     Instruction::F64Ge
                 }
             });
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::IsNan | Op::IsInfinite | Op::IsFinite | Op::IsNormal | Op::IsSubnormal => {
             // Evaluate all five IEEE-754 bit predicates directly on the operand stack with
             // zero scratch locals, using single-range modular unsigned subtraction for
             // `IsNormal` (`(abs - min_norm) <_u (inf - min_norm)`) and `IsSubnormal`
             // (`(abs - 1) <_u (min_norm - 1)`).
-            ctx.push_arg_as_type(arg_at(0)?, fvt, out);
+            context.push_arg_as_type(arg_at(0)?, fvt, out);
             if format == IeeeFloatFormat::Binary32 {
                 out.push(Instruction::I32ReinterpretF32);
                 out.push(Instruction::I32Const(0x7FFF_FFFFu32 as i32));
@@ -1218,7 +1256,7 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     | Op::Compare(_) => unreachable!(),
                 }
             }
-            store_scalar(ctx, out);
+            store_scalar(context, out);
         }
         Op::Classify => {
             let Some(AbstractBoundaryResult::Structural(sret)) = result else {
@@ -1226,17 +1264,17 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                     "Float::classify requires structural result place",
                 )]);
             };
-            ctx.place_types.insert(sret.place, sret.structural_type);
-            let sret_ptr = ctx.alloc_local(ctx.addr_ty);
-            ctx.record_place_ptr(sret.place, out);
+            context.place_types.insert(sret.place, sret.structural_type);
+            let sret_ptr = context.alloc_local(context.addr_ty);
+            context.record_place_ptr(sret.place, out);
             out.push(Instruction::LocalSet(sret_ptr));
 
-            let tag_loc = ctx.alloc_local(ValType::I32);
-            let neg_loc = ctx.alloc_local(ValType::I32);
-            ctx.push_arg_as_type(arg_at(0)?, fvt, out);
+            let tag_loc = context.alloc_local(ValType::I32);
+            let neg_loc = context.alloc_local(ValType::I32);
+            context.push_arg_as_type(arg_at(0)?, fvt, out);
             if format == IeeeFloatFormat::Binary32 {
-                let bits = ctx.alloc_local(ValType::I32);
-                let abs = ctx.alloc_local(ValType::I32);
+                let bits = context.alloc_local(ValType::I32);
+                let abs = context.alloc_local(ValType::I32);
                 out.push(Instruction::I32ReinterpretF32);
                 out.push(Instruction::LocalTee(bits));
                 out.push(Instruction::I32Const(31));
@@ -1276,8 +1314,8 @@ pub(in crate::wasm::lower) fn emit_nearest_ieee_float_arithmetic(
                 out.push(Instruction::End);
                 out.push(Instruction::LocalSet(tag_loc));
             } else {
-                let bits = ctx.alloc_local(ValType::I64);
-                let abs = ctx.alloc_local(ValType::I64);
+                let bits = context.alloc_local(ValType::I64);
+                let abs = context.alloc_local(ValType::I64);
                 out.push(Instruction::I64ReinterpretF64);
                 out.push(Instruction::LocalTee(bits));
                 out.push(Instruction::I64Const(63));
@@ -1357,9 +1395,9 @@ pub(in crate::wasm::lower) fn sum_case_field_offset(
     };
     cases
         .iter()
-        .find(|c| c.id == case_id)
-        .and_then(|c| c.fields.get(field_idx))
-        .map(|f| f.offset)
+        .find(|case| case.id == case_id)
+        .and_then(|case| case.fields.get(field_idx))
+        .map(|field| field.offset)
 }
 
 pub(in crate::wasm::lower) fn lookup_installed_call(
@@ -1371,7 +1409,7 @@ pub(in crate::wasm::lower) fn lookup_installed_call(
     installed_calls
         .get(&caller)?
         .iter()
-        .find(|(s, b, _)| *s == site && *b == boundary)
+        .find(|(entry_site, entry_boundary, _)| *entry_site == site && *entry_boundary == boundary)
         .map(|(_, _, callee)| *callee)
 }
 
@@ -1380,8 +1418,11 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
     fixed_activations: &FlatIdMap<BoundaryMachineId, FixedActivationCall>,
     installed_calls: &FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
 ) -> Vec<MachineId> {
-    let func_by_id: FlatIdMap<MachineId, &AbstractFunction> =
-        plan.functions.iter().map(|f| (f.machine, f)).collect();
+    let func_by_id: FlatIdMap<MachineId, &AbstractFunction> = plan
+        .functions
+        .iter()
+        .map(|func| (func.machine, func))
+        .collect();
     let mut workers: FlatIdMap<MachineId, ()> = FlatIdMap::new();
     let mut worker_ids: Vec<MachineId> = Vec::new();
     let mut push_worker = |id: MachineId| {
@@ -1415,8 +1456,8 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
     }
     for func in &plan.functions {
         for blk in &func.blocks {
-            for op in &blk.operations {
-                match op {
+            for operation in &blk.operations {
+                match operation {
                     AbstractOperation::BoundaryCall {
                         boundary,
                         suspension_crossing,
@@ -1575,8 +1616,8 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
         let mut set: Vec<MachineId> = Vec::new();
         if let Some(func) = func_by_id.get(&mid) {
             for blk in &func.blocks {
-                for op in &blk.operations {
-                    match op {
+                for operation in &blk.operations {
+                    match operation {
                         AbstractOperation::Call {
                             callee,
                             suspension_crossing: Some(_),
@@ -1752,8 +1793,8 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
         }
         state.insert(mid, 1);
         if let Some(children) = deps.get(&mid) {
-            for &c in children {
-                visit(c, deps, state, ordered);
+            for &child in children {
+                visit(child, deps, state, ordered);
             }
         }
         state.insert(mid, 2);
@@ -1766,58 +1807,62 @@ pub(in crate::wasm::lower) fn collect_sorted_worker_machines(
 }
 
 pub(in crate::wasm::lower) fn resolve_sa_ptr(
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
 ) -> (u32, Option<StructuralTypeId>) {
-    let (off, tid, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
-    if off > 0 {
-        emit_addr_const(off, ctx.is_memory64, out);
-        emit_addr_add(ctx.is_memory64, out);
+    let (field_offset, tid, _) = context.resolve_projection_addr(sa.place, &sa.path, out);
+    if field_offset > 0 {
+        emit_addr_const(field_offset, context.is_memory64, out);
+        emit_addr_add(context.is_memory64, out);
     }
-    let ptr_loc = ctx.alloc_local(ctx.addr_ty);
+    let ptr_loc = context.alloc_local(context.addr_ty);
     out.push(Instruction::LocalSet(ptr_loc));
     (ptr_loc, tid)
 }
 
 pub(in crate::wasm::lower) fn resolve_borrowed_target_ptr(
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
 ) -> u32 {
-    let (off, tid_opt, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
+    let (field_offset, tid_opt, _) = context.resolve_projection_addr(sa.place, &sa.path, out);
     let is_ref = tid_opt
-        .and_then(|tid| ctx.layouts.get(tid))
+        .and_then(|tid| context.layouts.get(tid))
         .is_some_and(|layout| matches!(layout.kind, WasmTypeLayoutKind::Reference(_)));
     if is_ref {
         emit_addr_load(
-            off + u64::from(ctx.layouts.reference_layout.address_byte_offset),
-            ctx.is_memory64,
+            field_offset + u64::from(context.layouts.reference_layout.address_byte_offset),
+            context.is_memory64,
             out,
         );
-    } else if off > 0 {
-        emit_addr_const(off, ctx.is_memory64, out);
-        emit_addr_add(ctx.is_memory64, out);
+    } else if field_offset > 0 {
+        emit_addr_const(field_offset, context.is_memory64, out);
+        emit_addr_add(context.is_memory64, out);
     }
-    let ptr_loc = ctx.alloc_local(ctx.addr_ty);
+    let ptr_loc = context.alloc_local(context.addr_ty);
     out.push(Instruction::LocalSet(ptr_loc));
     ptr_loc
 }
 
 pub(in crate::wasm::lower) fn resolve_slice_ptr_len(
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     sa: &StructuralArgument,
     out: &mut Vec<Instruction>,
 ) -> (u32, u32) {
-    let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
-    let desc_loc = ctx.alloc_local(ctx.addr_ty);
-    let ptr_loc = ctx.alloc_local(ctx.addr_ty);
-    let len_loc = ctx.alloc_local(ctx.addr_ty);
+    let (slice_offset, _, _) = context.resolve_projection_addr(sa.place, &sa.path, out);
+    let desc_loc = context.alloc_local(context.addr_ty);
+    let ptr_loc = context.alloc_local(context.addr_ty);
+    let len_loc = context.alloc_local(context.addr_ty);
     out.push(Instruction::LocalTee(desc_loc));
-    emit_addr_load(off, ctx.is_memory64, out);
+    emit_addr_load(slice_offset, context.is_memory64, out);
     out.push(Instruction::LocalSet(ptr_loc));
     out.push(Instruction::LocalGet(desc_loc));
-    emit_addr_load(off + ctx.layouts.pointer_size, ctx.is_memory64, out);
+    emit_addr_load(
+        slice_offset + context.layouts.pointer_size,
+        context.is_memory64,
+        out,
+    );
     out.push(Instruction::LocalSet(len_loc));
     (ptr_loc, len_loc)
 }

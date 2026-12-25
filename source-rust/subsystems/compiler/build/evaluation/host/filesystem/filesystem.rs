@@ -681,7 +681,7 @@ impl FilesystemAdapter {
                     true
                 } else {
                     match arguments.first() {
-                        Some(TerminalScalarValue::BooleanBits(w, _)) => *w,
+                        Some(TerminalScalarValue::BooleanBits(value, _)) => *value,
                         _ => return Err("borrow_view requires a Boolean access choice".into()),
                     }
                 };

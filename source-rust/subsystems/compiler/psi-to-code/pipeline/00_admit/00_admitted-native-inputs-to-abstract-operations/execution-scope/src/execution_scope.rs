@@ -208,7 +208,7 @@ impl TargetReach {
                 .provider_candidates
                 .iter()
                 .enumerate()
-                .map(|(pos, candidate)| (candidate.boundary, pos, candidate))
+                .map(|(position, candidate)| (candidate.boundary, position, candidate))
                 .collect::<Vec<_>>();
             if !rows.is_sorted_by_key(|(boundary, _, _)| *boundary) {
                 rows.sort_by_key(|(boundary, _, _)| *boundary);
@@ -345,7 +345,10 @@ impl TargetReach {
                     if profile.is_wasm() {
                         if !installed_helpers.is_empty()
                             && installed_helpers
-                                .binary_search_by_key(&(body.id, operation.id), |(op, _)| *op)
+                                .binary_search_by_key(
+                                    &(body.id, operation.id),
+                                    |(operation_key, _)| *operation_key,
+                                )
                                 .is_ok()
                         {
                             return Err(NativeExecutionScopeError::InstalledInterrupt(format!(
@@ -614,9 +617,9 @@ impl TargetReach {
         );
         let direct_only = function_positions
             .into_iter()
-            .filter_map(|(id, pos)| {
-                let body = &module.machines[pos];
-                (machine_flags[pos] == (FLAG_VISITED | FLAG_DIRECT_ONLY)
+            .filter_map(|(id, position)| {
+                let body = &module.machines[position];
+                (machine_flags[position] == (FLAG_VISITED | FLAG_DIRECT_ONLY)
                     && body
                         .blocks
                         .iter()
@@ -683,7 +686,7 @@ impl ScopeBoundaryIndex<'_> {
         }
         let mut any_req_selected = false;
         let mut matched: Option<(usize, MachineId)> = None;
-        for &(_, pos, candidate) in candidates {
+        for &(_, candidate_position, candidate) in candidates {
             let Some(req) = module.identities.text(candidate.requirement_identity) else {
                 continue;
             };
@@ -714,7 +717,7 @@ impl ScopeBoundaryIndex<'_> {
                         NativeExecutionScopeError::CompetingSelectedCheckedProviders(boundary),
                     );
                 }
-                matched = Some((pos, candidate.candidate));
+                matched = Some((candidate_position, candidate.candidate));
             }
         }
         if !any_req_selected {

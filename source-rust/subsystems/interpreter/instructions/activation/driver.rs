@@ -165,7 +165,7 @@ impl TerminalExecution<'_> {
             if position > block.operations.len() {
                 return Err(malformed());
             }
-            sites.push(block.operations.get(position).map(|op| op.id));
+            sites.push(block.operations.get(position).map(|operation| operation.id));
             backing.put_position(self, index, position)?;
         }
         Ok((frames, sites))
@@ -186,7 +186,7 @@ impl TerminalExecution<'_> {
                 .program
                 .verified_block(saved.current_machine, saved.current)?;
             if position > block.operations.len()
-                || block.operations.get(position).map(|op| op.id) != *site
+                || block.operations.get(position).map(|operation| operation.id) != *site
             {
                 return Err(malformed());
             }
@@ -357,7 +357,7 @@ impl TerminalExecution<'_> {
                     .verified_block(self.current_machine, self.current)?
                     .operations
                     .get(position)
-                    .is_some_and(|op| op.id == answer.0.site.operation) => {}
+                    .is_some_and(|operation| operation.id == answer.0.site.operation) => {}
             StepControl::Running
             | StepControl::Waiting(_)
             | StepControl::Leased(_)

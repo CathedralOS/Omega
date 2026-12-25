@@ -1115,27 +1115,30 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 b"WideCharToMultiByte" => {
                     let characters = scalar_i32(&call.arguments[2])?;
                     let capacity = scalar_i32(&call.arguments[3])?;
-                    let src_layout = layout_at(0)?;
-                    let dst_layout = layout_at(1)?;
-                    let src_bytes = usize::try_from(characters)
+                    let source_layout = layout_at(0)?;
+                    let destination_layout = layout_at(1)?;
+                    let source_bytes = usize::try_from(characters)
                         .ok()
-                        .and_then(|c| c.checked_mul(2))
+                        .and_then(|char_count| char_count.checked_mul(2))
                         .ok_or_else(invalid)?;
-                    let dst_bytes = usize::try_from(capacity).map_err(|_| invalid())?;
-                    if src_bytes > src_layout.byte_size as usize
-                        || dst_bytes > dst_layout.byte_size as usize
+                    let destination_bytes = usize::try_from(capacity).map_err(|_| invalid())?;
+                    if source_bytes > source_layout.byte_size as usize
+                        || destination_bytes > destination_layout.byte_size as usize
                     {
                         return Err(rejection(
                             "Windows WideCharToMultiByte extent exceeds borrowed array",
                         ));
                     }
-                    let src_raw = observe_record(buffers, 0, src_layout, src_bytes)?;
-                    let (chunks, _) = src_raw.as_chunks::<2>();
-                    let wide: Vec<u16> = chunks.iter().map(|&p| u16::from_le_bytes(p)).collect();
-                    let mut out = vec![0u8; dst_bytes];
+                    let source_raw = observe_record(buffers, 0, source_layout, source_bytes)?;
+                    let (chunks, _) = source_raw.as_chunks::<2>();
+                    let wide: Vec<u16> = chunks
+                        .iter()
+                        .map(|&pair| u16::from_le_bytes(pair))
+                        .collect();
+                    let mut out = vec![0u8; destination_bytes];
                     let written = fs.wide_char_to_utf8(&wide, &mut out);
                     if written > 0 {
-                        stage_record(buffers, 1, dst_layout, &out[..written as usize])?;
+                        stage_record(buffers, 1, destination_layout, &out[..written as usize])?;
                     }
                     self.signed_result(i64::from(written))
                 }
@@ -1153,7 +1156,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                         32,
                         StorageTransfer::Observe,
                     )?;
-                    if storage.bytes[..32].iter().any(|&b| b != 0) {
+                    if storage.bytes[..32].iter().any(|&byte| byte != 0) {
                         return Err(rejection(
                             "Windows LockFileEx requires zeroed synchronous OVERLAPPED",
                         ));

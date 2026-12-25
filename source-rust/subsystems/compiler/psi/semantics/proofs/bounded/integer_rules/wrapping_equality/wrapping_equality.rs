@@ -55,10 +55,12 @@ pub(crate) fn implies(
     premise: &semantic_vocabulary::Proposition,
     conclusion: &semantic_vocabulary::Proposition,
 ) -> Result<bool, ClosedIntegerEvaluationError> {
-    let (Some((a, b)), Some((c, d))) = (premise.as_equal(), conclusion.as_equal()) else {
+    let (Some((premise_left, premise_right)), Some((goal_left, goal_right))) =
+        (premise.as_equal(), conclusion.as_equal())
+    else {
         return Ok(false);
     };
-    let Some(carrier) = a.scalar_type().as_integer() else {
+    let Some(carrier) = premise_left.scalar_type().as_integer() else {
         return Ok(false);
     };
     let Some(bits) = carrier.bits() else {
@@ -66,20 +68,24 @@ pub(crate) fn implies(
     };
     let expected_type = ScalarType::Integer(carrier);
     if carrier.is_address()
-        || b.scalar_type() != expected_type
-        || c.scalar_type() != expected_type
-        || d.scalar_type() != expected_type
+        || premise_right.scalar_type() != expected_type
+        || goal_left.scalar_type() != expected_type
+        || goal_right.scalar_type() != expected_type
     {
         return Ok(false);
     }
     let mut remaining = MAXIMUM_NODES;
     let mut operand = |term| project(term, carrier, &mut remaining, 0);
-    let (Some(a), Some(b), Some(c), Some(d)) = (operand(a)?, operand(b)?, operand(c)?, operand(d)?)
-    else {
+    let (Some(premise_left), Some(premise_right), Some(goal_left), Some(goal_right)) = (
+        operand(premise_left)?,
+        operand(premise_right)?,
+        operand(goal_left)?,
+        operand(goal_right)?,
+    ) else {
         return Ok(false);
     };
-    let difference = IntegerMathTerm::Subtract(Box::new(a), Box::new(b));
-    let goal = IntegerMathTerm::Subtract(Box::new(c), Box::new(d));
+    let difference = IntegerMathTerm::Subtract(Box::new(premise_left), Box::new(premise_right));
+    let goal = IntegerMathTerm::Subtract(Box::new(goal_left), Box::new(goal_right));
     open_terms::compare_modulo(&difference, &goal, bits, true)
 }
 

@@ -155,9 +155,9 @@ fn first_baseline_index<T: Copy + Ord>(entries: &[(T, usize)], target: T) -> Opt
     if last_index <= 1 {
         return None;
     }
-    let pos = 1 + entries[1..last_index].partition_point(|(package, _)| *package < target);
+    let position = 1 + entries[1..last_index].partition_point(|(package, _)| *package < target);
     entries
-        .get(pos)
+        .get(position)
         .filter(|(package, _)| *package == target)
-        .map(|_| pos)
+        .map(|_| position)
 }

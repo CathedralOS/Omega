@@ -89,16 +89,16 @@ impl<'term, T> ChildSink<'term, T> {
     }
 
     #[inline]
-    fn for_each_rev(&self, mut f: impl FnMut(&'term T)) {
+    fn for_each_rev(&self, mut visitor: impl FnMut(&'term T)) {
         if self.spill.is_empty() {
-            for idx in (0..self.len).rev() {
-                if let Some(child) = self.inline[idx] {
-                    f(child);
+            for child_index in (0..self.len).rev() {
+                if let Some(child) = self.inline[child_index] {
+                    visitor(child);
                 }
             }
         } else {
             for &child in self.spill.iter().rev() {
-                f(child);
+                visitor(child);
             }
         }
     }

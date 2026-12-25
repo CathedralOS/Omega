@@ -422,14 +422,17 @@ pub(super) fn check_field_accesses(
         else {
             return false;
         };
-        structural_arguments.iter().enumerate().any(|(i, arg)| {
-            projection.field.is_none()
-                && arg.place == projection.root
-                && crate::structural_paths_select_same_location(&arg.path, projection.path)
-                && checked
-                    .borrowed_argument(machine.id, operation.id, i)
-                    .is_some()
-        })
+        structural_arguments
+            .iter()
+            .enumerate()
+            .any(|(argument_index, arg)| {
+                projection.field.is_none()
+                    && arg.place == projection.root
+                    && crate::structural_paths_select_same_location(&arg.path, projection.path)
+                    && checked
+                        .borrowed_argument(machine.id, operation.id, argument_index)
+                        .is_some()
+            })
     };
     for (operand, _) in operation.kind.storage_uses() {
         match operand {

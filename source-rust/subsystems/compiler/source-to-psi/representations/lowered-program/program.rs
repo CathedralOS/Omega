@@ -1126,7 +1126,10 @@ impl Elaboration {
     /// boundary conformances on `self.module` before `static_contracts::publish`
     /// finalizes the canonical candidate table, then restores the original
     /// module tables before returning.
-    pub fn with_provisional_provider_candidates<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub fn with_provisional_provider_candidates<T>(
+        &mut self,
+        action: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         let saved_closed_conformances = self.module.proofs.closed_conformance_applications.len();
         if !self.witness_boundary_conformances.is_empty() {
             self.module
@@ -1217,7 +1220,7 @@ impl Elaboration {
                 }
             }
         }
-        let result = f(self);
+        let result = action(self);
         if populated_provisional {
             self.module.interfaces.provider_candidates.clear();
         } else {

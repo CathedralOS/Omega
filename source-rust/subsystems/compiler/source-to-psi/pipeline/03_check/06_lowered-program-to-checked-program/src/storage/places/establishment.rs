@@ -136,14 +136,14 @@ impl<'a> Storage<'a> {
     }
 
     pub(crate) fn deferred_recast_establishment(&self, operation: OperationId) -> Checked<bool> {
-        let op = self.operation(operation, Construct::Operation(operation))?;
+        let operation_row = self.operation(operation, Construct::Operation(operation))?;
         let OperationKind::EstablishReference {
             storage: Some(_), ..
-        } = &op.kind
+        } = &operation_row.kind
         else {
             return Ok(false);
         };
-        let Some(produced) = op.result.structural() else {
+        let Some(produced) = operation_row.result.structural() else {
             return Ok(false);
         };
         Ok(matches!(
@@ -318,11 +318,18 @@ impl<'a> Storage<'a> {
                         .iter()
                         .zip(&row.path)
                         .all(|(step, declared)| match (step, declared) {
-                            (StepMatch::Field(a), StructuralPathSegment::Field(b)) => a == b,
-                            (StepMatch::Case(a), StructuralPathSegment::Case(b)) => a == b,
-                            (StepMatch::FixedIndex(a), StructuralPathSegment::FixedIndex(b)) => {
-                                a == b
-                            }
+                            (
+                                StepMatch::Field(step_field),
+                                StructuralPathSegment::Field(declared_field),
+                            ) => step_field == declared_field,
+                            (
+                                StepMatch::Case(step_case),
+                                StructuralPathSegment::Case(declared_case),
+                            ) => step_case == declared_case,
+                            (
+                                StepMatch::FixedIndex(step_index),
+                                StructuralPathSegment::FixedIndex(declared_index),
+                            ) => step_index == declared_index,
                             (
                                 StepMatch::FixedIndex(_) | StepMatch::AnyIndex,
                                 StructuralPathSegment::AllElements,

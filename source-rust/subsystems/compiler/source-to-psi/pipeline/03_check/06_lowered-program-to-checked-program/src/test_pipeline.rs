@@ -133,7 +133,7 @@ pub(crate) fn build_request_with_core(
             }
             loaded.push(rel.clone());
             let text = std::fs::read_to_string(core_disk_root.join(&rel))
-                .unwrap_or_else(|err| panic!("read core file {rel}: {err}"));
+                .unwrap_or_else(|error| panic!("read core file {rel}: {error}"));
             for line in text.lines() {
                 let trimmed = line.trim();
                 if let Some(rest) = trimmed.strip_prefix("use ") {

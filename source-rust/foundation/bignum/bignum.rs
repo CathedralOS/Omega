@@ -516,11 +516,11 @@ impl BigInt {
         } else {
             (self.magnitude.clone(), other.magnitude.clone())
         };
-        let finish = |g: Self| {
+        let finish = |divisor: Self| {
             if common_shift > 0 {
-                g.shl_bits(common_shift)
+                divisor.shl_bits(common_shift)
             } else {
-                g
+                divisor
             }
         };
         while !divisor.is_empty() {
@@ -1077,8 +1077,8 @@ impl BigRational {
         right_den: &BigInt,
         subtract: bool,
     ) -> Self {
-        let g = left_den.gcd(right_den);
-        if g.is_one() {
+        let divisor = left_den.gcd(right_den);
+        if divisor.is_one() {
             let left_term = left_num.mul(right_den);
             let right_term = right_num.mul(left_den);
             let numerator = if subtract {
@@ -1096,8 +1096,8 @@ impl BigRational {
                 }
             };
         }
-        let left_den_reduced = left_den.div_rem(&g).expect("gcd is nonzero").0;
-        let right_den_reduced = right_den.div_rem(&g).expect("gcd is nonzero").0;
+        let left_den_reduced = left_den.div_rem(&divisor).expect("gcd is nonzero").0;
+        let right_den_reduced = right_den.div_rem(&divisor).expect("gcd is nonzero").0;
         let left_term = left_num.mul(&right_den_reduced);
         let right_term = right_num.mul(&left_den_reduced);
         let combined_num = if subtract {
@@ -1108,7 +1108,7 @@ impl BigRational {
         if combined_num.is_zero() {
             return Self::zero();
         }
-        let g2 = combined_num.gcd(&g);
+        let g2 = combined_num.gcd(&divisor);
         if g2.is_one() {
             Self {
                 numerator: combined_num,
@@ -1847,7 +1847,7 @@ pub(crate) fn pow10(exponent: usize) -> BigInt {
     while blocks != 0 {
         if blocks & 1 == 1 {
             result = Some(match result {
-                Some(acc) => acc.mul(&base),
+                Some(accumulator) => accumulator.mul(&base),
                 None => base.clone(),
             });
         }
@@ -1998,25 +1998,25 @@ pub(crate) fn rounding_overflows_to_infinity(negative: bool, rounding: IeeeRound
     }
 }
 
-fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        let remainder = a % b;
-        a = b;
-        b = remainder;
+fn gcd_u64(mut left: u64, mut right: u64) -> u64 {
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
     }
-    a
+    left
 }
 
-fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        if a <= u128::from(u64::MAX) && b <= u128::from(u64::MAX) {
-            return u128::from(gcd_u64(a as u64, b as u64));
+fn gcd_u128(mut left: u128, mut right: u128) -> u128 {
+    while right != 0 {
+        if left <= u128::from(u64::MAX) && right <= u128::from(u64::MAX) {
+            return u128::from(gcd_u64(left as u64, right as u64));
         }
-        let remainder = a % b;
-        a = b;
-        b = remainder;
+        let remainder = left % right;
+        left = right;
+        right = remainder;
     }
-    a
+    left
 }
 
 pub(crate) struct DecimalChunks<'text> {

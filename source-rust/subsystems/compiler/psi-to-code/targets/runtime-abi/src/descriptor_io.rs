@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn darwin_and_windows_descriptor_imports_and_setmode_match_cached_digests() {
         for target in [TargetProfile::MacosArm64, TargetProfile::MacosX64] {
-            for (symbol, op) in [
+            for (symbol, operation) in [
                 (b"_read".as_slice(), DescriptorOperation::Read),
                 (b"_write".as_slice(), DescriptorOperation::Write),
             ] {
@@ -351,13 +351,13 @@ mod tests {
                 .unwrap();
                 assert_eq!(
                     descriptor_import(&loc),
-                    Some((DescriptorAbi::DarwinLibSystem, op))
+                    Some((DescriptorAbi::DarwinLibSystem, operation))
                 );
                 assert!(!descriptor_mode_import(&loc));
             }
         }
         for target in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
-            for (export, op) in [
+            for (export, operation) in [
                 (b"_read".as_slice(), DescriptorOperation::Read),
                 (b"_write".as_slice(), DescriptorOperation::Write),
             ] {
@@ -371,7 +371,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(
                     descriptor_import(&loc),
-                    Some((DescriptorAbi::WindowsCrt, op))
+                    Some((DescriptorAbi::WindowsCrt, operation))
                 );
                 assert!(!descriptor_mode_import(&loc));
             }

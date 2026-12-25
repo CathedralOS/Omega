@@ -364,7 +364,7 @@ impl<'a> Declared<'a> {
         let mut borrowed_candidates = Vec::new();
         for block in &machine.blocks {
             let can_be_borrowed_arrival = block.id != machine.entry;
-            for (idx, parameter) in block.structural_parameters.iter().enumerate() {
+            for (parameter_index, parameter) in block.structural_parameters.iter().enumerate() {
                 declared.push((
                     parameter.place,
                     parameter.structural_type,
@@ -375,7 +375,7 @@ impl<'a> Declared<'a> {
                 ));
                 if can_be_borrowed_arrival
                     && parameter.access != terminal_psi::StructuralAccess::Owned
-                    && usize::try_from(parameter.position).ok() == Some(idx)
+                    && usize::try_from(parameter.position).ok() == Some(parameter_index)
                 {
                     borrowed_candidates.push((parameter.place, block.id, parameter.position));
                 }
@@ -419,23 +419,25 @@ impl<'a> Declared<'a> {
             candidate_blocks.sort_unstable_by_key(|(block, _)| *block);
             candidate_blocks.dedup_by_key(|(block, _)| *block);
             for block in &machine.blocks {
-                if let Some(pos) =
+                if let Some(block_index) =
                     sorted_index_by_u64_id(&candidate_blocks, block.id.get(), |(id, _)| id.get())
                 {
-                    candidate_blocks[pos].1 = candidate_blocks[pos].1.saturating_add(1);
+                    candidate_blocks[block_index].1 =
+                        candidate_blocks[block_index].1.saturating_add(1);
                 }
             }
             borrowed_candidates.sort_unstable_by_key(|(place, _, _)| *place);
             let mut place_counts = vec![0u8; borrowed_candidates.len()];
             let mut place_kind_matches = vec![false; borrowed_candidates.len()];
             for row in &machine.structural_places {
-                if let Some(pos) =
+                if let Some(candidate_index) =
                     sorted_index_by_u64_id(&borrowed_candidates, row.id.get(), |(place, _, _)| {
                         place.get()
                     })
                 {
-                    place_counts[pos] = place_counts[pos].saturating_add(1);
-                    let (_, expected_block, expected_position) = borrowed_candidates[pos];
+                    place_counts[candidate_index] = place_counts[candidate_index].saturating_add(1);
+                    let (_, expected_block, expected_position) =
+                        borrowed_candidates[candidate_index];
                     if matches!(
                         row.kind,
                         semantic_vocabulary::StructuralPlaceKind::BlockParameter {
@@ -443,18 +445,20 @@ impl<'a> Declared<'a> {
                             position,
                         } if block == expected_block && position == expected_position
                     ) {
-                        place_kind_matches[pos] = true;
+                        place_kind_matches[candidate_index] = true;
                     }
                 }
             }
             borrowed_candidates
                 .iter()
                 .enumerate()
-                .filter_map(|(pos, &(place, block, _))| {
+                .filter_map(|(candidate_index, &(place, block, _))| {
                     let block_unique =
                         sorted_index_by_u64_id(&candidate_blocks, block.get(), |(id, _)| id.get())
                             .is_some_and(|block_pos| candidate_blocks[block_pos].1 == 1);
-                    (block_unique && place_counts[pos] == 1 && place_kind_matches[pos])
+                    (block_unique
+                        && place_counts[candidate_index] == 1
+                        && place_kind_matches[candidate_index])
                         .then_some(place)
                 })
                 .collect()

@@ -197,7 +197,8 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, sibling, opt_lit)?
                     else {
                         return Ok(None);
                     };
@@ -211,20 +212,21 @@ impl Denotation {
                         eq_vl,
                         Some(order.int_add_comm),
                     );
-                    Ok(Some((ChainOp::Add(val), canon, eq)))
+                    Ok(Some((ChainOp::Add(literal_value), canon, eq)))
                 }
                 ScalarTerm::ExactIntegerSubtract {
                     scalar_type,
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, right, opt_lit)?
                     else {
                         return Ok(None);
                     };
                     let op_fn = this.constant(core.int_sub);
                     let (canon, eq) = subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
-                    Ok(Some((ChainOp::Sub(val), canon, eq)))
+                    Ok(Some((ChainOp::Sub(literal_value), canon, eq)))
                 }
                 ScalarTerm::ExactIntegerMultiply {
                     scalar_type,
@@ -238,7 +240,8 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, sibling, opt_lit)?
                     else {
                         return Ok(None);
                     };
@@ -253,7 +256,7 @@ impl Denotation {
                         eq_vl,
                         Some(mul_laws.int_mul_comm),
                     );
-                    Ok(Some((ChainOp::Mul(val), canon, eq)))
+                    Ok(Some((ChainOp::Mul(literal_value), canon, eq)))
                 }
                 ScalarTerm::ExactIntegerDivide {
                     scalar_type,
@@ -270,18 +273,19 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, right, opt_lit)?
                     else {
                         return Ok(None);
                     };
-                    if val.is_zero() {
+                    if literal_value.is_zero() {
                         return Ok(None);
                     }
                     let policy = if matches!(expr, ScalarTerm::ExactIntegerDivide { .. })
                         || ity.sign() == IntegerSign::Unsigned
                     {
                         DivPolicy::Exact
-                    } else if ity.bits().is_none() || val.to_i64() == Some(-1) {
+                    } else if ity.bits().is_none() || literal_value.to_i64() == Some(-1) {
                         return Ok(None);
                     } else if matches!(expr, ScalarTerm::WrappingIntegerDivide { .. }) {
                         DivPolicy::SignedWrap
@@ -295,12 +299,13 @@ impl Denotation {
                     let (canon, eq) = match policy {
                         DivPolicy::Exact => (inner_canon, eq_inner),
                         DivPolicy::SignedWrap => {
-                            let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big())
+                            let (Some(min_bound), Some(max_bound)) =
+                                (ity.minimum_big(), ity.maximum_big())
                             else {
                                 return Ok(None);
                             };
-                            let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
-                            let lo_t = this.math_literal(lo)?;
+                            let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
+                            let lo_t = this.math_literal(min_bound)?;
                             let mod_t = this.math_literal(modulus)?;
                             let wrap_fn = this.constant(div_ops.int_wrap_range);
                             let canon = this
@@ -322,12 +327,13 @@ impl Denotation {
                             (canon, eq)
                         }
                         DivPolicy::SignedSat => {
-                            let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big())
+                            let (Some(min_bound), Some(max_bound)) =
+                                (ity.minimum_big(), ity.maximum_big())
                             else {
                                 return Ok(None);
                             };
-                            let lo_t = this.math_literal(lo)?;
-                            let hi_t = this.math_literal(hi)?;
+                            let lo_t = this.math_literal(min_bound)?;
+                            let hi_t = this.math_literal(max_bound)?;
                             let (_, _, clamp_laws) = this.integer_clamp_laws()?;
                             let clamp_fn = this.constant(clamp_laws.int_clamp_range);
                             let canon = this
@@ -351,7 +357,7 @@ impl Denotation {
                     };
                     Ok(Some((
                         ChainOp::Div {
-                            divisor: val,
+                            divisor: literal_value,
                             policy,
                         },
                         canon,
@@ -373,17 +379,18 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, right, opt_lit)?
                     else {
                         return Ok(None);
                     };
-                    if val.is_zero() {
+                    if literal_value.is_zero() {
                         return Ok(None);
                     }
                     let (_, div_ops) = this.integer_div_ops()?;
                     let op_fn = this.constant(div_ops.int_rem);
                     let (canon, eq) = subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
-                    Ok(Some((ChainOp::Rem(val), canon, eq)))
+                    Ok(Some((ChainOp::Rem(literal_value), canon, eq)))
                 }
                 ScalarTerm::IntegerBitwiseAnd {
                     scalar_type,
@@ -397,11 +404,12 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, sibling, opt_lit)?
                     else {
                         return Ok(None);
                     };
-                    if val.is_negative() {
+                    if literal_value.is_negative() {
                         return Ok(None);
                     }
                     let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
@@ -415,7 +423,7 @@ impl Denotation {
                         eq_vl,
                         Some(bw_laws.int_and_comm),
                     );
-                    Ok(Some((ChainOp::BitAnd(val), canon, eq)))
+                    Ok(Some((ChainOp::BitAnd(literal_value), canon, eq)))
                 }
                 ScalarTerm::IntegerBitwiseOr {
                     scalar_type,
@@ -429,11 +437,12 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, sibling, opt_lit)?
                     else {
                         return Ok(None);
                     };
-                    if val.is_negative() {
+                    if literal_value.is_negative() {
                         return Ok(None);
                     }
                     let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
@@ -447,7 +456,7 @@ impl Denotation {
                         eq_vl,
                         Some(bw_laws.int_or_comm),
                     );
-                    Ok(Some((ChainOp::BitOr(val), canon, eq)))
+                    Ok(Some((ChainOp::BitOr(literal_value), canon, eq)))
                 }
                 ScalarTerm::SaturatingIntegerAdd {
                     scalar_type,
@@ -461,10 +470,12 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                    let (Some(min_bound), Some(max_bound)) = (ity.minimum_big(), ity.maximum_big())
+                    else {
                         return Ok(None);
                     };
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, sibling, opt_lit)?
                     else {
                         return Ok(None);
                     };
@@ -478,8 +489,8 @@ impl Denotation {
                         eq_vl,
                         Some(order.int_add_comm),
                     );
-                    let lo_t = this.math_literal(lo)?;
-                    let hi_t = this.math_literal(hi)?;
+                    let lo_t = this.math_literal(min_bound)?;
+                    let hi_t = this.math_literal(max_bound)?;
                     let (_, _, clamp_laws) = this.integer_clamp_laws()?;
                     let clamp_fn = this.constant(clamp_laws.int_clamp_range);
                     let canon = this
@@ -502,14 +513,15 @@ impl Denotation {
                         let base = this.refl(int, canon);
                         this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
                     };
-                    Ok(Some((ChainOp::SaturatingAdd(val), canon, eq)))
+                    Ok(Some((ChainOp::SaturatingAdd(literal_value), canon, eq)))
                 }
                 ScalarTerm::SaturatingIntegerSubtract {
                     scalar_type,
                     left,
                     right,
                 } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, right, opt_lit)?
                     else {
                         return Ok(None);
                     };
@@ -529,13 +541,19 @@ impl Denotation {
                             let base = this.refl(int, canon);
                             this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
                         };
-                        Ok(Some((ChainOp::SaturatingSubUnsigned(val), canon, eq)))
+                        Ok(Some((
+                            ChainOp::SaturatingSubUnsigned(literal_value),
+                            canon,
+                            eq,
+                        )))
                     } else {
-                        let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        let (Some(min_bound), Some(max_bound)) =
+                            (ity.minimum_big(), ity.maximum_big())
+                        else {
                             return Ok(None);
                         };
-                        let lo_t = this.math_literal(lo)?;
-                        let hi_t = this.math_literal(hi)?;
+                        let lo_t = this.math_literal(min_bound)?;
+                        let hi_t = this.math_literal(max_bound)?;
                         let clamp_fn = this.constant(clamp_laws.int_clamp_range);
                         let canon = this
                             .arena
@@ -552,7 +570,11 @@ impl Denotation {
                             let base = this.refl(int, canon);
                             this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
                         };
-                        Ok(Some((ChainOp::SaturatingSubSigned(val), canon, eq)))
+                        Ok(Some((
+                            ChainOp::SaturatingSubSigned(literal_value),
+                            canon,
+                            eq,
+                        )))
                     }
                 }
                 ScalarTerm::WrappingIntegerAdd {
@@ -567,11 +589,13 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                    let (Some(min_bound), Some(max_bound)) = (ity.minimum_big(), ity.maximum_big())
+                    else {
                         return Ok(None);
                     };
-                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, sibling, opt_lit)?
                     else {
                         return Ok(None);
                     };
@@ -585,7 +609,7 @@ impl Denotation {
                         eq_vl,
                         Some(order.int_add_comm),
                     );
-                    let lo_t = this.math_literal(lo)?;
+                    let lo_t = this.math_literal(min_bound)?;
                     let mod_t = this.math_literal(modulus)?;
                     let (_, div_ops) = this.integer_div_ops()?;
                     let wrap_fn = this.constant(div_ops.int_wrap_range);
@@ -611,7 +635,7 @@ impl Denotation {
                     };
                     Ok(Some((
                         ChainOp::WrappingAdd {
-                            raw_val: val,
+                            raw_val: literal_value,
                             is_sub: false,
                             operand: current.clone(),
                         },
@@ -624,18 +648,20 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
-                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                    let (Some(min_bound), Some(max_bound)) = (ity.minimum_big(), ity.maximum_big())
+                    else {
                         return Ok(None);
                     };
-                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
-                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
+                    let Some((literal_value, lit_t, sib_t, eq_vl)) =
+                        resolve_literal(this, right, opt_lit)?
                     else {
                         return Ok(None);
                     };
                     let op_fn = this.constant(core.int_sub);
                     let (inner_canon, eq_inner) =
                         subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
-                    let lo_t = this.math_literal(lo)?;
+                    let lo_t = this.math_literal(min_bound)?;
                     let mod_t = this.math_literal(modulus)?;
                     let (_, div_ops) = this.integer_div_ops()?;
                     let wrap_fn = this.constant(div_ops.int_wrap_range);
@@ -657,7 +683,7 @@ impl Denotation {
                     };
                     Ok(Some((
                         ChainOp::WrappingAdd {
-                            raw_val: val,
+                            raw_val: literal_value,
                             is_sub: true,
                             operand: current.clone(),
                         },
@@ -681,22 +707,24 @@ impl Denotation {
                     let Some(bits) = ity.bits() else {
                         return Ok(None);
                     };
-                    let (count_val, lit_t, eq_vl) = if let Some((ty, val)) = count.integer_big() {
+                    let (count_val, lit_t, eq_vl) = if let Some((ty, literal_value)) =
+                        count.integer_big()
+                    {
                         if ty != *count_type || opt_lit.is_some() {
                             return Ok(None);
                         }
-                        (val, this.fixed_scalar_term(count)?, None)
+                        (literal_value, this.fixed_scalar_term(count)?, None)
                     } else if let Some((lit_prop, lit_ev)) = opt_lit
-                        && let Proposition::Equal(a, b) = lit_prop
+                        && let Proposition::Equal(eq_left, eq_right) = lit_prop
                     {
-                        let lit_term = if a == count.as_ref() {
-                            b
-                        } else if b == count.as_ref() {
-                            a
+                        let lit_term = if eq_left == count.as_ref() {
+                            eq_right
+                        } else if eq_right == count.as_ref() {
+                            eq_left
                         } else {
                             return Ok(None);
                         };
-                        let Some((ty, val)) = lit_term.integer_big() else {
+                        let Some((ty, literal_value)) = lit_term.integer_big() else {
                             return Ok(None);
                         };
                         if ty != *count_type {
@@ -707,7 +735,7 @@ impl Denotation {
                         let Some(eq_vl) = this.directed_prop_eq(lit_prop, *lit_ev, vt, ltt)? else {
                             return Ok(None);
                         };
-                        (val, ltt, Some(eq_vl))
+                        (literal_value, ltt, Some(eq_vl))
                     } else {
                         return Ok(None);
                     };
@@ -744,12 +772,12 @@ impl Denotation {
                     } else {
                         this.refl(int, canon)
                     };
-                    let op = if is_left {
+                    let chain_op = if is_left {
                         ChainOp::ShiftLeft(c_u32)
                     } else {
                         ChainOp::ShiftRight(c_u32)
                     };
-                    Ok(Some((op, canon, eq)))
+                    Ok(Some((chain_op, canon, eq)))
                 }
                 ScalarTerm::DeclarationApplication { .. }
                 | ScalarTerm::Application { .. }
@@ -822,7 +850,7 @@ impl Denotation {
             for (cand_next, cand_expr) in [(lhs, rhs), (rhs, lhs)] {
                 if matches!(cand_next, ScalarTerm::Value { .. })
                     && cand_next.scalar_type() == ScalarType::Integer(ity)
-                    && let Some((op, canon_t, eq_canon_expr)) =
+                    && let Some((chain_op, canon_t, eq_canon_expr)) =
                         parse_expr(self, cand_expr, current, opt_lit)?
                 {
                     let expr_t = self.fixed_scalar_term(cand_expr)?;
@@ -843,7 +871,7 @@ impl Denotation {
                     found = Some((
                         cand_next,
                         ParsedStep {
-                            op,
+                            op: chain_op,
                             next: cand_next.clone(),
                             eq_expr_next: full_eq,
                         },
@@ -863,38 +891,38 @@ impl Denotation {
                         if !matches!(cand_op.as_ref(), ScalarTerm::Value { .. }) {
                             continue;
                         }
-                        let lit_info = if let Some((ty, val)) = sibling.integer_big() {
+                        let lit_info = if let Some((ty, literal_value)) = sibling.integer_big() {
                             if ty != ity || opt_lit.is_some() {
                                 None
                             } else {
                                 let st = self.fixed_scalar_term(sibling)?;
-                                Some((val, st, st, None))
+                                Some((literal_value, st, st, None))
                             }
                         } else if let Some((lp, lev)) = opt_lit
-                            && let Proposition::Equal(a, b) = lp
+                            && let Proposition::Equal(eq_left, eq_right) = lp
                         {
-                            let lt = if a == sibling.as_ref() {
-                                Some(b)
-                            } else if b == sibling.as_ref() {
-                                Some(a)
+                            let lt = if eq_left == sibling.as_ref() {
+                                Some(eq_right)
+                            } else if eq_right == sibling.as_ref() {
+                                Some(eq_left)
                             } else {
                                 None
                             };
                             if let Some(lt) = lt
-                                && let Some((ty, val)) = lt.integer_big()
+                                && let Some((ty, literal_value)) = lt.integer_big()
                                 && ty == ity
                             {
                                 let vt = self.fixed_scalar_term(sibling)?;
                                 let ltt = self.fixed_scalar_term(lt)?;
                                 self.directed_prop_eq(lp, *lev, vt, ltt)?
-                                    .map(|e| (val, ltt, vt, Some(e)))
+                                    .map(|eq_proof| (literal_value, ltt, vt, Some(eq_proof)))
                             } else {
                                 None
                             }
                         } else {
                             None
                         };
-                        if let Some((val, lit_t, sib_t, eq_vl)) = lit_info {
+                        if let Some((literal_value, lit_t, sib_t, eq_vl)) = lit_info {
                             // Prove `Id Int (int_sub cur_t lit_t) next_t`:
                             // cur_t = expr_t = next_t + lit_t => cur_t - lit_t = (next_t + lit_t) - lit_t = next_t.
                             let (_, _, bw_laws) = self.integer_binary_add_laws()?;
@@ -972,7 +1000,7 @@ impl Denotation {
                             found = Some((
                                 cand_op.as_ref(),
                                 ParsedStep {
-                                    op: ChainOp::Sub(val),
+                                    op: ChainOp::Sub(literal_value),
                                     next: cand_op.as_ref().clone(),
                                     eq_expr_next: full_eq,
                                 },
@@ -993,45 +1021,46 @@ impl Denotation {
                     } = cand_expr
                     && *scalar_type == ity
                     && ity.bits().is_some()
-                    && let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big())
+                    && let (Some(min_bound), Some(max_bound)) =
+                        (ity.minimum_big(), ity.maximum_big())
                 {
-                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
                     for (cand_op, sibling, swapped) in [(left, right, false), (right, left, true)] {
                         if !matches!(cand_op.as_ref(), ScalarTerm::Value { .. }) {
                             continue;
                         }
-                        let lit_info = if let Some((ty, val)) = sibling.integer_big() {
+                        let lit_info = if let Some((ty, literal_value)) = sibling.integer_big() {
                             if ty != ity || opt_lit.is_some() {
                                 None
                             } else {
                                 let st = self.fixed_scalar_term(sibling)?;
-                                Some((val, st, st, None))
+                                Some((literal_value, st, st, None))
                             }
                         } else if let Some((lp, lev)) = opt_lit
-                            && let Proposition::Equal(a, b) = lp
+                            && let Proposition::Equal(eq_left, eq_right) = lp
                         {
-                            let lt = if a == sibling.as_ref() {
-                                Some(b)
-                            } else if b == sibling.as_ref() {
-                                Some(a)
+                            let lt = if eq_left == sibling.as_ref() {
+                                Some(eq_right)
+                            } else if eq_right == sibling.as_ref() {
+                                Some(eq_left)
                             } else {
                                 None
                             };
                             if let Some(lt) = lt
-                                && let Some((ty, val)) = lt.integer_big()
+                                && let Some((ty, literal_value)) = lt.integer_big()
                                 && ty == ity
                             {
                                 let vt = self.fixed_scalar_term(sibling)?;
                                 let ltt = self.fixed_scalar_term(lt)?;
                                 self.directed_prop_eq(lp, *lev, vt, ltt)?
-                                    .map(|e| (val, ltt, vt, Some(e)))
+                                    .map(|eq_proof| (literal_value, ltt, vt, Some(eq_proof)))
                             } else {
                                 None
                             }
                         } else {
                             None
                         };
-                        if let Some((val, lit_t, sib_t, eq_vl)) = lit_info {
+                        if let Some((literal_value, lit_t, sib_t, eq_vl)) = lit_info {
                             // Build `Id Int (int_wrap_range lo mod (next_t + lit_t)) cur_t`.
                             let add_fn = self.constant(core.int_add);
                             let cur_t = self.fixed_scalar_term(current)?;
@@ -1083,7 +1112,7 @@ impl Denotation {
                             } else {
                                 with_lit.1
                             };
-                            let lo_t = self.math_literal(lo)?;
+                            let lo_t = self.math_literal(min_bound)?;
                             let mod_t = self.math_literal(modulus)?;
                             let (_, div_ops) = self.integer_div_ops()?;
                             let wrap_fn = self.constant(div_ops.int_wrap_range);
@@ -1114,7 +1143,7 @@ impl Denotation {
                                 cand_op.as_ref(),
                                 ParsedStep {
                                     op: ChainOp::WrappingAddBackward {
-                                        val,
+                                        val: literal_value,
                                         operand: cand_op.as_ref().clone(),
                                     },
                                     next: cand_op.as_ref().clone(),
@@ -1136,12 +1165,13 @@ impl Denotation {
             parsed.push(step);
         }
         if current != &witness.target {
-            let Some((op, _, eq_canon_expr)) = parse_expr(self, &witness.target, current, None)?
+            let Some((chain_op, _, eq_canon_expr)) =
+                parse_expr(self, &witness.target, current, None)?
             else {
                 return Ok(None);
             };
             parsed.push(ParsedStep {
-                op,
+                op: chain_op,
                 next: witness.target.clone(),
                 eq_expr_next: eq_canon_expr,
             });

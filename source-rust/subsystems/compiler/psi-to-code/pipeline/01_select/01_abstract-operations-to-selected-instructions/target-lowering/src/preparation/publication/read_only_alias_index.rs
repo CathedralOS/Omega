@@ -192,9 +192,19 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                         op_index,
                     );
                 }
-                Operation::PackedIntegerTernary { a, b, c, .. }
-                | Operation::PackedFloatTernary { a, b, c, .. } => {
-                    for arg in [a, b, c] {
+                Operation::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | Operation::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    for arg in [first_operand, second_operand, third_operand] {
                         intern_and_touch(
                             &mut slot_by_id,
                             &mut last_touched_op,
@@ -971,9 +981,22 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                         return false;
                     }
                 }
-                Operation::PackedIntegerTernary { a, b, c, .. }
-                | Operation::PackedFloatTernary { a, b, c, .. } => {
-                    if !check_shared(a) || !check_shared(b) || !check_shared(c) {
+                Operation::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | Operation::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    if !check_shared(first_operand)
+                        || !check_shared(second_operand)
+                        || !check_shared(third_operand)
+                    {
                         return false;
                     }
                 }
@@ -1128,9 +1151,12 @@ impl<'a> ReadOnlyAliasIndex<'a> {
                     ..
                 } => {
                     let returns_shared_borrow =
-                        self.function.result.structural().is_some_and(|res| {
-                            is_shared_borrow_type(self.plan, res.structural_type)
-                        });
+                        self.function
+                            .result
+                            .structural()
+                            .is_some_and(|result_info| {
+                                is_shared_borrow_type(self.plan, result_info.structural_type)
+                            });
                     if (is_alias(source)
                         && returns_shared_borrow
                         && self
@@ -1432,10 +1458,10 @@ pub(super) fn build_u32_csr(node_count: usize, edges: &[(u32, u32)]) -> (Box<[u3
     }
     let mut targets = vec![0u32; edges.len()];
     for &(from, to) in edges {
-        let idx = from as usize;
-        let write_pos = counts[idx] as usize;
+        let from_index = from as usize;
+        let write_pos = counts[from_index] as usize;
         targets[write_pos] = to;
-        counts[idx] = (write_pos + 1) as u32;
+        counts[from_index] = (write_pos + 1) as u32;
     }
     (offsets.into_boxed_slice(), targets.into_boxed_slice())
 }

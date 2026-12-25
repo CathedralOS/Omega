@@ -91,8 +91,8 @@ impl ValueFamily {
                     || (members.len() >= INDEX_MIN_MEMBERS && span <= DENSE_INDEX_MAX_SPAN))
             {
                 let mut slots = vec![EMPTY_SLOT; span];
-                for (pos, member) in members.iter().enumerate() {
-                    slots[(member.get() - first) as usize] = pos as u32;
+                for (member_position, member) in members.iter().enumerate() {
+                    slots[(member.get() - first) as usize] = member_position as u32;
                 }
                 FamilyIndex::Dense {
                     base: first,
@@ -104,12 +104,12 @@ impl ValueFamily {
                 let capacity = members.len().saturating_mul(2).max(16).next_power_of_two();
                 let mask = capacity - 1;
                 let mut slots = vec![(0u64, EMPTY_SLOT); capacity];
-                for (pos, &member) in members.iter().enumerate() {
+                for (member_position, &member) in members.iter().enumerate() {
                     let mut slot = family_value_hash(member) & mask;
                     while slots[slot].1 != EMPTY_SLOT {
                         slot = (slot + 1) & mask;
                     }
-                    slots[slot] = (member.get(), pos as u32);
+                    slots[slot] = (member.get(), member_position as u32);
                 }
                 FamilyIndex::Hashed {
                     slots: slots.into(),
@@ -130,34 +130,34 @@ impl ValueFamily {
                 let offset = value.get().checked_sub(*base)?;
                 usize::try_from(offset)
                     .ok()
-                    .filter(|&idx| idx < self.members.len())
+                    .filter(|&member_index| member_index < self.members.len())
             }
             FamilyIndex::Dense { base, slots } => {
                 let offset = value.get().checked_sub(*base)?;
-                let idx = usize::try_from(offset).ok()?;
-                let pos = *slots.get(idx)?;
-                (pos != EMPTY_SLOT).then_some(pos as usize)
+                let slot_index = usize::try_from(offset).ok()?;
+                let member_position = *slots.get(slot_index)?;
+                (member_position != EMPTY_SLOT).then_some(member_position as usize)
             }
             FamilyIndex::Hashed { slots } => {
                 let raw = value.get();
                 let mask = slots.len() - 1;
                 let mut slot = family_value_hash(value) & mask;
                 loop {
-                    let (stored, pos) = slots[slot];
-                    if pos == EMPTY_SLOT {
+                    let (stored, member_position) = slots[slot];
+                    if member_position == EMPTY_SLOT {
                         return None;
                     }
                     if stored == raw {
-                        return Some(pos as usize);
+                        return Some(member_position as usize);
                     }
                     slot = (slot + 1) & mask;
                 }
             }
             FamilyIndex::None => {
                 if self.members.len() <= INDEX_MIN_MEMBERS {
-                    for (pos, &member) in self.members.iter().enumerate() {
+                    for (member_position, &member) in self.members.iter().enumerate() {
                         if member >= value {
-                            return (member == value).then_some(pos);
+                            return (member == value).then_some(member_position);
                         }
                     }
                     None

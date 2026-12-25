@@ -476,11 +476,11 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
                         terminal_semantics::control_graph::control_cycle_identity(machine, cycle);
                     let mut changed = false;
                     for &(first, second) in &swapped_pairs {
-                        if let (Some(i), Some(j)) = (
+                        if let (Some(first_index), Some(second_index)) = (
                             cycle.edges.iter().position(|edge| edge.edge == first),
                             cycle.edges.iter().position(|edge| edge.edge == second),
                         ) {
-                            cycle.edges.swap(i, j);
+                            cycle.edges.swap(first_index, second_index);
                             changed = true;
                         }
                     }
@@ -525,11 +525,11 @@ pub(super) fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut M
             terminal_psi::TerminalRankedScc::SynchronizationRetry(cycles) => {
                 for cycle in cycles {
                     for &(first, second) in &swapped_pairs {
-                        if let (Some(i), Some(j)) = (
+                        if let (Some(first_index), Some(second_index)) = (
                             cycle.edges.iter().position(|edge| edge.edge == first),
                             cycle.edges.iter().position(|edge| edge.edge == second),
                         ) {
-                            cycle.edges.swap(i, j);
+                            cycle.edges.swap(first_index, second_index);
                         }
                     }
                 }
@@ -937,308 +937,306 @@ pub(super) fn propagate_copies(
             if protected.contains(result.id) {
                 continue;
             }
-            let forwarded = match operation.kind {
-                OperationKind::ScalarRepresentationView {
-                    operand,
-                    landing_obligation: None,
-                } => Some(operand),
-                OperationKind::BooleanEqual { left, right }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let lhs = resolve_alias(left, &aliases);
-                    let rhs = resolve_alias(right, &aliases);
-                    if bool_consts.get(rhs).copied().flatten() == Some(true) {
-                        Some(lhs)
-                    } else if bool_consts.get(lhs).copied().flatten() == Some(true) {
-                        Some(rhs)
-                    } else if bool_consts.get(rhs).copied().flatten() == Some(false) {
-                        match involutions.get(lhs).copied().flatten() {
+            let forwarded =
+                match operation.kind {
+                    OperationKind::ScalarRepresentationView {
+                        operand,
+                        landing_obligation: None,
+                    } => Some(operand),
+                    OperationKind::BooleanEqual { left, right }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
+                    {
+                        let lhs = resolve_alias(left, &aliases);
+                        let rhs = resolve_alias(right, &aliases);
+                        if bool_consts.get(rhs).copied().flatten() == Some(true) {
+                            Some(lhs)
+                        } else if bool_consts.get(lhs).copied().flatten() == Some(true) {
+                            Some(rhs)
+                        } else if bool_consts.get(rhs).copied().flatten() == Some(false) {
+                            match involutions.get(lhs).copied().flatten() {
+                                Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
+                                _ => None,
+                            }
+                        } else if bool_consts.get(lhs).copied().flatten() == Some(false) {
+                            match involutions.get(rhs).copied().flatten() {
+                                Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    OperationKind::BooleanNot { operand }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
+                    {
+                        let resolved = resolve_alias(operand, &aliases);
+                        match involutions.get(resolved).copied().flatten() {
                             Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
                             _ => None,
                         }
-                    } else if bool_consts.get(lhs).copied().flatten() == Some(false) {
-                        match involutions.get(rhs).copied().flatten() {
-                            Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
+                    }
+                    OperationKind::IntegerBitwiseNot { operand }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
+                    {
+                        let resolved = resolve_alias(operand, &aliases);
+                        match involutions.get(resolved).copied().flatten() {
+                            Some(InvolutionDef::IntegerBitwiseNot(inner)) => Some(inner),
                             _ => None,
                         }
-                    } else {
-                        None
                     }
-                }
-                OperationKind::BooleanNot { operand }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let resolved = resolve_alias(operand, &aliases);
-                    match involutions.get(resolved).copied().flatten() {
-                        Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
-                        _ => None,
+                    OperationKind::IntegerBitOp {
+                        operation: ScalarBitOperation::SwapBytes,
+                        operand,
+                    } if result.qualifications == ScalarQualificationSetId::ZERO => {
+                        let resolved = resolve_alias(operand, &aliases);
+                        match involutions.get(resolved).copied().flatten() {
+                            Some(InvolutionDef::SwapBytes(inner)) => Some(inner),
+                            _ => None,
+                        }
                     }
-                }
-                OperationKind::IntegerBitwiseNot { operand }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let resolved = resolve_alias(operand, &aliases);
-                    match involutions.get(resolved).copied().flatten() {
-                        Some(InvolutionDef::IntegerBitwiseNot(inner)) => Some(inner),
-                        _ => None,
+                    OperationKind::IntegerBitwiseAnd { left, right }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
+                    {
+                        let lhs = resolve_alias(left, &aliases);
+                        let rhs = resolve_alias(right, &aliases);
+                        if lhs == rhs
+                            || int_consts.get(rhs).copied().flatten().is_some_and(
+                                |constant_value| {
+                                    is_int_all_ones(result.scalar_type, constant_value)
+                                },
+                            )
+                        {
+                            Some(lhs)
+                        } else if int_consts.get(lhs).copied().flatten().is_some_and(
+                            |constant_value| is_int_all_ones(result.scalar_type, constant_value),
+                        ) {
+                            Some(rhs)
+                        } else {
+                            None
+                        }
                     }
-                }
-                OperationKind::IntegerBitOp {
-                    operation: ScalarBitOperation::SwapBytes,
-                    operand,
-                } if result.qualifications == ScalarQualificationSetId::ZERO => {
-                    let resolved = resolve_alias(operand, &aliases);
-                    match involutions.get(resolved).copied().flatten() {
-                        Some(InvolutionDef::SwapBytes(inner)) => Some(inner),
-                        _ => None,
-                    }
-                }
-                OperationKind::IntegerBitwiseAnd { left, right }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let lhs = resolve_alias(left, &aliases);
-                    let rhs = resolve_alias(right, &aliases);
-                    if lhs == rhs
-                        || int_consts
-                            .get(rhs)
+                    OperationKind::IntegerBitwiseOr { left, right }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
+                    {
+                        let lhs = resolve_alias(left, &aliases);
+                        let rhs = resolve_alias(right, &aliases);
+                        if lhs == rhs
+                            || int_consts
+                                .get(rhs)
+                                .copied()
+                                .flatten()
+                                .is_some_and(is_int_zero)
+                        {
+                            Some(lhs)
+                        } else if int_consts
+                            .get(lhs)
                             .copied()
                             .flatten()
-                            .is_some_and(|v| is_int_all_ones(result.scalar_type, v))
-                    {
-                        Some(lhs)
-                    } else if int_consts
-                        .get(lhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(|v| is_int_all_ones(result.scalar_type, v))
-                    {
-                        Some(rhs)
-                    } else {
-                        None
+                            .is_some_and(is_int_zero)
+                        {
+                            Some(rhs)
+                        } else {
+                            None
+                        }
                     }
-                }
-                OperationKind::IntegerBitwiseOr { left, right }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let lhs = resolve_alias(left, &aliases);
-                    let rhs = resolve_alias(right, &aliases);
-                    if lhs == rhs
-                        || int_consts
+                    OperationKind::IntegerBitwiseXor { left, right }
+                    | OperationKind::WrappingIntegerAdd { left, right }
+                    | OperationKind::SaturatingIntegerAdd { left, right }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
+                    {
+                        let lhs = resolve_alias(left, &aliases);
+                        let rhs = resolve_alias(right, &aliases);
+                        if int_consts
                             .get(rhs)
                             .copied()
                             .flatten()
                             .is_some_and(is_int_zero)
-                    {
-                        Some(lhs)
-                    } else if int_consts
-                        .get(lhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(is_int_zero)
-                    {
-                        Some(rhs)
-                    } else {
-                        None
+                        {
+                            Some(lhs)
+                        } else if int_consts
+                            .get(lhs)
+                            .copied()
+                            .flatten()
+                            .is_some_and(is_int_zero)
+                        {
+                            Some(rhs)
+                        } else {
+                            None
+                        }
                     }
-                }
-                OperationKind::IntegerBitwiseXor { left, right }
-                | OperationKind::WrappingIntegerAdd { left, right }
-                | OperationKind::SaturatingIntegerAdd { left, right }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let lhs = resolve_alias(left, &aliases);
-                    let rhs = resolve_alias(right, &aliases);
-                    if int_consts
-                        .get(rhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(is_int_zero)
+                    OperationKind::WrappingIntegerSubtract { left, right }
+                    | OperationKind::SaturatingIntegerSubtract { left, right }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
                     {
-                        Some(lhs)
-                    } else if int_consts
-                        .get(lhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(is_int_zero)
-                    {
-                        Some(rhs)
-                    } else {
-                        None
+                        let lhs = resolve_alias(left, &aliases);
+                        let rhs = resolve_alias(right, &aliases);
+                        int_consts
+                            .get(rhs)
+                            .copied()
+                            .flatten()
+                            .is_some_and(is_int_zero)
+                            .then_some(lhs)
                     }
-                }
-                OperationKind::WrappingIntegerSubtract { left, right }
-                | OperationKind::SaturatingIntegerSubtract { left, right }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let lhs = resolve_alias(left, &aliases);
-                    let rhs = resolve_alias(right, &aliases);
-                    int_consts
-                        .get(rhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(is_int_zero)
-                        .then_some(lhs)
-                }
-                OperationKind::WrappingIntegerMultiply { left, right }
-                | OperationKind::SaturatingIntegerMultiply { left, right }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let lhs = resolve_alias(left, &aliases);
-                    let rhs = resolve_alias(right, &aliases);
-                    if int_consts
-                        .get(rhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(is_int_one)
+                    OperationKind::WrappingIntegerMultiply { left, right }
+                    | OperationKind::SaturatingIntegerMultiply { left, right }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
                     {
-                        Some(lhs)
-                    } else if int_consts
-                        .get(lhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(is_int_one)
-                    {
-                        Some(rhs)
-                    } else {
-                        None
+                        let lhs = resolve_alias(left, &aliases);
+                        let rhs = resolve_alias(right, &aliases);
+                        if int_consts
+                            .get(rhs)
+                            .copied()
+                            .flatten()
+                            .is_some_and(is_int_one)
+                        {
+                            Some(lhs)
+                        } else if int_consts
+                            .get(lhs)
+                            .copied()
+                            .flatten()
+                            .is_some_and(is_int_one)
+                        {
+                            Some(rhs)
+                        } else {
+                            None
+                        }
                     }
-                }
-                OperationKind::WrappingIntegerShiftLeft { value, count }
-                | OperationKind::WrappingIntegerShiftRight { value, count }
-                    if result.qualifications == ScalarQualificationSetId::ZERO =>
-                {
-                    let lhs = resolve_alias(value, &aliases);
-                    let rhs = resolve_alias(count, &aliases);
-                    int_consts
-                        .get(rhs)
-                        .copied()
-                        .flatten()
-                        .is_some_and(is_int_zero)
-                        .then_some(lhs)
-                }
-                OperationKind::CpuSupports { .. }
-                | OperationKind::ActivateTaskRegister { .. }
-                | OperationKind::PackedIntegerUnary { .. }
-                | OperationKind::PackedIntegerBinary { .. }
-                | OperationKind::PackedIntegerTernary { .. }
-                | OperationKind::PackedFloatUnary { .. }
-                | OperationKind::PackedFloatBinary { .. }
-                | OperationKind::PackedFloatTernary { .. }
-                | OperationKind::ReadTaskRegister { .. }
-                | OperationKind::ReloadSegmentDescriptors { .. }
-                | OperationKind::ReadSegmentSelector { .. }
-                | OperationKind::ReadScalarApplication { .. }
-                | OperationKind::EstablishNativeCodeLayout { .. }
-                | OperationKind::MachineAddress { .. }
-                | OperationKind::BorrowAt { .. }
-                | OperationKind::UpgradeMutability { .. }
-                | OperationKind::StorageAddress { .. }
-                | OperationKind::StorageAlignment { .. }
-                | OperationKind::FixedArrayLength { .. }
-                | OperationKind::GlobalDescriptorTable { .. }
-                | OperationKind::FxState { .. }
-                | OperationKind::EstablishAccessReference { .. }
-                | OperationKind::EstablishReference { .. }
-                | OperationKind::ReleaseReference { .. }
-                | OperationKind::EstablishScalarArray { .. }
-                | OperationKind::EstablishActivationClaim { .. }
-                | OperationKind::ReleaseActivationClaim { .. }
-                | OperationKind::SplitActivationClaim { .. }
-                | OperationKind::MergeActivationClaim { .. }
-                | OperationKind::EstablishStructuralArray { .. }
-                | OperationKind::EstablishZeroedStructural { .. }
-                | OperationKind::EstablishStructuralLocal { .. }
-                | OperationKind::EstablishPrimitiveLocal { .. }
-                | OperationKind::PrimitiveScalarRead { .. }
-                | OperationKind::StructuralByteSequenceFieldLength { .. }
-                | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-                | OperationKind::WriteOnlyPrimitiveStore { .. }
-                | OperationKind::ByteSequenceStore { .. }
-                | OperationKind::StructuralByteSequenceFieldStore { .. }
-                | OperationKind::StructuralByteViewFieldStore { .. }
-                | OperationKind::StructuralByteSequenceFieldRead { .. }
-                | OperationKind::StructuralScalarFieldStore { .. }
-                | OperationKind::MoveStructuralField { .. }
-                | OperationKind::StoreStructuralField { .. }
-                | OperationKind::EstablishScalarCase { .. }
-                | OperationKind::EstablishStructuralCase { .. }
-                | OperationKind::StructuralCaseMembership { .. }
-                | OperationKind::MoveStructuralValue { .. }
-                | OperationKind::DecomposeStructuralValue { .. }
-                | OperationKind::TransformContent { .. }
-                | OperationKind::StructuralLeafCopy { .. }
-                | OperationKind::StructuralCaseLeafCopy { .. }
-                | OperationKind::EstablishByteSequenceConcatenation { .. }
-                | OperationKind::EstablishByteSequenceLiteral { .. }
-                | OperationKind::ByteSequenceLength { .. }
-                | OperationKind::ByteSequenceRead { .. }
-                | OperationKind::ByteSequenceWrite { .. }
-                | OperationKind::ByteSequenceSubslice { .. }
-                | OperationKind::ByteSequencePredicate { .. }
-                | OperationKind::ByteSequenceEqual { .. }
-                | OperationKind::EstablishElementView { .. }
-                | OperationKind::EstablishMutableElementView { .. }
-                | OperationKind::ElementViewLength { .. }
-                | OperationKind::ElementViewRead { .. }
-                | OperationKind::ElementViewSubslice { .. }
-                | OperationKind::ElementViewFixedArray { .. }
-                | OperationKind::ElementViewWrite { .. }
-                | OperationKind::EstablishTrivialAffineLocal { .. }
-                | OperationKind::EstablishRecord { .. }
-                | OperationKind::SelectMachine { .. }
-                | OperationKind::CallMachine { .. }
-                | OperationKind::Call { .. }
-                | OperationKind::CallUnit { .. }
-                | OperationKind::CallStructuralScalar { .. }
-                | OperationKind::CallStructural { .. }
-                | OperationKind::CallStructuralWithScalarArguments { .. }
-                | OperationKind::BoundaryCall { .. }
-                | OperationKind::PortWrite { .. }
-                | OperationKind::RegisterAccess { .. }
-                | OperationKind::IntegerConstant { .. }
-                | OperationKind::BooleanConstant { .. }
-                | OperationKind::IeeeFloatConstant { .. }
-                | OperationKind::FloatResultPolicy { .. }
-                | OperationKind::IeeeFloatCompare { .. }
-                | OperationKind::ScalarRepresentationView { .. }
-                | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                | OperationKind::BooleanStructuralField { .. }
-                | OperationKind::ScalarStructuralField { .. }
-                | OperationKind::BooleanNot { .. }
-                | OperationKind::BooleanEqual { .. }
-                | OperationKind::IntegerEqual { .. }
-                | OperationKind::IntegerLessThan { .. }
-                | OperationKind::IntegerLessOrEqual { .. }
-                | OperationKind::IntegerBitwiseNot { .. }
-                | OperationKind::IntegerBitOp { .. }
-                | OperationKind::IntegerWiden { .. }
-                | OperationKind::IntegerExactCast { .. }
-                | OperationKind::IntegerBitwiseAnd { .. }
-                | OperationKind::IntegerBitwiseOr { .. }
-                | OperationKind::IntegerBitwiseXor { .. }
-                | OperationKind::WrappingIntegerShiftLeft { .. }
-                | OperationKind::WrappingIntegerShiftRight { .. }
-                | OperationKind::ExactIntegerShiftLeft { .. }
-                | OperationKind::ExactIntegerShiftRight { .. }
-                | OperationKind::ExactIntegerAdd { .. }
-                | OperationKind::ExactIntegerSubtract { .. }
-                | OperationKind::ExactIntegerMultiply { .. }
-                | OperationKind::ExactIntegerDivide { .. }
-                | OperationKind::ExactIntegerRemainder { .. }
-                | OperationKind::WrappingIntegerDivide { .. }
-                | OperationKind::WrappingIntegerRemainder { .. }
-                | OperationKind::SaturatingIntegerDivide { .. }
-                | OperationKind::SaturatingIntegerRemainder { .. }
-                | OperationKind::WrappingIntegerAdd { .. }
-                | OperationKind::SaturatingIntegerAdd { .. }
-                | OperationKind::WrappingIntegerSubtract { .. }
-                | OperationKind::SaturatingIntegerSubtract { .. }
-                | OperationKind::WrappingIntegerMultiply { .. }
-                | OperationKind::SaturatingIntegerMultiply { .. }
-                | OperationKind::TrappingInteger { .. }
-                | OperationKind::AtomicAccess { .. }
-                | OperationKind::AtomicFence { .. } => None,
-            };
+                    OperationKind::WrappingIntegerShiftLeft { value, count }
+                    | OperationKind::WrappingIntegerShiftRight { value, count }
+                        if result.qualifications == ScalarQualificationSetId::ZERO =>
+                    {
+                        let lhs = resolve_alias(value, &aliases);
+                        let rhs = resolve_alias(count, &aliases);
+                        int_consts
+                            .get(rhs)
+                            .copied()
+                            .flatten()
+                            .is_some_and(is_int_zero)
+                            .then_some(lhs)
+                    }
+                    OperationKind::CpuSupports { .. }
+                    | OperationKind::ActivateTaskRegister { .. }
+                    | OperationKind::PackedIntegerUnary { .. }
+                    | OperationKind::PackedIntegerBinary { .. }
+                    | OperationKind::PackedIntegerTernary { .. }
+                    | OperationKind::PackedFloatUnary { .. }
+                    | OperationKind::PackedFloatBinary { .. }
+                    | OperationKind::PackedFloatTernary { .. }
+                    | OperationKind::ReadTaskRegister { .. }
+                    | OperationKind::ReloadSegmentDescriptors { .. }
+                    | OperationKind::ReadSegmentSelector { .. }
+                    | OperationKind::ReadScalarApplication { .. }
+                    | OperationKind::EstablishNativeCodeLayout { .. }
+                    | OperationKind::MachineAddress { .. }
+                    | OperationKind::BorrowAt { .. }
+                    | OperationKind::UpgradeMutability { .. }
+                    | OperationKind::StorageAddress { .. }
+                    | OperationKind::StorageAlignment { .. }
+                    | OperationKind::FixedArrayLength { .. }
+                    | OperationKind::GlobalDescriptorTable { .. }
+                    | OperationKind::FxState { .. }
+                    | OperationKind::EstablishAccessReference { .. }
+                    | OperationKind::EstablishReference { .. }
+                    | OperationKind::ReleaseReference { .. }
+                    | OperationKind::EstablishScalarArray { .. }
+                    | OperationKind::EstablishActivationClaim { .. }
+                    | OperationKind::ReleaseActivationClaim { .. }
+                    | OperationKind::SplitActivationClaim { .. }
+                    | OperationKind::MergeActivationClaim { .. }
+                    | OperationKind::EstablishStructuralArray { .. }
+                    | OperationKind::EstablishZeroedStructural { .. }
+                    | OperationKind::EstablishStructuralLocal { .. }
+                    | OperationKind::EstablishPrimitiveLocal { .. }
+                    | OperationKind::PrimitiveScalarRead { .. }
+                    | OperationKind::StructuralByteSequenceFieldLength { .. }
+                    | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                    | OperationKind::WriteOnlyPrimitiveStore { .. }
+                    | OperationKind::ByteSequenceStore { .. }
+                    | OperationKind::StructuralByteSequenceFieldStore { .. }
+                    | OperationKind::StructuralByteViewFieldStore { .. }
+                    | OperationKind::StructuralByteSequenceFieldRead { .. }
+                    | OperationKind::StructuralScalarFieldStore { .. }
+                    | OperationKind::MoveStructuralField { .. }
+                    | OperationKind::StoreStructuralField { .. }
+                    | OperationKind::EstablishScalarCase { .. }
+                    | OperationKind::EstablishStructuralCase { .. }
+                    | OperationKind::StructuralCaseMembership { .. }
+                    | OperationKind::MoveStructuralValue { .. }
+                    | OperationKind::DecomposeStructuralValue { .. }
+                    | OperationKind::TransformContent { .. }
+                    | OperationKind::StructuralLeafCopy { .. }
+                    | OperationKind::StructuralCaseLeafCopy { .. }
+                    | OperationKind::EstablishByteSequenceConcatenation { .. }
+                    | OperationKind::EstablishByteSequenceLiteral { .. }
+                    | OperationKind::ByteSequenceLength { .. }
+                    | OperationKind::ByteSequenceRead { .. }
+                    | OperationKind::ByteSequenceWrite { .. }
+                    | OperationKind::ByteSequenceSubslice { .. }
+                    | OperationKind::ByteSequencePredicate { .. }
+                    | OperationKind::ByteSequenceEqual { .. }
+                    | OperationKind::EstablishElementView { .. }
+                    | OperationKind::EstablishMutableElementView { .. }
+                    | OperationKind::ElementViewLength { .. }
+                    | OperationKind::ElementViewRead { .. }
+                    | OperationKind::ElementViewSubslice { .. }
+                    | OperationKind::ElementViewFixedArray { .. }
+                    | OperationKind::ElementViewWrite { .. }
+                    | OperationKind::EstablishTrivialAffineLocal { .. }
+                    | OperationKind::EstablishRecord { .. }
+                    | OperationKind::SelectMachine { .. }
+                    | OperationKind::CallMachine { .. }
+                    | OperationKind::Call { .. }
+                    | OperationKind::CallUnit { .. }
+                    | OperationKind::CallStructuralScalar { .. }
+                    | OperationKind::CallStructural { .. }
+                    | OperationKind::CallStructuralWithScalarArguments { .. }
+                    | OperationKind::BoundaryCall { .. }
+                    | OperationKind::PortWrite { .. }
+                    | OperationKind::RegisterAccess { .. }
+                    | OperationKind::IntegerConstant { .. }
+                    | OperationKind::BooleanConstant { .. }
+                    | OperationKind::IeeeFloatConstant { .. }
+                    | OperationKind::FloatResultPolicy { .. }
+                    | OperationKind::IeeeFloatCompare { .. }
+                    | OperationKind::ScalarRepresentationView { .. }
+                    | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                    | OperationKind::BooleanStructuralField { .. }
+                    | OperationKind::ScalarStructuralField { .. }
+                    | OperationKind::BooleanNot { .. }
+                    | OperationKind::BooleanEqual { .. }
+                    | OperationKind::IntegerEqual { .. }
+                    | OperationKind::IntegerLessThan { .. }
+                    | OperationKind::IntegerLessOrEqual { .. }
+                    | OperationKind::IntegerBitwiseNot { .. }
+                    | OperationKind::IntegerBitOp { .. }
+                    | OperationKind::IntegerWiden { .. }
+                    | OperationKind::IntegerExactCast { .. }
+                    | OperationKind::IntegerBitwiseAnd { .. }
+                    | OperationKind::IntegerBitwiseOr { .. }
+                    | OperationKind::IntegerBitwiseXor { .. }
+                    | OperationKind::WrappingIntegerShiftLeft { .. }
+                    | OperationKind::WrappingIntegerShiftRight { .. }
+                    | OperationKind::ExactIntegerShiftLeft { .. }
+                    | OperationKind::ExactIntegerShiftRight { .. }
+                    | OperationKind::ExactIntegerAdd { .. }
+                    | OperationKind::ExactIntegerSubtract { .. }
+                    | OperationKind::ExactIntegerMultiply { .. }
+                    | OperationKind::ExactIntegerDivide { .. }
+                    | OperationKind::ExactIntegerRemainder { .. }
+                    | OperationKind::WrappingIntegerDivide { .. }
+                    | OperationKind::WrappingIntegerRemainder { .. }
+                    | OperationKind::SaturatingIntegerDivide { .. }
+                    | OperationKind::SaturatingIntegerRemainder { .. }
+                    | OperationKind::WrappingIntegerAdd { .. }
+                    | OperationKind::SaturatingIntegerAdd { .. }
+                    | OperationKind::WrappingIntegerSubtract { .. }
+                    | OperationKind::SaturatingIntegerSubtract { .. }
+                    | OperationKind::WrappingIntegerMultiply { .. }
+                    | OperationKind::SaturatingIntegerMultiply { .. }
+                    | OperationKind::TrappingInteger { .. }
+                    | OperationKind::AtomicAccess { .. }
+                    | OperationKind::AtomicFence { .. } => None,
+                };
             if let Some(target) = forwarded {
                 let resolved_target = resolve_alias(target, &aliases);
                 if value_types.get(resolved_target).copied().flatten() == Some(result.value_type())

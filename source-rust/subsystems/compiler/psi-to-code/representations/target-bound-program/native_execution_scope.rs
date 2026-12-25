@@ -470,7 +470,7 @@ impl NativeExecutionScope {
         self.prepared_workers
             .binary_search_by_key(&boundary, |worker| worker.shape().selected.preparation)
             .ok()
-            .map(|i| &self.prepared_workers[i])
+            .map(|worker_index| &self.prepared_workers[worker_index])
     }
 
     pub fn assembly_call_plan(&self, machine: MachineId) -> Option<&AssemblyCallingPlan> {

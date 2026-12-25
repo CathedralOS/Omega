@@ -691,17 +691,18 @@ pub(super) fn evaluate_binary_const(
             let max_val = unsigned_width_max(bit_width);
             match operator {
                 BinaryOperator::Add => match policy {
-                    ArithmeticDomain::Exact => match lhs.checked_add(rhs).filter(|&v| v <= max_val)
-                    {
-                        Some(result) => Some(PreparedConstValue::Uint(result)),
-                        None => {
-                            if require_const {
-                                let exact = u128::from(lhs) + u128::from(rhs);
-                                record_unsigned_overflow(site, prepared, exact, max_val);
+                    ArithmeticDomain::Exact => {
+                        match lhs.checked_add(rhs).filter(|&value| value <= max_val) {
+                            Some(result) => Some(PreparedConstValue::Uint(result)),
+                            None => {
+                                if require_const {
+                                    let exact = u128::from(lhs) + u128::from(rhs);
+                                    record_unsigned_overflow(site, prepared, exact, max_val);
+                                }
+                                None
                             }
-                            None
                         }
-                    },
+                    }
                     ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
                         wrap_unsigned_to_width(lhs.wrapping_add(rhs), bit_width),
                     )),
@@ -730,17 +731,18 @@ pub(super) fn evaluate_binary_const(
                     _ => None,
                 },
                 BinaryOperator::Multiply => match policy {
-                    ArithmeticDomain::Exact => match lhs.checked_mul(rhs).filter(|&v| v <= max_val)
-                    {
-                        Some(result) => Some(PreparedConstValue::Uint(result)),
-                        None => {
-                            if require_const {
-                                let exact = u128::from(lhs) * u128::from(rhs);
-                                record_unsigned_overflow(site, prepared, exact, max_val);
+                    ArithmeticDomain::Exact => {
+                        match lhs.checked_mul(rhs).filter(|&value| value <= max_val) {
+                            Some(result) => Some(PreparedConstValue::Uint(result)),
+                            None => {
+                                if require_const {
+                                    let exact = u128::from(lhs) * u128::from(rhs);
+                                    record_unsigned_overflow(site, prepared, exact, max_val);
+                                }
+                                None
                             }
-                            None
                         }
-                    },
+                    }
                     ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
                         wrap_unsigned_to_width(lhs.wrapping_mul(rhs), bit_width),
                     )),
@@ -850,7 +852,7 @@ pub(super) fn evaluate_binary_const(
                 BinaryOperator::Add => match policy {
                     ArithmeticDomain::Exact => match lhs
                         .checked_add(rhs)
-                        .filter(|&v| v >= min_val && v <= max_val)
+                        .filter(|&value| value >= min_val && value <= max_val)
                     {
                         Some(result) => Some(PreparedConstValue::Int(result)),
                         None => {
@@ -876,7 +878,7 @@ pub(super) fn evaluate_binary_const(
                 BinaryOperator::Subtract => match policy {
                     ArithmeticDomain::Exact => match lhs
                         .checked_sub(rhs)
-                        .filter(|&v| v >= min_val && v <= max_val)
+                        .filter(|&value| value >= min_val && value <= max_val)
                     {
                         Some(result) => Some(PreparedConstValue::Int(result)),
                         None => {
@@ -902,7 +904,7 @@ pub(super) fn evaluate_binary_const(
                 BinaryOperator::Multiply => match policy {
                     ArithmeticDomain::Exact => match lhs
                         .checked_mul(rhs)
-                        .filter(|&v| v >= min_val && v <= max_val)
+                        .filter(|&value| value >= min_val && value <= max_val)
                     {
                         Some(result) => Some(PreparedConstValue::Int(result)),
                         None => {
@@ -949,7 +951,7 @@ pub(super) fn evaluate_binary_const(
                     } else {
                         match lhs
                             .checked_div(rhs)
-                            .filter(|&v| v >= min_val && v <= max_val)
+                            .filter(|&value| value >= min_val && value <= max_val)
                         {
                             Some(result) => Some(PreparedConstValue::Int(result)),
                             None => {
@@ -1142,7 +1144,7 @@ pub(super) fn evaluate_cast_const(
                 let (min_val, max_val) = signed_width_bounds(bit_width);
                 match i64::try_from(unsigned_value)
                     .ok()
-                    .filter(|&v| v >= min_val && v <= max_val)
+                    .filter(|&value| value >= min_val && value <= max_val)
                 {
                     Some(converted) => Some(PreparedConstValue::Int(converted)),
                     None => {
@@ -1177,7 +1179,10 @@ pub(super) fn evaluate_cast_const(
         (TypeKind::Int, PreparedConstValue::Int(signed_value)) => {
             if row.data_first == 0 {
                 let max_val = unsigned_width_max(bit_width);
-                match u64::try_from(signed_value).ok().filter(|&v| v <= max_val) {
+                match u64::try_from(signed_value)
+                    .ok()
+                    .filter(|&value| value <= max_val)
+                {
                     Some(converted) => Some(PreparedConstValue::Uint(converted)),
                     None => {
                         record_const_refusal_if_required(

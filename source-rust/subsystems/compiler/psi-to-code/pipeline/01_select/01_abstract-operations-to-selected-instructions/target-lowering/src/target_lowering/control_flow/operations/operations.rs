@@ -661,7 +661,7 @@ pub(crate) fn lower_operation<'a>(
             provenance.operations.push(*psi_operation);
             Ok(())
         }
-        AbstractOperation::PackedIntegerTernary { psi_operation, result, operation, a, b, c } => {
+        AbstractOperation::PackedIntegerTernary { psi_operation, result, operation, a: first_operand, b: second_operand, c: third_operand } => {
             use terminal_semantics::PackedArrayRole;
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
@@ -672,9 +672,9 @@ pub(crate) fn lower_operation<'a>(
                 PackedArrayRole::Result,
             ).ok_or_else(invalid)?;
             for (source, role) in [
-                (a, PackedArrayRole::Input),
-                (b, PackedArrayRole::RightInput),
-                (c, PackedArrayRole::ThirdInput),
+                (first_operand, PackedArrayRole::Input),
+                (second_operand, PackedArrayRole::RightInput),
+                (third_operand, PackedArrayRole::ThirdInput),
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let selected_id = (!source
@@ -707,12 +707,12 @@ pub(crate) fn lower_operation<'a>(
             let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
             operations.push(TargetUnitOperation::PackedIntegerTernary {
                 psi_operation: *psi_operation, result_home, operation: *operation,
-                a: a.clone(), b: b.clone(), c: c.clone(),
+                a: first_operand.clone(), b: second_operand.clone(), c: third_operand.clone(),
             });
             provenance.operations.push(*psi_operation);
             Ok(())
         }
-        AbstractOperation::PackedFloatTernary { psi_operation, result, operation, a, b, c } => {
+        AbstractOperation::PackedFloatTernary { psi_operation, result, operation, a: first_operand, b: second_operand, c: third_operand } => {
             use terminal_semantics::PackedFloatRole;
             let (function, types, live, operations, provenance) = site.parts();
             let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
@@ -723,9 +723,9 @@ pub(crate) fn lower_operation<'a>(
                 PackedFloatRole::Result,
             ).ok_or_else(invalid)?;
             for (source, role) in [
-                (a, PackedFloatRole::FirstInput),
-                (b, PackedFloatRole::SecondInput),
-                (c, PackedFloatRole::ThirdInput),
+                (first_operand, PackedFloatRole::FirstInput),
+                (second_operand, PackedFloatRole::SecondInput),
+                (third_operand, PackedFloatRole::ThirdInput),
             ] {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let selected_id = (!source
@@ -758,7 +758,7 @@ pub(crate) fn lower_operation<'a>(
             let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
             operations.push(TargetUnitOperation::PackedFloatTernary {
                 psi_operation: *psi_operation, result_home, operation: *operation,
-                a: a.clone(), b: b.clone(), c: c.clone(),
+                a: first_operand.clone(), b: second_operand.clone(), c: third_operand.clone(),
             });
             provenance.operations.push(*psi_operation);
             Ok(())
@@ -1316,12 +1316,12 @@ pub(crate) fn lower_operation<'a>(
                                                         .insert(
                                 home.place(),
                                 {
-                                    let (op, res) = home.operation_result().ok_or_else(|| {
+                                    let (operation_id, result_info) = home.operation_result().ok_or_else(|| {
                                         LoweringError::unsupported_control_flow(function.machine)
                                     })?;
                                     super::LiveStructuralHome::operation_owned(
-                                        op,
-                                        std::sync::Arc::new(res.clone()),
+                                        operation_id,
+                                        std::sync::Arc::new(result_info.clone()),
                                         home.layout.shape(),
                                     )
                                 },

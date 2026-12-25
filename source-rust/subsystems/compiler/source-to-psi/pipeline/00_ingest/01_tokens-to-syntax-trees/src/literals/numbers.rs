@@ -134,7 +134,7 @@ pub(crate) fn validate_float_literal(
     // The only letter before the suffix can be the lexer's exponent marker.
     // Digit separators belong to the number, even just before the suffix.
     let suffix = text
-        .match_indices(|ch: char| ch.is_ascii_alphabetic())
+        .match_indices(|character: char| character.is_ascii_alphabetic())
         .nth(usize::from(kind.has_exponent))
         .map(|(start, _)| &text[start..]);
     match suffix {

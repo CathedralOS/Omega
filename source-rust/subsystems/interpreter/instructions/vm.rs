@@ -672,11 +672,15 @@ impl CompiledMachine {
         machine: &terminal_psi::TerminalMachine,
         id: BlockId,
     ) -> Option<usize> {
-        let pos = usize::try_from(id.get().checked_sub(1)?).ok()?;
-        if machine.blocks.get(pos).is_some_and(|b| b.id == id) {
-            return Some(pos);
+        let block_position = usize::try_from(id.get().checked_sub(1)?).ok()?;
+        if machine
+            .blocks
+            .get(block_position)
+            .is_some_and(|block| block.id == id)
+        {
+            return Some(block_position);
         }
-        machine.blocks.iter().position(|b| b.id == id)
+        machine.blocks.iter().position(|block| block.id == id)
     }
 }
 

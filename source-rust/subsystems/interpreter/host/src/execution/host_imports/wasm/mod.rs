@@ -146,19 +146,19 @@ impl<'host> WasmHostState<'host> {
         align: u32,
     ) -> Result<u32, TerminalEffectRejection> {
         let align = align.max(1);
-        let rem = self.cabi_cursor % align;
-        let base = if rem == 0 {
+        let remainder = self.cabi_cursor % align;
+        let base = if remainder == 0 {
             self.cabi_cursor
         } else {
             self.cabi_cursor
-                .checked_add(align - rem)
+                .checked_add(align - remainder)
                 .ok_or_else(|| TerminalEffectRejection::new("wasm cabi heap overflow"))?
         };
         let len = u32::try_from(bytes.len())
             .map_err(|_| TerminalEffectRejection::new("wasm cabi allocation too large"))?;
         let next = base
             .checked_add(len.max(1))
-            .filter(|&n| n <= CABI_HEAP_LIMIT)
+            .filter(|&next_cursor| next_cursor <= CABI_HEAP_LIMIT)
             .ok_or_else(|| TerminalEffectRejection::new("wasm cabi heap exhausted"))?;
         self.cabi_cursor = next;
         self.cabi_allocs.push((base, bytes));
@@ -190,8 +190,8 @@ impl<'host> WasmHostState<'host> {
         let (base, data) = &self.cabi_allocs[self.cabi_alloc_index(addr)?];
         let alloc_end = base.checked_add(u32::try_from(data.len()).ok()?)?;
         if end <= alloc_end {
-            let off = (addr - *base) as usize;
-            Some(data[off..off + len].to_vec())
+            let byte_offset = (addr - *base) as usize;
+            Some(data[byte_offset..byte_offset + len].to_vec())
         } else {
             None
         }
@@ -201,12 +201,12 @@ impl<'host> WasmHostState<'host> {
         let addr = u32::try_from(address).ok()?;
         let len_u32 = u32::try_from(bytes.len()).ok()?;
         let end = addr.checked_add(len_u32)?;
-        let idx = self.cabi_alloc_index(addr)?;
-        let (base, data) = &mut self.cabi_allocs[idx];
+        let allocation_index = self.cabi_alloc_index(addr)?;
+        let (base, data) = &mut self.cabi_allocs[allocation_index];
         let alloc_end = base.checked_add(u32::try_from(data.len()).ok()?)?;
         if end <= alloc_end {
-            let off = (addr - *base) as usize;
-            data[off..off + bytes.len()].copy_from_slice(bytes);
+            let byte_offset = (addr - *base) as usize;
+            data[byte_offset..byte_offset + bytes.len()].copy_from_slice(bytes);
             Some(true)
         } else {
             None
@@ -299,23 +299,23 @@ impl<'host> WasmHostState<'host> {
         let mut reader = input
             .lock()
             .map_err(|_| TerminalEffectRejection::new("stdin lock poisoned"))?;
-        let mut buf = vec![0u8; bounded];
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| TerminalEffectRejection::new(format!("stdin read failed: {e}")))?;
-        buf.truncate(n);
-        Ok(buf)
+        let mut buffer = vec![0u8; bounded];
+        let bytes_read = reader
+            .read(&mut buffer)
+            .map_err(|error| TerminalEffectRejection::new(format!("stdin read failed: {error}")))?;
+        buffer.truncate(bytes_read);
+        Ok(buffer)
     }
 
     fn fd_entry(&self, fd: u32) -> Option<&OpenEntry> {
         fd.checked_sub(3)
-            .and_then(|idx| self.fds.get(idx as usize))
+            .and_then(|slot_index| self.fds.get(slot_index as usize))
             .and_then(Option::as_ref)
     }
 
     fn fd_entry_mut(&mut self, fd: u32) -> Option<&mut OpenEntry> {
         fd.checked_sub(3)
-            .and_then(|idx| self.fds.get_mut(idx as usize))
+            .and_then(|slot_index| self.fds.get_mut(slot_index as usize))
             .and_then(Option::as_mut)
     }
 
@@ -325,7 +325,7 @@ impl<'host> WasmHostState<'host> {
 
     fn take_fd(&mut self, fd: u32) -> Option<OpenEntry> {
         fd.checked_sub(3)
-            .and_then(|idx| self.fds.get_mut(idx as usize))
+            .and_then(|slot_index| self.fds.get_mut(slot_index as usize))
             .and_then(Option::take)
     }
 
@@ -362,14 +362,14 @@ impl<'host> WasmHostState<'host> {
     fn dir_stream_mut(&mut self, stream: u32) -> Option<&mut DirStreamState> {
         stream
             .checked_sub(1)
-            .and_then(|idx| self.dir_streams.get_mut(idx as usize))
+            .and_then(|slot_index| self.dir_streams.get_mut(slot_index as usize))
             .and_then(Option::as_mut)
     }
 
     fn drop_dir_stream(&mut self, stream: u32) {
         if let Some(slot) = stream
             .checked_sub(1)
-            .and_then(|idx| self.dir_streams.get_mut(idx as usize))
+            .and_then(|slot_index| self.dir_streams.get_mut(slot_index as usize))
         {
             *slot = None;
         }
@@ -392,38 +392,38 @@ impl<'host> WasmHostState<'host> {
 
     fn pollable(&self, id: u32) -> Option<u64> {
         id.checked_sub(1)
-            .and_then(|idx| self.pollables.get(idx as usize))
+            .and_then(|slot_index| self.pollables.get(slot_index as usize))
             .and_then(|slot| *slot)
     }
 
     fn drop_pollable(&mut self, id: u32) {
         if let Some(slot) = id
             .checked_sub(1)
-            .and_then(|idx| self.pollables.get_mut(idx as usize))
+            .and_then(|slot_index| self.pollables.get_mut(slot_index as usize))
         {
             *slot = None;
         }
     }
 
     fn alloc_error_handle(&mut self) -> u32 {
-        let h = self.next_error;
+        let handle = self.next_error;
         self.next_error = self.next_error.saturating_add(1);
-        h
+        handle
     }
 }
 
 pub(in crate::execution::host_imports) fn scalar_i32(
     args: &[TerminalScalarValue],
-    idx: usize,
+    argument_index: usize,
 ) -> Result<i32, TerminalEffectRejection> {
-    match args.get(idx) {
+    match args.get(argument_index) {
         Some(TerminalScalarValue::Integer { scalar_type, value }) => {
             if !scalar_type.admits(*value) {
                 return Err(TerminalEffectRejection::new("wasm scalar i32 not admitted"));
             }
             match value {
-                semantic_vocabulary::IntegerValue::Signed(v) => i32::try_from(*v),
-                semantic_vocabulary::IntegerValue::Unsigned(v) => i32::try_from(*v),
+                semantic_vocabulary::IntegerValue::Signed(raw_value) => i32::try_from(*raw_value),
+                semantic_vocabulary::IntegerValue::Unsigned(raw_value) => i32::try_from(*raw_value),
             }
             .map_err(|_| TerminalEffectRejection::new("wasm scalar i32 out of range"))
         }
@@ -433,16 +433,16 @@ pub(in crate::execution::host_imports) fn scalar_i32(
 
 pub(in crate::execution::host_imports) fn scalar_u32(
     args: &[TerminalScalarValue],
-    idx: usize,
+    argument_index: usize,
 ) -> Result<u32, TerminalEffectRejection> {
-    match args.get(idx) {
+    match args.get(argument_index) {
         Some(TerminalScalarValue::Integer { scalar_type, value }) => {
             if !scalar_type.admits(*value) {
                 return Err(TerminalEffectRejection::new("wasm scalar u32 not admitted"));
             }
             match value {
-                semantic_vocabulary::IntegerValue::Unsigned(v) => u32::try_from(*v),
-                semantic_vocabulary::IntegerValue::Signed(v) => u32::try_from(*v),
+                semantic_vocabulary::IntegerValue::Unsigned(raw_value) => u32::try_from(*raw_value),
+                semantic_vocabulary::IntegerValue::Signed(raw_value) => u32::try_from(*raw_value),
             }
             .map_err(|_| TerminalEffectRejection::new("wasm scalar u32 out of range"))
         }
@@ -452,16 +452,16 @@ pub(in crate::execution::host_imports) fn scalar_u32(
 
 pub(in crate::execution::host_imports) fn scalar_u64(
     args: &[TerminalScalarValue],
-    idx: usize,
+    argument_index: usize,
 ) -> Result<u64, TerminalEffectRejection> {
-    match args.get(idx) {
+    match args.get(argument_index) {
         Some(TerminalScalarValue::Integer { scalar_type, value }) => {
             if !scalar_type.admits(*value) {
                 return Err(TerminalEffectRejection::new("wasm scalar u64 not admitted"));
             }
             match value {
-                semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(*v),
-                semantic_vocabulary::IntegerValue::Signed(v) => u64::try_from(*v),
+                semantic_vocabulary::IntegerValue::Unsigned(raw_value) => u64::try_from(*raw_value),
+                semantic_vocabulary::IntegerValue::Signed(raw_value) => u64::try_from(*raw_value),
             }
             .map_err(|_| TerminalEffectRejection::new("wasm scalar u64 out of range"))
         }
@@ -547,12 +547,12 @@ impl<'host> WasmImportAdapter<'host> {
             TerminalRuntimeError::InvalidProvision("WasmImport function name must be UTF-8")
         })?;
         let kind = if module_str == "wasi_snapshot_preview1" {
-            let Some(op) = wasi_p1::WasiP1Op::from_name(name_str) else {
+            let Some(operation) = wasi_p1::WasiP1Op::from_name(name_str) else {
                 return Ok(None);
             };
-            WasmImportKind::WasiP1(op)
-        } else if let Some(op) = wasi_p2::WasiP2Op::from_module_name(module_str, name_str) {
-            WasmImportKind::WasiP2(op)
+            WasmImportKind::WasiP1(operation)
+        } else if let Some(operation) = wasi_p2::WasiP2Op::from_module_name(module_str, name_str) {
+            WasmImportKind::WasiP2(operation)
         } else {
             return Ok(None);
         };
@@ -590,11 +590,15 @@ impl TerminalImportAdapter for WasmImportAdapter<'_> {
 
     fn serves_contained_execution(&self) -> bool {
         let state = self.state.borrow();
-        let alloc_ok = state.allocations.lock().is_ok_and(|v| v.charged());
-        let clock_ok = !state
-            .clock
-            .as_ref()
-            .is_some_and(|c| !c.lock().is_ok_and(|env| env.serves_contained_execution()));
+        let alloc_ok = state
+            .allocations
+            .lock()
+            .is_ok_and(|allocations| allocations.charged());
+        let clock_ok = !state.clock.as_ref().is_some_and(|clock| {
+            !clock
+                .lock()
+                .is_ok_and(|environment| environment.serves_contained_execution())
+        });
         let fs_ok = state.host_directory.is_none();
         state.output.limits.is_some() && alloc_ok && clock_ok && fs_ok
     }
@@ -651,8 +655,12 @@ impl terminal_interpreter::TerminalEffectHandler for WasmImportAdapter<'_> {
         self.access.check(arguments)?;
         let mut state = self.state.borrow_mut();
         match self.kind {
-            WasmImportKind::WasiP1(op) => op.execute(&mut state, guest_memory, arguments),
-            WasmImportKind::WasiP2(op) => op.execute(&mut state, guest_memory, arguments),
+            WasmImportKind::WasiP1(operation) => {
+                operation.execute(&mut state, guest_memory, arguments)
+            }
+            WasmImportKind::WasiP2(operation) => {
+                operation.execute(&mut state, guest_memory, arguments)
+            }
         }
     }
 }
@@ -669,12 +677,12 @@ pub(super) fn normalize_rel_path(raw: &str) -> Result<String, i32> {
     for comp in Path::new(raw).components() {
         match comp {
             Component::CurDir => {}
-            Component::Normal(seg) => {
-                let s = seg.to_str().ok_or(wasi_p1::WASI_EINVAL)?;
-                if s.contains(':') {
+            Component::Normal(segment) => {
+                let segment_text = segment.to_str().ok_or(wasi_p1::WASI_EINVAL)?;
+                if segment_text.contains(':') {
                     return Err(wasi_p1::WASI_EACCES);
                 }
-                parts.push(s);
+                parts.push(segment_text);
             }
             Component::ParentDir => {
                 if parts.pop().is_none() {
@@ -779,9 +787,9 @@ pub(super) enum ResolvedFsTarget {
     },
 }
 
-pub(super) fn linux_errno_to_wasi(err: i64) -> i32 {
-    let e = if err < 0 { -err } else { err };
-    match e {
+pub(super) fn linux_errno_to_wasi(errno: i64) -> i32 {
+    let positive_errno = if errno < 0 { -errno } else { errno };
+    match positive_errno {
         0 => 0,
         1 => wasi_p1::WASI_EPERM,
         2 => wasi_p1::WASI_ENOENT,
@@ -802,7 +810,7 @@ pub(super) fn linux_errno_to_wasi(err: i64) -> i32 {
     }
 }
 
-pub(super) fn io_error_to_wasi(err: &std::io::Error) -> i32 {
+pub(super) fn io_error_to_wasi(error: &std::io::Error) -> i32 {
     use std::io::ErrorKind;
     const MAPPING: &[(ErrorKind, i32)] = &[
         (ErrorKind::NotFound, wasi_p1::WASI_ENOENT),
@@ -814,7 +822,7 @@ pub(super) fn io_error_to_wasi(err: &std::io::Error) -> i32 {
         (ErrorKind::NotADirectory, wasi_p1::WASI_ENOTDIR),
         (ErrorKind::DirectoryNotEmpty, wasi_p1::WASI_ENOTEMPTY),
     ];
-    let kind = err.kind();
+    let kind = error.kind();
     MAPPING
         .iter()
         .find_map(|&(expected, code)| (expected == kind).then_some(code))
@@ -868,14 +876,14 @@ pub(super) fn wasi_sleep_ns(
 pub(super) fn read_guest_utf8(
     state: &WasmHostState<'_>,
     guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
-    ptr: u32,
-    len: u32,
+    pointer: u32,
+    length: u32,
 ) -> Result<String, i32> {
-    if (len as usize) > MAXIMUM_WASI_PATH_BYTES {
+    if (length as usize) > MAXIMUM_WASI_PATH_BYTES {
         return Err(wasi_p1::WASI_ENAMETOOLONG);
     }
     let bytes = state
-        .read_guest(guest_memory, u64::from(ptr), len as usize)
+        .read_guest(guest_memory, u64::from(pointer), length as usize)
         .map_err(|_| wasi_p1::WASI_EFAULT)?;
     String::from_utf8(bytes).map_err(|_| wasi_p1::WASI_EINVAL)
 }
@@ -950,17 +958,17 @@ mod tests {
         let u64_ty =
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .unwrap();
-        let u32_val = |v: u32| TerminalScalarValue::Integer {
+        let u32_scalar = |value: u32| TerminalScalarValue::Integer {
             scalar_type: u32_ty,
-            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
         };
-        let i32_val = |v: i32| TerminalScalarValue::Integer {
+        let i32_scalar = |value: i32| TerminalScalarValue::Integer {
             scalar_type: i32_ty,
-            value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
+            value: semantic_vocabulary::IntegerValue::Signed(i128::from(value)),
         };
-        let u64_val = |v: u64| TerminalScalarValue::Integer {
+        let u64_scalar = |value: u64| TerminalScalarValue::Integer {
             scalar_type: u64_ty,
-            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
         };
 
         assert_eq!(
@@ -973,10 +981,10 @@ mod tests {
                     &mut state,
                     &mut memory,
                     &[
-                        u32_val(0),
-                        u32_val(0),
-                        u32_val(MAXIMUM_WASI_POLL_SUBSCRIPTIONS + 1),
-                        u32_val(0),
+                        u32_scalar(0),
+                        u32_scalar(0),
+                        u32_scalar(MAXIMUM_WASI_POLL_SUBSCRIPTIONS + 1),
+                        u32_scalar(0),
                     ],
                 )
                 .unwrap(),
@@ -988,10 +996,10 @@ mod tests {
                     &mut state,
                     &mut memory,
                     &[
-                        i32_val(1),
-                        u32_val(0),
-                        u32_val(MAXIMUM_WASI_IOVECS + 1),
-                        u32_val(0),
+                        i32_scalar(1),
+                        u32_scalar(0),
+                        u32_scalar(MAXIMUM_WASI_IOVECS + 1),
+                        u32_scalar(0),
                     ],
                 )
                 .unwrap(),
@@ -1003,10 +1011,10 @@ mod tests {
                     &mut state,
                     &mut memory,
                     &[
-                        i32_val(0),
-                        u32_val(0),
-                        u32_val(MAXIMUM_WASI_IOVECS + 1),
-                        u32_val(0),
+                        i32_scalar(0),
+                        u32_scalar(0),
+                        u32_scalar(MAXIMUM_WASI_IOVECS + 1),
+                        u32_scalar(0),
                     ],
                 )
                 .unwrap(),
@@ -1018,15 +1026,15 @@ mod tests {
                     &mut state,
                     &mut memory,
                     &[
-                        i32_val(3),
-                        i32_val(0),
-                        u32_val(0),
-                        u32_val(0),
-                        i32_val(0x100), // unknown oflags bit
-                        u64_val(0),
-                        u64_val(0),
-                        i32_val(0),
-                        u32_val(0),
+                        i32_scalar(3),
+                        i32_scalar(0),
+                        u32_scalar(0),
+                        u32_scalar(0),
+                        i32_scalar(0x100), // unknown oflags bit
+                        u64_scalar(0),
+                        u64_scalar(0),
+                        i32_scalar(0),
+                        u32_scalar(0),
                     ],
                 )
                 .unwrap(),
@@ -1038,9 +1046,9 @@ mod tests {
                     &mut state,
                     &mut memory,
                     &[
-                        u32_val(0),
-                        u32_val(0),
-                        u32_val((MAXIMUM_WASI_TRANSFER_BYTES + 1) as u32),
+                        u32_scalar(0),
+                        u32_scalar(0),
+                        u32_scalar((MAXIMUM_WASI_TRANSFER_BYTES + 1) as u32),
                     ],
                 )
                 .is_err()
@@ -1051,10 +1059,10 @@ mod tests {
                     &mut state,
                     &mut memory,
                     &[
-                        u32_val(1),
-                        u32_val(0),
-                        u32_val((MAXIMUM_WASI_TRANSFER_BYTES + 1) as u32),
-                        u32_val(0),
+                        u32_scalar(1),
+                        u32_scalar(0),
+                        u32_scalar((MAXIMUM_WASI_TRANSFER_BYTES + 1) as u32),
+                        u32_scalar(0),
                     ],
                 )
                 .is_err()

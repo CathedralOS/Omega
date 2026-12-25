@@ -391,8 +391,8 @@ pub fn emit_fixed_activation_call(
                     {
                         if let Some(worker) = worker_func_idx {
                             out.push(Instruction::LocalGet(buf_ptr_local));
-                            for &a in arg_locals {
-                                out.push(Instruction::LocalGet(a));
+                            for &argument_local in arg_locals {
+                                out.push(Instruction::LocalGet(argument_local));
                             }
                             out.push(Instruction::Call(worker));
                             out.push(Instruction::Drop);

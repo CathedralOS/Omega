@@ -384,13 +384,14 @@ pub(super) fn query_checked_entry(
         implementations.dedup_by_key(|row| (row.boundary, row.machine));
     }
 
-    let analyses = terminal_semantics::synchronous_calls::call_analyses(module).map_err(|err| {
-        OutgoingAnalysisError::AnalyzeOutgoing {
-            entry: &entry_identity,
-            err: &err,
-        }
-        .into_diagnostics()
-    })?;
+    let analyses =
+        terminal_semantics::synchronous_calls::call_analyses(module).map_err(|error| {
+            OutgoingAnalysisError::AnalyzeOutgoing {
+                entry: &entry_identity,
+                err: &error,
+            }
+            .into_diagnostics()
+        })?;
     let graph = analyses
         .calls()
         .with_boundary_calls(
@@ -398,19 +399,19 @@ pub(super) fn query_checked_entry(
                 .iter()
                 .map(|row| (row.boundary, row.machine)),
         )
-        .map_err(|err| {
+        .map_err(|error| {
             OutgoingAnalysisError::BuildCallGraph {
                 entry: &entry_identity,
-                err: &err,
+                err: &error,
             }
             .into_diagnostics()
         })?;
     let scalar_roots = graph
         .scalar_evaluation_roots(&[entry_machine_id], Some(target.target_name()))
-        .map_err(|err| {
+        .map_err(|error| {
             OutgoingAnalysisError::ScalarRoots {
                 entry: &entry_identity,
-                err: &err,
+                err: &error,
             }
             .into_diagnostics()
         })?;
@@ -435,17 +436,17 @@ pub(super) fn query_checked_entry(
 
     let values = analyses
         .bound_callable_values(&implementations)
-        .map_err(|err| {
+        .map_err(|error| {
             OutgoingAnalysisError::ResolveCallableValues {
                 entry: &entry_identity,
-                err: &err,
+                err: &error,
             }
             .into_diagnostics()
         })?;
-    let reached = reachable_callable_invocations(&values, roots).map_err(|err| {
+    let reached = reachable_callable_invocations(&values, roots).map_err(|error| {
         OutgoingAnalysisError::ReachableInvocations {
             entry: &entry_identity,
-            err: &err,
+            err: &error,
         }
         .into_diagnostics()
     })?;
@@ -1289,34 +1290,44 @@ impl OutgoingAnalysisError<'_> {
 }
 
 impl fmt::Display for OutgoingAnalysisError<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AnalyzeOutgoing { entry, err } => {
-                write!(f, "cannot analyze outgoing operations for `{entry}`: {err}")
-            }
-            Self::BuildCallGraph { entry, err } => {
-                write!(f, "cannot build call graph for `{entry}`: {err}")
-            }
-            Self::ScalarRoots { entry, err } => {
+            Self::AnalyzeOutgoing { entry, err: error } => {
                 write!(
-                    f,
-                    "cannot determine scalar evaluation roots for `{entry}`: {err}"
+                    formatter,
+                    "cannot analyze outgoing operations for `{entry}`: {error}"
                 )
             }
-            Self::ResolveCallableValues { entry, err } => {
-                write!(f, "cannot resolve callable values for `{entry}`: {err}")
+            Self::BuildCallGraph { entry, err: error } => {
+                write!(formatter, "cannot build call graph for `{entry}`: {error}")
             }
-            Self::ReachableInvocations { entry, err } => {
+            Self::ScalarRoots { entry, err: error } => {
                 write!(
-                    f,
-                    "cannot compute reachable invocations for `{entry}`: {err}"
+                    formatter,
+                    "cannot determine scalar evaluation roots for `{entry}`: {error}"
+                )
+            }
+            Self::ResolveCallableValues { entry, err: error } => {
+                write!(
+                    formatter,
+                    "cannot resolve callable values for `{entry}`: {error}"
+                )
+            }
+            Self::ReachableInvocations { entry, err: error } => {
+                write!(
+                    formatter,
+                    "cannot compute reachable invocations for `{entry}`: {error}"
                 )
             }
             Self::MissingMachineId(id) => {
-                write!(f, "checked Product has no machine with ID {}", id.get())
+                write!(
+                    formatter,
+                    "checked Product has no machine with ID {}",
+                    id.get()
+                )
             }
             Self::InvalidCallableEntry(identity) => write!(
-                f,
+                formatter,
                 "checked product has no unique machine for callable {identity:?}"
             ),
         }
@@ -1330,21 +1341,21 @@ enum AssumptionDetail<'a> {
 }
 
 impl fmt::Display for AssumptionDetail<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ReplaceableProvider(provider) => write!(
-                f,
+                formatter,
                 "replaceable provider `{provider}` bounded by replacement contract"
             ),
             Self::VerifiedComponent(digest) => {
-                f.write_str("verified component assumption ")?;
+                formatter.write_str("verified component assumption ")?;
                 for byte in *digest {
-                    write!(f, "{byte:02x}")?;
+                    write!(formatter, "{byte:02x}")?;
                 }
                 Ok(())
             }
             Self::OpaqueContract { kind, detail } => write!(
-                f,
+                formatter,
                 "relies on admitted boundary contract for opaque {kind} ({detail})"
             ),
         }
@@ -1356,10 +1367,10 @@ enum GapReason<'a> {
 }
 
 impl fmt::Display for GapReason<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OpaqueContract { kind, detail } => write!(
-                f,
+                formatter,
                 "opaque {kind} ({detail}) cannot be verified beyond its admitted boundary contract"
             ),
         }
@@ -1377,15 +1388,15 @@ enum Label<'a> {
 }
 
 impl fmt::Display for Label<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Boundary(id) => write!(f, "boundary:{}", id.get()),
-            Self::Machine(id) => write!(f, "machine:{}", id.get()),
-            Self::Service(id) => write!(f, "service:{}", id.get()),
-            Self::CallableInput(parameter) => write!(f, "callable-input:{parameter:?}"),
-            Self::CallableContract(ceiling) => write!(f, "callable-contract:{ceiling}"),
-            Self::Debug(value) => write!(f, "{value:?}"),
-            Self::WrappedDebug(name, value) => write!(f, "{name}({value:?})"),
+            Self::Boundary(id) => write!(formatter, "boundary:{}", id.get()),
+            Self::Machine(id) => write!(formatter, "machine:{}", id.get()),
+            Self::Service(id) => write!(formatter, "service:{}", id.get()),
+            Self::CallableInput(parameter) => write!(formatter, "callable-input:{parameter:?}"),
+            Self::CallableContract(ceiling) => write!(formatter, "callable-contract:{ceiling}"),
+            Self::Debug(value) => write!(formatter, "{value:?}"),
+            Self::WrappedDebug(name, value) => write!(formatter, "{name}({value:?})"),
         }
     }
 }
@@ -1395,9 +1406,9 @@ enum OpaqueDetail {
 }
 
 impl fmt::Display for OpaqueDetail {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::SyscallNumber(number) => write!(f, "number {number}"),
+            Self::SyscallNumber(number) => write!(formatter, "number {number}"),
         }
     }
 }

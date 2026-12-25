@@ -101,15 +101,15 @@ pub(super) fn ensure_conformance_licenses<'syntax>(
     let caller_is_base_law = in_progress.first().is_some_and(|&caller_sym| {
         context
             .item_for_symbol(caller_sym)
-            .and_then(|h| match syntax.items.item(h) {
-                Item::Machine(m) => entry(syntax, m),
+            .and_then(|item_handle| match syntax.items.item(item_handle) {
+                Item::Machine(machine) => entry(syntax, machine),
                 _ => None,
             })
             .is_some_and(|st| {
                 let name = context
                     .item_for_symbol(caller_sym)
-                    .and_then(|h| match syntax.items.item(h) {
-                        Item::Machine(m) => Some(m.name.as_str(syntax)),
+                    .and_then(|item_handle| match syntax.items.item(item_handle) {
+                        Item::Machine(machine) => Some(machine.name.as_str(syntax)),
                         _ => None,
                     })
                     .unwrap_or_default();
@@ -696,8 +696,8 @@ pub(super) fn collect_case_body_from_statement<'syntax>(
                     Some(Value::Term(Operand::Formal(slot))) => {
                         Some(SplitSubject::Name(slot as u32))
                     }
-                    Some(Value::Term(Operand::CaseField(idx))) => {
-                        Some(SplitSubject::Name((formals_count + idx) as u32))
+                    Some(Value::Term(Operand::CaseField(field_index))) => {
+                        Some(SplitSubject::Name((formals_count + field_index) as u32))
                     }
                     Some(Value::Term(operand)) => Some(SplitSubject::Value(
                         carrier.term_with_extra(signature, &operand, formals_count, extra_fields),
@@ -915,8 +915,8 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                     };
                     let mut all_ok = true;
                     for (&param, &arg_expr) in nested_params.iter().zip(arg_handles.iter()) {
-                        if let Some(val) = reader.proof_value(arg_expr, bindings, 0) {
-                            nested_bindings.push((param.name.as_str(syntax).to_owned(), val));
+                        if let Some(arg_value) = reader.proof_value(arg_expr, bindings, 0) {
+                            nested_bindings.push((param.name.as_str(syntax).to_owned(), arg_value));
                         } else {
                             all_ok = false;
                             break;
@@ -939,11 +939,13 @@ pub(super) fn collect_case_body_from_expr<'syntax>(
                                     declared_functions: Vec::new(),
                                     inline_reduce: true,
                                 };
-                                if let Some(val) =
+                                if let Some(initial_value) =
                                     reader.proof_value(local.initial_value, &nested_bindings, 0)
                                 {
-                                    nested_bindings
-                                        .push((local.name.as_str(syntax).to_owned(), val));
+                                    nested_bindings.push((
+                                        local.name.as_str(syntax).to_owned(),
+                                        initial_value,
+                                    ));
                                 }
                                 continue;
                             }
@@ -1362,11 +1364,11 @@ pub(super) fn emit_call_premise_laws<'syntax>(
         .items
         .state_parameters(state.parameters)
         .iter()
-        .map(|&h| syntax.items.state_parameter(h))
+        .map(|&param_handle| syntax.items.state_parameter(param_handle))
         .collect();
     if !parameters
         .iter()
-        .all(|p| data_symbol(context, p.type_reference) == Some(carrier.symbol))
+        .all(|parameter| data_symbol(context, parameter.type_reference) == Some(carrier.symbol))
     {
         return Ok(());
     }
@@ -1374,9 +1376,9 @@ pub(super) fn emit_call_premise_laws<'syntax>(
     let bindings: Vec<(String, Value)> = parameters
         .iter()
         .enumerate()
-        .map(|(slot, p)| {
+        .map(|(slot, parameter)| {
             (
-                p.name.as_str(syntax).to_owned(),
+                parameter.name.as_str(syntax).to_owned(),
                 Value::Term(Operand::Formal(slot)),
             )
         })
@@ -1391,7 +1393,10 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             context,
             carrier,
             signature,
-            binders: parameters.iter().map(|p| p.name.as_str(syntax)).collect(),
+            binders: parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str(syntax))
+                .collect(),
             applications: Vec::new(),
             declared_functions: Vec::new(),
             inline_reduce: true,
@@ -1459,7 +1464,9 @@ pub(super) fn emit_call_premise_laws<'syntax>(
         };
         let callee_requires: Vec<ExpressionHandle> = callee_facts
             .iter()
-            .filter_map(|(k, e)| (*k == CapabilityContractKind::Requires).then_some(*e))
+            .filter_map(|(contract_kind, expr)| {
+                (*contract_kind == CapabilityContractKind::Requires).then_some(*expr)
+            })
             .collect();
         if callee_requires.is_empty() {
             continue;
@@ -1468,7 +1475,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             .items
             .state_parameters(callee_state.parameters)
             .iter()
-            .map(|&h| syntax.items.state_parameter(h))
+            .map(|&param_handle| syntax.items.state_parameter(param_handle))
             .collect();
         if callee_params.len() != arg_exprs.len() {
             continue;
@@ -1477,19 +1484,22 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             context,
             carrier,
             signature,
-            binders: parameters.iter().map(|p| p.name.as_str(syntax)).collect(),
+            binders: parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str(syntax))
+                .collect(),
             applications: Vec::new(),
             declared_functions: Vec::new(),
             inline_reduce: false,
         };
         let mut callee_bindings = Vec::with_capacity(callee_params.len());
         let mut all_ok = true;
-        for (p, &arg_h) in callee_params.iter().zip(arg_exprs.iter()) {
-            let Some(val) = reader.proof_value(arg_h, &bindings, 0) else {
+        for (callee_param, &arg_h) in callee_params.iter().zip(arg_exprs.iter()) {
+            let Some(arg_value) = reader.proof_value(arg_h, &bindings, 0) else {
                 all_ok = false;
                 break;
             };
-            callee_bindings.push((p.name.as_str(syntax).to_owned(), val));
+            callee_bindings.push((callee_param.name.as_str(syntax).to_owned(), arg_value));
         }
         if !all_ok {
             continue;

@@ -14,7 +14,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     let copy_row = environment.constraint(keys.copy_i64);
     let ext_row = environment.constraint(keys.extend_integer_word);
     let ao_key = keys.address_offset;
-    let ao_row = ao_key.and_then(|k| environment.constraint(k));
+    let ao_row = ao_key.and_then(|key| environment.constraint(key));
     let add_imm_row = environment.constraint(keys.add_i64_immediate);
     let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
     let cmp0_row = environment.constraint(keys.compare_i64_zero);
@@ -44,7 +44,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             && row
                 .operands
                 .iter()
-                .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
+                .all(|operand| operand.tied_to.is_none() && operand.fixed_view.is_none())
             && row_effects_fit(row, existing)
     };
     let def_counts = &mut scratch.def_counts;
@@ -63,22 +63,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    let count = def_counts.get_or_insert_with(op.virtual_register, || 0);
+                    let count = def_counts.get_or_insert_with(operand.virtual_register, || 0);
                     *count = count.saturating_add(1);
                 }
             }
         }
-        for op in &terminator_instruction(&block.terminator).operands {
+        for operand in &terminator_instruction(&block.terminator).operands {
             if matches!(
-                op.access,
+                operand.access,
                 RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
             ) {
-                let count = def_counts.get_or_insert_with(op.virtual_register, || 0);
+                let count = def_counts.get_or_insert_with(operand.virtual_register, || 0);
                 *count = count.saturating_add(1);
             }
         }
@@ -101,10 +101,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
     mask6_defs.clear();
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
-            let has_fixed_or_tied = inst.operands.iter().any(|o| {
-                o.fixed_view.is_some()
-                    || o.tied_to.is_some()
-                    || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+            let has_fixed_or_tied = inst.operands.iter().any(|operand| {
+                operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
             });
             if has_fixed_or_tied {
                 continue;
@@ -113,12 +113,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             // Constant and mod-64 mask pre-scan only collects MaterializeI64 and BitwiseAndI64Mask; other instructions are skipped.
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !multi_def_vregs.contains(&dst)
-                        && def_counts.get(&dst).copied() == Some(1)
-                        && let Some(v) = integer_value_to_u64(value)
+                    let destination = inst.operands[0].virtual_register;
+                    if !multi_def_vregs.contains(&destination)
+                        && def_counts.get(&destination).copied() == Some(1)
+                        && let Some(constant) = integer_value_to_u64(value)
                     {
-                        global_consts.insert(dst, v);
+                        global_consts.insert(destination, constant);
                     }
                 }
                 SelectedInstructionKind::BitwiseAndI64Mask { width: 6 }
@@ -127,18 +127,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         && inst.operands[1].access == RegisterOperandAccess::Def
                         && inst.operands[0].class == inst.operands[1].class =>
                 {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !multi_def_vregs.contains(&dst)
-                        && !multi_def_vregs.contains(&src)
-                        && def_counts.get(&dst).copied() == Some(1)
-                        && def_counts.get(&src).copied().unwrap_or(0) <= 1
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if !multi_def_vregs.contains(&destination)
+                        && !multi_def_vregs.contains(&source)
+                        && def_counts.get(&destination).copied() == Some(1)
+                        && def_counts.get(&source).copied().unwrap_or(0) <= 1
                     {
-                        global_masked_mod64.insert(dst, src);
+                        global_masked_mod64.insert(destination, source);
                         if inst.provenance.edges.is_empty()
                             && !inst.provenance.has_any_obligations()
                         {
-                            mask6_defs.insert(dst, (b_idx, i_idx));
+                            mask6_defs.insert(destination, (b_idx, i_idx));
                         }
                     }
                 }
@@ -184,22 +184,25 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             {
                 pending_commuted_compare = None;
             }
-            let get_const = |v: VirtualRegisterId, consts: &VregStampMap<u64>| {
-                consts.get(&v).or_else(|| global_consts.get(&v)).copied()
+            let get_const = |register: VirtualRegisterId, consts: &VregStampMap<u64>| {
+                consts
+                    .get(&register)
+                    .or_else(|| global_consts.get(&register))
+                    .copied()
             };
             let mut rewrite = |inst: &mut SelectedInstruction,
                                kind: SelectedInstructionKind,
                                key: RegisterConstraintKey,
                                row: &RegisterInstructionConstraint,
                                vregs: &[VirtualRegisterId]| {
-                for op in &inst.operands {
+                for operand in &inst.operands {
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                    ) && const_defs.contains_key(&op.virtual_register)
-                        && !vregs.contains(&op.virtual_register)
+                    ) && const_defs.contains_key(&operand.virtual_register)
+                        && !vregs.contains(&operand.virtual_register)
                     {
-                        folded_into.insert_first(op.virtual_register, (b_idx, i_idx));
+                        folded_into.insert_first(operand.virtual_register, (b_idx, i_idx));
                     }
                 }
                 inst.kind = kind;
@@ -210,10 +213,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                 inst.clobbers = (row.clobbers).as_slice().into();
                 changed = true;
             };
-            let has_fixed_or_tied = inst.operands.iter().any(|o| {
-                o.fixed_view.is_some()
-                    || o.tied_to.is_some()
-                    || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+            let has_fixed_or_tied = inst.operands.iter().any(|operand| {
+                operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
             });
             let is_fixed_count_shift = matches!(
                 inst.kind,
@@ -229,7 +232,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                 && inst.operands[2].access == RegisterOperandAccess::Def
                 && inst.operands[0].fixed_view.is_none()
                 && inst.operands[2].fixed_view.is_none()
-                && inst.operands.iter().all(|o| o.tied_to.is_none())
+                && inst
+                    .operands
+                    .iter()
+                    .all(|operand| operand.tied_to.is_none())
                 && !inst.operands[0].early_clobber
                 && !inst.operands[1].early_clobber;
             if !has_fixed_or_tied {
@@ -239,53 +245,58 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::MaterializeI64 { value }
                         if inst.operands.len() == 1 =>
                     {
-                        let dst = inst.operands[0].virtual_register;
-                        if !multi_def_vregs.contains(&dst)
+                        let destination = inst.operands[0].virtual_register;
+                        if !multi_def_vregs.contains(&destination)
                             && inst.provenance.edges.is_empty()
                             && !inst.provenance.has_any_obligations()
                         {
-                            const_defs.insert(dst, (b_idx, i_idx));
+                            const_defs.insert(destination, (b_idx, i_idx));
                         }
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&dst)
-                            && let Some(v) = integer_value_to_u64(value)
+                        if !multi_def_vregs.contains(&destination)
+                            && let Some(constant) = integer_value_to_u64(value)
                         {
-                            record_const_and_bits(&mut consts, &mut clean_bits, dst, v);
+                            record_const_and_bits(
+                                &mut consts,
+                                &mut clean_bits,
+                                destination,
+                                constant,
+                            );
                         }
                         continue;
                     }
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
-                        let src_bits = clean_bits.get(&src).copied();
-                        let src_lin = linear_offset.get(&src).copied();
-                        let src_mod64 = masked_mod64.get(&src).copied();
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
+                        let src_bits = clean_bits.get(&source).copied();
+                        let src_lin = linear_offset.get(&source).copied();
+                        let src_mod64 = masked_mod64.get(&source).copied();
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&dst) {
-                            if let Some(v) = src_const {
-                                consts.insert(dst, v);
+                        if !multi_def_vregs.contains(&destination) {
+                            if let Some(constant) = src_const {
+                                consts.insert(destination, constant);
                             }
-                            if let Some(b) = src_bits {
-                                clean_bits.insert(dst, b);
+                            if let Some(bits) = src_bits {
+                                clean_bits.insert(destination, bits);
                             }
                             if let Some(lin) = src_lin {
-                                linear_offset.insert(dst, lin);
+                                linear_offset.insert(destination, lin);
                             }
                             if let Some(raw) = src_mod64 {
-                                masked_mod64.insert(dst, raw);
+                                masked_mod64.insert(destination, raw);
                             }
                         }
                         continue;
@@ -293,40 +304,47 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
-                        let src_lin = linear_offset.get(&src).copied();
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
+                        let src_lin = linear_offset.get(&source).copied();
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let Some(c) = src_const
+                        if let Some(constant) = src_const
                             && let Some(row) = mat_row
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c.wrapping_add(u64::from(byte_offset));
+                            let folded_value = constant.wrapping_add(u64::from(byte_offset));
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
-                        if !multi_def_vregs.contains(&dst) && !multi_def_vregs.contains(&src) {
-                            let (root, base_off) = src_lin.unwrap_or((src, 0));
+                        if !multi_def_vregs.contains(&destination)
+                            && !multi_def_vregs.contains(&source)
+                        {
+                            let (root, base_off) = src_lin.unwrap_or((source, 0));
                             if let Some(total) = base_off.checked_add(u64::from(byte_offset)) {
-                                linear_offset.insert(dst, (root, total));
+                                linear_offset.insert(destination, (root, total));
                             }
                         }
                         continue;
@@ -334,43 +352,48 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
-                        let src_lin = linear_offset.get(&src).copied();
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
+                        let src_lin = linear_offset.get(&source).copied();
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(imm), Some(row)) =
+                        if let (Some(constant), Some(imm), Some(row)) =
                             (src_const, integer_value_to_u64(immediate), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c.wrapping_add(imm);
+                            let folded_value = constant.wrapping_add(imm);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
-                        if !multi_def_vregs.contains(&dst)
-                            && !multi_def_vregs.contains(&src)
+                        if !multi_def_vregs.contains(&destination)
+                            && !multi_def_vregs.contains(&source)
                             && let Some(imm) = integer_value_to_u64(immediate)
                         {
-                            let (root, base_off) = src_lin.unwrap_or((src, 0));
+                            let (root, base_off) = src_lin.unwrap_or((source, 0));
                             if let Some(total) = base_off.checked_add(imm) {
-                                linear_offset.insert(dst, (root, total));
+                                linear_offset.insert(destination, (root, total));
                             }
                         }
                         continue;
@@ -378,32 +401,37 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(imm), Some(row)) =
+                        if let (Some(constant), Some(imm), Some(row)) =
                             (src_const, integer_value_to_u64(immediate), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c.wrapping_sub(imm);
+                            let folded_value = constant.wrapping_sub(imm);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                         }
                         continue;
@@ -411,31 +439,36 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c.wrapping_shl(u32::from(shift));
+                            let folded_value = constant.wrapping_shl(u32::from(shift));
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                         }
                         continue;
@@ -443,68 +476,82 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::ShiftRightU64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
-                        let src_bits = clean_bits.get(&src).copied();
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
+                        let src_bits = clean_bits.get(&source).copied();
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c.wrapping_shr(u32::from(shift));
+                            let folded_value = constant.wrapping_shr(u32::from(shift));
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
-                        } else if !multi_def_vregs.contains(&dst) {
-                            let rem = 64u8.saturating_sub(shift);
-                            let out_bits = src_bits.unwrap_or(64).saturating_sub(shift).min(rem);
-                            clean_bits.insert(dst, out_bits);
+                        } else if !multi_def_vregs.contains(&destination) {
+                            let remaining_bits = 64u8.saturating_sub(shift);
+                            let out_bits = src_bits
+                                .unwrap_or(64)
+                                .saturating_sub(shift)
+                                .min(remaining_bits);
+                            clean_bits.insert(destination, out_bits);
                         }
                         continue;
                     }
                     SelectedInstructionKind::ShiftRightI64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = ((c as i64).wrapping_shr(u32::from(shift))) as u64;
+                            let folded_value =
+                                ((constant as i64).wrapping_shr(u32::from(shift))) as u64;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                         }
                         continue;
@@ -512,31 +559,36 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::RotateRightI64Immediate { shift }
                         if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c.rotate_right(u32::from(shift));
+                            let folded_value = constant.rotate_right(u32::from(shift));
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                         }
                         continue;
@@ -544,65 +596,76 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::RotateRightI32Immediate { shift }
                         if inst.operands.len() == 2 && (1..=31).contains(&shift) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = u64::from((c as u32).rotate_right(u32::from(shift)));
+                            let folded_value =
+                                u64::from((constant as u32).rotate_right(u32::from(shift)));
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
-                        } else if !multi_def_vregs.contains(&dst) {
-                            clean_bits.insert(dst, 32);
+                        } else if !multi_def_vregs.contains(&destination) {
+                            clean_bits.insert(destination, 32);
                         }
                         continue;
                     }
                     SelectedInstructionKind::WrappingAddI64Immediate { offset }
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c.wrapping_add(i64::from(offset) as u64);
+                            let folded_value = constant.wrapping_add(i64::from(offset) as u64);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                         }
                         continue;
@@ -610,34 +673,39 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::BitwiseAndI64Immediate { mask }
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c & mask;
+                            let folded_value = constant & mask;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
-                        } else if !multi_def_vregs.contains(&dst) {
-                            clean_bits.insert(dst, (64 - mask.leading_zeros()) as u8);
+                        } else if !multi_def_vregs.contains(&destination) {
+                            clean_bits.insert(destination, (64 - mask.leading_zeros()) as u8);
                         }
                         continue;
                     }
@@ -649,31 +717,40 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             inst.kind,
                             SelectedInstructionKind::BitwiseOrI64Immediate { .. }
                         );
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = if is_or { c | mask } else { c ^ mask };
+                            let folded_value = if is_or {
+                                constant | mask
+                            } else {
+                                constant ^ mask
+                            };
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                         }
                         continue;
@@ -684,21 +761,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             && width >= 1
                             && u16::from(shift) + u16::from(width) <= 64 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let src_const = get_const(src, &consts);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let src_const = get_const(source, &consts);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if let (Some(c), Some(row)) = (src_const, mat_row)
+                        if let (Some(constant), Some(row)) = (src_const, mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let shifted = c >> shift;
-                            let val = if width == 64 {
+                            let shifted = constant >> shift;
+                            let folded_value = if width == 64 {
                                 shifted
                             } else {
                                 shifted & ((1u64 << width) - 1)
@@ -706,53 +783,63 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
-                        } else if !multi_def_vregs.contains(&dst) {
-                            clean_bits.insert(dst, width);
+                        } else if !multi_def_vregs.contains(&destination) {
+                            clean_bits.insert(destination, width);
                         }
                         continue;
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }
                         if inst.operands.len() == 2 && (1..=63).contains(&width) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
                         let mask = (1u64 << width) - 1;
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                        if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c & mask;
+                            let folded_value = constant & mask;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
                         let mut kept_mask6 = false;
-                        if is_clean_within(&clean_bits, src, width)
+                        if is_clean_within(&clean_bits, source, width)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -761,7 +848,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[src, dst],
+                                &[source, destination],
                             );
                         } else if matches!(width, 8 | 16 | 32)
                             && let Some(row) = copy_row
@@ -772,26 +859,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 16 => SelectedInstructionKind::ZeroExtendU16,
                                 _ => SelectedInstructionKind::ZeroExtendU32,
                             };
-                            rewrite(inst, zext, keys.copy_i64, row, &[src, dst]);
+                            rewrite(inst, zext, keys.copy_i64, row, &[source, destination]);
                         } else if width == 6 {
                             kept_mask6 = true;
                         }
-                        let out_bits = clean_bits.get(&src).copied().unwrap_or(64).min(width);
+                        let out_bits = clean_bits.get(&source).copied().unwrap_or(64).min(width);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&dst) {
-                            clean_bits.insert(dst, out_bits);
-                            if kept_mask6 && !multi_def_vregs.contains(&src) {
-                                masked_mod64.insert(dst, src);
+                        if !multi_def_vregs.contains(&destination) {
+                            clean_bits.insert(destination, out_bits);
+                            if kept_mask6 && !multi_def_vregs.contains(&source) {
+                                masked_mod64.insert(destination, source);
                                 if inst.provenance.edges.is_empty()
                                     && !inst.provenance.has_any_obligations()
                                 {
-                                    mask6_defs.insert(dst, (b_idx, i_idx));
+                                    mask6_defs.insert(destination, (b_idx, i_idx));
                                 }
                             }
                         }
@@ -803,18 +890,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         if let Some(dst_op) = inst
                             .operands
                             .iter()
-                            .find(|o| o.access == RegisterOperandAccess::Def)
+                            .find(|operand| operand.access == RegisterOperandAccess::Def)
                         {
-                            let dst = dst_op.virtual_register;
+                            let destination = dst_op.virtual_register;
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                clean_bits.insert(dst, 8);
+                            if !multi_def_vregs.contains(&destination) {
+                                clean_bits.insert(destination, 8);
                             }
                         }
                         continue;
@@ -825,18 +912,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         if let Some(dst_op) = inst
                             .operands
                             .iter()
-                            .find(|o| o.access == RegisterOperandAccess::Def)
+                            .find(|operand| operand.access == RegisterOperandAccess::Def)
                         {
-                            let dst = dst_op.virtual_register;
+                            let destination = dst_op.virtual_register;
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                clean_bits.insert(dst, 16);
+                            if !multi_def_vregs.contains(&destination) {
+                                clean_bits.insert(destination, 16);
                             }
                         }
                         continue;
@@ -847,51 +934,56 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                         if let Some(dst_op) = inst
                             .operands
                             .iter()
-                            .find(|o| o.access == RegisterOperandAccess::Def)
+                            .find(|operand| operand.access == RegisterOperandAccess::Def)
                         {
-                            let dst = dst_op.virtual_register;
+                            let destination = dst_op.virtual_register;
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                clean_bits.insert(dst, 32);
+                            if !multi_def_vregs.contains(&destination) {
+                                clean_bits.insert(destination, 32);
                             }
                         }
                         continue;
                     }
                     SelectedInstructionKind::ZeroExtendU8 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c & 0xff;
+                            let folded_value = constant & 0xff;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
-                        if is_clean_within(&clean_bits, src, 8)
+                        if is_clean_within(&clean_bits, source, 8)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -900,51 +992,56 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[src, dst],
+                                &[source, destination],
                             );
                         }
-                        let out_bits = clean_bits.get(&src).copied().unwrap_or(8).min(8);
+                        let out_bits = clean_bits.get(&source).copied().unwrap_or(8).min(8);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&dst) {
-                            clean_bits.insert(dst, out_bits);
+                        if !multi_def_vregs.contains(&destination) {
+                            clean_bits.insert(destination, out_bits);
                         }
                         continue;
                     }
                     SelectedInstructionKind::ZeroExtendU16 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c & 0xffff;
+                            let folded_value = constant & 0xffff;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
-                        if is_clean_within(&clean_bits, src, 16)
+                        if is_clean_within(&clean_bits, source, 16)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -953,51 +1050,56 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[src, dst],
+                                &[source, destination],
                             );
                         }
-                        let out_bits = clean_bits.get(&src).copied().unwrap_or(16).min(16);
+                        let out_bits = clean_bits.get(&source).copied().unwrap_or(16).min(16);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&dst) {
-                            clean_bits.insert(dst, out_bits);
+                        if !multi_def_vregs.contains(&destination) {
+                            clean_bits.insert(destination, out_bits);
                         }
                         continue;
                     }
                     SelectedInstructionKind::ZeroExtendU32 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if let (Some(&constant), Some(row)) = (consts.get(&source), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = c & 0xffff_ffff;
+                            let folded_value = constant & 0xffff_ffff;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
-                        if is_clean_within(&clean_bits, src, 32)
+                        if is_clean_within(&clean_bits, source, 32)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -1006,44 +1108,44 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[src, dst],
+                                &[source, destination],
                             );
                         }
-                        let out_bits = clean_bits.get(&src).copied().unwrap_or(32).min(32);
+                        let out_bits = clean_bits.get(&source).copied().unwrap_or(32).min(32);
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&dst) {
-                            clean_bits.insert(dst, out_bits);
+                        if !multi_def_vregs.contains(&destination) {
+                            clean_bits.insert(destination, out_bits);
                         }
                         continue;
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
-                        if !multi_def_vregs.contains(&dst) {
+                        if !multi_def_vregs.contains(&destination) {
                             if width <= 32 {
-                                clean_bits.insert(dst, width);
+                                clean_bits.insert(destination, width);
                             }
-                            if width == 6 && !multi_def_vregs.contains(&src) {
-                                masked_mod64.insert(dst, src);
+                            if width == 6 && !multi_def_vregs.contains(&source) {
+                                masked_mod64.insert(destination, source);
                                 if inst.provenance.edges.is_empty()
                                     && !inst.provenance.has_any_obligations()
                                 {
-                                    mask6_defs.insert(dst, (b_idx, i_idx));
+                                    mask6_defs.insert(destination, (b_idx, i_idx));
                                 }
                             }
                         }
@@ -1052,30 +1154,35 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let (Some(a), Some(b), Some(row)) =
+                        let destination = inst.operands[2].virtual_register;
+                        if let (Some(left_const), Some(right_const), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = a & b;
+                            let folded_value = left_const & right_const;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
@@ -1088,10 +1195,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[lhs, dst],
+                                &[lhs, destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
@@ -1100,14 +1207,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             continue;
                         }
                         let pair = get_const(rhs, &consts)
-                            .map(|c| (lhs, c))
-                            .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
+                            .map(|constant| (lhs, constant))
+                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
                         let mut new_mask6_base = None;
-                        if let Some((base, c)) = pair
+                        if let Some((base, constant)) = pair
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
-                            if c == 0
+                            if constant == 0
                                 && let Some(mrow) = mat_row
                                 && can_rewrite(mrow, 1, inst)
                             {
@@ -1118,28 +1225,28 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     },
                                     keys.materialize_i64,
                                     mrow,
-                                    &[dst],
+                                    &[destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                if !multi_def_vregs.contains(&dst) {
-                                    consts.insert(dst, 0);
-                                    clean_bits.insert(dst, 0);
+                                if !multi_def_vregs.contains(&destination) {
+                                    consts.insert(destination, 0);
+                                    clean_bits.insert(destination, 0);
                                 }
                                 continue;
-                            } else if c == u64::MAX
-                                || (c > 0
-                                    && c < u64::MAX
-                                    && (c & (c + 1)) == 0
+                            } else if constant == u64::MAX
+                                || (constant > 0
+                                    && constant < u64::MAX
+                                    && (constant & (constant + 1)) == 0
                                     && is_clean_within(
                                         &clean_bits,
                                         base,
-                                        (c + 1).trailing_zeros() as u8,
+                                        (constant + 1).trailing_zeros() as u8,
                                     ))
                             {
                                 rewrite(
@@ -1147,90 +1254,92 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
-                            } else if c == 0xff {
+                            } else if constant == 0xff {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ZeroExtendU8,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
-                            } else if c == 0xffff {
+                            } else if constant == 0xffff {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ZeroExtendU16,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
-                            } else if c == 0xffff_ffff {
+                            } else if constant == 0xffff_ffff {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ZeroExtendU32,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
-                            } else if (1..=0x7fff_ffff).contains(&c)
-                                && (c & (c + 1)) == 0
+                            } else if (1..=0x7fff_ffff).contains(&constant)
+                                && (constant & (constant + 1)) == 0
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
-                                let width = (c + 1).trailing_zeros() as u8;
+                                let width = (constant + 1).trailing_zeros() as u8;
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::BitwiseAndI64Mask { width },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                                 if width == 6
-                                    && !multi_def_vregs.contains(&dst)
+                                    && !multi_def_vregs.contains(&destination)
                                     && !multi_def_vregs.contains(&base)
                                 {
                                     new_mask6_base = Some(base);
                                 }
-                            } else if can_encode_logical_imm(c)
+                            } else if can_encode_logical_imm(constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
-                                    SelectedInstructionKind::BitwiseAndI64Immediate { mask: c },
+                                    SelectedInstructionKind::BitwiseAndI64Immediate {
+                                        mask: constant,
+                                    },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                             }
                         }
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
                             &mut linear_offset,
                         );
                         if let Some(base) = new_mask6_base {
-                            masked_mod64.insert(dst, base);
+                            masked_mod64.insert(destination, base);
                             if inst.provenance.edges.is_empty()
                                 && !inst.provenance.has_any_obligations()
                             {
-                                mask6_defs.insert(dst, (b_idx, i_idx));
+                                mask6_defs.insert(destination, (b_idx, i_idx));
                             }
                         }
-                        if !multi_def_vregs.contains(&dst)
-                            && let Some((_, c)) = pair
+                        if !multi_def_vregs.contains(&destination)
+                            && let Some((_, constant)) = pair
                         {
-                            clean_bits.insert(dst, (64 - c.leading_zeros()) as u8);
+                            clean_bits.insert(destination, (64 - constant.leading_zeros()) as u8);
                         }
                         continue;
                     }
                     SelectedInstructionKind::BitwiseXorI64 if inst.operands.len() == 3 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         if lhs == rhs
                             && let Some(row) = mat_row
                             && can_rewrite(row, 1, inst)
@@ -1242,51 +1351,56 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, 0);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(&mut consts, &mut clean_bits, destination, 0);
                             }
                             continue;
                         }
-                        if let (Some(a), Some(b), Some(row)) =
+                        if let (Some(left_const), Some(right_const), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = a ^ b;
+                            let folded_value = left_const ^ right_const;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
                         let pair = get_const(rhs, &consts)
-                            .map(|c| (lhs, c))
-                            .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
-                        if let Some((base, c)) = pair {
-                            if c == 0
+                            .map(|constant| (lhs, constant))
+                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
+                        if let Some((base, constant)) = pair {
+                            if constant == 0
                                 && let Some(row) = copy_row
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1295,23 +1409,25 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
-                            } else if can_encode_logical_imm(c)
+                            } else if can_encode_logical_imm(constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
-                                    SelectedInstructionKind::BitwiseXorI64Immediate { mask: c },
+                                    SelectedInstructionKind::BitwiseXorI64Immediate {
+                                        mask: constant,
+                                    },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                             }
                         }
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
@@ -1322,7 +1438,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::BitwiseOrI64 if inst.operands.len() == 3 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         if lhs == rhs
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
@@ -1332,10 +1448,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[lhs, dst],
+                                &[lhs, destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
@@ -1343,37 +1459,42 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             );
                             continue;
                         }
-                        if let (Some(a), Some(b), Some(row)) =
+                        if let (Some(left_const), Some(right_const), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let val = a | b;
+                            let folded_value = left_const | right_const;
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
-                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                    value: IntegerValue::Unsigned(u128::from(folded_value)),
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, val);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    folded_value,
+                                );
                             }
                             continue;
                         }
                         let pair = get_const(rhs, &consts)
-                            .map(|c| (lhs, c))
-                            .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
-                        if let Some((base, c)) = pair {
-                            if c == 0
+                            .map(|constant| (lhs, constant))
+                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
+                        if let Some((base, constant)) = pair {
+                            if constant == 0
                                 && let Some(row) = copy_row
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1382,9 +1503,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
-                            } else if c == u64::MAX
+                            } else if constant == u64::MAX
                                 && let Some(mrow) = mat_row
                                 && can_rewrite(mrow, 1, inst)
                             {
@@ -1395,35 +1516,37 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     },
                                     keys.materialize_i64,
                                     mrow,
-                                    &[dst],
+                                    &[destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                if !multi_def_vregs.contains(&dst) {
-                                    consts.insert(dst, u64::MAX);
-                                    clean_bits.insert(dst, 64);
+                                if !multi_def_vregs.contains(&destination) {
+                                    consts.insert(destination, u64::MAX);
+                                    clean_bits.insert(destination, 64);
                                 }
                                 continue;
-                            } else if can_encode_logical_imm(c)
+                            } else if can_encode_logical_imm(constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
-                                    SelectedInstructionKind::BitwiseOrI64Immediate { mask: c },
+                                    SelectedInstructionKind::BitwiseOrI64Immediate {
+                                        mask: constant,
+                                    },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                             }
                         }
                         clear_dst_facts(
-                            dst,
+                            destination,
                             &mut consts,
                             &mut clean_bits,
                             &mut masked_mod64,
@@ -1437,12 +1560,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let (Some(&a), Some(&b), Some(row)) =
+                        let destination = inst.operands[2].virtual_register;
+                        if let (Some(&left_const), Some(&right_const), Some(row)) =
                             (consts.get(&lhs), consts.get(&rhs), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let prod = a.wrapping_mul(b);
+                            let prod = left_const.wrapping_mul(right_const);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
@@ -1450,61 +1573,66 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, prod);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    prod,
+                                );
                             }
                             continue;
                         }
                         let pair = consts
                             .get(&rhs)
                             .copied()
-                            .map(|c| (lhs, c))
-                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
-                        if let Some((base, c)) = pair
+                            .map(|constant| (lhs, constant))
+                            .or_else(|| consts.get(&lhs).copied().map(|constant| (rhs, constant)));
+                        if let Some((base, constant)) = pair
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
-                            if c == 1 {
+                            if constant == 1 {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
                                 continue;
-                            } else if c >= 2
-                                && c.is_power_of_two()
+                            } else if constant >= 2
+                                && constant.is_power_of_two()
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftLeftI64Immediate {
-                                        shift: c.trailing_zeros() as u8,
+                                        shift: constant.trailing_zeros() as u8,
                                     },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
@@ -1520,42 +1648,42 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let Some(c) = get_const(rhs, &consts)
+                        let destination = inst.operands[2].virtual_register;
+                        if let Some(constant) = get_const(rhs, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
-                            if c == 0 {
+                            if constant == 0 {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
                                 continue;
-                            } else if (1..=63).contains(&c)
+                            } else if (1..=63).contains(&constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftLeftI64Immediate {
-                                        shift: c as u8,
+                                        shift: constant as u8,
                                     },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
@@ -1571,50 +1699,50 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let Some(c) = get_const(rhs, &consts)
+                        let destination = inst.operands[2].virtual_register;
+                        if let Some(constant) = get_const(rhs, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
-                            if c == 0 {
+                            if constant == 0 {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
                                 continue;
-                            } else if (1..=63).contains(&c)
+                            } else if (1..=63).contains(&constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftRightU64Immediate {
-                                        shift: c as u8,
+                                        shift: constant as u8,
                                     },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                if !multi_def_vregs.contains(&dst) {
-                                    let out_bits = 64u8.saturating_sub(c as u8);
-                                    clean_bits.insert(dst, out_bits);
+                                if !multi_def_vregs.contains(&destination) {
+                                    let out_bits = 64u8.saturating_sub(constant as u8);
+                                    clean_bits.insert(destination, out_bits);
                                 }
                                 continue;
                             }
@@ -1626,42 +1754,42 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let Some(c) = get_const(rhs, &consts)
+                        let destination = inst.operands[2].virtual_register;
+                        if let Some(constant) = get_const(rhs, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
-                            if c == 0 {
+                            if constant == 0 {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
                                 continue;
-                            } else if (1..=63).contains(&c)
+                            } else if (1..=63).contains(&constant)
                                 && let Some(erow) = ext_row
                                 && can_rewrite(erow, 2, inst)
                             {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftRightI64Immediate {
-                                        shift: c as u8,
+                                        shift: constant as u8,
                                     },
                                     keys.extend_integer_word,
                                     erow,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
@@ -1674,7 +1802,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::WrappingSubtractI64 if inst.operands.len() == 3 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         if lhs == rhs
                             && let Some(row) = mat_row
                             && can_rewrite(row, 1, inst)
@@ -1686,25 +1814,25 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, 0);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(&mut consts, &mut clean_bits, destination, 0);
                             }
                             continue;
                         }
-                        if let (Some(a), Some(b), Some(row)) =
+                        if let (Some(left_const), Some(right_const), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let diff = a.wrapping_sub(b);
+                            let diff = left_const.wrapping_sub(right_const);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
@@ -1712,22 +1840,27 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, diff);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    diff,
+                                );
                             }
                             continue;
                         }
-                        if let Some(c) = get_const(rhs, &consts) {
-                            if c == 0
+                        if let Some(constant) = get_const(rhs, &consts) {
+                            if constant == 0
                                 && let Some(row) = copy_row
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1736,31 +1869,31 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
                                 continue;
-                            } else if environment.admits_scalar_unsigned_immediate(c)
+                            } else if environment.admits_scalar_unsigned_immediate(constant)
                                 && let Some(row) = sub_imm_row
                                 && can_rewrite(row, 2, inst)
                             {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::WrappingSubtractI64Immediate {
-                                        immediate: IntegerValue::Unsigned(u128::from(c)),
+                                        immediate: IntegerValue::Unsigned(u128::from(constant)),
                                     },
                                     keys.subtract_i64_immediate,
                                     row,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
@@ -1768,7 +1901,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                                 continue;
                             } else if is_x86_64
-                                && let Ok(offset) = i32::try_from(c.wrapping_neg() as i64)
+                                && let Ok(offset) = i32::try_from(constant.wrapping_neg() as i64)
                                 && let Some(row) = add_imm_row
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1777,10 +1910,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::WrappingAddI64Immediate { offset },
                                     keys.add_i64_immediate,
                                     row,
-                                    &[lhs, dst],
+                                    &[lhs, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
@@ -1796,12 +1929,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let (Some(&a), Some(&b), Some(row)) =
+                        let destination = inst.operands[2].virtual_register;
+                        if let (Some(&left_const), Some(&right_const), Some(row)) =
                             (consts.get(&lhs), consts.get(&rhs), mat_row)
                             && can_rewrite(row, 1, inst)
                         {
-                            let sum = a.wrapping_add(b);
+                            let sum = left_const.wrapping_add(right_const);
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::MaterializeI64 {
@@ -1809,25 +1942,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 },
                                 keys.materialize_i64,
                                 row,
-                                &[dst],
+                                &[destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) {
-                                record_const_and_bits(&mut consts, &mut clean_bits, dst, sum);
+                            if !multi_def_vregs.contains(&destination) {
+                                record_const_and_bits(
+                                    &mut consts,
+                                    &mut clean_bits,
+                                    destination,
+                                    sum,
+                                );
                             }
                             continue;
                         }
                         let imm_pair = get_const(rhs, &consts)
-                            .map(|c| (lhs, c))
-                            .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
-                        if let Some((base, c)) = imm_pair {
-                            if c == 0
+                            .map(|constant| (lhs, constant))
+                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
+                        if let Some((base, constant)) = imm_pair {
+                            if constant == 0
                                 && let Some(row) = copy_row
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1836,10 +1974,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::CopyI64,
                                     keys.copy_i64,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
@@ -1847,9 +1985,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                                 continue;
                             } else if arch == target::Architecture::Aarch64
-                                && c > 4095
+                                && constant > 4095
                                 && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
-                                && environment.admits_scalar_unsigned_immediate(c)
+                                && environment.admits_scalar_unsigned_immediate(constant)
                                 && let Some(row) = add_imm_row
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1857,21 +1995,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::WrappingAddI64Immediate {
-                                        offset: c as i32,
+                                        offset: constant as i32,
                                     },
                                     keys.add_i64_immediate,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
                                 continue;
-                            } else if environment.admits_scalar_unsigned_immediate(c)
+                            } else if environment.admits_scalar_unsigned_immediate(constant)
                                 && let (Some(key), Some(row)) = (ao_key, ao_row)
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1879,31 +2017,31 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::AddressOffset {
-                                        byte_offset: c as u32,
+                                        byte_offset: constant as u32,
                                     },
                                     key,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
                                     &mut linear_offset,
                                 );
-                                if !multi_def_vregs.contains(&dst)
+                                if !multi_def_vregs.contains(&destination)
                                     && !multi_def_vregs.contains(&base)
                                 {
                                     let (root, base_off) = base_lin.unwrap_or((base, 0));
-                                    if let Some(total) = base_off.checked_add(c) {
-                                        linear_offset.insert(dst, (root, total));
+                                    if let Some(total) = base_off.checked_add(constant) {
+                                        linear_offset.insert(destination, (root, total));
                                     }
                                 }
                                 continue;
                             } else if is_x86_64
                                 && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
-                                && let Ok(offset) = i32::try_from(c as i64)
+                                && let Ok(offset) = i32::try_from(constant as i64)
                                 && let Some(row) = add_imm_row
                                 && can_rewrite(row, 2, inst)
                             {
@@ -1912,10 +2050,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     SelectedInstructionKind::WrappingAddI64Immediate { offset },
                                     keys.add_i64_immediate,
                                     row,
-                                    &[base, dst],
+                                    &[base, destination],
                                 );
                                 clear_dst_facts(
-                                    dst,
+                                    destination,
                                     &mut consts,
                                     &mut clean_bits,
                                     &mut masked_mod64,
@@ -1925,22 +2063,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             }
                         }
                         if matches!(inst.kind, SelectedInstructionKind::ByteViewAddress)
-                            && !multi_def_vregs.contains(&dst)
+                            && !multi_def_vregs.contains(&destination)
                         {
                             // Reassociate `ByteViewAddress(base, idx + C)` into
                             // `AddressOffset(ByteViewAddress(base, idx), C)` when
                             // `ByteViewAddress(base, idx)` is already computed in this block.
                             let reassoc = [(lhs, rhs), (rhs, lhs)].into_iter().find_map(
                                 |(ptr_op, idx_op)| {
-                                    let &(root_idx, off) = linear_offset.get(&idx_op)?;
+                                    let &(root_idx, linear_off) = linear_offset.get(&idx_op)?;
                                     let &base_ptr = indexed_bva.get(&(ptr_op, root_idx))?;
-                                    Some((base_ptr, off))
+                                    Some((base_ptr, linear_off))
                                 },
                             );
-                            if let Some((base_ptr, off)) = reassoc
+                            if let Some((base_ptr, reassoc_offset)) = reassoc
                                 && is_pure_scalar_provenance(&inst.provenance)
                             {
-                                if off == 0
+                                if reassoc_offset == 0
                                     && let Some(row) = copy_row
                                     && can_rewrite(row, 2, inst)
                                 {
@@ -1949,43 +2087,44 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                         SelectedInstructionKind::CopyI64,
                                         keys.copy_i64,
                                         row,
-                                        &[base_ptr, dst],
+                                        &[base_ptr, destination],
                                     );
                                     clear_dst_facts(
-                                        dst,
+                                        destination,
                                         &mut consts,
                                         &mut clean_bits,
                                         &mut masked_mod64,
                                         &mut linear_offset,
                                     );
                                     continue;
-                                } else if environment.admits_scalar_unsigned_immediate(off)
+                                } else if environment
+                                    .admits_scalar_unsigned_immediate(reassoc_offset)
                                     && let (Some(key), Some(row)) = (ao_key, ao_row)
                                     && can_rewrite(row, 2, inst)
                                 {
                                     rewrite(
                                         inst,
                                         SelectedInstructionKind::AddressOffset {
-                                            byte_offset: off as u32,
+                                            byte_offset: reassoc_offset as u32,
                                         },
                                         key,
                                         row,
-                                        &[base_ptr, dst],
+                                        &[base_ptr, destination],
                                     );
                                     clear_dst_facts(
-                                        dst,
+                                        destination,
                                         &mut consts,
                                         &mut clean_bits,
                                         &mut masked_mod64,
                                         &mut linear_offset,
                                     );
-                                    linear_offset.insert(dst, (base_ptr, off));
+                                    linear_offset.insert(destination, (base_ptr, reassoc_offset));
                                     continue;
                                 }
                             }
                             if !multi_def_vregs.contains(&lhs) && !multi_def_vregs.contains(&rhs) {
-                                indexed_bva.insert_first((lhs, rhs), dst);
-                                indexed_bva.insert_first((rhs, lhs), dst);
+                                indexed_bva.insert_first((lhs, rhs), destination);
+                                indexed_bva.insert_first((rhs, lhs), destination);
                             }
                         }
                     }
@@ -1995,12 +2134,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     } if inst.operands.len() == 3 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         let imm_pair = get_const(rhs, &consts)
-                            .map(|c| (lhs, c))
-                            .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
-                        if let Some((base, c)) = imm_pair
-                            && environment.admits_scalar_unsigned_immediate(c)
+                            .map(|constant| (lhs, constant))
+                            .or_else(|| get_const(lhs, &consts).map(|constant| (rhs, constant)));
+                        if let Some((base, constant)) = imm_pair
+                            && environment.admits_scalar_unsigned_immediate(constant)
                             && let Some(row) = add_imm_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -2008,25 +2147,27 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::ExactAddI64Immediate {
-                                    immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    immediate: IntegerValue::Unsigned(u128::from(constant)),
                                     obligation,
                                     accepted_fact,
                                 },
                                 keys.add_i64_immediate,
                                 row,
-                                &[base, dst],
+                                &[base, destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if !multi_def_vregs.contains(&dst) && !multi_def_vregs.contains(&base) {
+                            if !multi_def_vregs.contains(&destination)
+                                && !multi_def_vregs.contains(&base)
+                            {
                                 let (root, base_off) = base_lin.unwrap_or((base, 0));
-                                if let Some(total) = base_off.checked_add(c) {
-                                    linear_offset.insert(dst, (root, total));
+                                if let Some(total) = base_off.checked_add(constant) {
+                                    linear_offset.insert(destination, (root, total));
                                 }
                             }
                             continue;
@@ -2038,25 +2179,25 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     } if inst.operands.len() == 3 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
-                        if let Some(c) = get_const(rhs, &consts)
-                            && environment.admits_scalar_unsigned_immediate(c)
+                        let destination = inst.operands[2].virtual_register;
+                        if let Some(constant) = get_const(rhs, &consts)
+                            && environment.admits_scalar_unsigned_immediate(constant)
                             && let Some(row) = sub_imm_row
                             && can_rewrite(row, 2, inst)
                         {
                             rewrite(
                                 inst,
                                 SelectedInstructionKind::ExactSubtractI64Immediate {
-                                    immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    immediate: IntegerValue::Unsigned(u128::from(constant)),
                                     obligation,
                                     accepted_fact,
                                 },
                                 keys.subtract_i64_immediate,
                                 row,
-                                &[lhs, dst],
+                                &[lhs, destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
@@ -2068,8 +2209,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        if let Some(c) = get_const(rhs, &consts) {
-                            if c == 0
+                        if let Some(constant) = get_const(rhs, &consts) {
+                            if constant == 0
                                 && let Some(row) = cmp0_row
                                 && can_rewrite(row, 1, inst)
                             {
@@ -2081,14 +2222,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     &[lhs],
                                 );
                                 continue;
-                            } else if environment.admits_scalar_unsigned_immediate(c)
+                            } else if environment.admits_scalar_unsigned_immediate(constant)
                                 && let Some(row) = cmp_imm_row
                                 && can_rewrite(row, 1, inst)
                             {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::CompareI64Immediate {
-                                        immediate: IntegerValue::Unsigned(u128::from(c)),
+                                        immediate: IntegerValue::Unsigned(u128::from(constant)),
                                     },
                                     keys.compare_i64_immediate,
                                     row,
@@ -2096,7 +2237,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 );
                                 continue;
                             } else if is_x86_64
-                                && let Ok(signed_imm) = i32::try_from(c as i64)
+                                && let Ok(signed_imm) = i32::try_from(constant as i64)
                                 && let Some(row) = cmp_imm_row
                                 && can_rewrite(row, 1, inst)
                             {
@@ -2115,9 +2256,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 continue;
                             }
                         } else if lhs != rhs
-                            && let Some(c) = get_const(lhs, &consts)
+                            && let Some(constant) = get_const(lhs, &consts)
                         {
-                            if c == 0
+                            if constant == 0
                                 && let Some(row) = cmp0_row
                                 && can_rewrite(row, 1, inst)
                             {
@@ -2129,7 +2270,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     keys.compare_i64_zero,
                                     row,
                                 ));
-                            } else if environment.admits_scalar_unsigned_immediate(c)
+                            } else if environment.admits_scalar_unsigned_immediate(constant)
                                 && let Some(row) = cmp_imm_row
                                 && can_rewrite(row, 1, inst)
                             {
@@ -2138,13 +2279,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                     lhs,
                                     rhs,
                                     SelectedInstructionKind::CompareI64Immediate {
-                                        immediate: IntegerValue::Unsigned(u128::from(c)),
+                                        immediate: IntegerValue::Unsigned(u128::from(constant)),
                                     },
                                     keys.compare_i64_immediate,
                                     row,
                                 ));
                             } else if is_x86_64
-                                && let Ok(signed_imm) = i32::try_from(c as i64)
+                                && let Ok(signed_imm) = i32::try_from(constant as i64)
                                 && let Some(row) = cmp_imm_row
                                 && can_rewrite(row, 1, inst)
                             {
@@ -2169,9 +2310,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
             } else if is_fixed_count_shift {
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
-                if let Some(c) = get_const(rhs, &consts) {
-                    if c == 0 {
+                let destination = inst.operands[2].virtual_register;
+                if let Some(constant) = get_const(rhs, &consts) {
+                    if constant == 0 {
                         if let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -2180,10 +2321,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 SelectedInstructionKind::CopyI64,
                                 keys.copy_i64,
                                 row,
-                                &[lhs, dst],
+                                &[lhs, destination],
                             );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
@@ -2191,7 +2332,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             );
                             continue;
                         }
-                    } else if (1..=63).contains(&c)
+                    } else if (1..=63).contains(&constant)
                         && let Some(erow) = ext_row
                         && can_rewrite(erow, 2, inst)
                     {
@@ -2203,19 +2344,19 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                             SelectedInstructionKind::WrappingShiftLeftI64
                             | SelectedInstructionKind::ExactShiftLeftI64 { .. } => {
                                 Some(SelectedInstructionKind::ShiftLeftI64Immediate {
-                                    shift: c as u8,
+                                    shift: constant as u8,
                                 })
                             }
                             SelectedInstructionKind::WrappingShiftRightU64
                             | SelectedInstructionKind::ExactShiftRightU64 { .. } => {
                                 Some(SelectedInstructionKind::ShiftRightU64Immediate {
-                                    shift: c as u8,
+                                    shift: constant as u8,
                                 })
                             }
                             SelectedInstructionKind::WrappingShiftRightI64
                             | SelectedInstructionKind::ExactShiftRightI64 { .. } => {
                                 Some(SelectedInstructionKind::ShiftRightI64Immediate {
-                                    shift: c as u8,
+                                    shift: constant as u8,
                                 })
                             }
                             _ => None,
@@ -2225,17 +2366,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                                 new_kind,
                                 SelectedInstructionKind::ShiftRightU64Immediate { .. }
                             );
-                            rewrite(inst, new_kind, keys.extend_integer_word, erow, &[lhs, dst]);
+                            rewrite(
+                                inst,
+                                new_kind,
+                                keys.extend_integer_word,
+                                erow,
+                                &[lhs, destination],
+                            );
                             clear_dst_facts(
-                                dst,
+                                destination,
                                 &mut consts,
                                 &mut clean_bits,
                                 &mut masked_mod64,
                                 &mut linear_offset,
                             );
-                            if is_shr_u && !multi_def_vregs.contains(&dst) {
-                                let out_bits = 64u8.saturating_sub(c as u8);
-                                clean_bits.insert(dst, out_bits);
+                            if is_shr_u && !multi_def_vregs.contains(&destination) {
+                                let out_bits = 64u8.saturating_sub(constant as u8);
+                                clean_bits.insert(destination, out_bits);
                             }
                             continue;
                         }
@@ -2256,7 +2403,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                 && inst.operands[1].access == RegisterOperandAccess::Use
                 && inst.operands[1].tied_to.is_none()
                 && !inst.operands[1].early_clobber
-                && !inst.operands.iter().any(|o| o.tied_to == Some(1))
+                && !inst
+                    .operands
+                    .iter()
+                    .any(|operand| operand.tied_to == Some(1))
             {
                 let rhs = inst.operands[1].virtual_register;
                 if let Some(&raw_cnt) = masked_mod64
@@ -2273,15 +2423,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                     }
                 }
             }
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    consts.remove(&op.virtual_register);
-                    clean_bits.remove(&op.virtual_register);
-                    masked_mod64.remove(&op.virtual_register);
-                    linear_offset.remove(&op.virtual_register);
+                    consts.remove(&operand.virtual_register);
+                    clean_bits.remove(&operand.virtual_register);
+                    masked_mod64.remove(&operand.virtual_register);
+                    linear_offset.remove(&operand.virtual_register);
                 }
             }
         }
@@ -2311,7 +2461,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
         let settlements: Vec<(SelectedBlockId, usize)> = function
             .boundary_settlements
             .iter()
-            .map(|s| (s.block, s.instruction_index as usize))
+            .map(|settlement| (settlement.block, settlement.instruction_index as usize))
             .collect();
         let transfer_folded_provenance = |blocks: &mut selected_instructions::SelectedBlocks,
                                           src_b: usize,
@@ -2328,10 +2478,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_scalar_immediates_wit
                 return;
             }
             if !src_prov.work.is_empty() {
-                if ((src_i + 1)..=cons_i).any(|k| is_work_motion_barrier(&block_insts[k]))
-                    || settlements
-                        .iter()
-                        .any(|&(blk, idx)| blk == block_id && idx >= src_i && idx <= cons_i)
+                if ((src_i + 1)..=cons_i)
+                    .any(|between_index| is_work_motion_barrier(&block_insts[between_index]))
+                    || settlements.iter().any(|&(blk, settlement_index)| {
+                        blk == block_id && settlement_index >= src_i && settlement_index <= cons_i
+                    })
                 {
                     return;
                 }

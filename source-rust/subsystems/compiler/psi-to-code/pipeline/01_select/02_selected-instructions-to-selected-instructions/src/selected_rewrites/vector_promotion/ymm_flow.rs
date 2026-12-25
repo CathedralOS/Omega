@@ -494,9 +494,9 @@ pub(super) fn propagate_dirty_ymm_backward_bfs(
         for &callee in
             &direct_callee_targets[direct_callee_offsets[caller]..direct_callee_offsets[caller + 1]]
         {
-            let pos = write_cursors[callee];
-            caller_targets[pos] = caller;
-            write_cursors[callee] = pos + 1;
+            let write_position = write_cursors[callee];
+            caller_targets[write_position] = caller;
+            write_cursors[callee] = write_position + 1;
         }
     }
 

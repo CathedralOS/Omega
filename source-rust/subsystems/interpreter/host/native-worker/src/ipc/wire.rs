@@ -83,8 +83,8 @@ impl Packet {
             .0
             .len()
             .checked_add(value.len())
-            .and_then(|n| n.checked_add(8))
-            .is_some_and(|n| n <= MAXIMUM_PACKET_BYTES)
+            .and_then(|total| total.checked_add(8))
+            .is_some_and(|total| total <= MAXIMUM_PACKET_BYTES)
         {
             return Err(invalid("worker message exceeds sponsor's byte budget"));
         }

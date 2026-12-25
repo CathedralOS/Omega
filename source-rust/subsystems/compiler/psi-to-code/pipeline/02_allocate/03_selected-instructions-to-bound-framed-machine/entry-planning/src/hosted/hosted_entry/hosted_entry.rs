@@ -197,14 +197,14 @@ fn runtime_order(
     }
     let mut slots = [usize::MAX; MAX_RUNTIME_SLOTS];
     for (index, row) in storage.iter().enumerate() {
-        let pos = row.runtime_position as usize;
-        if pos >= storage.len() {
+        let position = row.runtime_position as usize;
+        if position >= storage.len() {
             return Err("hosted receiver parameter is outside its telescope");
         }
-        if slots[pos] != usize::MAX {
+        if slots[position] != usize::MAX {
             return Err("hosted receiver repeats a parameter");
         }
-        slots[pos] = index;
+        slots[position] = index;
     }
     Ok(RuntimeOrder {
         slots,
@@ -919,33 +919,42 @@ fn a64_template_effects(
     clobbered: &mut MachineStateSet,
 ) {
     use A64Template::*;
-    let x = R::Aarch64X;
+    let general_register = R::Aarch64X;
     match template {
         SaveStackLink => {
-            reads.extend([x(9), x(10), x(30)]);
-            writes.push(x(10));
+            reads.extend([
+                general_register(9),
+                general_register(10),
+                general_register(30),
+            ]);
+            writes.push(general_register(10));
             add_state(used, S::StackPointer);
         }
         SwitchStack => {
-            reads.push(x(10));
+            reads.push(general_register(10));
             add_state(clobbered, S::StackPointer);
         }
-        LoadFd => writes.push(x(0)),
+        LoadFd => writes.push(general_register(0)),
         DarwinWrite | LinuxWrite => {
             let selector = if matches!(template, DarwinWrite) {
                 16
             } else {
                 8
             };
-            reads.extend([x(0), x(1), x(2), x(selector)]);
-            writes.extend([x(0), x(selector)]);
+            reads.extend([
+                general_register(0),
+                general_register(1),
+                general_register(2),
+                general_register(selector),
+            ]);
+            writes.extend([general_register(0), general_register(selector)]);
             if selector == 16 {
                 add_state(clobbered, S::Flags);
                 add_state(used, S::Flags);
             }
         }
         CheckWrite => {
-            reads.extend([x(0), x(9)]);
+            reads.extend([general_register(0), general_register(9)]);
             add_state(used, S::Flags);
             add_state(clobbered, S::Flags);
         }
@@ -955,90 +964,119 @@ fn a64_template_effects(
             } else {
                 8
             };
-            reads.extend([x(0), x(selector)]);
-            writes.extend([x(0), x(selector)]);
+            reads.extend([general_register(0), general_register(selector)]);
+            writes.extend([general_register(0), general_register(selector)]);
             if selector == 16 {
                 add_state(clobbered, S::Flags);
             }
         }
         DarwinComplete | LinuxComplete => {
-            reads.extend([x(9), x(10), x(30)]);
-            writes.extend([x(0), x(10), x(30)]);
+            reads.extend([
+                general_register(9),
+                general_register(10),
+                general_register(30),
+            ]);
+            writes.extend([
+                general_register(0),
+                general_register(10),
+                general_register(30),
+            ]);
             add_state(clobbered, S::StackPointer);
             if matches!(template, LinuxComplete) {
-                reads.extend([x(0), x(8)]);
-                writes.push(x(8));
+                reads.extend([general_register(0), general_register(8)]);
+                writes.push(general_register(8));
             }
         }
         LinuxArgumentViews => {
-            reads.extend((0..=8).map(x));
-            writes.extend((0..=8).map(x));
+            reads.extend((0..=8).map(general_register));
+            writes.extend((0..=8).map(general_register));
             add_states(used, [S::StackPointer, S::Flags]);
             add_states(clobbered, [S::StackPointer, S::Flags]);
         }
         SaveLoaderFrame => {
-            reads.extend([x(29), x(30)]);
-            writes.push(x(29));
+            reads.extend([general_register(29), general_register(30)]);
+            writes.push(general_register(29));
             add_state(used, S::StackPointer);
             add_state(clobbered, S::StackPointer);
         }
         RestoreLoaderFrame => {
-            writes.extend([x(29), x(30)]);
+            writes.extend([general_register(29), general_register(30)]);
             add_state(used, S::StackPointer);
             add_state(clobbered, S::StackPointer);
         }
         WindowsExitStatusZero => writes.push(R::Aarch64X(0)),
         ReturnZero => {
-            writes.push(x(0));
-            reads.push(x(30));
+            writes.push(general_register(0));
+            reads.push(general_register(30));
         }
         WindowsSaveLoaderStack => {
-            reads.extend([x(9), x(10)]);
-            writes.push(x(10));
+            reads.extend([general_register(9), general_register(10)]);
+            writes.push(general_register(10));
             add_state(used, S::StackPointer);
             add_state(clobbered, S::StackPointer);
         }
         WindowsEnvironmentArguments => {
-            reads.push(x(10));
-            writes.extend([x(0), x(1), x(2), x(10)]);
+            reads.push(general_register(10));
+            writes.extend([
+                general_register(0),
+                general_register(1),
+                general_register(2),
+                general_register(10),
+            ]);
             add_state(used, S::StackPointer);
         }
         WindowsCheckBool | WindowsCheckEnvironmentExtent | WindowsCheckFileHandle => {
-            reads.push(x(0));
+            reads.push(general_register(0));
             add_state(clobbered, S::Flags);
         }
         WindowsOpenFileArguments => {
-            writes.extend([x(0), x(1), x(2), x(3), x(4), x(5), x(6)]);
+            writes.extend([
+                general_register(0),
+                general_register(1),
+                general_register(2),
+                general_register(3),
+                general_register(4),
+                general_register(5),
+                general_register(6),
+            ]);
             add_state(used, S::StackPointer);
         }
         WindowsStoreHandle => {
-            reads.extend([x(0), x(9)]);
+            reads.extend([general_register(0), general_register(9)]);
         }
         WindowsRestoreObserverStack => {
-            reads.extend([x(9), x(10)]);
-            writes.push(x(10));
+            reads.extend([general_register(9), general_register(10)]);
+            writes.push(general_register(10));
             add_state(clobbered, S::StackPointer);
         }
         WindowsLoadHandle => {
-            reads.push(x(9));
-            writes.push(x(0));
+            reads.push(general_register(9));
+            writes.push(general_register(0));
         }
         WindowsWriteArguments => {
-            writes.extend([x(3), x(4)]);
+            writes.extend([general_register(3), general_register(4)]);
             add_state(used, S::StackPointer);
         }
         WindowsCheckWritten => {
-            reads.extend([x(9), x(10)]);
-            writes.push(x(9));
+            reads.extend([general_register(9), general_register(10)]);
+            writes.push(general_register(9));
             add_state(used, S::StackPointer);
             add_state(clobbered, S::Flags);
         }
         WindowsObserverSuccess | WindowsObserverFailure => {
-            writes.push(x(0));
+            writes.push(general_register(0));
         }
         WindowsRestoreAndReturn => {
-            reads.extend([x(9), x(10), x(30)]);
-            writes.extend([x(10), x(29), x(30)]);
+            reads.extend([
+                general_register(9),
+                general_register(10),
+                general_register(30),
+            ]);
+            writes.extend([
+                general_register(10),
+                general_register(29),
+                general_register(30),
+            ]);
             add_state(used, S::StackPointer);
             add_state(clobbered, S::StackPointer);
         }

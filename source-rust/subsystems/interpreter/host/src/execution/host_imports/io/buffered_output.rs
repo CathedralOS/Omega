@@ -59,11 +59,11 @@ impl BufferedStreams {
                         .and_then(|()| out.flush())
                 }
                 2 => {
-                    let mut err = std::io::stderr().lock();
+                    let mut stderr_lock = std::io::stderr().lock();
                     parts
                         .iter()
-                        .try_for_each(|part| err.write_all(part))
-                        .and_then(|()| err.flush())
+                        .try_for_each(|part| stderr_lock.write_all(part))
+                        .and_then(|()| stderr_lock.flush())
                 }
                 _ => {
                     return Err(TerminalEffectRejection::new(

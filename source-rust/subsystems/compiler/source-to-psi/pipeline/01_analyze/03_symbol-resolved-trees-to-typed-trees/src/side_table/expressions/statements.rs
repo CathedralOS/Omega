@@ -473,7 +473,7 @@ impl<'input> SideTableTyper<'input> {
             }
             self.domain_ancestors(leaf, out);
         }
-        out.sort_by_key(|s| s.raw());
+        out.sort_by_key(|symbol| symbol.raw());
         out.dedup();
     }
 
@@ -862,15 +862,15 @@ impl<'input> SideTableTyper<'input> {
         if let Some(row) = self.typed.type_pool.row(peeled_carrier)
             && row.kind == TypeKind::GenericInstance
         {
-            let unwrap_to_generic = |mut r: TypeReferenceHandle| {
+            let unwrap_to_generic = |mut current_ref: TypeReferenceHandle| {
                 for _ in 0..16 {
-                    r = self.unwrap_transparent_alias_ref(r);
-                    if !r.is_valid() {
+                    current_ref = self.unwrap_transparent_alias_ref(current_ref);
+                    if !current_ref.is_valid() {
                         break;
                     }
-                    match *self.ast.type_references.type_reference(r) {
-                        TypeReferenceNode::Reference { referee, .. } => r = referee,
-                        TypeReferenceNode::Constrained { base_type, .. } => r = base_type,
+                    match *self.ast.type_references.type_reference(current_ref) {
+                        TypeReferenceNode::Reference { referee, .. } => current_ref = referee,
+                        TypeReferenceNode::Constrained { base_type, .. } => current_ref = base_type,
                         TypeReferenceNode::FixedArray { .. }
                         | TypeReferenceNode::Slice { .. }
                         | TypeReferenceNode::Generic { .. }
@@ -883,7 +883,7 @@ impl<'input> SideTableTyper<'input> {
                         | TypeReferenceNode::Unit => break,
                     }
                 }
-                r
+                current_ref
             };
             if let Some(binding) = self.named_binding(value)
                 && binding.type_reference.is_valid()
@@ -939,7 +939,7 @@ impl<'input> SideTableTyper<'input> {
                             let param_name = self
                                 .generic_params
                                 .param_by_index(owner_sym, index as u32)
-                                .map(|p| p.param_name.clone())
+                                .map(|param| param.param_name.clone())
                                 .unwrap_or_else(|| std::sync::Arc::from(format!("T{index}")));
                             let e_desc = self.format_type_ref_with_domains(e_arg);
                             let a_desc = self.format_type_ref_with_domains(a_arg);
@@ -2029,9 +2029,9 @@ impl<'input> SideTableTyper<'input> {
                     .items
                     .data_members(data_def.members)
                     .iter()
-                    .find_map(|m| match m {
-                        DataMember::Field(f) if f.name.as_str(self.ast) == field_name => {
-                            Some(f.type_reference)
+                    .find_map(|member| match member {
+                        DataMember::Field(field) if field.name.as_str(self.ast) == field_name => {
+                            Some(field.type_reference)
                         }
                         DataMember::Field(_) | DataMember::Variant(_) | DataMember::Retired(_) => {
                             None
@@ -2112,9 +2112,9 @@ impl<'input> SideTableTyper<'input> {
         let data_members = self.ast.items.data_members(data_def.members);
         for field in fields {
             let field_name = field.name.as_str(self.ast);
-            let Some(field_type_ref) = data_members.iter().find_map(|m| match m {
-                DataMember::Field(f) if f.name.as_str(self.ast) == field_name => {
-                    Some(f.type_reference)
+            let Some(field_type_ref) = data_members.iter().find_map(|member| match member {
+                DataMember::Field(field) if field.name.as_str(self.ast) == field_name => {
+                    Some(field.type_reference)
                 }
                 DataMember::Field(_) | DataMember::Variant(_) | DataMember::Retired(_) => None,
             }) else {
@@ -2285,8 +2285,8 @@ impl<'input> SideTableTyper<'input> {
             let sym = self
                 .resolved
                 .expression_symbol(self.dense_index, destructure.subject_binding);
-            if let Some(s) = sym {
-                self.bind_symbol_type(s, bound_ty);
+            if let Some(symbol) = sym {
+                self.bind_symbol_type(symbol, bound_ty);
             }
             let bound_name = ident.as_str(self.ast);
             self.check_callable_binding_machine_collision(
@@ -2431,7 +2431,8 @@ impl<'input> SideTableTyper<'input> {
             return;
         };
         for (lt_param, exp_binding) in &expected_map {
-            let Some((_, act_binding)) = actual_map.iter().find(|(p, _)| p == lt_param) else {
+            let Some((_, act_binding)) = actual_map.iter().find(|(param, _)| param == lt_param)
+            else {
                 continue;
             };
             if let (LifetimeBinding::Parameter(exp_idx), LifetimeBinding::Parameter(act_idx)) =
@@ -2649,8 +2650,8 @@ impl<'input> SideTableTyper<'input> {
                         let member = field.member.as_str(self.ast);
                         let matched = match field.selector {
                             language_core::PatternSelector::Name => member == declared.field_name,
-                            language_core::PatternSelector::Position(pos) => {
-                                pos == declared.field_index
+                            language_core::PatternSelector::Position(field_position) => {
+                                field_position == declared.field_index
                             }
                             language_core::PatternSelector::Rest => true,
                         };
@@ -2677,8 +2678,8 @@ impl<'input> SideTableTyper<'input> {
                         let member = field.member.as_str(self.ast);
                         let matched = match field.selector {
                             language_core::PatternSelector::Name => member == declared.field_name,
-                            language_core::PatternSelector::Position(pos) => {
-                                pos == declared.field_index
+                            language_core::PatternSelector::Position(field_position) => {
+                                field_position == declared.field_index
                             }
                             language_core::PatternSelector::Rest => true,
                         };
@@ -2998,10 +2999,10 @@ impl<'input> SideTableTyper<'input> {
             }
             None
         });
-        for idx in 0..self.state_opened_packages.len() {
-            let pkg_binder = self.state_opened_packages[idx].binder_name;
+        for package_index in 0..self.state_opened_packages.len() {
+            let pkg_binder = self.state_opened_packages[package_index].binder_name;
             let mentions = {
-                let pkg = &self.state_opened_packages[idx];
+                let pkg = &self.state_opened_packages[package_index];
                 self.type_ref_mentions_any_witness(
                     type_ref,
                     &pkg.witness_names,
@@ -3010,7 +3011,7 @@ impl<'input> SideTableTyper<'input> {
                 )
             };
             if mentions || recv_name == Some(pkg_binder) {
-                self.state_opened_packages[idx]
+                self.state_opened_packages[package_index]
                     .dependent_locals
                     .push(local_name);
             }

@@ -32,7 +32,9 @@ impl PackagePolicyTerminalPermissions {
     field_projection_accessors!(sliced services: &[PackagePolicyTerminalService]);
 
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
-        ordered_by(&self.services, |a, b| a.service.cmp(&b.service))?;
+        ordered_by(&self.services, |left, right| {
+            left.service.cmp(&right.service)
+        })?;
         for service in &self.services {
             service.service.validate_resolved()?;
             let methods_strictly_ascending = validate_service_methods(
@@ -44,8 +46,8 @@ impl PackagePolicyTerminalPermissions {
             if service.permissions.is_empty() {
                 return Err("terminal permission service has no permissions");
             }
-            ordered_by(&service.permissions, |a, b| {
-                a.requirement.cmp(&b.requirement)
+            ordered_by(&service.permissions, |left, right| {
+                left.requirement.cmp(&right.requirement)
             })?;
             // Match sorted `permissions` against `methods` without quadratic scans:
             // when `methods` arrived in ascending requirement order we either do a

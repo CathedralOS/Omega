@@ -73,8 +73,8 @@ impl UnitSet {
             self.low |= 1u128 << unit.0;
         } else if self.high.last().is_none_or(|&last| unit > last) {
             self.high.push(unit);
-        } else if let Err(pos) = self.high.binary_search(&unit) {
-            self.high.insert(pos, unit);
+        } else if let Err(position) = self.high.binary_search(&unit) {
+            self.high.insert(position, unit);
         }
     }
 
@@ -108,17 +108,17 @@ impl UnitSet {
         if expected.len() != low_count + self.high.len() {
             return false;
         }
-        let mut idx = 0usize;
+        let mut expected_index = 0usize;
         let mut bits = self.low;
         while bits != 0 {
             let bit = bits.trailing_zeros() as u16;
             bits &= bits - 1;
-            if expected[idx] != RegisterUnitId(bit) {
+            if expected[expected_index] != RegisterUnitId(bit) {
                 return false;
             }
-            idx += 1;
+            expected_index += 1;
         }
-        expected[idx..] == self.high[..]
+        expected[expected_index..] == self.high[..]
     }
 }
 
@@ -128,8 +128,8 @@ pub(super) fn sorted_dedup_index<K: Copy + Ord, V>(
 ) -> Vec<(K, V)> {
     let mut entries: Vec<(K, V)> = iter.into_iter().collect();
     if entries.len() > 1 {
-        if !entries.is_sorted_by_key(|a| a.0) {
-            entries.sort_by_key(|a| a.0);
+        if !entries.is_sorted_by_key(|entry| entry.0) {
+            entries.sort_by_key(|entry| entry.0);
         }
         let mut write = 0usize;
         let len = entries.len();
@@ -150,9 +150,9 @@ pub(super) fn sorted_dedup_index<K: Copy + Ord, V>(
 #[inline]
 pub(super) fn lookup_sorted<K: Copy + Ord, V>(entries: &[(K, V)], key: K) -> Option<&V> {
     entries
-        .binary_search_by_key(&key, |&(k, _)| k)
+        .binary_search_by_key(&key, |&(entry_key, _)| entry_key)
         .ok()
-        .map(|pos| &entries[pos].1)
+        .map(|position| &entries[position].1)
 }
 
 #[derive(Clone, Copy)]

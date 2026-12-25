@@ -77,10 +77,14 @@ fn big_int_from_math_literal(literal: IntegerMathLiteral) -> BigInt {
 
 fn big_int_from_integer_value(value: IntegerValue) -> BigInt {
     match value {
-        IntegerValue::Unsigned(n) => BigInt::from_u128(n),
-        IntegerValue::Signed(n) => {
-            let magnitude = BigInt::from_u128(n.unsigned_abs());
-            if n < 0 { magnitude.negate() } else { magnitude }
+        IntegerValue::Unsigned(unsigned_value) => BigInt::from_u128(unsigned_value),
+        IntegerValue::Signed(signed_value) => {
+            let magnitude = BigInt::from_u128(signed_value.unsigned_abs());
+            if signed_value < 0 {
+                magnitude.negate()
+            } else {
+                magnitude
+            }
         }
     }
 }
@@ -225,34 +229,34 @@ fn parse_scalar_term(term: &ScalarTerm) -> Option<OrderTerm> {
 
 fn parse_atom(proposition: &Proposition, allow_not_equal: bool) -> Option<OrderAtom> {
     match proposition {
-        Proposition::LessThan(l, r) => Some(OrderAtom {
-            left: parse_scalar_term(l)?,
-            right: parse_scalar_term(r)?,
+        Proposition::LessThan(left_term, right_term) => Some(OrderAtom {
+            left: parse_scalar_term(left_term)?,
+            right: parse_scalar_term(right_term)?,
             relation: AtomRelation::LessThan,
         }),
-        Proposition::LessOrEqual(l, r) => Some(OrderAtom {
-            left: parse_scalar_term(l)?,
-            right: parse_scalar_term(r)?,
+        Proposition::LessOrEqual(left_term, right_term) => Some(OrderAtom {
+            left: parse_scalar_term(left_term)?,
+            right: parse_scalar_term(right_term)?,
             relation: AtomRelation::LessOrEqual,
         }),
-        Proposition::Equal(l, r) => Some(OrderAtom {
-            left: parse_scalar_term(l)?,
-            right: parse_scalar_term(r)?,
+        Proposition::Equal(left_term, right_term) => Some(OrderAtom {
+            left: parse_scalar_term(left_term)?,
+            right: parse_scalar_term(right_term)?,
             relation: AtomRelation::Equal,
         }),
-        Proposition::IntegerMathLessThan(l, r) => Some(OrderAtom {
-            left: parse_math_term(l)?,
-            right: parse_math_term(r)?,
+        Proposition::IntegerMathLessThan(left_term, right_term) => Some(OrderAtom {
+            left: parse_math_term(left_term)?,
+            right: parse_math_term(right_term)?,
             relation: AtomRelation::LessThan,
         }),
-        Proposition::IntegerMathLessOrEqual(l, r) => Some(OrderAtom {
-            left: parse_math_term(l)?,
-            right: parse_math_term(r)?,
+        Proposition::IntegerMathLessOrEqual(left_term, right_term) => Some(OrderAtom {
+            left: parse_math_term(left_term)?,
+            right: parse_math_term(right_term)?,
             relation: AtomRelation::LessOrEqual,
         }),
-        Proposition::IntegerMathEqual(l, r) => Some(OrderAtom {
-            left: parse_math_term(l)?,
-            right: parse_math_term(r)?,
+        Proposition::IntegerMathEqual(left_term, right_term) => Some(OrderAtom {
+            left: parse_math_term(left_term)?,
+            right: parse_math_term(right_term)?,
             relation: AtomRelation::Equal,
         }),
         Proposition::Disjunction(arms) if allow_not_equal => {
@@ -381,7 +385,7 @@ impl Graph {
                 .subjects
                 .iter()
                 .position(|(key, _)| key == &subject.0)
-                .map(|i| i + 1),
+                .map(|position| position + 1),
         };
         if let Some(node) = existing {
             return (self.subjects[node - 1].1 == subject.1).then_some(node);
@@ -409,11 +413,11 @@ impl Graph {
     }
 
     fn add_le(&mut self, left: &OrderTerm, right: &OrderTerm, strict: bool) -> Option<()> {
-        let u = match &left.subject {
+        let left_node = match &left.subject {
             Some(subject) => self.node(subject)?,
             None => 0,
         };
-        let v = match &right.subject {
+        let right_node = match &right.subject {
             Some(subject) => self.node(subject)?,
             None => 0,
         };
@@ -423,8 +427,8 @@ impl Graph {
             weight = weight.sub(&BigInt::from_u64(1));
         }
         self.edges.push(Edge {
-            from: v,
-            to: u,
+            from: right_node,
+            to: left_node,
             weight,
         });
         Some(())
@@ -510,50 +514,50 @@ fn eval_math_term<V: Fn(ValueId) -> Option<BigInt>, R: Fn(&ScalarTerm) -> Option
         IntegerMathTerm::IntegerLiteral(literal) => Some(big_int_from_math_literal(*literal)),
         IntegerMathTerm::MathValue { value, .. } => lookup_value(*value),
         IntegerMathTerm::Embed(scalar) => eval_scalar_as_math(scalar, lookup_value, lookup_read),
-        IntegerMathTerm::Add(l, r) => Some(
-            eval_math_term(l, lookup_value, lookup_read)?.add(&eval_math_term(
-                r,
+        IntegerMathTerm::Add(left_term, right_term) => Some(
+            eval_math_term(left_term, lookup_value, lookup_read)?.add(&eval_math_term(
+                right_term,
                 lookup_value,
                 lookup_read,
             )?),
         ),
-        IntegerMathTerm::Subtract(l, r) => Some(
-            eval_math_term(l, lookup_value, lookup_read)?.sub(&eval_math_term(
-                r,
+        IntegerMathTerm::Subtract(left_term, right_term) => Some(
+            eval_math_term(left_term, lookup_value, lookup_read)?.sub(&eval_math_term(
+                right_term,
                 lookup_value,
                 lookup_read,
             )?),
         ),
-        IntegerMathTerm::Multiply(l, r) => Some(
-            eval_math_term(l, lookup_value, lookup_read)?.mul(&eval_math_term(
-                r,
+        IntegerMathTerm::Multiply(left_term, right_term) => Some(
+            eval_math_term(left_term, lookup_value, lookup_read)?.mul(&eval_math_term(
+                right_term,
                 lookup_value,
                 lookup_read,
             )?),
         ),
         IntegerMathTerm::ShiftLeft { value, count } => {
-            let v = eval_math_term(value, lookup_value, lookup_read)?;
-            let c = eval_math_term(count, lookup_value, lookup_read)?;
-            if c.is_negative() {
+            let shifted_value = eval_math_term(value, lookup_value, lookup_read)?;
+            let shift_count = eval_math_term(count, lookup_value, lookup_read)?;
+            if shift_count.is_negative() {
                 return None;
             }
-            let shift = usize::try_from(c.to_u128()?).ok()?;
+            let shift = usize::try_from(shift_count.to_u128()?).ok()?;
             if shift > 4096 {
                 return None;
             }
-            Some(v.shl_bits(shift))
+            Some(shifted_value.shl_bits(shift))
         }
-        IntegerMathTerm::Quotient(l, r) => {
-            let lv = eval_math_term(l, lookup_value, lookup_read)?;
-            let rv = eval_math_term(r, lookup_value, lookup_read)?;
-            let (q, _) = lv.div_rem(&rv)?;
-            Some(q)
+        IntegerMathTerm::Quotient(left_term, right_term) => {
+            let lv = eval_math_term(left_term, lookup_value, lookup_read)?;
+            let rv = eval_math_term(right_term, lookup_value, lookup_read)?;
+            let (quotient, _) = lv.div_rem(&rv)?;
+            Some(quotient)
         }
-        IntegerMathTerm::Remainder(l, r) => {
-            let lv = eval_math_term(l, lookup_value, lookup_read)?;
-            let rv = eval_math_term(r, lookup_value, lookup_read)?;
-            let (_, rem) = lv.div_rem(&rv)?;
-            Some(rem)
+        IntegerMathTerm::Remainder(left_term, right_term) => {
+            let lv = eval_math_term(left_term, lookup_value, lookup_read)?;
+            let rv = eval_math_term(right_term, lookup_value, lookup_read)?;
+            let (_, remainder) = lv.div_rem(&rv)?;
+            Some(remainder)
         }
     }
 }
@@ -675,46 +679,49 @@ fn eval_proposition<
                 _ => None,
             },
         },
-        Proposition::IntegerMathLessThan(l, r) => Some(
-            eval_math_term(l, lookup_value, lookup_read)?
-                < eval_math_term(r, lookup_value, lookup_read)?,
+        Proposition::IntegerMathLessThan(left_term, right_term) => Some(
+            eval_math_term(left_term, lookup_value, lookup_read)?
+                < eval_math_term(right_term, lookup_value, lookup_read)?,
         ),
-        Proposition::IntegerMathLessOrEqual(l, r) => Some(
-            eval_math_term(l, lookup_value, lookup_read)?
-                <= eval_math_term(r, lookup_value, lookup_read)?,
+        Proposition::IntegerMathLessOrEqual(left_term, right_term) => Some(
+            eval_math_term(left_term, lookup_value, lookup_read)?
+                <= eval_math_term(right_term, lookup_value, lookup_read)?,
         ),
-        Proposition::IntegerMathEqual(l, r) => Some(
-            eval_math_term(l, lookup_value, lookup_read)?
-                == eval_math_term(r, lookup_value, lookup_read)?,
+        Proposition::IntegerMathEqual(left_term, right_term) => Some(
+            eval_math_term(left_term, lookup_value, lookup_read)?
+                == eval_math_term(right_term, lookup_value, lookup_read)?,
         ),
-        Proposition::LessThan(l, r)
-            if l.scalar_type().as_integer().is_some() && r.scalar_type().as_integer().is_some() =>
+        Proposition::LessThan(left_term, right_term)
+            if left_term.scalar_type().as_integer().is_some()
+                && right_term.scalar_type().as_integer().is_some() =>
         {
             if let (Some(lv), Some(rv)) = (
-                eval_scalar_as_math(l, lookup_value, lookup_read),
-                eval_scalar_as_math(r, lookup_value, lookup_read),
+                eval_scalar_as_math(left_term, lookup_value, lookup_read),
+                eval_scalar_as_math(right_term, lookup_value, lookup_read),
             ) {
                 return Some(lv < rv);
             }
             known_predicate_with(proposition, lookup_scalar)
         }
-        Proposition::LessOrEqual(l, r)
-            if l.scalar_type().as_integer().is_some() && r.scalar_type().as_integer().is_some() =>
+        Proposition::LessOrEqual(left_term, right_term)
+            if left_term.scalar_type().as_integer().is_some()
+                && right_term.scalar_type().as_integer().is_some() =>
         {
             if let (Some(lv), Some(rv)) = (
-                eval_scalar_as_math(l, lookup_value, lookup_read),
-                eval_scalar_as_math(r, lookup_value, lookup_read),
+                eval_scalar_as_math(left_term, lookup_value, lookup_read),
+                eval_scalar_as_math(right_term, lookup_value, lookup_read),
             ) {
                 return Some(lv <= rv);
             }
             known_predicate_with(proposition, lookup_scalar)
         }
-        Proposition::Equal(l, r)
-            if l.scalar_type().as_integer().is_some() && r.scalar_type().as_integer().is_some() =>
+        Proposition::Equal(left_term, right_term)
+            if left_term.scalar_type().as_integer().is_some()
+                && right_term.scalar_type().as_integer().is_some() =>
         {
             if let (Some(lv), Some(rv)) = (
-                eval_scalar_as_math(l, lookup_value, lookup_read),
-                eval_scalar_as_math(r, lookup_value, lookup_read),
+                eval_scalar_as_math(left_term, lookup_value, lookup_read),
+                eval_scalar_as_math(right_term, lookup_value, lookup_read),
             ) {
                 return Some(lv == rv);
             }
@@ -953,22 +960,26 @@ impl Prover<'_> {
                 if !big_values.get(*id).is_some_and(Option::is_some) {
                     let evaluated = eval_scalar_as_math(
                         term,
-                        &|v| big_values.get(v).and_then(|slot| slot.as_ref().cloned()),
+                        &|value_id| {
+                            big_values
+                                .get(value_id)
+                                .and_then(|slot| slot.as_ref().cloned())
+                        },
                         &|read| {
                             read_values
                                 .iter()
                                 .find(|&&(candidate, _)| candidate == read)
-                                .map(|&(_, val)| val.clone())
+                                .map(|&(_, read_value)| read_value.clone())
                         },
                     );
-                    if let Some(val) = evaluated {
+                    if let Some(evaluated_value) = evaluated {
                         if let Some(slot) = big_values.get_mut(*id) {
-                            *slot = Some(val.clone());
+                            *slot = Some(evaluated_value.clone());
                         }
                         if let Some(integer) = scalar_type
                             .as_integer()
                             .and_then(fixed_non_address)
-                            .and_then(|ty| ty.compact_literal(&val))
+                            .and_then(|ty| ty.compact_literal(&evaluated_value))
                             && let Some(slot) = scalar_values.get_mut(*id)
                             && slot.is_none()
                         {
@@ -977,8 +988,9 @@ impl Prover<'_> {
                     }
                 }
                 if !scalar_values.get(*id).is_some_and(Option::is_some)
-                    && let Some(calculated) =
-                        known_scalar_value_with(term, |v| scalar_values.get(v).copied().flatten())
+                    && let Some(calculated) = known_scalar_value_with(term, |value_id| {
+                        scalar_values.get(value_id).copied().flatten()
+                    })
                     && let Some(slot) = scalar_values.get_mut(*id)
                 {
                     *slot = Some(calculated);
@@ -990,14 +1002,17 @@ impl Prover<'_> {
                     }
                 }
             }
-            let lookup_scalar = |v: ValueId| scalar_values.get(v).copied().flatten();
-            let lookup_value =
-                |v: ValueId| big_values.get(v).and_then(|slot| slot.as_ref().cloned());
+            let lookup_scalar = |value_id: ValueId| scalar_values.get(value_id).copied().flatten();
+            let lookup_value = |value_id: ValueId| {
+                big_values
+                    .get(value_id)
+                    .and_then(|slot| slot.as_ref().cloned())
+            };
             let lookup_read = |read: &ScalarTerm| {
                 read_values
                     .iter()
                     .find(|&&(candidate, _)| candidate == read)
-                    .map(|&(_, val)| val.clone())
+                    .map(|&(_, read_value)| read_value.clone())
             };
             // Confirm that the goal itself is violated by this assignment.
             if eval_proposition(goal, &lookup_scalar, &lookup_value, &lookup_read) != Some(false) {

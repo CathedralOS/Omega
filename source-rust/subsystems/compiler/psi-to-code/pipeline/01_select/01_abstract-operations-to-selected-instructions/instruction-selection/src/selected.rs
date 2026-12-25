@@ -15,8 +15,11 @@ pub enum OptimizedSelectionPipelineError {
 }
 
 impl std::fmt::Display for OptimizedSelectionPipelineError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "optimized instruction selection failed: {self:?}")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "optimized instruction selection failed: {self:?}"
+        )
     }
 }
 

@@ -140,12 +140,12 @@ pub enum TerminalStandardInput<'program> {
 }
 
 impl std::io::Read for TerminalStandardInput<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         match self {
-            Self::Stdin(stdin) => stdin.read(buf),
-            Self::File(file) => file.read(buf),
-            Self::Slice(cursor) => cursor.read(buf),
-            Self::Owned(cursor) => cursor.read(buf),
+            Self::Stdin(stdin) => stdin.read(buffer),
+            Self::File(file) => file.read(buffer),
+            Self::Slice(cursor) => cursor.read(buffer),
+            Self::Owned(cursor) => cursor.read(buffer),
         }
     }
 }

@@ -68,8 +68,8 @@ pub enum SelectedFunctionInvariantError {
 }
 
 impl std::fmt::Display for SelectedFunctionInvariantError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "selected function invariant violated: {self:?}")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "selected function invariant violated: {self:?}")
     }
 }
 
@@ -295,8 +295,8 @@ pub fn verify_selected_function_invariants_with_scratch(
                 if inst.id.0 as usize != seen_insts {
                     inst_ids_contiguous = false;
                     scratch.live_insts.prepare_len(seen_insts + 1);
-                    for i in 0..seen_insts {
-                        scratch.live_insts.insert(i as u32);
+                    for previous_index in 0..seen_insts {
+                        scratch.live_insts.insert(previous_index as u32);
                     }
                     scratch.live_insts.insert(inst.id.0);
                 }
@@ -339,16 +339,16 @@ pub fn verify_selected_function_invariants_with_scratch(
                     }
                 }
             }
-            for op in &inst.operands {
-                let reg = op.virtual_register;
+            for operand in &inst.operands {
+                let reg = operand.virtual_register;
                 scratch.referenced_vregs.insert(reg.0);
                 if !is_declared(reg, scratch) {
                     any_undeclared = true;
                 }
-                if op.access.writes() {
+                if operand.access.writes() {
                     scratch.defined_vregs.insert(reg.0);
                 }
-                if op.access.reads() && !scratch.defined_vregs.contains(reg.0) {
+                if operand.access.reads() && !scratch.defined_vregs.contains(reg.0) {
                     scratch.deferred_reads.push(reg.0);
                 }
             }
@@ -566,20 +566,20 @@ fn find_vreg_invariant_error(
     for block in &function.blocks {
         let term = terminator_instruction(&block.terminator);
         for inst in block.instructions.iter().chain(std::iter::once(term)) {
-            for op in &inst.operands {
-                if !is_declared(op.virtual_register) {
+            for operand in &inst.operands {
+                if !is_declared(operand.virtual_register) {
                     return Err(SelectedFunctionInvariantError::UndeclaredVirtualRegister {
                         machine,
                         instruction: inst.id,
-                        register: op.virtual_register,
+                        register: operand.virtual_register,
                     });
                 }
-                if op.access.reads() && !is_defined(op.virtual_register) {
+                if operand.access.reads() && !is_defined(operand.virtual_register) {
                     return Err(
                         SelectedFunctionInvariantError::UndefinedVirtualRegisterUse {
                             machine,
                             instruction: inst.id,
-                            register: op.virtual_register,
+                            register: operand.virtual_register,
                         },
                     );
                 }

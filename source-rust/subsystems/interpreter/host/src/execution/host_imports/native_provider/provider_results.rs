@@ -74,8 +74,9 @@ struct Scalar {
 }
 
 impl std::fmt::Debug for Scalar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NativeProviderScalar")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NativeProviderScalar")
             .field("reference", &self.lease.reference)
             .field("offset", &self.offset)
             .finish_non_exhaustive()

@@ -286,9 +286,9 @@ fn ntstatus_to_io_error(status: NtStatus) -> io::Error {
 fn encode_wide_component(name: &OsStr) -> io::Result<Vec<u16>> {
     let wide: Vec<u16> = name.encode_wide().collect();
     if wide.is_empty()
-        || wide
-            .iter()
-            .any(|&c| c == 0 || c == b'/' as u16 || c == b'\\' as u16 || c == b':' as u16)
+        || wide.iter().any(|&unit| {
+            unit == 0 || unit == b'/' as u16 || unit == b'\\' as u16 || unit == b':' as u16
+        })
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -1255,13 +1255,13 @@ impl DirInner {
                             | FILE_SYNCHRONOUS_IO_NONALERT,
                     ) {
                         Ok(created) => current = DirectoryHandle::Owned(created),
-                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                             current = DirectoryHandle::Owned(Self::open_child_dir_nofollow(
                                 current.as_raw_handle(),
                                 part,
                             )?);
                         }
-                        Err(err) => return Err(err),
+                        Err(error) => return Err(error),
                     }
                 }
                 Ok(())
@@ -1728,7 +1728,7 @@ impl DirInner {
         };
         let from_wide = encode_wide_component(from_leaf)?;
         let to_wide = encode_wide_component(to_leaf)?;
-        let src = nt_create_relative(
+        let source_handle = nt_create_relative(
             from_parent.as_raw_handle(),
             &from_wide,
             DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
@@ -1737,7 +1737,7 @@ impl DirInner {
             FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )?;
         if from_trailing_directory || to_trailing_directory {
-            let info = info_by_handle(src.as_raw_handle())?;
+            let info = info_by_handle(source_handle.as_raw_handle())?;
             let is_directory = (info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0)
                 && (info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0);
             if !is_directory {
@@ -1753,7 +1753,7 @@ impl DirInner {
             | FILE_RENAME_POSIX_SEMANTICS
             | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE;
         if rename_or_link_handle(
-            src.as_raw_handle(),
+            source_handle.as_raw_handle(),
             NT_FILE_RENAME_INFORMATION_EX,
             posix_flags,
             to_parent.as_raw_handle(),
@@ -1764,7 +1764,7 @@ impl DirInner {
             return Ok(());
         }
         rename_or_link_handle(
-            src.as_raw_handle(),
+            source_handle.as_raw_handle(),
             NT_FILE_RENAME_INFORMATION,
             1,
             to_parent.as_raw_handle(),
@@ -1804,7 +1804,7 @@ impl DirInner {
         }
         let src_wide = encode_wide_component(src_leaf)?;
         let dst_wide = encode_wide_component(dst_leaf)?;
-        let src = nt_create_relative(
+        let source_handle = nt_create_relative(
             src_parent.as_raw_handle(),
             &src_wide,
             FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
@@ -1813,7 +1813,7 @@ impl DirInner {
             FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )?;
         rename_or_link_handle(
-            src.as_raw_handle(),
+            source_handle.as_raw_handle(),
             NT_FILE_LINK_INFORMATION,
             0,
             dst_parent.as_raw_handle(),

@@ -1684,8 +1684,8 @@ pub(super) fn close_call_site(
                                                             .position(|tp| {
                                                                 tp.name.as_str(syntax) == p_name
                                                             })
-                                                            .and_then(|idx| {
-                                                                active_spec_args.get(idx)
+                                                            .and_then(|param_index| {
+                                                                active_spec_args.get(param_index)
                                                             })
                                                             .copied()
                                                             .or_else(|| {
@@ -1694,12 +1694,12 @@ pub(super) fn close_call_site(
                                                                     .consts
                                                                     .iter()
                                                                     .find_map(|record| {
-                                                                        let Item::Const(c) =
+                                                                        let Item::Const(constant_item) =
                                                                             syntax.items.item(record.item)
                                                                         else {
                                                                             return None;
                                                                         };
-                                                                        if c.name.as_str(syntax)
+                                                                        if constant_item.name.as_str(syntax)
                                                                             != p_name
                                                                         {
                                                                             return None;
@@ -1891,7 +1891,7 @@ pub(super) fn close_call_site(
                 for param_index in call_type_args.len()..callee_template.generic_param_count {
                     let Some(param_name) = callee_params
                         .get(param_index)
-                        .map(|p| p.name.as_str(syntax))
+                        .map(|param| param.name.as_str(syntax))
                     else {
                         all_ok = false;
                         break;
@@ -2175,10 +2175,10 @@ pub(super) fn close_call_site(
                         pack_type_reference_handle(arg.type_reference)
                     } else if let [single] = arg.path.as_ref()
                         && arg.application.is_none()
-                        && let Some(pos) = effective_caller_type_params
+                        && let Some(param_position) = effective_caller_type_params
                             .iter()
                             .position(|tp| tp.name.as_str(syntax) == single.as_str(syntax))
-                        && let Some(&forwarded) = caller_arg_refs.get(pos)
+                        && let Some(&forwarded) = caller_arg_refs.get(param_position)
                         && forwarded != 0
                     {
                         forwarded

@@ -194,10 +194,11 @@ pub(super) fn expand_math_relation_call_operands(
                 context, body_expr, inner_call,
             ) =>
         {
-            let [l, r] = syntax.expressions.expression_handles(inner_call.arguments) else {
+            let [left_arg, right_arg] = syntax.expressions.expression_handles(inner_call.arguments)
+            else {
                 return None;
             };
-            (*l, *r)
+            (*left_arg, *right_arg)
         }
         ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
             (comp.left, comp.right)
@@ -249,10 +250,11 @@ pub(super) fn expand_math_relation_call(
                 context, body_expr, inner_call,
             ) =>
         {
-            let [l, r] = syntax.expressions.expression_handles(inner_call.arguments) else {
+            let [left_arg, right_arg] = syntax.expressions.expression_handles(inner_call.arguments)
+            else {
                 return None;
             };
-            (*l, *r)
+            (*left_arg, *right_arg)
         }
         ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
             (comp.left, comp.right)
@@ -273,10 +275,10 @@ pub(super) fn expand_math_relation_call(
             return None;
         }
         let target = idents[0].as_str(syntax);
-        for (idx, &param_h) in param_handles.iter().enumerate() {
+        for (param_index, &param_h) in param_handles.iter().enumerate() {
             let param = syntax.items.mathematical_parameter(param_h);
             if param.name.as_str(syntax) == target {
-                return call_args.get(idx).copied();
+                return call_args.get(param_index).copied();
             }
         }
         None
@@ -317,7 +319,7 @@ pub(super) fn ensure_quotient_declaration(
             .entries
             .iter()
             .enumerate()
-            .find_map(|(idx, entry)| {
+            .find_map(|(entry_index, entry)| {
                 if let SignatureEntryKind::Quotient {
                     declaration,
                     carrier: entry_carrier,
@@ -327,7 +329,7 @@ pub(super) fn ensure_quotient_declaration(
                     && entry_carrier == carrier.data
                     && declaration.arena_index() == data_sym_raw
                 {
-                    Some((idx as u32, relation))
+                    Some((entry_index as u32, relation))
                 } else {
                     None
                 }
@@ -360,74 +362,75 @@ pub(super) fn ensure_quotient_declaration(
         .map(|ident| ident.as_str(syntax))
         .unwrap_or("equivalent");
 
-    let (rel_left_op, rel_right_op) = {
-        let mut custom = None;
-        if let Some(relation) = context.resolved.quotient_relation(data_sym_raw)
-            && let Some(math_def) =
-                context
-                    .resolved
-                    .mathematical_definitions
-                    .iter()
-                    .find_map(|&(symbol, handle)| {
-                        (symbol == relation).then(|| syntax.root_mathematical_definition(handle))
-                    })
-            && let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
-                math_def.body
-            && let Some((body_left, body_right)) = match syntax.expressions.expression(body_expr) {
-                ExpressionNode::Call(inner_call)
-                    if crate::side_table_lowering::contracts::is_identity(
-                        context, body_expr, inner_call,
-                    ) =>
-                {
-                    let [l, r] = syntax.expressions.expression_handles(inner_call.arguments) else {
-                        return None;
-                    };
-                    Some((*l, *r))
-                }
-                ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
-                    Some((comp.left, comp.right))
-                }
-                _ => None,
-            }
+    let (rel_left_op, rel_right_op) =
         {
-            let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
-            if param_handles.len() == 2 {
-                let p0 = syntax
-                    .items
-                    .mathematical_parameter(param_handles[0])
-                    .name
-                    .as_str(syntax)
-                    .to_owned();
-                let p1 = syntax
-                    .items
-                    .mathematical_parameter(param_handles[1])
-                    .name
-                    .as_str(syntax)
-                    .to_owned();
-                let rel_bindings = vec![
-                    (p0.clone(), Value::Term(Operand::Formal(0))),
-                    (p1.clone(), Value::Term(Operand::Formal(1))),
-                ];
-                let mut reader = Reader {
-                    context,
-                    carrier,
-                    signature,
-                    binders: vec![p0.as_str(), p1.as_str()],
-                    applications: Vec::new(),
-                    declared_functions: Vec::new(),
-                    inline_reduce: true,
-                };
-                if let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (
-                    reader.proof_value(body_left, &rel_bindings, 0),
-                    reader.proof_value(body_right, &rel_bindings, 0),
-                ) {
-                    drop(reader);
-                    custom = Some((left_op, right_op));
+            let mut custom = None;
+            if let Some(relation) = context.resolved.quotient_relation(data_sym_raw)
+                && let Some(math_def) = context.resolved.mathematical_definitions.iter().find_map(
+                    |&(symbol, handle)| {
+                        (symbol == relation).then(|| syntax.root_mathematical_definition(handle))
+                    },
+                )
+                && let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
+                    math_def.body
+                && let Some((body_left, body_right)) =
+                    match syntax.expressions.expression(body_expr) {
+                        ExpressionNode::Call(inner_call)
+                            if crate::side_table_lowering::contracts::is_identity(
+                                context, body_expr, inner_call,
+                            ) =>
+                        {
+                            let [left_arg, right_arg] =
+                                syntax.expressions.expression_handles(inner_call.arguments)
+                            else {
+                                return None;
+                            };
+                            Some((*left_arg, *right_arg))
+                        }
+                        ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
+                            Some((comp.left, comp.right))
+                        }
+                        _ => None,
+                    }
+            {
+                let param_handles = syntax.items.mathematical_parameters(math_def.parameters);
+                if param_handles.len() == 2 {
+                    let p0 = syntax
+                        .items
+                        .mathematical_parameter(param_handles[0])
+                        .name
+                        .as_str(syntax)
+                        .to_owned();
+                    let p1 = syntax
+                        .items
+                        .mathematical_parameter(param_handles[1])
+                        .name
+                        .as_str(syntax)
+                        .to_owned();
+                    let rel_bindings = vec![
+                        (p0.clone(), Value::Term(Operand::Formal(0))),
+                        (p1.clone(), Value::Term(Operand::Formal(1))),
+                    ];
+                    let mut reader = Reader {
+                        context,
+                        carrier,
+                        signature,
+                        binders: vec![p0.as_str(), p1.as_str()],
+                        applications: Vec::new(),
+                        declared_functions: Vec::new(),
+                        inline_reduce: true,
+                    };
+                    if let (Some(Value::Term(left_op)), Some(Value::Term(right_op))) = (
+                        reader.proof_value(body_left, &rel_bindings, 0),
+                        reader.proof_value(body_right, &rel_bindings, 0),
+                    ) {
+                        drop(reader);
+                        custom = Some((left_op, right_op));
+                    }
                 }
             }
-        }
-        custom.unwrap_or((Operand::Formal(0), Operand::Formal(1)))
-    };
+            custom.unwrap_or((Operand::Formal(0), Operand::Formal(1)))
+        };
     let rel_left_term = carrier.term(signature, &rel_left_op, 2);
     let rel_right_term = carrier.term(signature, &rel_right_op, 2);
     let type0 = signature
@@ -471,11 +474,11 @@ pub(super) fn ensure_quotient_declaration(
             .iter()
             .enumerate()
             .rev()
-            .find_map(|(idx, entry)| {
+            .find_map(|(entry_index, entry)| {
                 (matches!(entry.kind, SignatureEntryKind::Statement { .. })
                     && (entry.name == member_name
                         || entry.name.ends_with(&format!("::{member_name}"))))
-                .then_some(idx as u32)
+                .then_some(entry_index as u32)
             })
     };
     if quotient.equivalence.is_some() {
@@ -484,40 +487,40 @@ pub(super) fn ensure_quotient_declaration(
         if let Item::Conformance(conformance) = syntax.items.item(conf_handle) {
             let conf_name = conformance.alias.as_ref()?.as_str(syntax);
             let dummy_id = MachineId::new(1).expect("1 is nonzero");
-            fn subst_operand(op: &Operand, first: usize, second: usize) -> Operand {
-                match op {
+            fn subst_operand(operand: &Operand, first: usize, second: usize) -> Operand {
+                match operand {
                     Operand::Formal(0) => Operand::Formal(first),
                     Operand::Formal(1) => Operand::Formal(second),
                     Operand::Formal(other) => Operand::Formal(*other),
-                    Operand::CaseField(idx) => Operand::CaseField(*idx),
+                    Operand::CaseField(field_index) => Operand::CaseField(*field_index),
                     Operand::Constructor(case, args) => Operand::Constructor(
                         *case,
                         args.iter()
-                            .map(|a| subst_operand(a, first, second))
+                            .map(|argument| subst_operand(argument, first, second))
                             .collect(),
                     ),
                     Operand::Apply(decl, args) => Operand::Apply(
                         *decl,
                         args.iter()
-                            .map(|a| subst_operand(a, first, second))
+                            .map(|argument| subst_operand(argument, first, second))
                             .collect(),
                     ),
                     Operand::ApplyVar(slot, args) => Operand::ApplyVar(
                         *slot,
                         args.iter()
-                            .map(|a| subst_operand(a, first, second))
+                            .map(|argument| subst_operand(argument, first, second))
                             .collect(),
                     ),
                     Operand::Record(decl, fields) => Operand::Record(
                         *decl,
                         fields
                             .iter()
-                            .map(|a| subst_operand(a, first, second))
+                            .map(|argument| subst_operand(argument, first, second))
                             .collect(),
                     ),
-                    Operand::Field(recv, idx, count) => Operand::Field(
+                    Operand::Field(recv, field_index, count) => Operand::Field(
                         std::sync::Arc::new(subst_operand(recv, first, second)),
-                        *idx,
+                        *field_index,
                         *count,
                     ),
                 }
@@ -840,12 +843,12 @@ pub(super) fn append_law(
                                 context, body_expr, inner_call,
                             ) =>
                         {
-                            let [l, r] =
+                            let [left_arg, right_arg] =
                                 syntax.expressions.expression_handles(inner_call.arguments)
                             else {
                                 return Err(invalid());
                             };
-                            Some((*l, *r))
+                            Some((*left_arg, *right_arg))
                         }
                         ExpressionNode::Binary(comp) if comp.operator == BinaryOperator::Equal => {
                             Some((comp.left, comp.right))
@@ -891,40 +894,40 @@ pub(super) fn append_law(
             }
             custom.unwrap_or((Operand::Formal(0), Operand::Formal(1)))
         };
-        fn subst_op_operands(op: &Operand, first: &Operand, second: &Operand) -> Operand {
-            match op {
+        fn subst_op_operands(operand: &Operand, first: &Operand, second: &Operand) -> Operand {
+            match operand {
                 Operand::Formal(0) => first.clone(),
                 Operand::Formal(1) => second.clone(),
                 Operand::Formal(other) => Operand::Formal(*other),
-                Operand::CaseField(idx) => Operand::CaseField(*idx),
+                Operand::CaseField(field_index) => Operand::CaseField(*field_index),
                 Operand::Constructor(case, args) => Operand::Constructor(
                     *case,
                     args.iter()
-                        .map(|a| subst_op_operands(a, first, second))
+                        .map(|argument| subst_op_operands(argument, first, second))
                         .collect(),
                 ),
                 Operand::Apply(decl, args) => Operand::Apply(
                     *decl,
                     args.iter()
-                        .map(|a| subst_op_operands(a, first, second))
+                        .map(|argument| subst_op_operands(argument, first, second))
                         .collect(),
                 ),
                 Operand::ApplyVar(slot, args) => Operand::ApplyVar(
                     *slot,
                     args.iter()
-                        .map(|a| subst_op_operands(a, first, second))
+                        .map(|argument| subst_op_operands(argument, first, second))
                         .collect(),
                 ),
                 Operand::Record(decl, fields) => Operand::Record(
                     *decl,
                     fields
                         .iter()
-                        .map(|a| subst_op_operands(a, first, second))
+                        .map(|argument| subst_op_operands(argument, first, second))
                         .collect(),
                 ),
-                Operand::Field(recv, idx, count) => Operand::Field(
+                Operand::Field(recv, field_index, count) => Operand::Field(
                     std::sync::Arc::new(subst_op_operands(recv, first, second)),
-                    *idx,
+                    *field_index,
                     *count,
                 ),
             }
@@ -965,7 +968,8 @@ pub(super) fn append_law(
                             && crate::side_table_lowering::contracts::is_identity(
                                 context, expr, call,
                             )
-                            && let [l, r] = syntax.expressions.expression_handles(call.arguments)
+                            && let [left_arg, right_arg] =
+                                syntax.expressions.expression_handles(call.arguments)
                         {
                             let mut reader = Reader {
                                 context,
@@ -976,12 +980,16 @@ pub(super) fn append_law(
                                 declared_functions: Vec::new(),
                                 inline_reduce: true,
                             };
-                            if let (Some(Value::Term(lo)), Some(Value::Term(ro))) = (
-                                reader.proof_value(*l, &bnd, 0),
-                                reader.proof_value(*r, &bnd, 0),
+                            if let (Some(Value::Term(left_term)), Some(Value::Term(ro))) = (
+                                reader.proof_value(*left_arg, &bnd, 0),
+                                reader.proof_value(*right_arg, &bnd, 0),
                             ) {
                                 drop(reader);
-                                expected_premises.push(carrier.equation(signature, &(lo, ro), 2));
+                                expected_premises.push(carrier.equation(
+                                    signature,
+                                    &(left_term, ro),
+                                    2,
+                                ));
                             }
                         }
                     }
@@ -1200,14 +1208,14 @@ pub(super) fn append_law(
         if req_params.len() != machine_params.len() {
             return Err(invalid());
         }
-        for (idx, &req_param_h) in req_params.iter().enumerate() {
+        for (param_index, &req_param_h) in req_params.iter().enumerate() {
             let req_param_name = syntax
                 .items
                 .state_parameter(req_param_h)
                 .name
                 .as_str(syntax)
                 .to_owned();
-            if let Some((_, existing_value)) = bindings.get(idx).cloned() {
+            if let Some((_, existing_value)) = bindings.get(param_index).cloned() {
                 bindings.push((req_param_name, existing_value));
             }
         }
@@ -1306,12 +1314,15 @@ pub(super) fn append_law(
                     && crate::side_table_lowering::contracts::is_identity(
                         context, *inner_h, inner_call,
                     )
-                    && let [l, r] = syntax.expressions.expression_handles(inner_call.arguments)
+                    && let [left_arg, right_arg] =
+                        syntax.expressions.expression_handles(inner_call.arguments)
                 {
-                    let Some(Value::Term(left)) = reader.proof_value(*l, &bindings, 0) else {
+                    let Some(Value::Term(left)) = reader.proof_value(*left_arg, &bindings, 0)
+                    else {
                         return Err(invalid());
                     };
-                    let Some(Value::Term(right)) = reader.proof_value(*r, &bindings, 0) else {
+                    let Some(Value::Term(right)) = reader.proof_value(*right_arg, &bindings, 0)
+                    else {
                         return Err(invalid());
                     };
                     (left, right)
@@ -1454,7 +1465,7 @@ pub(super) fn append_law(
             within_law_data = Some(within_info);
             LawProof::Direct(LawCase::default())
         } else {
-            let p = lower_law_proof_with_fuel(
+            let proof_result = lower_law_proof_with_fuel(
                 context,
                 &carrier,
                 signature,
@@ -1470,7 +1481,7 @@ pub(super) fn append_law(
             if let Some(refusal) = fuel_ctx.refusal.take() {
                 return Err(refusal);
             }
-            p.ok_or_else(invalid)?
+            proof_result.ok_or_else(invalid)?
         }
     } else {
         let citations = cited
@@ -1809,8 +1820,9 @@ impl<'syntax> Reader<'_, '_, 'syntax> {
                     if !local.initial_value.is_valid() {
                         return None;
                     }
-                    let val = self.proof_value(local.initial_value, &local_bindings, 0)?;
-                    local_bindings.push((local.name.as_str(syntax).to_owned(), val));
+                    let initial_value =
+                        self.proof_value(local.initial_value, &local_bindings, 0)?;
+                    local_bindings.push((local.name.as_str(syntax).to_owned(), initial_value));
                     continue;
                 }
                 StatementNode::Call(statement) => {

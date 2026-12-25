@@ -441,10 +441,10 @@ impl Expression {
             Operation::BoundaryCall {
                 boundary,
                 arguments,
-                result: AbstractBoundaryResult::Scalar(res),
+                result: AbstractBoundaryResult::Scalar(scalar_result),
                 suspension_crossing: None,
                 ..
-            } if res.scalar_type == ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
+            } if scalar_result.scalar_type == ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
                 let Some(CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
                     operation,
                     format: IeeeFloatFormat::Binary32,
@@ -485,7 +485,7 @@ impl Expression {
                 let left = self.vector(*left)?;
                 let right = self.vector(*right)?;
                 (
-                    res.value,
+                    scalar_result.value,
                     Value::Vector(self.push(Node::Binary(opcode, left, right))),
                 )
             }
@@ -819,8 +819,8 @@ impl CountedLoop {
                         return None;
                     }
                     value_aliases.insert(binding.parameter, root_arg);
-                    if let Some(&val) = expression.values.get(&root_arg) {
-                        expression.values.insert(binding.parameter, val);
+                    if let Some(&value) = expression.values.get(&root_arg) {
+                        expression.values.insert(binding.parameter, value);
                     }
                 }
                 for binding in edge_structural {
@@ -879,8 +879,8 @@ impl CountedLoop {
         let body_index = body
             .parameters
             .iter()
-            .find(|p| resolve_val(p.value) == *header_index)
-            .map_or(*header_index, |p| p.value);
+            .find(|parameter| resolve_val(parameter.value) == *header_index)
+            .map_or(*header_index, |parameter| parameter.value);
 
         // Determine whether the body is straight-line or a single abs-diff diamond.
         let (prefix_ops, diamond, tail_block) =
@@ -997,8 +997,8 @@ impl CountedLoop {
             let mapped = body
                 .parameters
                 .iter()
-                .find(|p| resolve_val(p.value) == header_acc)
-                .map_or(header_acc, |p| p.value);
+                .find(|parameter| resolve_val(parameter.value) == header_acc)
+                .map_or(header_acc, |parameter| parameter.value);
             expression.values.insert(mapped, Value::Accumulator);
             mapped
         });
@@ -1006,7 +1006,7 @@ impl CountedLoop {
         // Locate the unit increment `index + 1u` in `tail_ops`.
         let mut inc_one = None;
         let mut inc_pos = None;
-        for (pos, op) in tail_ops.iter().enumerate() {
+        for (operation_position, operation) in tail_ops.iter().enumerate() {
             if let Operation::IntegerArithmetic {
                 result,
                 arithmetic,
@@ -1014,14 +1014,14 @@ impl CountedLoop {
                 right,
                 scalar_type,
                 ..
-            } = op
+            } = operation
                 && *result == next_index
                 && arithmetic.is(Overflow::Exact, Arithmetic::Add)
                 && scalar_type.sign() == IntegerSign::Unsigned
                 && matches!(scalar_type.bits(), Some(32 | 64))
                 && *left == body_index
             {
-                let one_pos = tail_ops[..pos].iter().position(|prev| {
+                let one_pos = tail_ops[..operation_position].iter().position(|prev| {
                     matches!(
                         prev,
                         Operation::IntegerConstant {
@@ -1033,7 +1033,7 @@ impl CountedLoop {
                     )
                 })?;
                 inc_one = Some(one_pos);
-                inc_pos = Some(pos);
+                inc_pos = Some(operation_position);
                 break;
             }
         }
@@ -1070,8 +1070,8 @@ impl CountedLoop {
         }
 
         // Evaluate prefix operations (before diamond, if any).
-        for op in prefix_ops {
-            expression.operation(op, plan, header, context, &place_aliases, body_index)?;
+        for operation in prefix_ops {
+            expression.operation(operation, plan, header, context, &place_aliases, body_index)?;
         }
         if let Some(matched) = diamond {
             expression.apply_difference(matched.result, matched.pattern)?;
@@ -1081,8 +1081,8 @@ impl CountedLoop {
         let mut map_store: Option<(Array, ValueId, ScalarType)> = None;
         let mut reduction_term: Option<ValueId> = None;
 
-        for (pos, op) in tail_ops.iter().enumerate() {
-            if pos == inc_one || pos == inc_pos {
+        for (operation_position, operation) in tail_ops.iter().enumerate() {
+            if operation_position == inc_one || operation_position == inc_pos {
                 continue;
             }
             if let Some((_, _, next_acc)) = acc_info {
@@ -1093,7 +1093,7 @@ impl CountedLoop {
                     left,
                     right,
                     ..
-                } = op
+                } = operation
                     && *result == next_acc
                     && arithmetic.is(Overflow::Wrapping, Arithmetic::Add)
                     && scalar_type.bits() == Some(32)
@@ -1117,7 +1117,7 @@ impl CountedLoop {
                 path,
                 value,
                 ..
-            } = op
+            } = operation
             {
                 if map_store.is_some() {
                     return None;
@@ -1137,7 +1137,7 @@ impl CountedLoop {
                 map_store = Some((output, value.value, value.scalar_type));
                 continue;
             }
-            expression.operation(op, plan, header, context, &place_aliases, body_index)?;
+            expression.operation(operation, plan, header, context, &place_aliases, body_index)?;
         }
 
         if let Some((_, acc_local, _)) = acc_info {

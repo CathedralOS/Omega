@@ -1777,15 +1777,15 @@ pub(super) fn resolve_type_parameter_types(
                 contract: Some(prop_sig),
             } => {
                 for &handle in ast.items.state_parameters(prop_sig.parameters) {
-                    let p = ast.items.state_parameter(handle);
-                    if p.type_reference.is_valid() {
+                    let parameter = ast.items.state_parameter(handle);
+                    if parameter.type_reference.is_valid() {
                         resolve_type_reference(
                             ast,
                             sink,
                             symbols,
                             scope,
                             source_id,
-                            p.type_reference,
+                            parameter.type_reference,
                         );
                     }
                 }

@@ -800,7 +800,7 @@ mod tests {
             variant: variant.into(),
             payload: fields
                 .into_iter()
-                .map(|(k, v)| (k.to_string(), v))
+                .map(|(field_name, field_value)| (field_name.to_string(), field_value))
                 .collect(),
         };
         assert_eq!(

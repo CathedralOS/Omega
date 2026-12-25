@@ -70,7 +70,7 @@ impl<Id: arena::NumericId, T> Rows<Id, T> {
     fn insert(&mut self, id: Id, value: T) -> Checked<Option<T>> {
         let index = usize::try_from(id.get())
             .ok()
-            .filter(|i| *i <= 65_536)
+            .filter(|raw_index| *raw_index <= 65_536)
             .ok_or("partition exceeds its dense identity budget")?;
         while self.0.len() < index {
             self.0.push(None);
@@ -286,10 +286,14 @@ impl Boolean {
         use std::cmp::Ordering;
         Ok(match self {
             Self::Literal(value) => Some(*value),
-            Self::Equal(a, b) => bounds.compare(a, b)?.map(|order| order == Ordering::Equal),
-            Self::Less(a, b) => bounds.compare(a, b)?.map(|order| order == Ordering::Less),
-            Self::AtMost(a, b) => bounds
-                .compare(a, b)?
+            Self::Equal(left, right) => bounds
+                .compare(left, right)?
+                .map(|order| order == Ordering::Equal),
+            Self::Less(left, right) => bounds
+                .compare(left, right)?
+                .map(|order| order == Ordering::Less),
+            Self::AtMost(left, right) => bounds
+                .compare(left, right)?
                 .map(|order| order != Ordering::Greater),
             Self::Not(inner) => inner.known(bounds)?.map(|value| !value),
         })
@@ -298,11 +302,15 @@ impl Boolean {
     fn assume(&self, value: bool, bounds: &mut Bounds) {
         match (self, value) {
             (Self::Not(inner), value) => inner.assume(!value, bounds),
-            (Self::Less(a, b) | Self::AtMost(a, b), true) => bounds.order(a.clone(), b.clone()),
-            (Self::Less(a, b) | Self::AtMost(a, b), false) => bounds.order(b.clone(), a.clone()),
-            (Self::Equal(a, b), true) => {
-                bounds.order(a.clone(), b.clone());
-                bounds.order(b.clone(), a.clone());
+            (Self::Less(left, right) | Self::AtMost(left, right), true) => {
+                bounds.order(left.clone(), right.clone())
+            }
+            (Self::Less(left, right) | Self::AtMost(left, right), false) => {
+                bounds.order(right.clone(), left.clone())
+            }
+            (Self::Equal(left, right), true) => {
+                bounds.order(left.clone(), right.clone());
+                bounds.order(right.clone(), left.clone());
             }
             _ => {}
         }
@@ -329,7 +337,7 @@ impl<K: Ord, V> SortedMap<K, V> {
 
     fn get(&self, key: &K) -> Option<&V> {
         self.0
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
             .map(|position| &self.0[position].1)
     }
@@ -343,7 +351,10 @@ impl<K: Ord, V> SortedMap<K, V> {
             self.0.push((key, value));
             return None;
         }
-        match self.0.binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self
+            .0
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
             Ok(position) => Some(std::mem::replace(&mut self.0[position].1, value)),
             Err(position) => {
                 self.0.insert(position, (key, value));
@@ -354,13 +365,13 @@ impl<K: Ord, V> SortedMap<K, V> {
 
     fn remove(&mut self, key: &K) -> Option<V> {
         self.0
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
             .map(|position| self.0.remove(position).1)
     }
 
     fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.0.iter().map(|(k, v)| (k, v))
+        self.0.iter().map(|(key, value)| (key, value))
     }
 }
 
@@ -413,7 +424,7 @@ impl Flow {
             .ok_or("projected field has no original record")?
             .select(module, path)?;
         match slot {
-            Slot::Record(r) => Ok(r),
+            Slot::Record(record) => Ok(record),
             _ => Err("interval output path does not name a record"),
         }
     }
@@ -447,15 +458,15 @@ impl Flow {
         &mut self,
         module: &TerminalModule,
         types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
-        op: &Operation,
+        operation: &Operation,
         algebra: &ContentAlgebra,
     ) -> Checked<()> {
-        let callee = op
+        let callee = operation
             .kind
             .direct_callee()
             .and_then(|id| module.machine(id))
             .ok_or("partition call names an absent machine")?;
-        let arguments = op.kind.structural_arguments();
+        let arguments = operation.kind.structural_arguments();
         if arguments.len() != callee.structural_parameters.len() {
             return Err("partition call changes its structural arity");
         }
@@ -503,7 +514,7 @@ impl Flow {
                 );
             }
         }
-        let result = op.result.as_structural();
+        let result = operation.result.as_structural();
         let returned = result.map(|result| Record {
             ty: result.structural_type,
             fields: Fields::Stored(result.place, Vec::new()),
@@ -557,7 +568,7 @@ impl Flow {
         }
         if let (Some(result), Some(returned)) = (result, returned) {
             self.storage.insert(result.place, returned)?;
-        } else if let Some(result) = op.result.as_scalar()
+        } else if let Some(result) = operation.result.as_scalar()
             && let ScalarType::Integer(integer) = result.scalar_type
         {
             let term = embed(ScalarTerm::Value {
@@ -568,7 +579,7 @@ impl Flow {
                 self.bounds.nonnegative(term.clone());
             }
             self.values.insert(result.id, term)?;
-            self.assume_scalar_guarantees(op, callee, &result)?;
+            self.assume_scalar_guarantees(operation, callee, &result)?;
         }
         Ok(())
     }
@@ -578,13 +589,13 @@ impl Flow {
     /// else, such as a structural place, is left out.
     fn assume_scalar_guarantees(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         callee: &TerminalMachine,
         result: &terminal_psi::ValueDeclaration,
     ) -> Checked<()> {
         let (Op::Call { arguments, .. }
         | Op::CallStructuralScalar { arguments, .. }
-        | Op::CallStructuralWithScalarArguments { arguments, .. }) = &op.kind
+        | Op::CallStructuralWithScalarArguments { arguments, .. }) = &operation.kind
         else {
             return Ok(());
         };
@@ -667,11 +678,11 @@ impl Flow {
         &mut self,
         module: &TerminalModule,
         types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
-        op: &Operation,
+        operation: &Operation,
         algebra: &ContentAlgebra,
     ) -> Checked<()> {
         let scalar = |flow: &mut Self, value| -> Checked<()> {
-            let result = op
+            let result = operation
                 .result
                 .as_scalar()
                 .ok_or("partition scalar operation has no result")?;
@@ -684,26 +695,26 @@ impl Flow {
             Ok(())
         };
         let boolean = |flow: &mut Self, value| -> Checked<()> {
-            let result = op
+            let result = operation
                 .result
                 .as_scalar()
                 .ok_or("partition comparison has no result")?;
             flow.booleans.insert(result.id, value)?;
             Ok(())
         };
-        match &op.kind {
+        match &operation.kind {
             Op::DecomposeStructuralValue { subject: opened } => {
                 let record = self.argument(module, opened)?;
                 self.open(record)
             }
-            kind if kind.direct_callee().is_some() => self.call(module, types, op, algebra),
+            kind if kind.direct_callee().is_some() => self.call(module, types, operation, algebra),
             // A boundary call given only scalars and returning nothing can
             // neither receive nor produce a record.
             Op::BoundaryCall {
                 structural_arguments,
                 ..
             } if structural_arguments.is_empty()
-                && op.result == terminal_psi::OperationResult::Unit =>
+                && operation.result == terminal_psi::OperationResult::Unit =>
             {
                 Ok(())
             }
@@ -748,15 +759,21 @@ impl Flow {
             Op::BooleanEqual { left, right } => {
                 // A boolean this proof knows nothing about, such as a `bool`
                 // parameter, decides no geometry: both branches are checked.
-                let (Some(a), Some(b)) = (self.booleans.get(left), self.booleans.get(right)) else {
+                let (Some(left_predicate), Some(right_predicate)) =
+                    (self.booleans.get(left), self.booleans.get(right))
+                else {
                     return Ok(());
                 };
-                let Some(predicate) = (match (a, b) {
-                    (Boolean::Literal(true), x) | (x, Boolean::Literal(true)) => Some(x.clone()),
-                    (Boolean::Literal(false), x) | (x, Boolean::Literal(false)) => Some(match x {
-                        Boolean::Not(inner) => (**inner).clone(),
-                        other => Boolean::Not(Box::new(other.clone())),
-                    }),
+                let Some(predicate) = (match (left_predicate, right_predicate) {
+                    (Boolean::Literal(true), other) | (other, Boolean::Literal(true)) => {
+                        Some(other.clone())
+                    }
+                    (Boolean::Literal(false), other) | (other, Boolean::Literal(false)) => {
+                        Some(match other {
+                            Boolean::Not(inner) => (**inner).clone(),
+                            negated => Boolean::Not(Box::new(negated.clone())),
+                        })
+                    }
                     _ => None,
                 }) else {
                     return Ok(());
@@ -764,7 +781,7 @@ impl Flow {
                 boolean(self, predicate)
             }
             Op::EstablishRecord { fields } => {
-                let out = op
+                let out = operation
                     .result
                     .as_structural()
                     .ok_or("partition constructor has no record")?;
@@ -794,7 +811,7 @@ impl Flow {
                 Ok(())
             }
             Op::MoveStructuralValue { source } => {
-                let out = op
+                let out = operation
                     .result
                     .as_structural()
                     .ok_or("partition move has no result")?;
@@ -805,7 +822,7 @@ impl Flow {
             // `let name: T = value;` declares a home and then fills it whole.
             // The home holds the same record afterwards, like an owned move.
             Op::EstablishStructuralLocal {} => {
-                let out = op
+                let out = operation
                     .result
                     .as_structural()
                     .ok_or("partition local has no home")?;
@@ -832,7 +849,7 @@ impl Flow {
                 path,
                 field,
             } => {
-                let out = op
+                let out = operation
                     .result
                     .as_structural()
                     .ok_or("partition field move has no result")?;
@@ -854,28 +871,36 @@ impl Flow {
         }
     }
 
-    fn assume_requirement(&mut self, p: &Proposition) -> Checked<()> {
-        let Some((left, right, equal)) = (match p {
-            Proposition::Equal(a, b)
-            | Proposition::LessOrEqual(a, b)
-            | Proposition::LessThan(a, b) => {
-                let (Ok(a), Ok(b)) = (embed_exact(a, 0), embed_exact(b, 0)) else {
+    fn assume_requirement(&mut self, proposition: &Proposition) -> Checked<()> {
+        let Some((left, right, equal)) = (match proposition {
+            Proposition::Equal(left, right)
+            | Proposition::LessOrEqual(left, right)
+            | Proposition::LessThan(left, right) => {
+                let (Ok(embedded_left), Ok(embedded_right)) =
+                    (embed_exact(left, 0), embed_exact(right, 0))
+                else {
                     return Ok(());
                 };
-                if closed_predicates::check_integer_math_term_size(&a, &b).is_err() {
+                if closed_predicates::check_integer_math_term_size(&embedded_left, &embedded_right)
+                    .is_err()
+                {
                     return Ok(());
                 }
-                Some((a, b, matches!(p, Proposition::Equal(..))))
+                Some((
+                    embedded_left,
+                    embedded_right,
+                    matches!(proposition, Proposition::Equal(..)),
+                ))
             }
-            Proposition::IntegerMathEqual(a, b)
-            | Proposition::IntegerMathLessOrEqual(a, b)
-            | Proposition::IntegerMathLessThan(a, b) => {
-                closed_predicates::check_integer_math_term_size(a, b)
+            Proposition::IntegerMathEqual(left, right)
+            | Proposition::IntegerMathLessOrEqual(left, right)
+            | Proposition::IntegerMathLessThan(left, right) => {
+                closed_predicates::check_integer_math_term_size(left, right)
                     .map_err(|_| "interval assumption exceeds its proof budget")?;
                 Some((
-                    normalize_entry_math_term(a, 0)?,
-                    normalize_entry_math_term(b, 0)?,
-                    matches!(p, Proposition::IntegerMathEqual(..)),
+                    normalize_entry_math_term(left, 0)?,
+                    normalize_entry_math_term(right, 0)?,
+                    matches!(proposition, Proposition::IntegerMathEqual(..)),
                 ))
             }
             _ => None,
@@ -901,8 +926,8 @@ impl Flow {
         if depth > 128 {
             return Err("content projection expression is too deep");
         }
-        let next = |flow: &mut Self, x| {
-            flow.coordinate(module, types, record, x, depth + 1)
+        let next = |flow: &mut Self, subexpression| {
+            flow.coordinate(module, types, record, subexpression, depth + 1)
                 .map(Box::new)
         };
         checked(match expr {
@@ -940,13 +965,13 @@ impl Flow {
                 lit.parse::<u128>()
                     .map_err(|_| "projection literal exceeds the supported projection budget")?,
             )),
-            Expr::Successor(a) => Term::Add(
-                next(self, a)?,
+            Expr::Successor(operand) => Term::Add(
+                next(self, operand)?,
                 Box::new(Term::literal(IntegerValue::Unsigned(1))),
             ),
-            Expr::Add(a, b) => Term::Add(next(self, a)?, next(self, b)?),
-            Expr::Subtract(a, b) => Term::Subtract(next(self, a)?, next(self, b)?),
-            Expr::Multiply(a, b) => Term::Multiply(next(self, a)?, next(self, b)?),
+            Expr::Add(left, right) => Term::Add(next(self, left)?, next(self, right)?),
+            Expr::Subtract(left, right) => Term::Subtract(next(self, left)?, next(self, right)?),
+            Expr::Multiply(left, right) => Term::Multiply(next(self, left)?, next(self, right)?),
             Expr::SubjectField(_) => {
                 return Err("content partition requires an evaluated natural field");
             }
@@ -976,11 +1001,9 @@ fn opens_parameter(
             && subject.path.is_empty()
             && subject.access == StructuralAccess::Owned
     };
-    if entry
-        .operations
-        .iter()
-        .any(|op| matches!(&op.kind, Op::DecomposeStructuralValue { subject } if whole(subject)))
-    {
+    if entry.operations.iter().any(|operation| {
+        matches!(&operation.kind, Op::DecomposeStructuralValue { subject } if whole(subject))
+    }) {
         return Ok(true);
     }
     if !entry.operations.is_empty() {
@@ -1014,7 +1037,7 @@ fn opens_parameter(
 /// preconditions may be weakened: every remaining case must prove the law.
 fn assume(
     mut flow: Flow,
-    p: &Proposition,
+    proposition: &Proposition,
     depth: usize,
     remaining: &mut usize,
 ) -> Checked<Vec<Flow>> {
@@ -1024,7 +1047,7 @@ fn assume(
     *remaining = remaining
         .checked_sub(1 + flow.bounds.len() + flow.storage.0.len())
         .ok_or("content partition exceeds its receiving work budget")?;
-    match p {
+    match proposition {
         Proposition::Falsehood => Ok(Vec::new()),
         Proposition::Disjunction(arms) => {
             let mut cases = Vec::new();
@@ -1038,7 +1061,7 @@ fn assume(
         }
         Proposition::Conjunction(parts) => assume_all(vec![flow], parts, depth + 1, remaining),
         _ => {
-            flow.assume_requirement(p)?;
+            flow.assume_requirement(proposition)?;
             Ok(vec![flow])
         }
     }
@@ -1050,10 +1073,10 @@ fn assume_all(
     depth: usize,
     remaining: &mut usize,
 ) -> Checked<Vec<Flow>> {
-    for p in predicates {
+    for predicate in predicates {
         let mut next = Vec::new();
         for flow in flows {
-            next.extend(assume(flow, p, depth, remaining)?);
+            next.extend(assume(flow, predicate, depth, remaining)?);
         }
         flows = next;
     }
@@ -1075,8 +1098,10 @@ pub(super) fn check(
                 id: param.id,
                 scalar_type: param.scalar_type,
             })?;
-            if matches!(param.scalar_type,ScalarType::Integer(i) if i.sign()==IntegerSign::Unsigned)
-            {
+            if matches!(
+                param.scalar_type,
+                ScalarType::Integer(integer) if integer.sign() == IntegerSign::Unsigned
+            ) {
                 initial.bounds.nonnegative(term.clone());
             }
             initial.values.insert(param.id, term)?;
@@ -1127,14 +1152,14 @@ pub(super) fn check(
             remaining = remaining
                 .checked_sub(block.operations.len() + 1)
                 .ok_or("content partition exceeds its receiving work budget")?;
-            for op in &block.operations {
-                flow.operation(module, types, op, algebra)?;
+            for operation in &block.operations {
+                flow.operation(module, types, operation, algebra)?;
             }
-            if block
-                .terminator
-                .cleanup_rosters()
-                .any(|(_, actions)| actions.iter().any(|a| a.invoked_machine().is_some()))
-            {
+            if block.terminator.cleanup_rosters().any(|(_, actions)| {
+                actions
+                    .iter()
+                    .any(|action| action.invoked_machine().is_some())
+            }) {
                 return Err("content partition crosses an unexamined cleanup call".into());
             }
             match &block.terminator {
@@ -1148,8 +1173,8 @@ pub(super) fn check(
                     let mut leaving = flow.consumed.clone();
                     let mut forwarded = Vec::new();
                     for output in outputs {
-                        if crate::exactly_one::exactly_one(returned_claims.iter(), |r| {
-                            r.path == output.path
+                        if crate::exactly_one::exactly_one(returned_claims.iter(), |claim| {
+                            claim.path == output.path
                         })
                         .is_none()
                         {

@@ -319,7 +319,10 @@ impl SideTableImportRoots {
                     }
                     for candidate in [
                         pkg_dir.join(rel),
-                        pkg_dir.parent().map(|p| p.join(rel)).unwrap_or_default(),
+                        pkg_dir
+                            .parent()
+                            .map(|parent| parent.join(rel))
+                            .unwrap_or_default(),
                     ] {
                         if candidate.is_file() {
                             let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);

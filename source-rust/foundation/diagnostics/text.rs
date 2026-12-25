@@ -146,21 +146,21 @@ fn write_diagnostic(
 
 fn write_control_escaped_str(writer: &mut impl fmt::Write, text: &str) -> fmt::Result {
     let mut plain_start = 0usize;
-    for (index, ch) in text.char_indices() {
-        if !ch.is_control() {
+    for (index, character) in text.char_indices() {
+        if !character.is_control() {
             continue;
         }
         if plain_start < index {
             writer.write_str(&text[plain_start..index])?;
         }
-        match ch {
+        match character {
             '\n' => writer.write_str("\\n")?,
             '\r' => writer.write_str("\\r")?,
             '\t' => writer.write_str("\\t")?,
-            _ if (ch as u32) <= 0x7f => write!(writer, "\\x{:02x}", ch as u32)?,
-            _ => write!(writer, "\\u{{{:x}}}", ch as u32)?,
+            _ if (character as u32) <= 0x7f => write!(writer, "\\x{:02x}", character as u32)?,
+            _ => write!(writer, "\\u{{{:x}}}", character as u32)?,
         }
-        plain_start = index + ch.len_utf8();
+        plain_start = index + character.len_utf8();
     }
     if plain_start < text.len() {
         writer.write_str(&text[plain_start..])?;

@@ -348,8 +348,8 @@ impl ResultCallIndexTable {
         identity: MachineId,
         machine: &DescriptorMachine,
     ) -> &[ResultCallEntry] {
-        if let Some(pos) = self.find_row_position(identity) {
-            return &self.rows[pos].1;
+        if let Some(row_position) = self.find_row_position(identity) {
+            return &self.rows[row_position].1;
         }
         let mut raw: Vec<(PlaceId, DescriptorPosition, usize)> = Vec::new();
         for (position, maybe_calls) in machine.calls.iter() {

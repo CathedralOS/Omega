@@ -81,9 +81,10 @@ impl<K, V> Default for HashIndexMap<K, V> {
 }
 
 impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for HashIndexMap<K, V> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_map()
-            .entries(self.slots.iter().flatten().map(|(k, v)| (k, v)))
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_map()
+            .entries(self.slots.iter().flatten().map(|(key, value)| (key, value)))
             .finish()
     }
 }
@@ -112,12 +113,12 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(key) & mask;
-        while let Some((existing, value)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[slot_index] {
             if existing == key {
                 return Some(value);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -132,14 +133,14 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+        let mut slot_index = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[slot_index] {
             if existing == &key {
                 return Some(std::mem::replace(existing_value, value));
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((key, value));
+        self.slots[slot_index] = Some((key, value));
         self.len += 1;
         None
     }
@@ -150,11 +151,11 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
         next.resize_with(new_cap, || None);
         let mask = new_cap - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(&entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(&entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }
@@ -461,13 +462,13 @@ pub fn projects_stored_callable(
         return false;
     }
     let sites = &module.execution.packages.sites;
-    let Some(i) = find_package_site_index(sites, (machine.id, operation.id)) else {
+    let Some(site_index) = find_package_site_index(sites, (machine.id, operation.id)) else {
         return false;
     };
     let TerminalPackageEvent::Project {
         opening: index,
         field,
-    } = sites[i].event
+    } = sites[site_index].event
     else {
         return false;
     };
@@ -764,7 +765,7 @@ pub(crate) fn schema(
     schemas[1..last_index]
         .binary_search_by_key(&record, |row| row.record)
         .ok()
-        .map(|i| &schemas[1 + i])
+        .map(|offset| &schemas[1 + offset])
         .ok_or("operation names an undeclared package")
 }
 
@@ -941,7 +942,7 @@ pub(crate) fn check_package_sites_indexed(
                 && operation
                     .result
                     .structural()
-                    .is_some_and(|r| schema(module, r.structural_type).is_ok())
+                    .is_some_and(|result| schema(module, result.structural_type).is_ok())
             {
                 return Err("package construction lacks its witness substitution");
             }

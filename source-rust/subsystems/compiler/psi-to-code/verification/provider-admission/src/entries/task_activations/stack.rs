@@ -231,7 +231,7 @@ pub(super) fn compose_task_stack_demand(
     if let Some((unreachable, _)) = frames
         .iter()
         .enumerate()
-        .find(|(idx, _)| !reachable[*idx])
+        .find(|(frame_index, _)| !reachable[*frame_index])
         .map(|(_, entry)| entry)
     {
         return Err(TaskPlanDiagnostic::new(format!(
@@ -267,7 +267,10 @@ pub(super) fn compose_task_stack_demand(
                 execution_bytes = bytes;
                 execution_alignment = alignment;
             } else {
-                for (_, summary) in frames.iter().filter(|(_, s)| s.summary().may_suspend) {
+                for (_, summary) in frames
+                    .iter()
+                    .filter(|(_, frame)| frame.summary().may_suspend)
+                {
                     for &callee in &summary.summary().calls {
                         let callee_idx = find_frame_index(&frames, callee)
                             .expect("checked endpoint validation ran above");

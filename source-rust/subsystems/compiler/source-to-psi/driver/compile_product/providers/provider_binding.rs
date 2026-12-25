@@ -285,12 +285,12 @@ fn resolve_provider_operand_type(
                     typed.ast.type_references.type_reference(alias_ref)
             {
                 let count = typed.ast.type_references.constraints(*constraints).len();
-                for idx in 0..count {
-                    if let Some(domain_sym) =
-                        typed
-                            .resolved
-                            .constraint_domain(&typed.dense_index, alias_ref, idx)
-                    {
+                for constraint_index in 0..count {
+                    if let Some(domain_sym) = typed.resolved.constraint_domain(
+                        &typed.dense_index,
+                        alias_ref,
+                        constraint_index,
+                    ) {
                         domains.push(domain_sym.raw());
                     }
                 }
@@ -390,13 +390,16 @@ fn resolve_provider_operand_type(
             if let Some(constraint_nodes) = graph.constraints.span(*constraints) {
                 for constraint in constraint_nodes {
                     let name_handle = match constraint {
-                        crate::declaration_selection::product_operands::ProductOperandConstraint::Named(h)
-                        | crate::declaration_selection::product_operands::ProductOperandConstraint::Domain { name: h, .. } => Some(*h),
+                        crate::declaration_selection::product_operands::ProductOperandConstraint::Named(name_handle)
+                        | crate::declaration_selection::product_operands::ProductOperandConstraint::Domain { name: name_handle, .. } => Some(*name_handle),
                         crate::declaration_selection::product_operands::ProductOperandConstraint::Arithmetic(_)
                         | crate::declaration_selection::product_operands::ProductOperandConstraint::Invalid => None,
                     };
-                    if let Some(h) = name_handle
-                        && let Some(decl_span) = graph.names.try_get(h).and_then(|e| e.declaration)
+                    if let Some(name_handle) = name_handle
+                        && let Some(decl_span) = graph
+                            .names
+                            .try_get(name_handle)
+                            .and_then(|entry| entry.declaration)
                         && let Some(sym) = root_index.item_by_span(decl_span).and_then(|item| {
                             let Item::Domain(domain) = typed.ast.root_item(item) else {
                                 return None;

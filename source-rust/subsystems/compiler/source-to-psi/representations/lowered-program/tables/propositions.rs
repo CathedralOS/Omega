@@ -257,20 +257,24 @@ impl MachinePropositions {
             P::Falsehood => Node::Falsehood,
             P::CpuSupports(feature) => Node::CpuSupports(*feature),
             P::Atom(id) => Node::Atom(*id),
-            P::Equal(a, b) => Node::Equal(self.terms.intern(a), self.terms.intern(b)),
-            P::LessThan(a, b) => Node::LessThan(self.terms.intern(a), self.terms.intern(b)),
-            P::LessOrEqual(a, b) => Node::LessOrEqual(self.terms.intern(a), self.terms.intern(b)),
-            P::IntegerMathEqual(a, b) => Node::MathEqual(
-                self.math.intern(a, &mut self.terms),
-                self.math.intern(b, &mut self.terms),
+            P::Equal(left, right) => Node::Equal(self.terms.intern(left), self.terms.intern(right)),
+            P::LessThan(left, right) => {
+                Node::LessThan(self.terms.intern(left), self.terms.intern(right))
+            }
+            P::LessOrEqual(left, right) => {
+                Node::LessOrEqual(self.terms.intern(left), self.terms.intern(right))
+            }
+            P::IntegerMathEqual(left, right) => Node::MathEqual(
+                self.math.intern(left, &mut self.terms),
+                self.math.intern(right, &mut self.terms),
             ),
-            P::IntegerMathLessThan(a, b) => Node::MathLessThan(
-                self.math.intern(a, &mut self.terms),
-                self.math.intern(b, &mut self.terms),
+            P::IntegerMathLessThan(left, right) => Node::MathLessThan(
+                self.math.intern(left, &mut self.terms),
+                self.math.intern(right, &mut self.terms),
             ),
-            P::IntegerMathLessOrEqual(a, b) => Node::MathLessOrEqual(
-                self.math.intern(a, &mut self.terms),
-                self.math.intern(b, &mut self.terms),
+            P::IntegerMathLessOrEqual(left, right) => Node::MathLessOrEqual(
+                self.math.intern(left, &mut self.terms),
+                self.math.intern(right, &mut self.terms),
             ),
             P::IeeeFloatComparison {
                 kind,
@@ -298,11 +302,11 @@ impl MachinePropositions {
                 Node::Case(self.subjects.intern_ref(subject), *case)
             }
             P::ContentConservation(content) => Node::Content(self.contents.intern_ref(content)),
-            P::FloatIntegerConversion(c) => Node::Conversion(self.conversions.intern((
-                self.terms.intern(&c.source),
-                self.terms.intern(&c.result),
-                c.projection,
-                c.operation,
+            P::FloatIntegerConversion(conversion) => Node::Conversion(self.conversions.intern((
+                self.terms.intern(&conversion.source),
+                self.terms.intern(&conversion.result),
+                conversion.projection,
+                conversion.operation,
             ))),
             P::IeeeFloatIntegerExact { source, target } => {
                 Node::FloatIntegerExact(self.terms.intern(source), *target)
@@ -379,32 +383,37 @@ impl MachinePropositions {
                 premise,
                 conclusion,
             } => {
-                let a = self.intern_bounded(premise, next, scratch);
-                let b = self.intern_bounded(conclusion, next, scratch);
-                self.record_interned_node(term, &[a, b], Node::Implication(a, b), scratch)
+                let premise_id = self.intern_bounded(premise, next, scratch);
+                let conclusion_id = self.intern_bounded(conclusion, next, scratch);
+                self.record_interned_node(
+                    term,
+                    &[premise_id, conclusion_id],
+                    Node::Implication(premise_id, conclusion_id),
+                    scratch,
+                )
             }
             P::IsMere(body) => {
-                let a = self.intern_bounded(body, next, scratch);
-                self.record_interned_node(term, &[a], Node::IsMere(a), scratch)
+                let body_id = self.intern_bounded(body, next, scratch);
+                self.record_interned_node(term, &[body_id], Node::IsMere(body_id), scratch)
             }
             P::Squash(body) => {
-                let a = self.intern_bounded(body, next, scratch);
-                self.record_interned_node(term, &[a], Node::Squash(a), scratch)
+                let body_id = self.intern_bounded(body, next, scratch);
+                self.record_interned_node(term, &[body_id], Node::Squash(body_id), scratch)
             }
             P::Boxed(body) => {
-                let a = self.intern_bounded(body, next, scratch);
-                self.record_interned_node(term, &[a], Node::Boxed(a), scratch)
+                let body_id = self.intern_bounded(body, next, scratch);
+                self.record_interned_node(term, &[body_id], Node::Boxed(body_id), scratch)
             }
             P::Universal {
                 carrier,
                 binder,
                 body,
             } => {
-                let a = self.intern_bounded(body, next, scratch);
+                let body_id = self.intern_bounded(body, next, scratch);
                 self.record_interned_node(
                     term,
-                    &[a],
-                    Node::Universal(*carrier, *binder, a),
+                    &[body_id],
+                    Node::Universal(*carrier, *binder, body_id),
                     scratch,
                 )
             }
@@ -445,9 +454,10 @@ impl MachinePropositions {
                     premise,
                     conclusion,
                 } => work.extend([premise.as_ref(), conclusion.as_ref()]),
-                P::IsMere(p) | P::Squash(p) | P::Boxed(p) | P::Universal { body: p, .. } => {
-                    work.push(p)
-                }
+                P::IsMere(inner)
+                | P::Squash(inner)
+                | P::Boxed(inner)
+                | P::Universal { body: inner, .. } => work.push(inner),
                 P::Truth
                 | P::Falsehood
                 | P::Atom(_)
@@ -522,32 +532,36 @@ impl MachinePropositions {
             Node::Falsehood => P::Falsehood,
             Node::CpuSupports(feature) => P::CpuSupports(feature),
             Node::Atom(id) => P::Atom(id),
-            Node::Equal(a, b) => P::Equal(self.terms.term(a), self.terms.term(b)),
-            Node::LessThan(a, b) => P::LessThan(self.terms.term(a), self.terms.term(b)),
-            Node::LessOrEqual(a, b) => P::LessOrEqual(self.terms.term(a), self.terms.term(b)),
-            Node::MathEqual(a, b) => P::IntegerMathEqual(
-                self.math.term(a, &self.terms),
-                self.math.term(b, &self.terms),
+            Node::Equal(left, right) => P::Equal(self.terms.term(left), self.terms.term(right)),
+            Node::LessThan(left, right) => {
+                P::LessThan(self.terms.term(left), self.terms.term(right))
+            }
+            Node::LessOrEqual(left, right) => {
+                P::LessOrEqual(self.terms.term(left), self.terms.term(right))
+            }
+            Node::MathEqual(left, right) => P::IntegerMathEqual(
+                self.math.term(left, &self.terms),
+                self.math.term(right, &self.terms),
             ),
-            Node::MathLessThan(a, b) => P::IntegerMathLessThan(
-                self.math.term(a, &self.terms),
-                self.math.term(b, &self.terms),
+            Node::MathLessThan(left, right) => P::IntegerMathLessThan(
+                self.math.term(left, &self.terms),
+                self.math.term(right, &self.terms),
             ),
-            Node::MathLessOrEqual(a, b) => P::IntegerMathLessOrEqual(
-                self.math.term(a, &self.terms),
-                self.math.term(b, &self.terms),
+            Node::MathLessOrEqual(left, right) => P::IntegerMathLessOrEqual(
+                self.math.term(left, &self.terms),
+                self.math.term(right, &self.terms),
             ),
-            Node::FloatFields(kind, format, a, b) => P::IeeeFloatComparison {
+            Node::FloatFields(kind, format, left, right) => P::IeeeFloatComparison {
                 kind,
                 format,
-                left: self.float_fields.get(a).clone(),
-                right: self.float_fields.get(b).clone(),
+                left: self.float_fields.get(left).clone(),
+                right: self.float_fields.get(right).clone(),
             },
-            Node::FloatScalars(kind, format, a, b) => P::ScalarIeeeFloatComparison {
+            Node::FloatScalars(kind, format, left, right) => P::ScalarIeeeFloatComparison {
                 kind,
                 format,
-                left: self.terms.term(a),
-                right: self.terms.term(b),
+                left: self.terms.term(left),
+                right: self.terms.term(right),
             },
             Node::Case(subject, case) => P::StructuralCaseMembership {
                 subject: self.subjects.get(subject).clone(),
@@ -621,17 +635,17 @@ impl MachinePropositions {
                     .map(|&child| self.get_bounded(child, next))
                     .collect(),
             ),
-            Node::Implication(a, b) => P::Implication {
-                premise: Box::new(self.get_bounded(a, next)),
-                conclusion: Box::new(self.get_bounded(b, next)),
+            Node::Implication(premise_id, conclusion_id) => P::Implication {
+                premise: Box::new(self.get_bounded(premise_id, next)),
+                conclusion: Box::new(self.get_bounded(conclusion_id, next)),
             },
-            Node::IsMere(a) => P::IsMere(Box::new(self.get_bounded(a, next))),
-            Node::Squash(a) => P::Squash(Box::new(self.get_bounded(a, next))),
-            Node::Boxed(a) => P::Boxed(Box::new(self.get_bounded(a, next))),
-            Node::Universal(carrier, binder, a) => P::Universal {
+            Node::IsMere(body_id) => P::IsMere(Box::new(self.get_bounded(body_id, next))),
+            Node::Squash(body_id) => P::Squash(Box::new(self.get_bounded(body_id, next))),
+            Node::Boxed(body_id) => P::Boxed(Box::new(self.get_bounded(body_id, next))),
+            Node::Universal(carrier, binder, body_id) => P::Universal {
                 carrier,
                 binder,
-                body: Box::new(self.get_bounded(a, next)),
+                body: Box::new(self.get_bounded(body_id, next)),
             },
             Node::Truth
             | Node::Falsehood
@@ -665,10 +679,13 @@ impl MachinePropositions {
                 Node::Conjunction(span) | Node::Disjunction(span) => {
                     work.extend(self.members.get(span))
                 }
-                Node::Implication(a, b) => work.extend([a, b]),
-                Node::IsMere(a) | Node::Squash(a) | Node::Boxed(a) | Node::Universal(_, _, a) => {
-                    work.push(a)
+                Node::Implication(premise_id, conclusion_id) => {
+                    work.extend([premise_id, conclusion_id])
                 }
+                Node::IsMere(body_id)
+                | Node::Squash(body_id)
+                | Node::Boxed(body_id)
+                | Node::Universal(_, _, body_id) => work.push(body_id),
                 Node::Truth
                 | Node::Falsehood
                 | Node::CpuSupports(_)

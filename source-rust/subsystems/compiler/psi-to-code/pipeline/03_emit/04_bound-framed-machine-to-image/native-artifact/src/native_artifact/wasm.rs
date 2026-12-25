@@ -16,19 +16,19 @@ impl WasmNativeArtifactIdentity {
 }
 
 impl std::fmt::Debug for WasmNativeArtifactIdentity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "WasmNativeArtifactIdentity(")?;
-        for b in &self.0[..6] {
-            write!(f, "{b:02x}")?;
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "WasmNativeArtifactIdentity(")?;
+        for byte in &self.0[..6] {
+            write!(formatter, "{byte:02x}")?;
         }
-        write!(f, "..)")
+        write!(formatter, "..)")
     }
 }
 
 impl std::fmt::Display for WasmNativeArtifactIdentity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for b in &self.0 {
-            write!(f, "{b:02x}")?;
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for byte in &self.0 {
+            write!(formatter, "{byte:02x}")?;
         }
         Ok(())
     }
@@ -64,8 +64,9 @@ pub struct RetainedWasmArtifact {
 }
 
 impl std::fmt::Debug for RetainedWasmArtifact {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RetainedWasmArtifact")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetainedWasmArtifact")
             .field("target_profile", &self.target_profile)
             .field("file_name", &self.file_name)
             .field("wasm_bytes_len", &self.wasm_bytes.len())

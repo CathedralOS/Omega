@@ -78,7 +78,7 @@ fn classify_structural_type_depth(
                 classify_structural_type_depth(structural_types, *element, depth + 1);
             let Some(total_size) = u32::try_from(count)
                 .ok()
-                .and_then(|c| c.checked_mul(elem_size))
+                .and_then(|element_count| element_count.checked_mul(elem_size))
             else {
                 return (0, 1, PlaceRegisterClass::Aggregate);
             };

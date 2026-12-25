@@ -272,26 +272,27 @@ fn control_provenance(
                     *call_cursor += 1;
                     row
                 } else {
-                    let pos = function
+                    let call_position = function
                         .calls
                         .binary_search_by_key(&instruction.id, |row| row.instruction)
                         .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
-                    *call_cursor = pos + 1;
-                    &function.calls[pos]
+                    *call_cursor = call_position + 1;
+                    &function.calls[call_position]
                 }
             }
             CallsOrder::SortedWithDuplicates => {
-                let pos = function
+                let call_position = function
                     .calls
                     .binary_search_by_key(&instruction.id, |row| row.instruction)
                     .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
-                let has_dup = (pos > 0 && function.calls[pos - 1].instruction == instruction.id)
-                    || (pos + 1 < function.calls.len()
-                        && function.calls[pos + 1].instruction == instruction.id);
+                let has_dup = (call_position > 0
+                    && function.calls[call_position - 1].instruction == instruction.id)
+                    || (call_position + 1 < function.calls.len()
+                        && function.calls[call_position + 1].instruction == instruction.id);
                 if has_dup {
                     return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
                 }
-                &function.calls[pos]
+                &function.calls[call_position]
             }
             CallsOrder::Unsorted => {
                 let mut rows = function
@@ -549,26 +550,27 @@ fn exit_control_provenance(
                     *call_cursor += 1;
                     row
                 } else {
-                    let pos = function
+                    let call_position = function
                         .calls
                         .binary_search_by_key(&instruction.id, |row| row.instruction)
                         .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
-                    *call_cursor = pos + 1;
-                    &function.calls[pos]
+                    *call_cursor = call_position + 1;
+                    &function.calls[call_position]
                 }
             }
             CallsOrder::SortedWithDuplicates => {
-                let pos = function
+                let call_position = function
                     .calls
                     .binary_search_by_key(&instruction.id, |row| row.instruction)
                     .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
-                let has_dup = (pos > 0 && function.calls[pos - 1].instruction == instruction.id)
-                    || (pos + 1 < function.calls.len()
-                        && function.calls[pos + 1].instruction == instruction.id);
+                let has_dup = (call_position > 0
+                    && function.calls[call_position - 1].instruction == instruction.id)
+                    || (call_position + 1 < function.calls.len()
+                        && function.calls[call_position + 1].instruction == instruction.id);
                 if has_dup {
                     return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
                 }
-                &function.calls[pos]
+                &function.calls[call_position]
             }
             CallsOrder::Unsorted => {
                 let mut rows = function

@@ -576,13 +576,14 @@ fn analyze_scalar_body(
         if touching_indices.len() == 1 {
             let inst_index = touching_indices[0];
             let instruction = &body.instructions[inst_index];
-            if let Some(op) = CertifiedReductionOp::from_instruction_kind(instruction.kind)
+            if let Some(reduction_operation) =
+                CertifiedReductionOp::from_instruction_kind(instruction.kind)
                 && is_pure_binary_reduction_update(instruction, carried)
             {
                 certified_reductions.push(CertifiedReductionAccumulator {
                     accumulator: carried,
                     instruction_index: inst_index,
-                    op,
+                    op: reduction_operation,
                     constraint: instruction.constraint,
                 });
                 continue;
@@ -607,10 +608,12 @@ fn is_pure_binary_reduction_update(
     instruction: &SelectedInstruction,
     accumulator: VirtualRegisterId,
 ) -> bool {
-    let [lhs, rhs, dst] = instruction.operands.as_slice() else {
+    let [lhs, rhs, destination] = instruction.operands.as_slice() else {
         return false;
     };
-    if dst.access != RegisterOperandAccess::Def || dst.virtual_register != accumulator {
+    if destination.access != RegisterOperandAccess::Def
+        || destination.virtual_register != accumulator
+    {
         return false;
     }
     if lhs.access != RegisterOperandAccess::Use || rhs.access != RegisterOperandAccess::Use {

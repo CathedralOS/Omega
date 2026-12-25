@@ -288,12 +288,12 @@ fn encode_call_bytes_and_fixup(
     let mut bytes = Vec::with_capacity(destinations.len() * 12 + 4);
     let mut mats = Vec::with_capacity(destinations.len());
     let mut offset = 0_u16;
-    for d in destinations {
+    for destination in destinations {
         let before = bytes.len();
-        append_callback_group_bytes(&mut bytes, d)?;
+        append_callback_group_bytes(&mut bytes, destination)?;
         let count = u16::try_from(bytes.len() - before).ok()?;
         mats.push(Aarch64CallbackAddressMaterialization {
-            destination: d.clone(),
+            destination: destination.clone(),
             materialization_byte_offset: offset,
             materialization_byte_count: count,
             page_relocation_byte_offset: offset,

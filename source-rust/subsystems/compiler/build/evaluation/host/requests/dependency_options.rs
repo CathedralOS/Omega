@@ -112,7 +112,7 @@ impl ReflectedServices {
         );
         let insert_at =
             lookup_sorted_tail_first_by_key(&issued, &application, |(id, ..)| *id).err();
-        if let Some(pos) = insert_at {
+        if let Some(position) = insert_at {
             let lease = account
                 .map(|account| account.reserve_site(0, 1, 0))
                 .transpose()
@@ -124,10 +124,10 @@ impl ReflectedServices {
             issued
                 .try_reserve(1)
                 .map_err(|_| refuse("cannot retain Build service reflection"))?;
-            if pos == issued.len() {
+            if position == issued.len() {
                 issued.push((application, marker.clone(), lease));
             } else {
-                issued.insert(pos, (application, marker.clone(), lease));
+                issued.insert(position, (application, marker.clone(), lease));
             }
         }
         Ok(marker)
@@ -203,9 +203,9 @@ impl IssuedDependencyOptions {
                     .ok_or("reflected service has no application identity")?;
                 let mut parent_identities = Vec::with_capacity(row.parents.len());
                 for id in &row.parents {
-                    let pos = lookup_sorted_by_key(&applications, id, |(app_id, _)| *app_id)
+                    let position = lookup_sorted_by_key(&applications, id, |(app_id, _)| *app_id)
                         .map_err(|_| "reflected service has an unknown parent")?;
-                    parent_identities.push(applications[pos].1);
+                    parent_identities.push(applications[position].1);
                 }
                 entries.push((row.identity, Arc::from(name), parent_identities));
             }
@@ -276,7 +276,7 @@ impl IssuedDependencyOptions {
                 .map_err(|_| refuse("Build service reflection lock poisoned"))?;
             lookup_sorted_by_key(&rows, &service, |(id, ..)| *id)
                 .ok()
-                .is_some_and(|pos| &rows[pos].1 == marker)
+                .is_some_and(|position| &rows[position].1 == marker)
         };
         let slot = lookup_sorted_by_key(&self.services, &service, |row| row.identity_index).ok();
         let Some(slot) = slot.filter(|_| issued) else {

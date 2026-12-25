@@ -38,11 +38,11 @@ impl Selector<'_> {
                     .push(Instruction::Imm(Value(result()?), machine.get()));
             }
             Operation::SelectMachine { descriptor } => {
-                let pos = self
+                let position = self
                     .descriptors
                     .binary_search_by_key(descriptor, |&(id, _)| id)
                     .map_err(|_| format!("unknown Alpha machine descriptor {descriptor:?}"))?;
-                let machine = self.descriptors[pos].1;
+                let machine = self.descriptors[position].1;
                 self.indirect_targets.push(machine);
                 self.code
                     .push(Instruction::Imm(Value(result()?), machine.get()));
@@ -107,7 +107,7 @@ impl Selector<'_> {
                     .value_types
                     .binary_search_by_key(count, |&(id, _)| id)
                     .ok()
-                    .map(|idx| self.value_types[idx].1)
+                    .map(|index| self.value_types[index].1)
                 {
                     Some(ClosedScalarType::Integer(count_type)) => {
                         count_type.as_checking().sign() == semantic_vocabulary::IntegerSign::Signed
@@ -880,9 +880,11 @@ impl Selector<'_> {
             }
             Operation::DecomposeStructuralValue { .. }
             | Operation::EstablishTrivialAffineLocal { .. } => {}
-            Operation::Call(call) => {
-                self.call(call, instruction.result.as_ref().map(|r| r.value), next)?
-            }
+            Operation::Call(call) => self.call(
+                call,
+                instruction.result.as_ref().map(|result| result.value),
+                next,
+            )?,
             Operation::ObserveStorageLocation {
                 query,
                 source,
@@ -922,7 +924,7 @@ impl Selector<'_> {
                     *field_byte_offset,
                     *event,
                     outcome.as_ref(),
-                    instruction.result.as_ref().map(|r| r.value),
+                    instruction.result.as_ref().map(|result| result.value),
                 )?;
             }
             Operation::AccessorScalarAccess {
@@ -937,7 +939,9 @@ impl Selector<'_> {
                     location,
                     indices,
                     transfer,
-                    instruction.result.map(|r| (r.value, r.scalar_type)),
+                    instruction
+                        .result
+                        .map(|result| (result.value, result.scalar_type)),
                 )?;
             }
             Operation::PackedIntegerUnary {

@@ -46,16 +46,16 @@ impl<'a> FrameTable<'a> {
         let mut ids = Vec::with_capacity(indexed.len());
         let mut frames = Vec::with_capacity(indexed.len());
         let mut sizes = Vec::with_capacity(indexed.len());
-        let mut i = 0;
-        while i < indexed.len() {
-            let id = indexed[i].0;
-            let mut last_frame = indexed[i].2;
-            let mut last_peak = indexed[i].3;
-            i += 1;
-            while i < indexed.len() && indexed[i].0 == id {
-                last_frame = indexed[i].2;
-                last_peak = indexed[i].3;
-                i += 1;
+        let mut entry_index = 0;
+        while entry_index < indexed.len() {
+            let id = indexed[entry_index].0;
+            let mut last_frame = indexed[entry_index].2;
+            let mut last_peak = indexed[entry_index].3;
+            entry_index += 1;
+            while entry_index < indexed.len() && indexed[entry_index].0 == id {
+                last_frame = indexed[entry_index].2;
+                last_peak = indexed[entry_index].3;
+                entry_index += 1;
             }
             ids.push(id);
             frames.push(last_frame);
@@ -78,8 +78,8 @@ impl<'a> FrameTable<'a> {
     fn slot(&self, id: u64) -> Option<usize> {
         if !self.dense_slots.is_empty() {
             let offset = id.checked_sub(self.dense_base)?;
-            let idx = usize::try_from(offset).ok()?;
-            let slot = *self.dense_slots.get(idx)?;
+            let slot_index = usize::try_from(offset).ok()?;
+            let slot = *self.dense_slots.get(slot_index)?;
             return (slot != u32::MAX).then_some(slot as usize);
         }
         let first = *self.ids.first()?;
@@ -261,8 +261,8 @@ pub(super) fn supports_execution(
                 };
                 let callee = table.frame_at(callee_slot);
                 if !callee.may_suspend {
-                    let Some(bound) =
-                        workspace.path_bound(callee.identity, &table, |f| !f.may_suspend)
+                    let Some(bound) = workspace
+                        .path_bound(callee.identity, &table, |candidate| !candidate.may_suspend)
                     else {
                         return Ok(false);
                     };
@@ -290,7 +290,7 @@ fn measure_frames<'a>(
         .execution
         .task_activation_demands
         .iter()
-        .find(|d| d.origin == TerminalActivationOrigin::Caller(selected))
+        .find(|candidate| candidate.origin == TerminalActivationOrigin::Caller(selected))
         .ok_or(malformed())?;
     let geometry = ImageGeometry::for_execution(execution);
     let size = |value: TerminalTaskValueType| -> Option<u64> {
@@ -328,9 +328,9 @@ fn measure_frames<'a>(
         })
     };
     let bytes = |values: &[TerminalTaskResidentValue]| {
-        values
-            .iter()
-            .try_fold(0u64, |n, v| n.checked_add(size(v.value_type)?))
+        values.iter().try_fold(0u64, |total_bytes, resident| {
+            total_bytes.checked_add(size(resident.value_type)?)
+        })
     };
     let Some(table) = FrameTable::from_frames(&demand.frames, |frame| frame_bytes(frame, &bytes))
     else {

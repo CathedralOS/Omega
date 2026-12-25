@@ -174,26 +174,26 @@ impl UnwindTable {
             let saved_frame = self.frame_bytes[start];
             let saved_mask = self.saved_register_masks[start];
             let saved_flags = self.flags[start];
-            let mut dst = start;
+            let mut destination = start;
             loop {
-                let src = self.sort_order[dst];
-                self.sort_order[dst] = usize::MAX;
-                if src == start {
-                    self.code_starts[dst] = saved_start;
-                    self.code_lengths[dst] = saved_length;
-                    self.prologue_lengths[dst] = saved_prologue;
-                    self.frame_bytes[dst] = saved_frame;
-                    self.saved_register_masks[dst] = saved_mask;
-                    self.flags[dst] = saved_flags;
+                let source = self.sort_order[destination];
+                self.sort_order[destination] = usize::MAX;
+                if source == start {
+                    self.code_starts[destination] = saved_start;
+                    self.code_lengths[destination] = saved_length;
+                    self.prologue_lengths[destination] = saved_prologue;
+                    self.frame_bytes[destination] = saved_frame;
+                    self.saved_register_masks[destination] = saved_mask;
+                    self.flags[destination] = saved_flags;
                     break;
                 }
-                self.code_starts[dst] = self.code_starts[src];
-                self.code_lengths[dst] = self.code_lengths[src];
-                self.prologue_lengths[dst] = self.prologue_lengths[src];
-                self.frame_bytes[dst] = self.frame_bytes[src];
-                self.saved_register_masks[dst] = self.saved_register_masks[src];
-                self.flags[dst] = self.flags[src];
-                dst = src;
+                self.code_starts[destination] = self.code_starts[source];
+                self.code_lengths[destination] = self.code_lengths[source];
+                self.prologue_lengths[destination] = self.prologue_lengths[source];
+                self.frame_bytes[destination] = self.frame_bytes[source];
+                self.saved_register_masks[destination] = self.saved_register_masks[source];
+                self.flags[destination] = self.flags[source];
+                destination = source;
             }
         }
         self.sort_order.clear();
@@ -206,10 +206,10 @@ impl UnwindTable {
             return None;
         }
         if self.sorted {
-            let pos = self
+            let position = self
                 .code_starts
                 .partition_point(|&start| start <= code_offset);
-            let index = pos.checked_sub(1)?;
+            let index = position.checked_sub(1)?;
             let start = self.code_starts[index];
             let length = self.code_lengths[index];
             if code_offset - start < length {
@@ -427,10 +427,10 @@ impl LineMapTable {
             return None;
         }
         if self.sorted {
-            let pos = self
+            let position = self
                 .code_offsets
                 .partition_point(|&offset| offset <= code_offset);
-            let index = pos.checked_sub(1)?;
+            let index = position.checked_sub(1)?;
             self.get(index)
         } else {
             self.iter()

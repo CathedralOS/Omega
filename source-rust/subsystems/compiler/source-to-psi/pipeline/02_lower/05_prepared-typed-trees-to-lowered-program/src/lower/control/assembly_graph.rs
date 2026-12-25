@@ -39,7 +39,7 @@ impl ClauseBindings for AssemblyClauseBindings<'_> {
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
         let index = usize::try_from(id.get())
             .ok()
-            .and_then(|pos| pos.checked_sub(1))
+            .and_then(|raw_position| raw_position.checked_sub(1))
             .ok_or("assembly clause names invalid scalar formal")?;
         let actual = *self
             .actuals
@@ -459,19 +459,19 @@ impl Lowering<'_> {
                 .draft()
                 .ok()
                 .is_some_and(|draft| draft.operations.is_empty())
-            && blocks.iter().enumerate().all(|(idx, b)| {
-                let exit_ok = match b.exit {
-                    AssemblyGraphExit::Jump(target) => target == idx + 1,
-                    AssemblyGraphExit::Return => idx + 1 == blocks.len(),
+            && blocks.iter().enumerate().all(|(block_index, block)| {
+                let exit_ok = match block.exit {
+                    AssemblyGraphExit::Jump(target) => target == block_index + 1,
+                    AssemblyGraphExit::Return => block_index + 1 == blocks.len(),
                     AssemblyGraphExit::Fallthrough
                     | AssemblyGraphExit::ZeroFlag { .. }
                     | AssemblyGraphExit::PrivilegeExit => false,
                 };
-                let stmts_ok = b.statements.iter().all(|stmt| {
+                let stmts_ok = block.statements.iter().all(|stmt| {
                     matches!(
                         stmt,
                         Statement::Bind { slot, value }
-                            if hardware_registers.iter().any(|&(s, _)| s == *slot)
+                            if hardware_registers.iter().any(|&(register_slot, _)| register_slot == *slot)
                                 && matches!(value.kind, ExpressionKind::Integer(_))
                     )
                 });
@@ -747,21 +747,23 @@ impl Lowering<'_> {
                     self.enter(ensures_block);
                 }
 
-                let fallthrough_dest = |idx: usize| -> (BlockId, &[usize], &[AssemblyFieldParam]) {
-                    if idx + 1 < count {
-                        (
-                            block_ids[idx + 1].expect("fallthrough target is reachable"),
-                            block_param_slots.slice(idx + 1),
-                            block_field_param_specs.slice(idx + 1),
-                        )
-                    } else {
-                        (
-                            exit_block.expect("exit block is reachable"),
-                            &exit_param_slots,
-                            &[],
-                        )
-                    }
-                };
+                let fallthrough_dest =
+                    |block_index: usize| -> (BlockId, &[usize], &[AssemblyFieldParam]) {
+                        if block_index + 1 < count {
+                            (
+                                block_ids[block_index + 1]
+                                    .expect("fallthrough target is reachable"),
+                                block_param_slots.slice(block_index + 1),
+                                block_field_param_specs.slice(block_index + 1),
+                            )
+                        } else {
+                            (
+                                exit_block.expect("exit block is reachable"),
+                                &exit_param_slots,
+                                &[],
+                            )
+                        }
+                    };
 
                 let rank_of = |target: usize| {
                     blocks
@@ -798,8 +800,9 @@ impl Lowering<'_> {
                                 Vec::with_capacity(target_param_slots.len());
                             let mut all_hardware = true;
                             for &slot in target_param_slots {
-                                if let Some(&(_, view)) =
-                                    hardware_registers.iter().find(|&&(s, _)| s == slot)
+                                if let Some(&(_, view)) = hardware_registers
+                                    .iter()
+                                    .find(|&&(register_slot, _)| register_slot == slot)
                                 {
                                     adjacent_registers.push(view);
                                 } else {
@@ -1035,7 +1038,9 @@ impl Lowering<'_> {
             let mut missing = false;
             clause.visit_value_ids(|value| {
                 let index = usize::try_from(value.get() - 1).ok();
-                if let Some(slot) = index.and_then(|i| scalar_clause_slots.get(i).copied()) {
+                if let Some(slot) =
+                    index.and_then(|slot_index| scalar_clause_slots.get(slot_index).copied())
+                {
                     if let Some(flag) = seen.get_mut(slot) {
                         if !*flag {
                             *flag = true;
@@ -1094,7 +1099,9 @@ impl Lowering<'_> {
                     return;
                 }
                 let index = usize::try_from(root.get() - 1).ok();
-                let Some(slot) = index.and_then(|i| structural_clause_slots.get(i).copied()) else {
+                let Some(slot) =
+                    index.and_then(|slot_index| structural_clause_slots.get(slot_index).copied())
+                else {
                     unsupported = true;
                     return;
                 };
@@ -1155,7 +1162,9 @@ impl Lowering<'_> {
             let mut valid = true;
             clause.visit_value_ids(|value| {
                 let index = usize::try_from(value.get() - 1).ok();
-                let Some(slot) = index.and_then(|i| scalar_clause_slots.get(i).copied()) else {
+                let Some(slot) =
+                    index.and_then(|slot_index| scalar_clause_slots.get(slot_index).copied())
+                else {
                     valid = false;
                     return;
                 };
@@ -1245,8 +1254,8 @@ impl Lowering<'_> {
                         .fields()
                         .iter()
                         .enumerate()
-                        .find_map(|(idx, row)| {
-                            (row.id == *field_id).then_some((idx, row.value_type))
+                        .find_map(|(field_index, row)| {
+                            (row.id == *field_id).then_some((field_index, row.value_type))
                         })
                         .ok_or_else(|| {
                             self.internal("assembly field projection names no field of its record")

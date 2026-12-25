@@ -552,12 +552,13 @@ impl ObservedInlineSpans {
         };
         if !self
             .spans
-            .is_sorted_by(|a, b| span_slice(a) <= span_slice(b))
+            .is_sorted_by(|left, right| span_slice(left) <= span_slice(right))
         {
             self.spans
-                .sort_unstable_by(|a, b| span_slice(a).cmp(span_slice(b)));
+                .sort_unstable_by(|left, right| span_slice(left).cmp(span_slice(right)));
         }
-        self.spans.dedup_by(|a, b| span_slice(a) == span_slice(b));
+        self.spans
+            .dedup_by(|left, right| span_slice(left) == span_slice(right));
     }
 
     fn iter(&self) -> impl Iterator<Item = &[Segment]> {

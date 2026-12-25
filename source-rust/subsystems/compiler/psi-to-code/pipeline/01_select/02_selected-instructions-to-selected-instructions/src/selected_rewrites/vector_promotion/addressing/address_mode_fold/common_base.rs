@@ -93,7 +93,7 @@ pub(super) fn fold_aarch64_common_base(
         || add_row
             .operands
             .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+            .any(|operand| operand.fixed_view.is_some() || operand.tied_to.is_some())
         || !add_row.implicit_uses.is_empty()
         || !add_row.implicit_defs.is_empty()
         || !add_row.clobbers.is_empty()
@@ -162,19 +162,22 @@ pub(super) fn fold_aarch64_common_base(
             if !can_fold(inst) {
                 continue;
             }
-            if let [src, dst] = inst.operands.as_slice()
+            if let [source, destination] = inst.operands.as_slice()
                 && let Some(offset) = aarch64_index_offset(inst.kind)
-                && !is_multi_def(src.virtual_register)
-                && !is_multi_def(dst.virtual_register)
-                && src.virtual_register != dst.virtual_register
+                && !is_multi_def(source.virtual_register)
+                && !is_multi_def(destination.virtual_register)
+                && source.virtual_register != destination.virtual_register
             {
-                offsets.insert(dst.virtual_register.0, (src.virtual_register, offset));
+                offsets.insert(
+                    destination.virtual_register.0,
+                    (source.virtual_register, offset),
+                );
             }
-            let [base, idx, _] = inst.operands.as_slice() else {
+            let [base, index_operand, _] = inst.operands.as_slice() else {
                 continue;
             };
             let base = base.virtual_register;
-            let old_index = idx.virtual_register;
+            let old_index = index_operand.virtual_register;
             if is_multi_def(base) || is_multi_def(old_index) {
                 continue;
             }
@@ -200,7 +203,7 @@ pub(super) fn fold_aarch64_common_base(
         if !candidates.is_sorted_by_key(|access| (access.address, access.instruction)) {
             candidates.sort_unstable_by_key(|access| (access.address, access.instruction));
         }
-        for group in candidates.chunk_by(|a, b| a.address == b.address) {
+        for group in candidates.chunk_by(|left, right| left.address == right.address) {
             if group.len() < 2 {
                 continue;
             }

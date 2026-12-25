@@ -45,7 +45,9 @@ impl PackagePolicyBoundaryApplications {
         }
         if !provider_rows_sorted {
             for plan in providers.plans() {
-                ordered_by(plan.rows(), |a, b| a.requirement().cmp(b.requirement()))?;
+                ordered_by(plan.rows(), |left, right| {
+                    left.requirement().cmp(right.requirement())
+                })?;
             }
         }
         ordered(&self.demands)?;
@@ -67,8 +69,8 @@ impl PackagePolicyBoundaryApplications {
                 }
             }
         }
-        ordered_by(&self.realizations, |a, b| {
-            a.application_key().cmp(&b.application_key())
+        ordered_by(&self.realizations, |left, right| {
+            left.application_key().cmp(&right.application_key())
         })?;
         // Realizations are sorted by `(operator_coordinate, requirement_identity, application)`.
         // When consecutive realizations hit the same plan and operator, we either reuse the

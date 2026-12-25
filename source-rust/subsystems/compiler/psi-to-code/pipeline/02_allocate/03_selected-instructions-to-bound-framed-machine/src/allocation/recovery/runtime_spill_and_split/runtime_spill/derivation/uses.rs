@@ -257,7 +257,7 @@ pub(super) fn collect_victim_uses<'source>(
         function
             .blocks
             .instruction_index_in_block(block_index, def_id)
-            .and_then(|idx| function.blocks[block_index].instructions.get(idx))
+            .and_then(|inst_index| function.blocks[block_index].instructions.get(inst_index))
     });
     let definition_kind = definition_inst.map(|inst| inst.kind);
     let scalar_float_scratch_def = definition_inst
@@ -1427,7 +1427,7 @@ fn pure_self_copy_chain(
             if inst
                 .operands
                 .iter()
-                .any(|op| op.virtual_register == current)
+                .any(|operand| operand.virtual_register == current)
             {
                 return None;
             }
@@ -1435,7 +1435,7 @@ fn pure_self_copy_chain(
         if terminal
             .operands
             .iter()
-            .any(|op| op.virtual_register == current)
+            .any(|operand| operand.virtual_register == current)
         {
             return None;
         }
@@ -1955,15 +1955,16 @@ mod tests {
         let v_side = ValueId::new(4).unwrap();
         let v_prev = ValueId::new(5).unwrap();
 
-        let op = |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
-            operand,
-            virtual_register: VirtualRegisterId(reg),
-            class: gpr_class,
-            access,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        };
+        let make_operand =
+            |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+                operand,
+                virtual_register: VirtualRegisterId(reg),
+                class: gpr_class,
+                access,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            };
         let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
             SelectedInstruction {
                 id: SelectedInstructionId(id),
@@ -2116,8 +2117,8 @@ mod tests {
                             10,
                             SelectedInstructionKind::CopyI64,
                             vec![
-                                op(0, 0, RegisterOperandAccess::Use),
-                                op(1, 2, RegisterOperandAccess::Def),
+                                make_operand(0, 0, RegisterOperandAccess::Use),
+                                make_operand(1, 2, RegisterOperandAccess::Def),
                             ],
                         ),
                         // Reads current iteration's r1 (v_param) AFTER inst 10.
@@ -2125,8 +2126,8 @@ mod tests {
                             11,
                             SelectedInstructionKind::CopyI64,
                             vec![
-                                op(0, 1, RegisterOperandAccess::Use),
-                                op(1, 3, RegisterOperandAccess::Def),
+                                make_operand(0, 1, RegisterOperandAccess::Use),
+                                make_operand(1, 3, RegisterOperandAccess::Def),
                             ],
                         ),
                     ],
@@ -2181,7 +2182,7 @@ mod tests {
             mk_binding(v_param, v_prev, 1, 4),
         ]);
         let dom2 = BlockDominance::of_function(0, &func_parallel_phi).unwrap();
-        let err = collect_victim_uses(
+        let error = collect_victim_uses(
             &func_parallel_phi,
             VirtualRegisterId(1),
             &environment,
@@ -2189,7 +2190,7 @@ mod tests {
         )
         .err()
         .expect("parallel end-of-block victim use must be rejected");
-        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+        assert_eq!(error, RuntimeSpillError::UnsupportedUse);
 
         // Case 3: `pure_self_copy_chain` must reject when `victim_id` is redefined after the copy.
         let func_self_copy_redef = SelectedFunction {
@@ -2216,16 +2217,16 @@ mod tests {
                         20,
                         SelectedInstructionKind::CopyI64,
                         vec![
-                            op(0, 1, RegisterOperandAccess::Use),
-                            op(1, 2, RegisterOperandAccess::Def),
+                            make_operand(0, 1, RegisterOperandAccess::Use),
+                            make_operand(1, 2, RegisterOperandAccess::Def),
                         ],
                     ),
                     mk_inst(
                         21,
                         SelectedInstructionKind::CopyI64,
                         vec![
-                            op(0, 0, RegisterOperandAccess::Use),
-                            op(1, 1, RegisterOperandAccess::Def),
+                            make_operand(0, 0, RegisterOperandAccess::Use),
+                            make_operand(1, 1, RegisterOperandAccess::Def),
                         ],
                     ),
                 ],

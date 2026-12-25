@@ -28,16 +28,16 @@ fn check_requirement(
 ) -> Result<(), &'static str> {
     let (first, second) = if let Some(index) = binding_index {
         let key = (declaration, callable);
-        let start = index.partition_point(|&(k, _, _)| k < key);
-        let len = index[start..].partition_point(|&(k, _, _)| k == key);
+        let start = index.partition_point(|&(entry_key, _, _)| entry_key < key);
+        let len = index[start..].partition_point(|&(entry_key, _, _)| entry_key == key);
         let matched = &index[start..start + len];
         (
             matched
                 .first()
-                .map(|&(_, pos, checked)| (&selected[pos], checked)),
+                .map(|&(_, binding_position, checked)| (&selected[binding_position], checked)),
             matched
                 .get(1)
-                .map(|&(_, pos, checked)| (&selected[pos], checked)),
+                .map(|&(_, binding_position, checked)| (&selected[binding_position], checked)),
         )
     } else {
         let mut matches = selected.iter().filter_map(|input| {
@@ -107,18 +107,20 @@ pub fn selected_provider_grants<'grant, 'native>(
         let mut index = bindings
             .iter()
             .enumerate()
-            .filter_map(|(pos, input)| {
+            .filter_map(|(binding_position, input)| {
                 let boundary = module.boundary_machine(input.boundary)?;
                 let checked = boundary.declaration.as_ref()?;
                 let declaration = module
                     .identities
                     .text(checked.source.semantic_declaration)?;
                 let callable = module.identities.text(checked.source.callable)?;
-                Some(((declaration, callable), pos, checked))
+                Some(((declaration, callable), binding_position, checked))
             })
             .collect::<Vec<_>>();
-        if index.len() > 1 && !index.is_sorted_by_key(|&(key, pos, _)| (key, pos)) {
-            index.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
+        if index.len() > 1
+            && !index.is_sorted_by_key(|&(key, binding_position, _)| (key, binding_position))
+        {
+            index.sort_unstable_by_key(|&(key, binding_position, _)| (key, binding_position));
         }
         index
     });

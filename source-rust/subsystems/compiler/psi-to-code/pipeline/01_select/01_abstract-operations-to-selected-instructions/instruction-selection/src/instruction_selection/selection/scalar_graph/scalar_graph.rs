@@ -2222,7 +2222,7 @@ impl Builder<'_> {
         index: VirtualRegisterId,
         stride: u64,
     ) -> Option<VirtualRegisterId> {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
             .scaled_indices
@@ -2239,7 +2239,7 @@ impl Builder<'_> {
         stride: u64,
         scaled: VirtualRegisterId,
     ) {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
@@ -2253,7 +2253,7 @@ impl Builder<'_> {
         base: VirtualRegisterId,
         scaled: VirtualRegisterId,
     ) -> Option<VirtualRegisterId> {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
             .indexed_addresses
@@ -2270,7 +2270,7 @@ impl Builder<'_> {
         scaled: VirtualRegisterId,
         joined: VirtualRegisterId,
     ) {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
@@ -2285,7 +2285,7 @@ impl Builder<'_> {
         index: VirtualRegisterId,
         stride: u64,
     ) -> Option<VirtualRegisterId> {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
             .scaled_addresses
@@ -2303,7 +2303,7 @@ impl Builder<'_> {
         stride: u64,
         joined: VirtualRegisterId,
     ) {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
@@ -2317,7 +2317,7 @@ impl Builder<'_> {
         base: VirtualRegisterId,
         byte_offset: u32,
     ) -> Option<VirtualRegisterId> {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         self.available_addresses.sync_block(block);
         self.available_addresses
             .offset_addresses
@@ -2334,7 +2334,7 @@ impl Builder<'_> {
         byte_offset: u32,
         address: VirtualRegisterId,
     ) {
-        let block = self.open_block.map(|b| b.id);
+        let block = self.open_block.map(|block| block.id);
         if block.is_some() {
             self.available_addresses.sync_block(block);
             self.available_addresses
@@ -2719,51 +2719,51 @@ impl Builder<'_> {
 }
 
 fn merge_selected_provenance(
-    dst: &mut SelectedInstructionProvenance,
-    src: SelectedInstructionProvenance,
+    destination: &mut SelectedInstructionProvenance,
+    source: SelectedInstructionProvenance,
 ) {
-    if src.is_empty() {
+    if source.is_empty() {
         return;
     }
-    if dst.inlined_machine().is_none()
-        && let Some(machine) = src.inlined_machine()
+    if destination.inlined_machine().is_none()
+        && let Some(machine) = source.inlined_machine()
     {
-        dst.set_inlined_machine(machine);
+        destination.set_inlined_machine(machine);
     }
-    if dst.inlined_call_chain().is_empty() && !src.inlined_call_chain().is_empty() {
-        dst.set_inlined_call_chain(src.inlined_call_chain().to_vec());
+    if destination.inlined_call_chain().is_empty() && !source.inlined_call_chain().is_empty() {
+        destination.set_inlined_call_chain(source.inlined_call_chain().to_vec());
     }
-    dst.extend_inlined_obligations(src.inlined_obligations().iter().copied());
-    let src_data = src.into_data();
-    for op in src_data.operations {
-        if !dst.operations.contains(&op) {
-            dst.operations.push(op);
+    destination.extend_inlined_obligations(source.inlined_obligations().iter().copied());
+    let src_data = source.into_data();
+    for operation in src_data.operations {
+        if !destination.operations.contains(&operation) {
+            destination.operations.push(operation);
         }
     }
-    for val in src_data.values {
-        if !dst.values.contains(&val) {
-            dst.values.push(val);
+    for value in src_data.values {
+        if !destination.values.contains(&value) {
+            destination.values.push(value);
         }
     }
     for edge in src_data.edges {
-        if !dst.edges.contains(&edge) {
-            dst.edges.push(edge);
+        if !destination.edges.contains(&edge) {
+            destination.edges.push(edge);
         }
     }
     for obl in src_data.obligations {
-        if !dst.obligations.contains(&obl) {
-            dst.obligations.push(obl);
+        if !destination.obligations.contains(&obl) {
+            destination.obligations.push(obl);
         }
     }
     for settlement in src_data.work {
-        if let Some(existing) = dst
+        if let Some(existing) = destination
             .work
             .iter_mut()
             .find(|existing| existing.site == settlement.site)
         {
             existing.units = existing.units.saturating_add(settlement.units);
         } else {
-            dst.work.push(settlement);
+            destination.work.push(settlement);
         }
     }
 }
@@ -2793,8 +2793,8 @@ mod provenance_tests {
 
     #[test]
     fn merge_selected_provenance_preserves_inlined_metadata_and_coalesces_work() {
-        let op = OperationId::new(1).unwrap();
-        let val = ValueId::new(2).unwrap();
+        let operation = OperationId::new(1).unwrap();
+        let value = ValueId::new(2).unwrap();
         let edge = EdgeId::new(3).unwrap();
         let obl_a = ObligationId::new(4).unwrap();
         let obl_b = ObligationId::new(5).unwrap();
@@ -2802,23 +2802,23 @@ mod provenance_tests {
 
         let mut pending =
             SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                operations: vec![op],
-                values: vec![val],
+                operations: vec![operation],
+                values: vec![value],
                 edges: vec![edge],
                 obligations: vec![obl_a],
                 work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(op),
+                    site: PsiProvenance::Operation(operation),
                     units: 2,
                 }],
             });
         let mut incoming =
             SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                operations: vec![op],
-                values: vec![val],
+                operations: vec![operation],
+                values: vec![value],
                 edges: vec![edge],
                 obligations: vec![obl_a],
                 work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(op),
+                    site: PsiProvenance::Operation(operation),
                     units: 3,
                 }],
             });
@@ -2826,8 +2826,8 @@ mod provenance_tests {
         incoming.push_inlined_obligation(machine, obl_b);
 
         merge_selected_provenance(&mut pending, incoming);
-        assert_eq!(pending.operations, vec![op]);
-        assert_eq!(pending.values, vec![val]);
+        assert_eq!(pending.operations, vec![operation]);
+        assert_eq!(pending.values, vec![value]);
         assert_eq!(pending.edges, vec![edge]);
         assert_eq!(pending.obligations, vec![obl_a]);
         assert_eq!(pending.inlined_machine(), Some(machine));
@@ -2835,7 +2835,7 @@ mod provenance_tests {
         assert_eq!(
             pending.work,
             vec![WorkSettlement {
-                site: PsiProvenance::Operation(op),
+                site: PsiProvenance::Operation(operation),
                 units: 5,
             }]
         );

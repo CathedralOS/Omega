@@ -256,19 +256,19 @@ impl TerminalEffectHandler for VirtualMemoryImport {
             match call.arguments.get(index) {
                 Some(&TerminalScalarValue::Integer {
                     scalar_type,
-                    value: IntegerValue::Unsigned(v),
+                    value: IntegerValue::Unsigned(raw_value),
                 }) if ScalarType::Integer(scalar_type) == *expected
-                    && scalar_type.admits(IntegerValue::Unsigned(v)) =>
+                    && scalar_type.admits(IntegerValue::Unsigned(raw_value)) =>
                 {
-                    i128::try_from(v).map_err(|_| invalid())
+                    i128::try_from(raw_value).map_err(|_| invalid())
                 }
                 Some(&TerminalScalarValue::Integer {
                     scalar_type,
-                    value: IntegerValue::Signed(v),
+                    value: IntegerValue::Signed(raw_value),
                 }) if ScalarType::Integer(scalar_type) == *expected
-                    && scalar_type.admits(IntegerValue::Signed(v)) =>
+                    && scalar_type.admits(IntegerValue::Signed(raw_value)) =>
                 {
-                    Ok(v)
+                    Ok(raw_value)
                 }
                 _ => Err(invalid()),
             }
@@ -282,11 +282,11 @@ impl TerminalEffectHandler for VirtualMemoryImport {
             match call.arguments.get(index) {
                 Some(&TerminalScalarValue::Integer {
                     scalar_type,
-                    value: IntegerValue::Unsigned(v),
+                    value: IntegerValue::Unsigned(raw_value),
                 }) if ScalarType::Integer(scalar_type) == *expected
-                    && scalar_type.admits(IntegerValue::Unsigned(v)) =>
+                    && scalar_type.admits(IntegerValue::Unsigned(raw_value)) =>
                 {
-                    u64::try_from(v).map_err(|_| invalid())
+                    u64::try_from(raw_value).map_err(|_| invalid())
                 }
                 _ => Err(invalid()),
             }
@@ -314,14 +314,14 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                 }
                 let base = values.allocate_aligned(len, 1, 4096, call.boundary.get())?;
                 // Return `-ENOMEM` (-12) when the allocation ledger refuses the request.
-                let val = if base == 0 {
+                let return_value = if base == 0 {
                     -12
                 } else {
                     i128::from(i64::try_from(base).map_err(|_| invalid())?)
                 };
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                     scalar_type: result_type,
-                    value: IntegerValue::Signed(val),
+                    value: IntegerValue::Signed(return_value),
                 }))
             }
             VirtualMemoryOperation::DarwinMmap => {
@@ -344,10 +344,10 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                     }));
                 }
                 let base = values.allocate_aligned(len, 1, 4096, call.boundary.get())?;
-                let val = if base == 0 { u64::MAX } else { base };
+                let return_value = if base == 0 { u64::MAX } else { base };
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                     scalar_type: result_type,
-                    value: IntegerValue::Unsigned(u128::from(val)),
+                    value: IntegerValue::Unsigned(u128::from(return_value)),
                 }))
             }
             VirtualMemoryOperation::WindowsVirtualAlloc => {
@@ -506,31 +506,31 @@ mod tests {
         }
     }
 
-    fn u64_val(v: u64) -> TerminalScalarValue {
+    fn u64_scalar(value: u64) -> TerminalScalarValue {
         TerminalScalarValue::Integer {
             scalar_type: IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-            value: IntegerValue::Unsigned(u128::from(v)),
+            value: IntegerValue::Unsigned(u128::from(value)),
         }
     }
 
-    fn u32_val(v: u32) -> TerminalScalarValue {
+    fn u32_scalar(value: u32) -> TerminalScalarValue {
         TerminalScalarValue::Integer {
             scalar_type: IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
-            value: IntegerValue::Unsigned(u128::from(v)),
+            value: IntegerValue::Unsigned(u128::from(value)),
         }
     }
 
-    fn i64_val(v: i64) -> TerminalScalarValue {
+    fn i64_scalar(value: i64) -> TerminalScalarValue {
         TerminalScalarValue::Integer {
             scalar_type: IntegerType::new(IntegerSign::Signed, 64).unwrap(),
-            value: IntegerValue::Signed(i128::from(v)),
+            value: IntegerValue::Signed(i128::from(value)),
         }
     }
 
-    fn i32_val(v: i32) -> TerminalScalarValue {
+    fn i32_scalar(value: i32) -> TerminalScalarValue {
         TerminalScalarValue::Integer {
             scalar_type: IntegerType::new(IntegerSign::Signed, 32).unwrap(),
-            value: IntegerValue::Signed(i128::from(v)),
+            value: IntegerValue::Signed(i128::from(value)),
         }
     }
 
@@ -545,12 +545,12 @@ mod tests {
         // Allocate a 4096-byte mapping via Linux mmap.
         let mmap_effect = call_effect(
             vec![
-                u64_val(0),
-                u64_val(4096),
-                u64_val(3),
-                u64_val(34),
-                i64_val(-1),
-                u64_val(0),
+                u64_scalar(0),
+                u64_scalar(4096),
+                u64_scalar(3),
+                u64_scalar(34),
+                i64_scalar(-1),
+                u64_scalar(0),
             ],
             linux_mmap.signature.result.clone(),
         );
@@ -572,7 +572,7 @@ mod tests {
         // Linux munmap rejects null address and zero length with -EINVAL (-22) without freeing.
         for bad in [(0u64, 4096u64), (addr, 0u64)] {
             let eff = call_effect(
-                vec![u64_val(bad.0), u64_val(bad.1)],
+                vec![u64_scalar(bad.0), u64_scalar(bad.1)],
                 linux_munmap.signature.result.clone(),
             );
             let TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
@@ -590,7 +590,7 @@ mod tests {
         // Darwin munmap rejects null address and zero length with -1 without freeing.
         for bad in [(0u64, 4096u64), (addr, 0u64)] {
             let eff = call_effect(
-                vec![u64_val(bad.0), u64_val(bad.1)],
+                vec![u64_scalar(bad.0), u64_scalar(bad.1)],
                 darwin_munmap.signature.result.clone(),
             );
             let TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
@@ -607,7 +607,7 @@ mod tests {
 
         // Partial munmap length mismatch is rejected without releasing the mapping.
         let partial_eff = call_effect(
-            vec![u64_val(addr), u64_val(2048)],
+            vec![u64_scalar(addr), u64_scalar(2048)],
             linux_munmap.signature.result.clone(),
         );
         assert!(
@@ -621,7 +621,7 @@ mod tests {
 
         // Windows VirtualFree(NULL, 0, MEM_RELEASE) returns 0 (FALSE) instead of 1.
         let null_free = call_effect(
-            vec![u64_val(0), u64_val(0), u32_val(0x8000)],
+            vec![u64_scalar(0), u64_scalar(0), u32_scalar(0x8000)],
             win_free.signature.result.clone(),
         );
         let TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
@@ -640,7 +640,7 @@ mod tests {
 
         // Extra trailing arguments and mismatched integer types are rejected.
         let extra_eff = call_effect(
-            vec![u64_val(addr), u64_val(4096), u64_val(0)],
+            vec![u64_scalar(addr), u64_scalar(4096), u64_scalar(0)],
             linux_munmap.signature.result.clone(),
         );
         assert!(
@@ -652,7 +652,7 @@ mod tests {
                 .is_err()
         );
         let wrong_type_eff = call_effect(
-            vec![u64_val(addr), i32_val(4096)],
+            vec![u64_scalar(addr), i32_scalar(4096)],
             linux_munmap.signature.result.clone(),
         );
         assert!(
@@ -666,7 +666,7 @@ mod tests {
 
         // Mismatched boundary ID and unexpected byte_sequence_arguments are rejected.
         let mut wrong_boundary_eff = call_effect(
-            vec![u64_val(addr), u64_val(4096)],
+            vec![u64_scalar(addr), u64_scalar(4096)],
             linux_munmap.signature.result.clone(),
         );
         if let TerminalEffect::BoundaryCall { site, .. } = &mut wrong_boundary_eff {
@@ -681,7 +681,7 @@ mod tests {
                 .is_err()
         );
         let mut extra_bytes_eff = call_effect(
-            vec![u64_val(addr), u64_val(4096)],
+            vec![u64_scalar(addr), u64_scalar(4096)],
             linux_munmap.signature.result.clone(),
         );
         if let TerminalEffect::BoundaryCall {
@@ -702,7 +702,7 @@ mod tests {
 
         // Exact-extent munmap succeeds, and a second munmap is rejected.
         let ok_eff = call_effect(
-            vec![u64_val(addr), u64_val(4096)],
+            vec![u64_scalar(addr), u64_scalar(4096)],
             linux_munmap.signature.result.clone(),
         );
         let TerminalEffectResult::Scalar(TerminalScalarValue::Integer {

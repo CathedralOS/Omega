@@ -197,12 +197,12 @@ impl UndirectedCsr {
             neighbors[start..end].sort_unstable();
             new_offsets.push(write as u32);
             let mut prev = NONE_U32;
-            for idx in start..end {
-                let nb = neighbors[idx];
-                if nb != prev {
-                    neighbors[write] = nb;
+            for neighbor_index in start..end {
+                let neighbor = neighbors[neighbor_index];
+                if neighbor != prev {
+                    neighbors[write] = neighbor;
                     write += 1;
-                    prev = nb;
+                    prev = neighbor;
                 }
             }
         }

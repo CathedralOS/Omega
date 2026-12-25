@@ -40,16 +40,16 @@ fn count_vreg_uses(function: &SelectedFunction) -> Vec<u32> {
     };
     for block in &function.blocks {
         for inst in &block.instructions {
-            for op in &inst.operands {
-                if op.access != RegisterOperandAccess::Def {
-                    bump(op.virtual_register);
+            for operand in &inst.operands {
+                if operand.access != RegisterOperandAccess::Def {
+                    bump(operand.virtual_register);
                 }
             }
         }
         let term = terminator_instruction(&block.terminator);
-        for op in &term.operands {
-            if op.access != RegisterOperandAccess::Def {
-                bump(op.virtual_register);
+        for operand in &term.operands {
+            if operand.access != RegisterOperandAccess::Def {
+                bump(operand.virtual_register);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -64,17 +64,17 @@ fn count_vreg_uses(function: &SelectedFunction) -> Vec<u32> {
             for sb in &succ.structural_bindings {
                 match sb.transport {
                     selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        base: selected_instructions::SelectedAddressBase::Register(pointer_reg),
                         ..
                     }
                     | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        base: selected_instructions::SelectedAddressBase::Register(pointer_reg),
                         ..
                     }
                     | selected_instructions::SelectedStructuralTransport::WholeValue {
-                        argument: r,
+                        argument: pointer_reg,
                         ..
-                    } => bump(r),
+                    } => bump(pointer_reg),
                     selected_instructions::SelectedStructuralTransport::Unused
                     | selected_instructions::SelectedStructuralTransport::ScalarReference {
                         ..
@@ -235,9 +235,9 @@ fn has_candidate_tail_call(function: &SelectedFunction) -> bool {
                         SelectedInstructionKind::CallScalar {
                             target: SelectedCallTarget::Machine(_)
                         }
-                    ) && call_inst.operands.last().is_some_and(|op| {
-                        op.access == RegisterOperandAccess::Def
-                            && op.virtual_register == current_register
+                    ) && call_inst.operands.last().is_some_and(|operand| {
+                        operand.access == RegisterOperandAccess::Def
+                            && operand.virtual_register == current_register
                     }) {
                         return true;
                     }
@@ -372,16 +372,16 @@ pub(crate) fn promote_with_register_flags(
         )]
         let (call_idx, is_scalar) = match ret_inst.kind {
             SelectedInstructionKind::ReturnUnit => {
-                let idx = insts.len() - 1;
+                let last_index = insts.len() - 1;
                 if !matches!(
-                    insts[idx].kind,
+                    insts[last_index].kind,
                     SelectedInstructionKind::CallUnit {
                         target: SelectedCallTarget::Machine(_)
                     }
                 ) {
                     continue;
                 }
-                (idx, false)
+                (last_index, false)
             }
             SelectedInstructionKind::ReturnScalar => {
                 let [ret_op] = ret_inst.operands.as_slice() else {
@@ -426,8 +426,9 @@ pub(crate) fn promote_with_register_flags(
                     SelectedInstructionKind::CallScalar {
                         target: SelectedCallTarget::Machine(_)
                     }
-                ) || call_inst.operands.last().is_none_or(|op| {
-                    op.access != RegisterOperandAccess::Def || op.virtual_register != cur_reg
+                ) || call_inst.operands.last().is_none_or(|operand| {
+                    operand.access != RegisterOperandAccess::Def
+                        || operand.virtual_register != cur_reg
                 }) || use_counts.get(cur_reg.0 as usize).copied().unwrap_or(2) != 1
                 {
                     continue;
@@ -492,7 +493,7 @@ pub(crate) fn promote_with_register_flags(
                         .provenance
                         .operations
                         .iter()
-                        .any(|op| sorted_foreign_call_ops.binary_search(op).is_ok())
+                        .any(|operation| sorted_foreign_call_ops.binary_search(operation).is_ok())
                     {
                         continue;
                     }

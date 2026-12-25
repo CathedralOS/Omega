@@ -446,7 +446,9 @@ impl<'a> Propagation<'a> {
                 Fact::Integer(value) => self
                     .integer_type(operand)
                     .zip(result_type.as_integer())
-                    .and_then(|(src, dst)| src.widen_value_to(dst, value))
+                    .and_then(|(source_type, target_type)| {
+                        source_type.widen_value_to(target_type, value)
+                    })
                     .map_or(Fact::Varying, Fact::Integer),
                 Fact::Boolean(_) | Fact::Varying => Fact::Varying,
             },

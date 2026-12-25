@@ -268,7 +268,7 @@ pub fn validate_boundary_result_lifetimes(
     if boundary
         .declaration
         .as_ref()
-        .is_some_and(|d| super::owned_activation::transfers_owner(d.execution))
+        .is_some_and(|declaration| super::owned_activation::transfers_owner(declaration.execution))
     {
         if boundary.result_lifetimes.is_some() || !boundary.result_reference_regions.is_empty() {
             return Err(
@@ -299,17 +299,19 @@ pub fn validate_boundary_callable(
             ActivationOperation::Park => owned_activation::validate_park(module, boundary)?,
             ActivationOperation::Prepare => {
                 let selected = owned_activation::prepare_shape(module, boundary)?.selected;
-                let mut reports = module
-                    .execution
-                    .task_activation_demands
-                    .iter()
-                    .filter_map(|d| {
-                        let terminal_psi::TerminalActivationOrigin::Caller(entry) = &d.origin
-                        else {
-                            return None;
-                        };
-                        (entry.preparation == boundary.id).then_some(entry)
-                    });
+                let mut reports =
+                    module
+                        .execution
+                        .task_activation_demands
+                        .iter()
+                        .filter_map(|demand| {
+                            let terminal_psi::TerminalActivationOrigin::Caller(entry) =
+                                &demand.origin
+                            else {
+                                return None;
+                            };
+                            (entry.preparation == boundary.id).then_some(entry)
+                        });
                 if reports.next() != Some(&selected) || reports.next().is_some() {
                     return Err(
                         "prepare must publish exactly its checked worker and storage demand",

@@ -405,7 +405,7 @@ fn collect_windows_private_files(
     let mut remaining = TEST_FILE_CAPTURE_BYTES;
     let mut observed = Vec::with_capacity(expected.files.len());
     for (path, _) in &expected.files {
-        let relative = validate_windows_private_path(path).map_err(|err| match err {
+        let relative = validate_windows_private_path(path).map_err(|error| match error {
             EngineError::Failed(reason)
             | EngineError::Incomplete(reason)
             | EngineError::Unavailable(reason) => {

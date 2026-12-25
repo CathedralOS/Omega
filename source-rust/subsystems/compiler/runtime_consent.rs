@@ -98,7 +98,8 @@ impl<'a> RealizedServicePermissions<'a> {
                 .ok_or("permission is missing its requirement ID")?;
             realized.push((row.service_schema(), requirement, row.permitted()));
         }
-        realized.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+        realized
+            .sort_unstable_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(right.1)));
         if realized
             .windows(2)
             .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 == pair[1].1)

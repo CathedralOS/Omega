@@ -54,9 +54,9 @@ impl ScalarTermIndex {
             if entry == 0 {
                 return None;
             }
-            let (entry_hash, pos) = self.entries[(entry - 1) as usize];
-            if entry_hash == hash && subject_at(pos) == Some(target) {
-                return Some(pos);
+            let (entry_hash, entry_position) = self.entries[(entry - 1) as usize];
+            if entry_hash == hash && subject_at(entry_position) == Some(target) {
+                return Some(entry_position);
             }
             slot = (slot + 1) & mask;
         }
@@ -95,9 +95,9 @@ impl ScalarTermIndex {
             entries: Vec::with_capacity(positions.len()),
             buckets: vec![0u32; (positions.len() * 2).next_power_of_two().max(32)],
         };
-        for &pos in positions {
-            if let Some(subject) = subject_at(pos) {
-                index.insert(hash_scalar_term(subject), pos);
+        for &entry_position in positions {
+            if let Some(subject) = subject_at(entry_position) {
+                index.insert(hash_scalar_term(subject), entry_position);
             }
         }
         index
@@ -169,12 +169,12 @@ fn build_dense_value_slots(
     needs_sorted_value_defs: &mut bool,
 ) -> Vec<u32> {
     let mut max_slot: Option<usize> = None;
-    for &(id, pos) in value_defs {
+    for &(id, entry_position) in value_defs {
         if let Ok(slot) = usize::try_from(id.get())
             && slot < DENSE_VALUE_ID_LIMIT
-            && pos < MULTI_VALUE_SLOT as usize
+            && entry_position < MULTI_VALUE_SLOT as usize
         {
-            max_slot = Some(max_slot.map_or(slot, |m| m.max(slot)));
+            max_slot = Some(max_slot.map_or(slot, |current_max| current_max.max(slot)));
         } else {
             *needs_sorted_value_defs = true;
         }
@@ -183,13 +183,13 @@ fn build_dense_value_slots(
         return Vec::new();
     };
     let mut value_dense = vec![EMPTY_VALUE_SLOT; max_slot + 1];
-    for &(id, pos) in value_defs {
+    for &(id, entry_position) in value_defs {
         if let Ok(slot) = usize::try_from(id.get())
             && slot < value_dense.len()
-            && pos < MULTI_VALUE_SLOT as usize
+            && entry_position < MULTI_VALUE_SLOT as usize
         {
             if value_dense[slot] == EMPTY_VALUE_SLOT {
-                value_dense[slot] = pos as u32;
+                value_dense[slot] = entry_position as u32;
             } else {
                 value_dense[slot] = MULTI_VALUE_SLOT;
                 *needs_sorted_value_defs = true;
@@ -221,44 +221,52 @@ impl OwnedValueEqualities {
                     match usize::try_from(id.get()) {
                         Ok(slot) if slot < value_dense.len() => match value_dense[slot] {
                             EMPTY_VALUE_SLOT => false,
-                            MULTI_VALUE_SLOT => value_defs.iter().any(|&(seen_id, pos)| {
-                                seen_id == id
-                                    && equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l)
-                                        == Some(left)
-                            }),
+                            MULTI_VALUE_SLOT => {
+                                value_defs.iter().any(|&(seen_id, entry_position)| {
+                                    seen_id == id
+                                        && equations[def_eq_indices[entry_position]]
+                                            .as_equal()
+                                            .map(|(left_term, _)| left_term)
+                                            == Some(left)
+                                })
+                            }
                             first_pos => {
                                 equations[def_eq_indices[first_pos as usize]]
                                     .as_equal()
-                                    .map(|(l, _)| l)
+                                    .map(|(left_term, _)| left_term)
                                     == Some(left)
                             }
                         },
                         Ok(slot) if slot < DENSE_VALUE_ID_LIMIT => false,
-                        _ => value_defs.iter().any(|&(seen_id, pos)| {
+                        _ => value_defs.iter().any(|&(seen_id, entry_position)| {
                             seen_id == id
-                                && equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l)
+                                && equations[def_eq_indices[entry_position]]
+                                    .as_equal()
+                                    .map(|(left_term, _)| left_term)
                                     == Some(left)
                         }),
                     }
                 } else {
-                    value_defs.iter().any(|&(seen_id, pos)| {
+                    value_defs.iter().any(|&(seen_id, entry_position)| {
                         seen_id == id
-                            && equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l)
+                            && equations[def_eq_indices[entry_position]]
+                                .as_equal()
+                                .map(|(left_term, _)| left_term)
                                 == Some(left)
                     })
                 };
                 if duplicate {
                     continue;
                 }
-                let pos = def_eq_indices.len();
+                let entry_position = def_eq_indices.len();
                 def_eq_indices.push(eq_idx);
-                value_defs.push((id, pos));
+                value_defs.push((id, entry_position));
                 if !value_dense.is_empty() {
                     record_dense_value_slot(
                         &mut value_dense,
                         &mut needs_sorted_value_defs,
                         id,
-                        pos,
+                        entry_position,
                     );
                 } else if value_defs.len() >= DENSE_VALUE_THRESHOLD {
                     value_dense =
@@ -266,32 +274,39 @@ impl OwnedValueEqualities {
                 }
             } else {
                 let hash = if other_index.is_active() {
-                    let h = hash_scalar_term(left);
+                    let term_hash = hash_scalar_term(left);
                     if other_index
-                        .find(left, h, |p| {
-                            equations[def_eq_indices[p]].as_equal().map(|(l, _)| l)
+                        .find(left, term_hash, |entry_index| {
+                            equations[def_eq_indices[entry_index]]
+                                .as_equal()
+                                .map(|(left_term, _)| left_term)
                         })
                         .is_some()
                     {
                         continue;
                     }
-                    Some(h)
+                    Some(term_hash)
                 } else {
-                    if other_defs.iter().any(|&pos| {
-                        equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l) == Some(left)
+                    if other_defs.iter().any(|&entry_position| {
+                        equations[def_eq_indices[entry_position]]
+                            .as_equal()
+                            .map(|(left_term, _)| left_term)
+                            == Some(left)
                     }) {
                         continue;
                     }
                     None
                 };
-                let pos = def_eq_indices.len();
+                let entry_position = def_eq_indices.len();
                 def_eq_indices.push(eq_idx);
-                other_defs.push(pos);
-                if let Some(h) = hash {
-                    other_index.insert(h, pos);
+                other_defs.push(entry_position);
+                if let Some(term_hash) = hash {
+                    other_index.insert(term_hash, entry_position);
                 } else if other_defs.len() >= HASH_INDEX_THRESHOLD {
-                    other_index = ScalarTermIndex::build_from(&other_defs, |p| {
-                        equations[def_eq_indices[p]].as_equal().map(|(l, _)| l)
+                    other_index = ScalarTermIndex::build_from(&other_defs, |entry_index| {
+                        equations[def_eq_indices[entry_index]]
+                            .as_equal()
+                            .map(|(left_term, _)| left_term)
                     });
                 }
             }
@@ -346,13 +361,13 @@ impl EqualityLookup for OwnedValueEqualities {
                     match self.value_dense[slot] {
                         EMPTY_VALUE_SLOT => return None,
                         MULTI_VALUE_SLOT => {}
-                        pos => {
-                            let pos = pos as usize;
+                        entry_position => {
+                            let entry_position = entry_position as usize;
                             if let Some((subject, def)) =
-                                self.equations[self.def_eq_indices[pos]].as_equal()
+                                self.equations[self.def_eq_indices[entry_position]].as_equal()
                                 && subject == original
                             {
-                                return Some((pos, def));
+                                return Some((entry_position, def));
                             }
                             return None;
                         }
@@ -361,26 +376,27 @@ impl EqualityLookup for OwnedValueEqualities {
                     return None;
                 }
             } else if !self.needs_sorted_value_defs {
-                for &(seen, pos) in &self.value_defs {
+                for &(seen, entry_position) in &self.value_defs {
                     if seen == id
                         && let Some((subject, def)) =
-                            self.equations[self.def_eq_indices[pos]].as_equal()
+                            self.equations[self.def_eq_indices[entry_position]].as_equal()
                         && subject == original
                     {
-                        return Some((pos, def));
+                        return Some((entry_position, def));
                     }
                 }
                 return None;
             }
             let start = find_value_def_start(&self.value_defs, id)?;
-            for &(seen, pos) in &self.value_defs[start..] {
+            for &(seen, entry_position) in &self.value_defs[start..] {
                 if seen != id {
                     break;
                 }
-                if let Some((subject, def)) = self.equations[self.def_eq_indices[pos]].as_equal()
+                if let Some((subject, def)) =
+                    self.equations[self.def_eq_indices[entry_position]].as_equal()
                     && subject == original
                 {
-                    return Some((pos, def));
+                    return Some((entry_position, def));
                 }
             }
             return None;
@@ -389,21 +405,22 @@ impl EqualityLookup for OwnedValueEqualities {
             return None;
         }
         if self.other_index.is_active() {
-            let pos = self
-                .other_index
-                .find(original, hash_scalar_term(original), |p| {
-                    self.equations[self.def_eq_indices[p]]
-                        .as_equal()
-                        .map(|(l, _)| l)
-                })?;
-            let (_, def) = self.equations[self.def_eq_indices[pos]].as_equal()?;
-            return Some((pos, def));
+            let entry_position =
+                self.other_index
+                    .find(original, hash_scalar_term(original), |entry_index| {
+                        self.equations[self.def_eq_indices[entry_index]]
+                            .as_equal()
+                            .map(|(left_term, _)| left_term)
+                    })?;
+            let (_, def) = self.equations[self.def_eq_indices[entry_position]].as_equal()?;
+            return Some((entry_position, def));
         }
-        for &pos in &self.other_defs {
-            if let Some((subject, def)) = self.equations[self.def_eq_indices[pos]].as_equal()
+        for &entry_position in &self.other_defs {
+            if let Some((subject, def)) =
+                self.equations[self.def_eq_indices[entry_position]].as_equal()
                 && subject == original
             {
-                return Some((pos, def));
+                return Some((entry_position, def));
             }
         }
         None
@@ -449,34 +466,35 @@ impl<'input> ValueEqualities<'input> {
                 match usize::try_from(id.get()) {
                     Ok(slot) if slot < self.value_dense.len() => match self.value_dense[slot] {
                         EMPTY_VALUE_SLOT => false,
-                        MULTI_VALUE_SLOT => self.value_defs.iter().any(|&(seen_id, pos)| {
-                            seen_id == id && self.definitions[pos].0 == left
-                        }),
+                        MULTI_VALUE_SLOT => {
+                            self.value_defs.iter().any(|&(seen_id, entry_position)| {
+                                seen_id == id && self.definitions[entry_position].0 == left
+                            })
+                        }
                         first_pos => self.definitions[first_pos as usize].0 == left,
                     },
                     Ok(slot) if slot < DENSE_VALUE_ID_LIMIT => false,
-                    _ => self
-                        .value_defs
-                        .iter()
-                        .any(|&(seen_id, pos)| seen_id == id && self.definitions[pos].0 == left),
+                    _ => self.value_defs.iter().any(|&(seen_id, entry_position)| {
+                        seen_id == id && self.definitions[entry_position].0 == left
+                    }),
                 }
             } else {
-                self.value_defs
-                    .iter()
-                    .any(|&(seen_id, pos)| seen_id == id && self.definitions[pos].0 == left)
+                self.value_defs.iter().any(|&(seen_id, entry_position)| {
+                    seen_id == id && self.definitions[entry_position].0 == left
+                })
             };
             if duplicate {
                 return;
             }
-            let pos = self.definitions.len();
+            let entry_position = self.definitions.len();
             self.definitions.push((left, right));
-            self.value_defs.push((id, pos));
+            self.value_defs.push((id, entry_position));
             if !self.value_dense.is_empty() {
                 record_dense_value_slot(
                     &mut self.value_dense,
                     &mut self.needs_sorted_value_defs,
                     id,
-                    pos,
+                    entry_position,
                 );
             } else if self.value_defs.len() >= DENSE_VALUE_THRESHOLD {
                 self.value_dense =
@@ -484,33 +502,36 @@ impl<'input> ValueEqualities<'input> {
             }
         } else {
             let hash = if self.other_index.is_active() {
-                let h = hash_scalar_term(left);
+                let term_hash = hash_scalar_term(left);
                 if self
                     .other_index
-                    .find(left, h, |p| Some(self.definitions[p].0))
+                    .find(left, term_hash, |entry_index| {
+                        Some(self.definitions[entry_index].0)
+                    })
                     .is_some()
                 {
                     return;
                 }
-                Some(h)
+                Some(term_hash)
             } else {
                 if self
                     .other_defs
                     .iter()
-                    .any(|&pos| self.definitions[pos].0 == left)
+                    .any(|&entry_position| self.definitions[entry_position].0 == left)
                 {
                     return;
                 }
                 None
             };
-            let pos = self.definitions.len();
+            let entry_position = self.definitions.len();
             self.definitions.push((left, right));
-            self.other_defs.push(pos);
-            if let Some(h) = hash {
-                self.other_index.insert(h, pos);
+            self.other_defs.push(entry_position);
+            if let Some(term_hash) = hash {
+                self.other_index.insert(term_hash, entry_position);
             } else if self.other_defs.len() >= HASH_INDEX_THRESHOLD {
-                self.other_index =
-                    ScalarTermIndex::build_from(&self.other_defs, |p| Some(self.definitions[p].0));
+                self.other_index = ScalarTermIndex::build_from(&self.other_defs, |entry_index| {
+                    Some(self.definitions[entry_index].0)
+                });
             }
         }
     }
@@ -544,30 +565,30 @@ impl EqualityLookup for ValueEqualities<'_> {
                     match self.value_dense[slot] {
                         EMPTY_VALUE_SLOT => return None,
                         MULTI_VALUE_SLOT => {}
-                        pos => {
-                            let pos = pos as usize;
-                            return (self.definitions[pos].0 == original)
-                                .then_some((pos, self.definitions[pos].1));
+                        entry_position => {
+                            let entry_position = entry_position as usize;
+                            return (self.definitions[entry_position].0 == original)
+                                .then_some((entry_position, self.definitions[entry_position].1));
                         }
                     }
                 } else if !self.needs_sorted_value_defs {
                     return None;
                 }
             } else if !self.needs_sorted_value_defs {
-                for &(seen, pos) in &self.value_defs {
-                    if seen == id && self.definitions[pos].0 == original {
-                        return Some((pos, self.definitions[pos].1));
+                for &(seen, entry_position) in &self.value_defs {
+                    if seen == id && self.definitions[entry_position].0 == original {
+                        return Some((entry_position, self.definitions[entry_position].1));
                     }
                 }
                 return None;
             }
             let start = find_value_def_start(&self.value_defs, id)?;
-            for &(seen, pos) in &self.value_defs[start..] {
+            for &(seen, entry_position) in &self.value_defs[start..] {
                 if seen != id {
                     break;
                 }
-                if self.definitions[pos].0 == original {
-                    return Some((pos, self.definitions[pos].1));
+                if self.definitions[entry_position].0 == original {
+                    return Some((entry_position, self.definitions[entry_position].1));
                 }
             }
             return None;
@@ -576,16 +597,16 @@ impl EqualityLookup for ValueEqualities<'_> {
             return None;
         }
         if self.other_index.is_active() {
-            let pos = self
-                .other_index
-                .find(original, hash_scalar_term(original), |p| {
-                    Some(self.definitions[p].0)
-                })?;
-            return Some((pos, self.definitions[pos].1));
+            let entry_position =
+                self.other_index
+                    .find(original, hash_scalar_term(original), |entry_index| {
+                        Some(self.definitions[entry_index].0)
+                    })?;
+            return Some((entry_position, self.definitions[entry_position].1));
         }
-        for &pos in &self.other_defs {
-            if self.definitions[pos].0 == original {
-                return Some((pos, self.definitions[pos].1));
+        for &entry_position in &self.other_defs {
+            if self.definitions[entry_position].0 == original {
+                return Some((entry_position, self.definitions[entry_position].1));
             }
         }
         None
@@ -734,15 +755,16 @@ fn proposition_cow_inner<'a>(
         Proposition::Conjunction(children) | Proposition::Disjunction(children) => {
             let mut owned: Option<Vec<Proposition>> = None;
             for (i, child) in children.iter().enumerate() {
-                let c = proposition_cow_inner(equalities, child, budget, depth + 1, active)?;
-                match (c, &mut owned) {
+                let child_cow =
+                    proposition_cow_inner(equalities, child, budget, depth + 1, active)?;
+                match (child_cow, &mut owned) {
                     (Cow::Borrowed(_), None) => {}
-                    (Cow::Borrowed(b), Some(vec)) => vec.push(b.clone()),
-                    (Cow::Owned(o), Some(vec)) => vec.push(o),
-                    (Cow::Owned(o), None) => {
+                    (Cow::Borrowed(borrowed_child), Some(vec)) => vec.push(borrowed_child.clone()),
+                    (Cow::Owned(owned_child), Some(vec)) => vec.push(owned_child),
+                    (Cow::Owned(owned_child), None) => {
                         let mut vec = Vec::with_capacity(children.len());
                         vec.extend(children[..i].iter().cloned());
-                        vec.push(o);
+                        vec.push(owned_child);
                         owned = Some(vec);
                     }
                 }
@@ -854,8 +876,8 @@ fn proposition_cow_inner<'a>(
         }
         Proposition::IeeeFloatIntegerExact { source, .. }
         | Proposition::IntegerIeeeFloatExact { source, .. } => {
-            let s = scalar_cow(equalities, source, budget, depth + 1, active)?;
-            match s {
+            let source_cow = scalar_cow(equalities, source, budget, depth + 1, active)?;
+            match source_cow {
                 Cow::Borrowed(_) => Ok(Cow::Borrowed(original)),
                 Cow::Owned(new_source) => {
                     let mut updated = original.clone();
@@ -897,11 +919,11 @@ fn proposition_cow_inner<'a>(
         Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
             let mut any = false;
             let mapped = clause.map_float_sources(|source| {
-                let c = scalar_cow(equalities, source, budget, depth + 1, active)?;
-                if matches!(c, Cow::Owned(_)) {
+                let child_cow = scalar_cow(equalities, source, budget, depth + 1, active)?;
+                if matches!(child_cow, Cow::Owned(_)) {
                     any = true;
                 }
-                Ok::<_, PredicateDenotationError>(c.into_owned())
+                Ok::<_, PredicateDenotationError>(child_cow.into_owned())
             })?;
             if any {
                 Ok(Cow::Owned(Proposition::DeclarationIdentity(mapped)))
@@ -913,8 +935,8 @@ fn proposition_cow_inner<'a>(
             let mut updated = None;
             for (i, value) in clause.values.iter().enumerate() {
                 if let semantic_vocabulary::ClauseOperand::Scalar(term) = &value.operand {
-                    let c = scalar_cow(equalities, term, budget, depth + 1, active)?;
-                    if let Cow::Owned(new_term) = c {
+                    let child_cow = scalar_cow(equalities, term, budget, depth + 1, active)?;
+                    if let Cow::Owned(new_term) = child_cow {
                         let target = updated.get_or_insert_with(|| clause.clone());
                         target.values[i].operand =
                             semantic_vocabulary::ClauseOperand::Scalar(new_term);
@@ -931,8 +953,8 @@ fn proposition_cow_inner<'a>(
         | Proposition::Squash(inner)
         | Proposition::Boxed(inner)
         | Proposition::Universal { body: inner, .. } => {
-            let c = proposition_cow_inner(equalities, inner, budget, depth + 1, active)?;
-            match c {
+            let child_cow = proposition_cow_inner(equalities, inner, budget, depth + 1, active)?;
+            match child_cow {
                 Cow::Borrowed(_) => Ok(Cow::Borrowed(original)),
                 Cow::Owned(new_inner) => Ok(Cow::Owned(match original {
                     Proposition::IsMere(_) => Proposition::IsMere(Box::new(new_inner)),
@@ -1197,17 +1219,17 @@ fn scalar_cow<'a>(
             let mut owned_path: Option<Vec<ScalarReadProjection>> = None;
             for (i, segment) in path.iter().enumerate() {
                 if let ScalarReadProjection::Index(index) = segment {
-                    let c = scalar_cow(equalities, index, budget, depth + 1, active)?;
-                    match (c, &mut owned_path) {
+                    let child_cow = scalar_cow(equalities, index, budget, depth + 1, active)?;
+                    match (child_cow, &mut owned_path) {
                         (Cow::Borrowed(_), None) => {}
                         (Cow::Borrowed(_), Some(vec)) => vec.push(segment.clone()),
-                        (Cow::Owned(o), Some(vec)) => {
-                            vec.push(ScalarReadProjection::Index(Box::new(o)))
+                        (Cow::Owned(owned_child), Some(vec)) => {
+                            vec.push(ScalarReadProjection::Index(Box::new(owned_child)))
                         }
-                        (Cow::Owned(o), None) => {
+                        (Cow::Owned(owned_child), None) => {
                             let mut vec = Vec::with_capacity(path.len());
                             vec.extend(path[..i].iter().cloned());
-                            vec.push(ScalarReadProjection::Index(Box::new(o)));
+                            vec.push(ScalarReadProjection::Index(Box::new(owned_child)));
                             owned_path = Some(vec);
                         }
                     }
@@ -1226,22 +1248,25 @@ fn scalar_cow<'a>(
             }
         }
         super::scalar_term_unary_operand!(operand) => {
-            let c = scalar_cow(equalities, operand, budget, depth + 1, active)?;
-            match c {
+            let child_cow = scalar_cow(equalities, operand, budget, depth + 1, active)?;
+            match child_cow {
                 Cow::Borrowed(_) => Ok(Cow::Borrowed(original)),
                 Cow::Owned(new_op) => Ok(Cow::Owned(replace_unary_operand(original, new_op))),
             }
         }
         super::scalar_term_binary_operands!(left, right) => {
-            let l = scalar_cow(equalities, left, budget, depth + 1, active)?;
-            let r = scalar_cow(equalities, right, budget, depth + 1, active)?;
-            if matches!((&l, &r), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+            let left_cow = scalar_cow(equalities, left, budget, depth + 1, active)?;
+            let right_cow = scalar_cow(equalities, right, budget, depth + 1, active)?;
+            if matches!(
+                (&left_cow, &right_cow),
+                (Cow::Borrowed(_), Cow::Borrowed(_))
+            ) {
                 Ok(Cow::Borrowed(original))
             } else {
                 Ok(Cow::Owned(replace_binary_operands(
                     original,
-                    l.into_owned(),
-                    r.into_owned(),
+                    left_cow.into_owned(),
+                    right_cow.into_owned(),
                 )))
             }
         }

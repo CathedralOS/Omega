@@ -80,11 +80,11 @@ impl SelectionSources {
 
     fn insert_bucket(buckets: &mut [u32], hash: u64, raw_slot: u32) {
         let mask = buckets.len() - 1;
-        let mut idx = (hash as usize) & mask;
-        while buckets[idx] != 0 {
-            idx = (idx + 1) & mask;
+        let mut bucket_index = (hash as usize) & mask;
+        while buckets[bucket_index] != 0 {
+            bucket_index = (bucket_index + 1) & mask;
         }
-        buckets[idx] = raw_slot;
+        buckets[bucket_index] = raw_slot;
     }
 
     fn ensure_bucket_capacity(&mut self, next_len: usize) {
@@ -114,9 +114,9 @@ impl SelectionSources {
                 .position(|existing| same_source_ignoring_id(existing, source));
         }
         let mask = self.buckets.len() - 1;
-        let mut idx = (hash as usize) & mask;
+        let mut bucket_index = (hash as usize) & mask;
         loop {
-            let raw = self.buckets[idx];
+            let raw = self.buckets[bucket_index];
             if raw == 0 {
                 return None;
             }
@@ -124,7 +124,7 @@ impl SelectionSources {
             if same_source_ignoring_id(&self.sources[slot], source) {
                 return Some(slot);
             }
-            idx = (idx + 1) & mask;
+            bucket_index = (bucket_index + 1) & mask;
         }
     }
 

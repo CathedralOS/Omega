@@ -60,7 +60,11 @@ impl DominatorTree {
         if block_count >= NO_DOMINATOR as usize
             || outgoing_offsets.len() != block_count + 1
             || outgoing_offsets.first().copied() != Some(0)
-            || outgoing_offsets.last().copied().map(|v| v as usize) != Some(outgoing_targets.len())
+            || outgoing_offsets
+                .last()
+                .copied()
+                .map(|offset| offset as usize)
+                != Some(outgoing_targets.len())
         {
             return None;
         }
@@ -157,7 +161,9 @@ impl DominatorTree {
 
     #[inline]
     pub(crate) fn is_reachable(&self, block: usize) -> bool {
-        self.tin.get(block).is_some_and(|&t| t != NO_DOMINATOR)
+        self.tin
+            .get(block)
+            .is_some_and(|&entry_time| entry_time != NO_DOMINATOR)
     }
 
     /// Returns `true` iff `dominator` dominates `target` (both reachable).
@@ -237,12 +243,12 @@ fn reverse_postorder(
     let mut pending = vec![(entry_u32, false)];
     let mut postorder = Vec::with_capacity(block_count);
     while let Some((position, finished)) = pending.pop() {
-        let pos = position as usize;
+        let rpo_index = position as usize;
         if finished {
-            postorder.push(pos);
-        } else if !std::mem::replace(reached.get_mut(pos)?, true) {
-            let start = *outgoing_offsets.get(pos)? as usize;
-            let end = *outgoing_offsets.get(pos + 1)? as usize;
+            postorder.push(rpo_index);
+        } else if !std::mem::replace(reached.get_mut(rpo_index)?, true) {
+            let start = *outgoing_offsets.get(rpo_index)? as usize;
+            let end = *outgoing_offsets.get(rpo_index + 1)? as usize;
             let successors = outgoing_targets.get(start..end)?;
             pending.push((position, true));
             for &target in successors.iter().rev() {
@@ -277,8 +283,14 @@ fn dominator_tree_orders_children_by_rpo_for_asymmetric_dag_joins() {
     assert_eq!(tree.children(0), &[1u32, 3u32]);
     assert_eq!(tree.preorder[0], (0u32, NO_DOMINATOR));
     let visit_positions: Vec<u32> = tree.preorder.iter().map(|&(block, _)| block).collect();
-    let deep_pos = visit_positions.iter().position(|&b| b == 2).unwrap();
-    let join_pos = visit_positions.iter().position(|&b| b == 3).unwrap();
+    let deep_pos = visit_positions
+        .iter()
+        .position(|&block_id| block_id == 2)
+        .unwrap();
+    let join_pos = visit_positions
+        .iter()
+        .position(|&block_id| block_id == 3)
+        .unwrap();
     assert!(deep_pos < join_pos);
     // Euler dominance queries: 0 dominates all, 1 dominates 2 only, 2 does not dominate 3.
     assert!(tree.dominates(0, 0) && !tree.strictly_dominates(0, 0));

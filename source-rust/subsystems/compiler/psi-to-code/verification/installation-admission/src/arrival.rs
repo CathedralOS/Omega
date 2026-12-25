@@ -520,10 +520,10 @@ fn histories(
             .iter()
             .position(|(domain, _)| *domain == active)
             .unwrap_or_else(|| {
-                let pos = occupancy_len;
-                occupancy[pos] = (active, 0);
+                let write_position = occupancy_len;
+                occupancy[write_position] = (active, 0);
                 occupancy_len += 1;
-                pos
+                write_position
             });
         let alignment = u64::from(entry.alignment);
         if alignment == 0 || !alignment.is_power_of_two() {

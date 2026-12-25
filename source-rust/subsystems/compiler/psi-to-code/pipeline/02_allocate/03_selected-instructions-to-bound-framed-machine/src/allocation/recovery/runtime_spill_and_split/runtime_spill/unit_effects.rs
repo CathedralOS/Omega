@@ -182,7 +182,7 @@ fn preserve_live_units_inner(
                 let row = function
                     .blocks
                     .instruction_index_in_block(definition.block_index, instruction)
-                    .and_then(|idx| block.instructions.get(idx))
+                    .and_then(|inst_index| block.instructions.get(inst_index))
                     .filter(|row| row.instruction == instruction)
                     .or_else(|| {
                         block
@@ -217,12 +217,13 @@ fn preserve_live_units_inner(
                 // stale, and deferring past a redef or another store would
                 // overwrite the newer value. Never anchor a deferred store to an
                 // instruction removed by `self_pass_edges`.
-                for (k, inst) in func_insts.iter().enumerate().skip(def_idx + 1) {
+                for (inst_index, inst) in func_insts.iter().enumerate().skip(def_idx + 1) {
                     if inst.kind.is_call_or_barrier()
-                        || inst.operands.iter().any(|op| {
-                            op.virtual_register == definition.register
-                                || victim
-                                    .is_some_and(|victim_reg| op.virtual_register == victim_reg)
+                        || inst.operands.iter().any(|operand| {
+                            operand.virtual_register == definition.register
+                                || victim.is_some_and(|victim_reg| {
+                                    operand.virtual_register == victim_reg
+                                })
                         })
                     {
                         break;
@@ -253,13 +254,13 @@ fn preserve_live_units_inner(
                     if removed_by_self_pass {
                         continue;
                     }
-                    if let Some(row) = block.instructions.get(k)
+                    if let Some(row) = block.instructions.get(inst_index)
                         && row.instruction == inst.id
                         && !store_clobbers
                             .iter()
                             .any(|unit| row.unit_live_out.contains(unit))
                     {
-                        updates.push((def_ordinal, inst.id, k));
+                        updates.push((def_ordinal, inst.id, inst_index));
                         deferred = true;
                         break;
                     }
@@ -287,7 +288,7 @@ fn preserve_live_units_inner(
                 .iter()
                 .chain(&positions.pinned)
                 .chain(&positions.dedicated)
-                .any(|&pos| pos > max_pos)
+                .any(|&use_position| use_position > max_pos)
             {
                 return Err(RuntimeSpillError::SourceMismatch);
             }
@@ -353,15 +354,16 @@ mod tests {
             entry_fixed_view: None,
             definition_site: None,
         };
-        let op = |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
-            operand,
-            virtual_register: VirtualRegisterId(reg),
-            class: RegisterClassId(0),
-            access,
-            fixed_view: None,
-            tied_to: None,
-            early_clobber: false,
-        };
+        let make_operand =
+            |operand: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+                operand,
+                virtual_register: VirtualRegisterId(reg),
+                class: RegisterClassId(0),
+                access,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            };
         let mk_inst =
             |id: u32,
              operands: Vec<SelectedOperand>,
@@ -384,21 +386,21 @@ mod tests {
         let instructions = vec![
             mk_inst(
                 0,
-                vec![op(0, 5, RegisterOperandAccess::Def)],
+                vec![make_operand(0, 5, RegisterOperandAccess::Def)],
                 vec![],
                 vec![flags],
             ),
             mk_inst(
                 1,
-                vec![op(0, 1, RegisterOperandAccess::Def)],
+                vec![make_operand(0, 1, RegisterOperandAccess::Def)],
                 vec![],
                 vec![],
             ),
             mk_inst(
                 2,
                 vec![
-                    op(0, 3, RegisterOperandAccess::Use),
-                    op(1, 4, RegisterOperandAccess::Def),
+                    make_operand(0, 3, RegisterOperandAccess::Use),
+                    make_operand(1, 4, RegisterOperandAccess::Def),
                 ],
                 vec![flags],
                 vec![],
@@ -406,8 +408,8 @@ mod tests {
             mk_inst(
                 3,
                 vec![
-                    op(0, 5, RegisterOperandAccess::Use),
-                    op(1, 6, RegisterOperandAccess::Def),
+                    make_operand(0, 5, RegisterOperandAccess::Use),
+                    make_operand(1, 6, RegisterOperandAccess::Def),
                 ],
                 vec![],
                 vec![],
@@ -496,7 +498,7 @@ mod tests {
             super::super::derivation::encode_definition_anchor(Some(1)).unwrap(),
             super::super::derivation::encode_definition_anchor(Some(2)).unwrap(),
         ];
-        let err = preserve_or_defer_live_units(
+        let error = preserve_or_defer_live_units(
             0,
             &function,
             VirtualRegisterId(0),
@@ -508,7 +510,7 @@ mod tests {
             &[flags],
         )
         .expect_err("must not defer one spill store across another spill definition anchor");
-        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+        assert_eq!(error, RuntimeSpillError::UnsupportedUse);
 
         // 3. If inst 2 touches the distinct `victim` register (r3), deferral must stop and reject.
         let mut victim_defs = vec![StorageDefinition {
@@ -518,7 +520,7 @@ mod tests {
         }];
         let mut victim_anchors =
             vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
-        let err = preserve_or_defer_live_units(
+        let error = preserve_or_defer_live_units(
             0,
             &function,
             VirtualRegisterId(3),
@@ -530,7 +532,7 @@ mod tests {
             &[flags],
         )
         .expect_err("must not defer a parameter store across a victim reference");
-        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+        assert_eq!(error, RuntimeSpillError::UnsupportedUse);
 
         // 4. If inst 2 is a barrier while flags remain live until inst 3, deferral must not cross it.
         let mut barrier_function = function.clone();
@@ -547,7 +549,7 @@ mod tests {
         }];
         let mut barrier_anchors =
             vec![super::super::derivation::encode_definition_anchor(Some(1)).unwrap()];
-        let err = preserve_or_defer_live_units(
+        let error = preserve_or_defer_live_units(
             0,
             &barrier_function,
             VirtualRegisterId(0),
@@ -559,6 +561,6 @@ mod tests {
             &[flags],
         )
         .expect_err("must not defer a spill store across a barrier");
-        assert_eq!(err, RuntimeSpillError::UnsupportedUse);
+        assert_eq!(error, RuntimeSpillError::UnsupportedUse);
     }
 }

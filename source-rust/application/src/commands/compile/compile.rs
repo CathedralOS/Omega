@@ -739,11 +739,11 @@ fn print_process_stats(started: Instant, source_bytes: u64) {
     let elapsed_secs = started.elapsed().as_secs_f64();
     #[cfg(feature = "allocation-stats")]
     let allocations = crate::allocation_stats::requests();
-    let res = read_process_resource_stats();
+    let resource_stats = read_process_resource_stats();
     let mut line = String::new();
-    let push_sep = |buf: &mut String| {
-        if !buf.is_empty() {
-            buf.push(' ');
+    let push_sep = |buffer: &mut String| {
+        if !buffer.is_empty() {
+            buffer.push(' ');
         }
     };
     if source_bytes > 0 {
@@ -754,15 +754,15 @@ fn print_process_stats(started: Instant, source_bytes: u64) {
             let _ = write!(line, "source_bytes={source_bytes}");
         }
     }
-    if let Some(kib) = res.peak_rss_kib {
+    if let Some(kib) = resource_stats.peak_rss_kib {
         push_sep(&mut line);
         let _ = write!(line, "peak_rss_kib={kib}");
     }
-    if let Some(minflt) = res.minor_faults {
+    if let Some(minflt) = resource_stats.minor_faults {
         push_sep(&mut line);
         let _ = write!(line, "minor_faults={minflt}");
     }
-    if let Some(majflt) = res.major_faults {
+    if let Some(majflt) = resource_stats.major_faults {
         push_sep(&mut line);
         let _ = write!(line, "major_faults={majflt}");
     }
@@ -877,7 +877,10 @@ fn assumption_text(row: &installation_conditions::InstallationEnvironmentAssumpt
 
 fn write_report_or_exit(path: &Path, contents: &str) {
     let result = (|| -> std::io::Result<()> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if let Some(parent) = path
+            .parent()
+            .filter(|candidate| !candidate.as_os_str().is_empty())
+        {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(path, contents)

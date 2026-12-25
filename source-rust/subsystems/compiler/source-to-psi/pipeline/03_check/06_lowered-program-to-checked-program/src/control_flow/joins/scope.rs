@@ -617,7 +617,7 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
             Proposition::Conjunction(parts) => connective(
                 std::mem::take(parts)
                     .into_iter()
-                    .map(|p| residual(p, common))
+                    .map(|part| residual(part, common))
                     .collect(),
                 true,
             ),

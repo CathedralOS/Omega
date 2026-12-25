@@ -418,7 +418,11 @@ fn stamp_publication(
     let mut issuance_routes = Vec::new();
     if let Some(custody_entry) = reply_custody_entry {
         for &(machine_id, kind) in &issuer_machines {
-            let Some(machine) = module.machines.iter_mut().find(|m| m.id == machine_id) else {
+            let Some(machine) = module
+                .machines
+                .iter_mut()
+                .find(|candidate| candidate.id == machine_id)
+            else {
                 continue;
             };
             let Some(decl) = machine.declaration.as_mut() else {
@@ -631,14 +635,14 @@ fn extract_worker(
     };
     let canonicalize_worker_type =
         |identities: &mut TerminalIdentityTableBuilder,
-         idx: terminal_psi::TerminalIdentityIndex|
+         identity_index: terminal_psi::TerminalIdentityIndex|
          -> Result<(terminal_psi::TerminalIdentityIndex, String, String), &'static str> {
             let raw = identities
-                .text(idx)
+                .text(identity_index)
                 .ok_or("missing activation identity")?
                 .to_owned();
             if let Some((carrier, _)) = erase_schema_regions(&raw) {
-                return Ok((idx, raw, carrier));
+                return Ok((identity_index, raw, carrier));
             }
             let wrapped = named(&raw);
             let new_idx = identities.intern(&wrapped);

@@ -77,10 +77,10 @@ mod tests {
     };
     use semantic_vocabulary::{BoundaryMachineId, EdgeId, OperationId, ValueId};
 
-    fn claim_completion(op: u64) -> SelectedBoundarySettlementPayload {
+    fn claim_completion(operation: u64) -> SelectedBoundarySettlementPayload {
         SelectedBoundarySettlementPayload::ClaimCompletion(
             target_vocabulary::LegalizedBoundarySettlement {
-                operation: OperationId::new(op).unwrap(),
+                operation: OperationId::new(operation).unwrap(),
                 boundary: BoundaryMachineId::new(1).unwrap(),
                 provider_execution:
                     target_vocabulary::ProviderExecutionBinding::from_execution_record(

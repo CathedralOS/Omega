@@ -254,9 +254,9 @@ impl ReplacementTable {
     #[inline]
     fn get(&self, key: (u32, u32)) -> Option<(TermHandle, TermHandle)> {
         if !self.spilled {
-            for &(k, v) in &self.inline[..self.inline_len] {
-                if k == key {
-                    return Some(v);
+            for &(entry_key, entry_value) in &self.inline[..self.inline_len] {
+                if entry_key == key {
+                    return Some(entry_value);
                 }
             }
             return None;
@@ -267,9 +267,9 @@ impl ReplacementTable {
             if self.bucket_epochs[slot] != self.epoch {
                 return None;
             }
-            let (k, v) = self.entries[self.buckets[slot] as usize];
-            if k == key {
-                return Some(v);
+            let (entry_key, entry_value) = self.entries[self.buckets[slot] as usize];
+            if entry_key == key {
+                return Some(entry_value);
             }
             slot = (slot + 1) & mask;
         }
@@ -394,8 +394,8 @@ impl Denotation {
                         && self.arena.structurally_equal(head, self.boolean_equality)
                     {
                         if self.arena.structurally_equal(left, self.two_zero) {
-                            let m = self.lam(self.two, self.two);
-                            self.case_two(m, self.two_one, self.two_zero, right)
+                            let motive = self.lam(self.two, self.two);
+                            self.case_two(motive, self.two_one, self.two_zero, right)
                         } else if self.arena.structurally_equal(left, self.two_one) {
                             right
                         } else {
@@ -479,13 +479,14 @@ impl Denotation {
         atom: TermHandle,
     ) -> bool {
         ctx.iter().any(|&(h_ty, _)| {
-            self.identity_parts(h_ty).is_some_and(|(c, l, r)| {
-                self.arena.structurally_equal(c, self.two)
-                    && ((self.arena.structurally_equal(l, atom)
-                        && self.two_literal_bool(r).is_some())
-                        || (self.arena.structurally_equal(r, atom)
-                            && self.two_literal_bool(l).is_some()))
-            })
+            self.identity_parts(h_ty)
+                .is_some_and(|(carrier, left_term, right_term)| {
+                    self.arena.structurally_equal(carrier, self.two)
+                        && ((self.arena.structurally_equal(left_term, atom)
+                            && self.two_literal_bool(right_term).is_some())
+                            || (self.arena.structurally_equal(right_term, atom)
+                                && self.two_literal_bool(left_term).is_some()))
+                })
         })
     }
 
@@ -517,8 +518,8 @@ impl Denotation {
         if self.arena.structurally_equal(next, prop) {
             return None;
         }
-        let ctx = self.rewrite_atom(prop, from, 0, AtomRewrite::Binder, rem)?;
-        let body = shift(&mut self.arena, ctx, 0, 1);
+        let context = self.rewrite_atom(prop, from, 0, AtomRewrite::Binder, rem)?;
+        let body = shift(&mut self.arena, context, 0, 1);
         let transported = self.id_elim(self.two, from, to, eq, ev, body);
         Some((next, transported))
     }
@@ -533,12 +534,16 @@ impl Denotation {
             return;
         }
         *budget -= 1;
-        if self.is_cmp_app(term) && !out.iter().any(|&t| self.arena.structurally_equal(t, term)) {
+        if self.is_cmp_app(term)
+            && !out
+                .iter()
+                .any(|&candidate| self.arena.structurally_equal(candidate, term))
+        {
             out.push(term);
         }
         if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(term)) {
-            for &c in &cs[..len] {
-                self.collect_goal_subterms(c, out, budget);
+            for &child_term in &cs[..len] {
+                self.collect_goal_subterms(child_term, out, budget);
             }
         }
     }
@@ -550,16 +555,16 @@ impl Denotation {
         rem: &mut u64,
     ) -> Option<TermHandle> {
         for &(h_ty, _) in ctx {
-            let Some((c, l, r)) = self.identity_parts(h_ty) else {
+            let Some((carrier, left_term, right_term)) = self.identity_parts(h_ty) else {
                 continue;
             };
-            if !self.arena.structurally_equal(c, self.two) {
+            if !self.arena.structurally_equal(carrier, self.two) {
                 continue;
             }
-            let l_is_lit = self.two_literal_bool(l).is_some();
-            let r_is_lit = self.two_literal_bool(r).is_some();
+            let l_is_lit = self.two_literal_bool(left_term).is_some();
+            let r_is_lit = self.two_literal_bool(right_term).is_some();
             if l_is_lit || r_is_lit {
-                let expr = if l_is_lit { r } else { l };
+                let expr = if l_is_lit { right_term } else { left_term };
                 if let Some(atom) = self.first_boolean_atom(expr, rem)
                     && !self.ctx_has_two_lit(ctx, atom)
                 {
@@ -567,12 +572,12 @@ impl Denotation {
                 }
                 continue;
             }
-            if let Some(atom) = self.first_boolean_atom(l, rem)
+            if let Some(atom) = self.first_boolean_atom(left_term, rem)
                 && !self.ctx_has_two_lit(ctx, atom)
             {
                 return Some(atom);
             }
-            if let Some(atom) = self.first_boolean_atom(r, rem)
+            if let Some(atom) = self.first_boolean_atom(right_term, rem)
                 && !self.ctx_has_two_lit(ctx, atom)
             {
                 return Some(atom);
@@ -593,14 +598,14 @@ impl Denotation {
         rem: &mut u64,
     ) -> Result<(Vec<(TermHandle, TermHandle)>, Option<TermHandle>), BoundedDenotationError> {
         const MAX_CTX: usize = 64;
-        let mut ctx: Vec<(TermHandle, TermHandle)> = Vec::with_capacity(hyps.len() * 2);
+        let mut context: Vec<(TermHandle, TermHandle)> = Vec::with_capacity(hyps.len() * 2);
         let mut queue: Vec<(TermHandle, TermHandle)> = hyps.to_vec();
         let mut has_two_eq = false;
         let mut has_two_lit_eq = false;
         queue.reverse();
         while let Some((ty, ev)) = queue.pop() {
             if matches!(self.arena.get(ty), Term::Empty) {
-                return Ok((ctx, Some(self.empty_elim(goal, ev))));
+                return Ok((context, Some(self.empty_elim(goal, ev))));
             }
             if let Term::Sigma { domain, codomain } = self.arena.get(ty)
                 && !self.occurs_free(codomain, 0)
@@ -611,24 +616,29 @@ impl Denotation {
                 queue.push((domain, first));
                 continue;
             }
-            if !self.ctx_has_type(&ctx, ty) {
-                ctx.push((ty, ev));
+            if !self.ctx_has_type(&context, ty) {
+                context.push((ty, ev));
             }
-            if let Some((c, l, r)) = self.identity_parts(ty)
-                && self.arena.structurally_equal(c, self.two)
+            if let Some((carrier, left_term, right_term)) = self.identity_parts(ty)
+                && self.arena.structurally_equal(carrier, self.two)
             {
                 has_two_eq = true;
-                if self.two_literal_bool(l).is_some() != self.two_literal_bool(r).is_some() {
+                if self.two_literal_bool(left_term).is_some()
+                    != self.two_literal_bool(right_term).is_some()
+                {
                     has_two_lit_eq = true;
                 }
-                let (sl, sr) = (self.simplify_two_expr(l), self.simplify_two_expr(r));
-                if sl != l || sr != r {
+                let (sl, sr) = (
+                    self.simplify_two_expr(left_term),
+                    self.simplify_two_expr(right_term),
+                );
+                if sl != left_term || sr != right_term {
                     if self.two_literal_bool(sl).is_some() != self.two_literal_bool(sr).is_some() {
                         has_two_lit_eq = true;
                     }
                     let simp = self.id(self.two, sl, sr);
-                    if !self.ctx_has_type(&ctx, simp) {
-                        ctx.push((simp, ev));
+                    if !self.ctx_has_type(&context, simp) {
+                        context.push((simp, ev));
                     }
                 }
             }
@@ -638,30 +648,36 @@ impl Denotation {
         // (e.g. `boolean_equality(x, y) = 1` with `x = 0` -> `boolean_equality(0, y) = 1`).
         if has_two_lit_eq {
             let mut source_equality_index = 0;
-            while source_equality_index < ctx.len() && ctx.len() < MAX_CTX {
-                let (ty, eq_ev) = ctx[source_equality_index];
+            while source_equality_index < context.len() && context.len() < MAX_CTX {
+                let (ty, eq_ev) = context[source_equality_index];
                 source_equality_index += 1;
-                let Some((c, l, r)) = self.identity_parts(ty) else {
+                let Some((carrier, left_term, right_term)) = self.identity_parts(ty) else {
                     continue;
                 };
-                if !self.arena.structurally_equal(c, self.two) {
+                if !self.arena.structurally_equal(carrier, self.two) {
                     continue;
                 }
-                let (from, to, eq) = if self.two_literal_bool(r).is_some()
-                    && self.two_literal_bool(l).is_none()
+                let (from, to, eq) = if self.two_literal_bool(right_term).is_some()
+                    && self.two_literal_bool(left_term).is_none()
                 {
-                    (l, r, eq_ev)
-                } else if self.two_literal_bool(l).is_some() && self.two_literal_bool(r).is_none() {
-                    (r, l, self.symmetry(self.two, l, r, eq_ev))
+                    (left_term, right_term, eq_ev)
+                } else if self.two_literal_bool(left_term).is_some()
+                    && self.two_literal_bool(right_term).is_none()
+                {
+                    (
+                        right_term,
+                        left_term,
+                        self.symmetry(self.two, left_term, right_term, eq_ev),
+                    )
                 } else {
                     continue;
                 };
-                let hypothesis_count = ctx.len();
+                let hypothesis_count = context.len();
                 for hypothesis_index in 0..hypothesis_count {
-                    if ctx.len() >= MAX_CTX {
+                    if context.len() >= MAX_CTX {
                         break;
                     }
-                    let (hypothesis_type, hypothesis_evidence) = ctx[hypothesis_index];
+                    let (hypothesis_type, hypothesis_evidence) = context[hypothesis_index];
                     let Some((oc, ol, or)) = self.identity_parts(hypothesis_type) else {
                         continue;
                     };
@@ -683,8 +699,8 @@ impl Denotation {
                         eq,
                         rem,
                     ) {
-                        if !self.ctx_has_type(&ctx, next_ty) {
-                            ctx.push((next_ty, next_ev));
+                        if !self.ctx_has_type(&context, next_ty) {
+                            context.push((next_ty, next_ev));
                         }
                         if let Some((_, nl, nr)) = self.identity_parts(next_ty) {
                             if self.two_literal_bool(nl).is_some()
@@ -700,8 +716,8 @@ impl Denotation {
                                     has_two_lit_eq = true;
                                 }
                                 let simp = self.id(self.two, sl, sr);
-                                if !self.ctx_has_type(&ctx, simp) {
-                                    ctx.push((simp, next_ev));
+                                if !self.ctx_has_type(&context, simp) {
+                                    context.push((simp, next_ev));
                                 }
                             }
                         }
@@ -713,8 +729,8 @@ impl Denotation {
         // Unwrap `BooleanNot` equalities and run bounded `Id Two` transitivity.
         if has_two_eq {
             let mut goal_id_endpoints = None;
-            if let Some((c, gl, gr)) = self.identity_parts(goal)
-                && self.arena.structurally_equal(c, self.two)
+            if let Some((carrier, gl, gr)) = self.identity_parts(goal)
+                && self.arena.structurally_equal(carrier, self.two)
             {
                 goal_id_endpoints = Some((gl, gr));
             }
@@ -725,32 +741,33 @@ impl Denotation {
             let mut prev_bool_eq_count = 0usize;
             for _ in 0..4 {
                 let mut changed = false;
-                let context_length = ctx.len();
+                let context_length = context.len();
                 for context_index in unwrapped_end..context_length {
-                    if ctx.len() >= MAX_CTX {
+                    if context.len() >= MAX_CTX {
                         break;
                     }
-                    let (h_ty, h_ev) = ctx[context_index];
-                    let Some((c, l, r)) = self.identity_parts(h_ty) else {
+                    let (h_ty, h_ev) = context[context_index];
+                    let Some((carrier, left_term, right_term)) = self.identity_parts(h_ty) else {
                         continue;
                     };
-                    if !self.arena.structurally_equal(c, self.two) {
+                    if !self.arena.structurally_equal(carrier, self.two) {
                         continue;
                     }
-                    let (expr, lit_val) = if let Some(v) = self.two_literal_bool(l) {
-                        (r, v)
-                    } else if let Some(v) = self.two_literal_bool(r) {
-                        (l, v)
-                    } else {
-                        continue;
-                    };
+                    let (expr, lit_val) =
+                        if let Some(literal_bool) = self.two_literal_bool(left_term) {
+                            (right_term, literal_bool)
+                        } else if let Some(literal_bool) = self.two_literal_bool(right_term) {
+                            (left_term, literal_bool)
+                        } else {
+                            continue;
+                        };
                     if let Some(inner) = self.two_not_inner(expr) {
                         let target = self.id(self.two, inner, self.two_literal(!lit_val));
-                        if !self.ctx_has_type(&ctx, target)
+                        if !self.ctx_has_type(&context, target)
                             && let Some(nev) =
                                 self.boolean_goal_transport(h_ty, target, h_ev, true)?
                         {
-                            ctx.push((target, nev));
+                            context.push((target, nev));
                             has_two_lit_eq = true;
                             changed = true;
                         }
@@ -758,8 +775,8 @@ impl Denotation {
                 }
                 unwrapped_end = context_length;
 
-                let len = ctx.len();
-                for &(eq_type, eq_ev) in &ctx[scanned_eq_end..len] {
+                let len = context.len();
+                for &(eq_type, eq_ev) in &context[scanned_eq_end..len] {
                     if let Some((carrier, left, right)) = self.identity_parts(eq_type)
                         && self.arena.structurally_equal(carrier, self.two)
                         && !self.arena.structurally_equal(left, right)
@@ -776,7 +793,7 @@ impl Denotation {
                     for &(second_equality_type, bev, bl, br) in
                         &bool_equalities[second_start..bool_eq_len]
                     {
-                        if ctx.len() >= MAX_CTX {
+                        if context.len() >= MAX_CTX {
                             break 'trans;
                         }
                         let candidate = if self.arena.structurally_equal(al, bl) {
@@ -811,8 +828,8 @@ impl Denotation {
                         }
                         let target = self.id(self.two, cl, cr);
                         let rev_target = self.id(self.two, cr, cl);
-                        if !self.ctx_has_type(&ctx, target)
-                            && !self.ctx_has_type(&ctx, rev_target)
+                        if !self.ctx_has_type(&context, target)
+                            && !self.ctx_has_type(&context, rev_target)
                             && let Some(tev) = self.transitivity_evidence(
                                 first_equality_type,
                                 aev,
@@ -821,7 +838,7 @@ impl Denotation {
                                 target,
                             )
                         {
-                            ctx.push((target, tev));
+                            context.push((target, tev));
                             if cl_lit != cr_lit {
                                 has_two_lit_eq = true;
                             }
@@ -837,43 +854,43 @@ impl Denotation {
         }
 
         // Refute any closed/reflexive contradiction immediately present in `ctx`.
-        for &(h_ty, h_ev) in &ctx {
+        for &(h_ty, h_ev) in &context {
             if let Some(absurd) = self.closed_relation_refutation(h_ty, h_ev, goal)? {
-                return Ok((ctx, Some(absurd)));
+                return Ok((context, Some(absurd)));
             }
         }
 
         // Promote `Id Two cmp_app lit` into integer relations (with cycle-free guard for `!=`).
         if has_two_lit_eq && let Some(ops) = self.tables.integer_theory.compare_ops() {
-            let context_length = ctx.len();
+            let context_length = context.len();
             for context_index in 0..context_length {
-                if ctx.len() >= MAX_CTX {
+                if context.len() >= MAX_CTX {
                     break;
                 }
-                let (h_ty, h_ev) = ctx[context_index];
-                let Some((c, l, r)) = self.identity_parts(h_ty) else {
+                let (h_ty, h_ev) = context[context_index];
+                let Some((carrier, left_term, right_term)) = self.identity_parts(h_ty) else {
                     continue;
                 };
-                if !self.arena.structurally_equal(c, self.two) {
+                if !self.arena.structurally_equal(carrier, self.two) {
                     continue;
                 }
-                let (expr, lit_val) = if let Some(v) = self.two_literal_bool(l) {
-                    (r, v)
-                } else if let Some(v) = self.two_literal_bool(r) {
-                    (l, v)
+                let (expr, lit_val) = if let Some(literal_bool) = self.two_literal_bool(left_term) {
+                    (right_term, literal_bool)
+                } else if let Some(literal_bool) = self.two_literal_bool(right_term) {
+                    (left_term, literal_bool)
                 } else {
                     continue;
                 };
                 let Term::Apply {
                     function,
-                    argument: b,
+                    argument: second_arg,
                 } = self.arena.get(expr)
                 else {
                     continue;
                 };
                 let Term::Apply {
                     function: head,
-                    argument: a,
+                    argument: first_arg,
                 } = self.arena.get(function)
                 else {
                     continue;
@@ -884,16 +901,16 @@ impl Denotation {
                 let target = if declaration == ops.int_eq_bool {
                     if lit_val {
                         let int = self.integer_constant()?;
-                        Some(self.id(int, a, b))
+                        Some(self.id(int, first_arg, second_arg))
                     } else {
-                        let lt1 = self.order_term(true, a, b)?;
-                        let lt2 = self.order_term(true, b, a)?;
+                        let lt1 = self.order_term(true, first_arg, second_arg)?;
+                        let lt2 = self.order_term(true, second_arg, first_arg)?;
                         let sum1 = self.tagged_sum(lt1, lt2);
                         let sum2 = self.tagged_sum(lt2, lt1);
-                        if self.ctx_has_type(&ctx, lt1)
-                            || self.ctx_has_type(&ctx, lt2)
-                            || self.ctx_has_type(&ctx, sum1)
-                            || self.ctx_has_type(&ctx, sum2)
+                        if self.ctx_has_type(&context, lt1)
+                            || self.ctx_has_type(&context, lt2)
+                            || self.ctx_has_type(&context, sum1)
+                            || self.ctx_has_type(&context, sum2)
                         {
                             None
                         } else {
@@ -902,15 +919,15 @@ impl Denotation {
                     }
                 } else if declaration == ops.int_lt_bool {
                     Some(if lit_val {
-                        self.order_term(true, a, b)?
+                        self.order_term(true, first_arg, second_arg)?
                     } else {
-                        self.order_term(false, b, a)?
+                        self.order_term(false, second_arg, first_arg)?
                     })
                 } else if declaration == ops.int_le_bool {
                     Some(if lit_val {
-                        self.order_term(false, a, b)?
+                        self.order_term(false, first_arg, second_arg)?
                     } else {
-                        self.order_term(true, b, a)?
+                        self.order_term(true, second_arg, first_arg)?
                     })
                 } else {
                     None
@@ -918,10 +935,10 @@ impl Denotation {
                 let Some(target) = target else {
                     continue;
                 };
-                if !self.ctx_has_type(&ctx, target)
+                if !self.ctx_has_type(&context, target)
                     && let Some(nev) = self.integer_comparison_from_two(h_ty, target, h_ev)?
                 {
-                    ctx.push((target, nev));
+                    context.push((target, nev));
                 }
             }
         }
@@ -929,7 +946,7 @@ impl Denotation {
         // Check pairwise integer order / equality contradictions in `ctx`.
         let mut ord_rels = Vec::new();
         let mut int_eqs = Vec::new();
-        for &(h_ty, h_ev) in &ctx {
+        for &(h_ty, h_ev) in &context {
             match self.integer_relation(h_ty) {
                 Some(IntegerRelation::LessThan { left, right }) => {
                     ord_rels.push((true, left, right, h_ty, h_ev));
@@ -944,27 +961,28 @@ impl Denotation {
             }
         }
         if !ord_rels.is_empty() {
-            for &(s1, a, b, _, e1) in &ord_rels {
-                for &(s2, c, d, _, e2) in &ord_rels {
-                    if !self.arena.structurally_equal(b, c) {
+            for &(s1, first_arg, second_arg, _, e1) in &ord_rels {
+                for &(s2, carrier, d, _, e2) in &ord_rels {
+                    if !self.arena.structurally_equal(second_arg, carrier) {
                         continue;
                     }
                     let strict = s1 || s2;
-                    if strict && self.arena.structurally_equal(a, d) {
-                        let looped = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
-                        let absurd = self.irreflexive(a, looped)?;
-                        return Ok((ctx, Some(self.empty_elim(goal, absurd))));
+                    if strict && self.arena.structurally_equal(first_arg, d) {
+                        let looped = self.ord_trans(s1, s2, first_arg, second_arg, d, e1, e2)?;
+                        let absurd = self.irreflexive(first_arg, looped)?;
+                        return Ok((context, Some(self.empty_elim(goal, absurd))));
                     }
-                    if let (Some(av), Some(dv)) =
-                        (self.closed_math_value_ref(a), self.closed_math_value_ref(d))
-                        && ((strict && av >= dv) || (!strict && av > dv))
+                    if let (Some(av), Some(dv)) = (
+                        self.closed_math_value_ref(first_arg),
+                        self.closed_math_value_ref(d),
+                    ) && ((strict && av >= dv) || (!strict && av > dv))
                     {
                         let (av, dv) = (av.clone(), dv.clone());
-                        let combined = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
+                        let combined = self.ord_trans(s1, s2, first_arg, second_arg, d, e1, e2)?;
                         if let Some(absurd) =
-                            self.order_contradiction_big(strict, a, d, &av, &dv, combined)?
+                            self.order_contradiction_big(strict, first_arg, d, &av, &dv, combined)?
                         {
-                            return Ok((ctx, Some(self.empty_elim(goal, absurd))));
+                            return Ok((context, Some(self.empty_elim(goal, absurd))));
                         }
                     }
                 }
@@ -987,13 +1005,13 @@ impl Denotation {
                             self.order_substitution_evidence(rt, rev, et, eev, ep, gt)?
                         && let Some(absurd) = self.closed_relation_refutation(gt, sev, goal)?
                     {
-                        return Ok((ctx, Some(absurd)));
+                        return Ok((context, Some(absurd)));
                     }
                 }
             }
         }
 
-        Ok((ctx, None))
+        Ok((context, None))
     }
 
     pub(super) fn integer_goal_from_ctx(
@@ -1011,8 +1029,8 @@ impl Denotation {
             if let Some(ev) = self.weakening_evidence(h_ty, h_ev, goal)? {
                 return Ok(Some(ev));
             }
-            if let Some((c, ..)) = self.identity_parts(h_ty)
-                && self.arena.structurally_equal(c, self.two)
+            if let Some((carrier, ..)) = self.identity_parts(h_ty)
+                && self.arena.structurally_equal(carrier, self.two)
                 && let Some(ev) = self.integer_comparison_from_two(h_ty, goal, h_ev)?
             {
                 return Ok(Some(ev));
@@ -1041,13 +1059,13 @@ impl Denotation {
 
     pub(super) fn prove_goal_structural(
         &mut self,
-        ctx: &[(TermHandle, TermHandle)],
+        context: &[(TermHandle, TermHandle)],
         goal: TermHandle,
         allow_splits: bool,
         splits_left: u8,
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        for &(h_ty, h_ev) in ctx {
+        for &(h_ty, h_ev) in context {
             if self.arena.structurally_equal(h_ty, goal) {
                 return Ok(Some(h_ev));
             }
@@ -1063,7 +1081,7 @@ impl Denotation {
         {
             return Ok(Some(self.refl(self.two, gl)));
         }
-        if let Some(ev) = self.integer_goal_from_ctx(ctx, goal)? {
+        if let Some(ev) = self.integer_goal_from_ctx(context, goal)? {
             return Ok(Some(ev));
         }
         if let Some(IntegerRelation::LessOrEqual { left, right }) = self.integer_relation(goal)
@@ -1074,7 +1092,7 @@ impl Denotation {
         if let Some((ty, _, _)) = self.identity_parts(goal)
             && self.arena.structurally_equal(ty, self.two)
         {
-            for &(h_ty, h_ev) in ctx {
+            for &(h_ty, h_ev) in context {
                 if let Some(ev) = self.boolean_goal_transport(h_ty, goal, h_ev, true)? {
                     return Ok(Some(ev));
                 }
@@ -1090,15 +1108,15 @@ impl Denotation {
             && !self.occurs_free(codomain, 0)
         {
             let first = if allow_splits {
-                self.prove_in_context(ctx, domain, splits_left, rem)?
+                self.prove_in_context(context, domain, splits_left, rem)?
             } else {
-                self.prove_goal_structural(ctx, domain, false, 0, rem)?
+                self.prove_goal_structural(context, domain, false, 0, rem)?
             };
             if let Some(f_ev) = first {
                 let second = if allow_splits {
-                    self.prove_in_context(ctx, codomain, splits_left, rem)?
+                    self.prove_in_context(context, codomain, splits_left, rem)?
                 } else {
-                    self.prove_goal_structural(ctx, codomain, false, 0, rem)?
+                    self.prove_goal_structural(context, codomain, false, 0, rem)?
                 };
                 if let Some(s_ev) = second {
                     return Ok(Some(self.pair(f_ev, s_ev)));
@@ -1106,19 +1124,19 @@ impl Denotation {
             }
             return Ok(None);
         }
-        if let Some((_, z, o)) = self.tagged_sum_parts(goal) {
+        if let Some((_, zero_arm, one_arm)) = self.tagged_sum_parts(goal) {
             let zero = if allow_splits {
-                self.prove_in_context(ctx, z, splits_left, rem)?
+                self.prove_in_context(context, zero_arm, splits_left, rem)?
             } else {
-                self.prove_goal_structural(ctx, z, false, 0, rem)?
+                self.prove_goal_structural(context, zero_arm, false, 0, rem)?
             };
             if let Some(zev) = zero {
                 return Ok(Some(self.pair(self.two_zero, zev)));
             }
             let one = if allow_splits {
-                self.prove_in_context(ctx, o, splits_left, rem)?
+                self.prove_in_context(context, one_arm, splits_left, rem)?
             } else {
-                self.prove_goal_structural(ctx, o, false, 0, rem)?
+                self.prove_goal_structural(context, one_arm, false, 0, rem)?
             };
             if let Some(oev) = one {
                 return Ok(Some(self.pair(self.two_one, oev)));
@@ -1128,12 +1146,12 @@ impl Denotation {
         if let Term::Pi { domain, codomain } = self.arena.get(goal)
             && !self.occurs_free(codomain, 0)
         {
-            let mut shifted_ctx: Vec<(TermHandle, TermHandle)> = ctx
+            let mut shifted_ctx: Vec<(TermHandle, TermHandle)> = context
                 .iter()
-                .map(|&(t, e)| {
+                .map(|&(hyp_ty, hyp_ev)| {
                     (
-                        shift(&mut self.arena, t, 0, 1),
-                        shift(&mut self.arena, e, 0, 1),
+                        shift(&mut self.arena, hyp_ty, 0, 1),
+                        shift(&mut self.arena, hyp_ev, 0, 1),
                     )
                 })
                 .collect();
@@ -1146,7 +1164,7 @@ impl Denotation {
             } else {
                 self.prove_goal_structural(&shifted_ctx, scod, false, 0, rem)?
             };
-            return Ok(body.map(|b| self.lam(domain, b)));
+            return Ok(body.map(|body_proof| self.lam(domain, body_proof)));
         }
         Ok(None)
     }
@@ -1158,42 +1176,45 @@ impl Denotation {
         splits_left: u8,
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let Some(n) = rem.checked_sub(1) else {
+        let Some(next_remaining) = rem.checked_sub(1) else {
             return Ok(None);
         };
-        *rem = n;
-        let (ctx, immediate) = self.saturate_ctx(hyps, goal, rem)?;
+        *rem = next_remaining;
+        let (context, immediate) = self.saturate_ctx(hyps, goal, rem)?;
         if let Some(ev) = immediate {
             return Ok(Some(ev));
         }
 
         // Fast structural proof without splitting any disjunctions or booleans.
-        if let Some(ev) = self.prove_goal_structural(&ctx, goal, false, 0, rem)? {
+        if let Some(ev) = self.prove_goal_structural(&context, goal, false, 0, rem)? {
             return Ok(Some(ev));
         }
 
         // Eliminate the first `Either` (`tagged_sum`) hypothesis in `ctx`.
-        if let Some(idx) = ctx.iter().position(|&(t, _)| {
-            self.tagged_sum_parts(t)
-                .is_some_and(|(_, z, o)| !self.occurs_free(z, 0) && !self.occurs_free(o, 0))
+        if let Some(found_index) = context.iter().position(|&(target_term, _)| {
+            self.tagged_sum_parts(target_term)
+                .is_some_and(|(_, zero_arm, one_arm)| {
+                    !self.occurs_free(zero_arm, 0) && !self.occurs_free(one_arm, 0)
+                })
         }) {
-            let (sum_ty, sum_ev) = ctx[idx];
-            let (m, z, o) = self.tagged_sum_parts(sum_ty).expect("tagged_sum checked");
-            let mut base_rest = Vec::with_capacity(ctx.len() - 1);
-            for (i, &(t, e)) in ctx.iter().enumerate() {
-                if i != idx {
+            let (sum_ty, sum_ev) = context[found_index];
+            let (motive_term, zero_arm, one_arm) =
+                self.tagged_sum_parts(sum_ty).expect("tagged_sum checked");
+            let mut base_rest = Vec::with_capacity(context.len() - 1);
+            for (entry_index, &(target_term, entry_ev)) in context.iter().enumerate() {
+                if entry_index != found_index {
                     base_rest.push((
-                        shift(&mut self.arena, t, 0, 1),
-                        shift(&mut self.arena, e, 0, 1),
+                        shift(&mut self.arena, target_term, 0, 1),
+                        shift(&mut self.arena, entry_ev, 0, 1),
                     ));
                 }
             }
             let sgoal = shift(&mut self.arena, goal, 0, 1);
-            let sz = shift(&mut self.arena, z, 0, 1);
-            let so = shift(&mut self.arena, o, 0, 1);
+            let shifted_zero = shift(&mut self.arena, zero_arm, 0, 1);
+            let so = shift(&mut self.arena, one_arm, 0, 1);
             let v0 = self.var(0);
             let mut z_hyps = base_rest.clone();
-            z_hyps.push((sz, v0));
+            z_hyps.push((shifted_zero, v0));
             let Some(z_body) = self.prove_in_context(&z_hyps, sgoal, splits_left, rem)? else {
                 return Ok(None);
             };
@@ -1202,12 +1223,12 @@ impl Denotation {
             let Some(o_body) = self.prove_in_context(&o_hyps, sgoal, splits_left, rem)? else {
                 return Ok(None);
             };
-            let zb = self.lam(z, z_body);
-            let ob = self.lam(o, o_body);
+            let zb = self.lam(zero_arm, z_body);
+            let ob = self.lam(one_arm, o_body);
             let (sm, sz_m, so_m) = (
-                shift(&mut self.arena, m, 0, 1),
-                shift(&mut self.arena, z, 0, 1),
-                shift(&mut self.arena, o, 0, 1),
+                shift(&mut self.arena, motive_term, 0, 1),
+                shift(&mut self.arena, zero_arm, 0, 1),
+                shift(&mut self.arena, one_arm, 0, 1),
             );
             let pf = self.case_two(sm, sz_m, so_m, v0);
             let sg = shift(&mut self.arena, goal, 0, 2);
@@ -1219,28 +1240,32 @@ impl Denotation {
         }
 
         // Rewrite `atom := lit` inside `goal` via `IdElim` from any `Id Two atom lit` in `ctx`.
-        for &(h_ty, h_ev) in &ctx {
-            let Some((c, l, r)) = self.identity_parts(h_ty) else {
+        for &(h_ty, h_ev) in &context {
+            let Some((carrier, left_term, refl_proof)) = self.identity_parts(h_ty) else {
                 continue;
             };
-            if !self.arena.structurally_equal(c, self.two) {
+            if !self.arena.structurally_equal(carrier, self.two) {
                 continue;
             }
-            let (atom, lit, needs_symmetry) =
-                if self.two_literal_bool(r).is_some() && self.two_literal_bool(l).is_none() {
-                    (l, r, true)
-                } else if self.two_literal_bool(l).is_some() && self.two_literal_bool(r).is_none() {
-                    (r, l, false)
-                } else {
-                    continue;
-                };
+            let (atom, lit, needs_symmetry) = if self.two_literal_bool(refl_proof).is_some()
+                && self.two_literal_bool(left_term).is_none()
+            {
+                (left_term, refl_proof, true)
+            } else if self.two_literal_bool(left_term).is_some()
+                && self.two_literal_bool(refl_proof).is_none()
+            {
+                (refl_proof, left_term, false)
+            } else {
+                continue;
+            };
             if let Some(goal_lit) = self.rewrite_atom(goal, atom, 0, AtomRewrite::Literal(lit), rem)
                 && goal_lit != goal
                 && let Some(ctx_term) = self.rewrite_atom(goal, atom, 0, AtomRewrite::Binder, rem)
-                && let Some(base_ev) = self.prove_in_context(&ctx, goal_lit, splits_left, rem)?
+                && let Some(base_ev) =
+                    self.prove_in_context(&context, goal_lit, splits_left, rem)?
             {
                 let eq_lit_to_atom = if needs_symmetry {
-                    self.symmetry(self.two, l, r, h_ev)
+                    self.symmetry(self.two, left_term, refl_proof, h_ev)
                 } else {
                     h_ev
                 };
@@ -1273,7 +1298,7 @@ impl Denotation {
                     let lit_is_one = lit == self.two_one;
                     let mut target = None;
                     let mut found_eq = None;
-                    for &(h_ty, h_ev) in &ctx {
+                    for &(h_ty, h_ev) in &context {
                         if let Some(rel) = self.integer_relation(h_ty) {
                             match rel {
                                 IntegerRelation::Equality { left, right } => {
@@ -1286,10 +1311,10 @@ impl Denotation {
                                         continue;
                                     }
                                     if is_eq_cmp && lit_is_one {
-                                        let t = *target
+                                        let target_term = *target
                                             .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
                                         if let Some(ev) =
-                                            self.integer_comparison_to_two(h_ty, t, h_ev)?
+                                            self.integer_comparison_to_two(h_ty, target_term, h_ev)?
                                         {
                                             found_eq = Some(ev);
                                             break;
@@ -1298,13 +1323,15 @@ impl Denotation {
                                     if (is_le_cmp && direct && lit_is_one)
                                         || (is_lt_cmp && swapped && !lit_is_one)
                                     {
-                                        let t = *target
+                                        let target_term = *target
                                             .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
                                         let le_ty = self.order_term(false, left, right)?;
                                         let le_ev = self.le_of_eq(left, right, h_ev)?;
-                                        if let Some(ev) =
-                                            self.integer_comparison_to_two(le_ty, t, le_ev)?
-                                        {
+                                        if let Some(ev) = self.integer_comparison_to_two(
+                                            le_ty,
+                                            target_term,
+                                            le_ev,
+                                        )? {
                                             found_eq = Some(ev);
                                             break;
                                         }
@@ -1312,15 +1339,17 @@ impl Denotation {
                                     if (is_le_cmp && swapped && lit_is_one)
                                         || (is_lt_cmp && direct && !lit_is_one)
                                     {
-                                        let t = *target
+                                        let target_term = *target
                                             .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
                                         let int = self.integer_constant()?;
                                         let rev_eq = self.symmetry(int, left, right, h_ev);
                                         let le_rev_ty = self.order_term(false, right, left)?;
                                         let le_rev_ev = self.le_of_eq(right, left, rev_eq)?;
-                                        if let Some(ev) =
-                                            self.integer_comparison_to_two(le_rev_ty, t, le_rev_ev)?
-                                        {
+                                        if let Some(ev) = self.integer_comparison_to_two(
+                                            le_rev_ty,
+                                            target_term,
+                                            le_rev_ev,
+                                        )? {
                                             found_eq = Some(ev);
                                             break;
                                         }
@@ -1338,10 +1367,10 @@ impl Denotation {
                                     if (is_lt_cmp && direct && lit_is_one)
                                         || (is_le_cmp && swapped && !lit_is_one)
                                     {
-                                        let t = *target
+                                        let target_term = *target
                                             .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
                                         if let Some(ev) =
-                                            self.integer_comparison_to_two(h_ty, t, h_ev)?
+                                            self.integer_comparison_to_two(h_ty, target_term, h_ev)?
                                         {
                                             found_eq = Some(ev);
                                             break;
@@ -1350,13 +1379,15 @@ impl Denotation {
                                     if (is_le_cmp && direct && lit_is_one)
                                         || (is_lt_cmp && swapped && !lit_is_one)
                                     {
-                                        let t = *target
+                                        let target_term = *target
                                             .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
                                         let le_ty = self.order_term(false, left, right)?;
                                         let le_ev = self.le_of_lt(left, right, h_ev)?;
-                                        if let Some(ev) =
-                                            self.integer_comparison_to_two(le_ty, t, le_ev)?
-                                        {
+                                        if let Some(ev) = self.integer_comparison_to_two(
+                                            le_ty,
+                                            target_term,
+                                            le_ev,
+                                        )? {
                                             found_eq = Some(ev);
                                             break;
                                         }
@@ -1374,10 +1405,10 @@ impl Denotation {
                                     if (is_le_cmp && direct && lit_is_one)
                                         || (is_lt_cmp && swapped && !lit_is_one)
                                     {
-                                        let t = *target
+                                        let target_term = *target
                                             .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
                                         if let Some(ev) =
-                                            self.integer_comparison_to_two(h_ty, t, h_ev)?
+                                            self.integer_comparison_to_two(h_ty, target_term, h_ev)?
                                         {
                                             found_eq = Some(ev);
                                             break;
@@ -1387,7 +1418,7 @@ impl Denotation {
                             }
                         } else if is_eq_cmp
                             && !lit_is_one
-                            && let Some((_, z, o)) = self.tagged_sum_parts(h_ty)
+                            && let Some((_, zero_arm, one_arm)) = self.tagged_sum_parts(h_ty)
                             && let (
                                 Some(IntegerRelation::LessThan {
                                     left: zl,
@@ -1397,7 +1428,10 @@ impl Denotation {
                                     left: ol,
                                     right: or,
                                 }),
-                            ) = (self.integer_relation(z), self.integer_relation(o))
+                            ) = (
+                                self.integer_relation(zero_arm),
+                                self.integer_relation(one_arm),
+                            )
                             && self.arena.structurally_equal(zl, or)
                             && self.arena.structurally_equal(zr, ol)
                             && ((self.arena.structurally_equal(cmp_a, zl)
@@ -1405,8 +1439,11 @@ impl Denotation {
                                 || (self.arena.structurally_equal(cmp_a, zr)
                                     && self.arena.structurally_equal(cmp_b, zl)))
                         {
-                            let t = *target.get_or_insert_with(|| self.id(self.two, cmp_app, lit));
-                            if let Some(ev) = self.integer_comparison_to_two(h_ty, t, h_ev)? {
+                            let target_term =
+                                *target.get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                            if let Some(ev) =
+                                self.integer_comparison_to_two(h_ty, target_term, h_ev)?
+                            {
                                 found_eq = Some(ev);
                                 break;
                             }
@@ -1419,7 +1456,7 @@ impl Denotation {
                         && let Some(ctx_term) =
                             self.rewrite_atom(goal, cmp_app, 0, AtomRewrite::Binder, rem)
                         && let Some(base_ev) =
-                            self.prove_in_context(&ctx, goal_lit, splits_left, rem)?
+                            self.prove_in_context(&context, goal_lit, splits_left, rem)?
                     {
                         let eq_lit_to_cmp = self.symmetry(self.two, cmp_app, lit, cmp_eq);
                         let body = shift(&mut self.arena, ctx_term, 0, 1);
@@ -1437,20 +1474,20 @@ impl Denotation {
         }
 
         // Decompose `goal` (`Sigma`, `tagged_sum`, `Pi`) allowing splits on children.
-        if let Some(ev) = self.prove_goal_structural(&ctx, goal, true, splits_left, rem)? {
+        if let Some(ev) = self.prove_goal_structural(&context, goal, true, splits_left, rem)? {
             return Ok(Some(ev));
         }
 
         // Case-split an unresolved `Two` expression with dependent `Refl` equality witness.
         if splits_left > 0
-            && let Some(atom) = self.pick_two_split_atom(&ctx, goal, rem)
+            && let Some(atom) = self.pick_two_split_atom(&context, goal, rem)
         {
-            let shifted_base: Vec<(TermHandle, TermHandle)> = ctx
+            let shifted_base: Vec<(TermHandle, TermHandle)> = context
                 .iter()
-                .map(|&(t, e)| {
+                .map(|&(target_term, entry_ev)| {
                     (
-                        shift(&mut self.arena, t, 0, 1),
-                        shift(&mut self.arena, e, 0, 1),
+                        shift(&mut self.arena, target_term, 0, 1),
+                        shift(&mut self.arena, entry_ev, 0, 1),
                     )
                 })
                 .collect();
@@ -1475,9 +1512,9 @@ impl Denotation {
             let m_goal = shift(&mut self.arena, goal, 0, 2);
             let m_pi = self.pi(m_eq, m_goal);
             let motive = self.lam(self.two, m_pi);
-            let r = self.refl(self.two, atom);
+            let refl_proof = self.refl(self.two, atom);
             let elim = self.case_two(motive, zb, ob, atom);
-            return Ok(Some(self.app(elim, r)));
+            return Ok(Some(self.app(elim, refl_proof)));
         }
 
         Ok(None)
@@ -1492,35 +1529,39 @@ impl Denotation {
         let int = self.integer_constant()?;
         let mut eqs = Vec::new();
         for &(stmt, ev) in ids {
-            let Some((c, l, r)) = self.identity_parts(stmt) else {
+            let Some((carrier, left_term, right_term)) = self.identity_parts(stmt) else {
                 continue;
             };
-            if !self.arena.structurally_equal(c, int) {
+            if !self.arena.structurally_equal(carrier, int) {
                 continue;
             }
-            let is_unk = |t| {
-                matches!(*self.arena.get_ref(t), Term::Constant { declaration: d, .. }
+            let is_unk = |term| {
+                matches!(*self.arena.get_ref(term), Term::Constant { declaration: d, .. }
                 if !self.tables.closed_math_values.contains(d)
-                    && self.declarations.get(d as usize).is_some_and(|x| x.body.is_none()))
+                    && self.declarations.get(d as usize).is_some_and(|decl| decl.body.is_none()))
             };
-            let (from, to, ev) = if is_unk(l) {
-                (l, r, ev)
-            } else if is_unk(r) {
-                (r, l, self.symmetry(c, l, r, ev))
+            let (from, to, ev) = if is_unk(left_term) {
+                (left_term, right_term, ev)
+            } else if is_unk(right_term) {
+                (
+                    right_term,
+                    left_term,
+                    self.symmetry(carrier, left_term, right_term, ev),
+                )
             } else {
                 continue;
             };
-            if from != to && !eqs.iter().any(|e: &Equation| e.from == from) {
+            if from != to && !eqs.iter().any(|equation: &Equation| equation.from == from) {
                 eqs.push(Equation {
-                    carrier: c,
+                    carrier,
                     from,
                     to,
                     evidence: ev,
                 });
             }
         }
-        let mut rem = MAX_ELABORATION_NODES;
-        let Some((normal, reps)) = self.expand_equations(goal, &eqs, &mut rem)? else {
+        let mut remaining = MAX_ELABORATION_NODES;
+        let Some((normal, reps)) = self.expand_equations(goal, &eqs, &mut remaining)? else {
             return Ok(None);
         };
         let Some(mut ev) = solve(self, normal)? else {
@@ -1551,14 +1592,15 @@ impl Denotation {
         let build_eqs = (|| -> Result<Option<()>, BoundedDenotationError> {
             for (node, &proof) in eq_nodes.iter().zip(eq_evs) {
                 let projection = matches!(node.conclusion, Proposition::DeclarationIdentity(_));
-                let (c, from, to, proof) =
+                let (carrier, from, to, proof) =
                     match &node.conclusion {
                         Proposition::Equal(left, right) => {
                             if left == right {
                                 continue;
                             }
                             let id = self.denote(&node.conclusion)?;
-                            let Some((c, a, b)) = self.identity_parts(id) else {
+                            let Some((carrier, left_term, right_term)) = self.identity_parts(id)
+                            else {
                                 return Ok(None);
                             };
                             let swapped = if !left
@@ -1576,14 +1618,24 @@ impl Denotation {
                         None
                     };
                             match swapped {
-                                Some(false) => (c, a, b, proof),
-                                Some(true) => (c, b, a, self.symmetry(c, a, b, proof)),
+                                Some(false) => (carrier, left_term, right_term, proof),
+                                Some(true) => (
+                                    carrier,
+                                    right_term,
+                                    left_term,
+                                    self.symmetry(carrier, left_term, right_term, proof),
+                                ),
                                 None => {
                                     let from = self.fixed_scalar_term(left)?;
-                                    if self.arena.structurally_equal(a, from) {
-                                        (c, from, b, proof)
-                                    } else if self.arena.structurally_equal(b, from) {
-                                        (c, from, a, self.symmetry(c, a, b, proof))
+                                    if self.arena.structurally_equal(left_term, from) {
+                                        (carrier, from, right_term, proof)
+                                    } else if self.arena.structurally_equal(right_term, from) {
+                                        (
+                                            carrier,
+                                            from,
+                                            left_term,
+                                            self.symmetry(carrier, left_term, right_term, proof),
+                                        )
                                     } else {
                                         return Ok(None);
                                     }
@@ -1600,13 +1652,19 @@ impl Denotation {
                             };
                             let from = self.projected_float(subject)?;
                             let id = self.denote(&node.conclusion)?;
-                            let Some((c, a, b)) = self.identity_parts(id) else {
+                            let Some((carrier, left_term, right_term)) = self.identity_parts(id)
+                            else {
                                 return Ok(None);
                             };
-                            if self.arena.structurally_equal(a, from) {
-                                (c, from, b, proof)
-                            } else if self.arena.structurally_equal(b, from) {
-                                (c, from, a, self.symmetry(c, a, b, proof))
+                            if self.arena.structurally_equal(left_term, from) {
+                                (carrier, from, right_term, proof)
+                            } else if self.arena.structurally_equal(right_term, from) {
+                                (
+                                    carrier,
+                                    from,
+                                    left_term,
+                                    self.symmetry(carrier, left_term, right_term, proof),
+                                )
                             } else {
                                 return Ok(None);
                             }
@@ -1639,7 +1697,7 @@ impl Denotation {
                         | Proposition::ModelSpecificWritten { .. } => return Ok(None),
                     };
                 if self.arena.structurally_equal(from, to)
-                    || eqs.iter().any(|p: &Equation| p.from == from)
+                    || eqs.iter().any(|equation: &Equation| equation.from == from)
                 {
                     continue;
                 }
@@ -1652,7 +1710,7 @@ impl Denotation {
                     return Ok(None);
                 }
                 eqs.push(Equation {
-                    carrier: c,
+                    carrier,
                     from,
                     to,
                     evidence: proof,
@@ -1666,12 +1724,12 @@ impl Denotation {
                 self.transport_eqs = eqs;
                 return Ok(None);
             }
-            Err(err) => {
+            Err(error) => {
                 self.transport_eqs = eqs;
-                return Err(err);
+                return Err(error);
             }
         }
-        let mut rem = MAX_ELABORATION_NODES;
+        let mut remaining = MAX_ELABORATION_NODES;
         let mut scratch_seen = std::mem::take(&mut self.transport_seen);
         let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
         let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
@@ -1685,28 +1743,28 @@ impl Denotation {
         }
         let simplify_res = self.simplify_closed_equations_with_scratch(
             &mut eqs,
-            &mut rem,
+            &mut remaining,
             &mut scratch_seen,
             &mut scratch_no_redex,
             &mut scratch_replacements,
             &mut no_redex_version,
         );
-        if let Err(err) = simplify_res {
+        if let Err(error) = simplify_res {
             self.transport_eqs = eqs;
             self.transport_seen = scratch_seen;
             self.transport_no_redex = scratch_no_redex;
             self.transport_no_redex_version = no_redex_version;
             self.transport_replacements = scratch_replacements;
-            return Err(err);
+            return Err(error);
         }
         let normalized_step = (|| -> Result<Option<(TermHandle, TermHandle, Vec<Replacement>, Vec<Replacement>)>, BoundedDenotationError> {
-            let (mut np, mut fwd) = if truth_prem {
+            let (mut next_prem, mut fwd) = if truth_prem {
                 (pt, Vec::new())
             } else {
                 let Some((expanded, reps)) = self.expand_equations_with_scratch(
                     pt,
                     &eqs,
-                    &mut rem,
+                    &mut remaining,
                     &mut scratch_seen,
                     &mut scratch_replacements,
                 )?
@@ -1718,7 +1776,7 @@ impl Denotation {
             let Some((mut ng, mut bwd)) = self.expand_equations_with_scratch(
                 gt,
                 &eqs,
-                &mut rem,
+                &mut remaining,
                 &mut scratch_seen,
                 &mut scratch_replacements,
             )?
@@ -1727,15 +1785,15 @@ impl Denotation {
             };
             let already_matched = if truth_prem {
                 self.identity_parts(ng)
-                    .is_some_and(|(_, l, r)| self.arena.structurally_equal(l, r))
+                    .is_some_and(|(_, left_eq, right_eq)| self.arena.structurally_equal(left_eq, right_eq))
             } else {
-                self.arena.structurally_equal(np, ng)
+                self.arena.structurally_equal(next_prem, ng)
             };
             if !already_matched {
                 if !truth_prem {
                     let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
-                        np,
-                        &mut rem,
+                        next_prem,
+                        &mut remaining,
                         &mut scratch_seen,
                         &mut scratch_no_redex,
                         &mut no_redex_version,
@@ -1744,12 +1802,12 @@ impl Denotation {
                     else {
                         return Ok(None);
                     };
-                    np = norm_p;
+                    next_prem = norm_p;
                     fwd.extend(norm_fwd);
                 }
                 let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
                     ng,
-                    &mut rem,
+                    &mut remaining,
                     &mut scratch_seen,
                     &mut scratch_no_redex,
                     &mut no_redex_version,
@@ -1761,14 +1819,14 @@ impl Denotation {
                 ng = norm_g;
                 bwd.extend(norm_bwd);
             }
-            Ok(Some((np, ng, fwd, bwd)))
+            Ok(Some((next_prem, ng, fwd, bwd)))
         })();
         self.transport_eqs = eqs;
         self.transport_seen = scratch_seen;
         self.transport_no_redex = scratch_no_redex;
         self.transport_no_redex_version = no_redex_version;
         self.transport_replacements = scratch_replacements;
-        let Some((np, ng, fwd, bwd)) = normalized_step? else {
+        let Some((next_prem, ng, fwd, bwd)) = normalized_step? else {
             return Ok(None);
         };
         if truth_prem
@@ -1791,7 +1849,7 @@ impl Denotation {
             let mut no_redex_version = self.transport_no_redex_version;
             let norm_checked_res = self.normalize_transport_term_with_scratch(
                 checked,
-                &mut rem,
+                &mut remaining,
                 &mut scratch_seen,
                 &mut scratch_no_redex,
                 &mut no_redex_version,
@@ -1814,20 +1872,20 @@ impl Denotation {
                 ev = self.replace_evidence(rep, ev, false);
             }
         } else if truth_prem
-            && let Some((ty, v, _)) = self
+            && let Some((ty, val_term, _)) = self
                 .identity_parts(ng)
-                .filter(|(_, l, r)| self.arena.structurally_equal(*l, *r))
+                .filter(|(_, left_eq, right_eq)| self.arena.structurally_equal(*left_eq, *right_eq))
         {
-            ev = self.refl(ty, v);
+            ev = self.refl(ty, val_term);
         } else {
             for rep in fwd {
                 ev = self.replace_evidence(rep, ev, false);
             }
-            if !self.arena.structurally_equal(np, ng) {
-                let Some(o) = self.oriented_evidence(np, ng, ev)? else {
+            if !self.arena.structurally_equal(next_prem, ng) {
+                let Some(oriented) = self.oriented_evidence(next_prem, ng, ev)? else {
                     return Ok(None);
                 };
-                ev = o;
+                ev = oriented;
             }
         }
         for rep in bwd.into_iter().rev() {
@@ -1841,7 +1899,7 @@ impl Denotation {
         inline_stack[0] = root;
         let mut inline_len = 1usize;
         let mut overflow = Vec::new();
-        while let Some(h) = if let Some(top) = overflow.pop() {
+        while let Some(handle) = if let Some(top) = overflow.pop() {
             Some(top)
         } else if inline_len > 0 {
             inline_len -= 1;
@@ -1849,19 +1907,19 @@ impl Denotation {
         } else {
             None
         } {
-            if !seen.insert(h.arena_index()) {
+            if !seen.insert(handle.arena_index()) {
                 continue;
             }
-            if self.is_closed_literal(h) {
+            if self.is_closed_literal(handle) {
                 continue;
             }
-            if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(h)) {
-                for &c in &cs[..len] {
+            if let Some((cs, len, _)) = Self::term_children(self.arena.get_ref(handle)) {
+                for &child_term in &cs[..len] {
                     if overflow.is_empty() && inline_len < inline_stack.len() {
-                        inline_stack[inline_len] = c;
+                        inline_stack[inline_len] = child_term;
                         inline_len += 1;
                     } else {
-                        overflow.push(c);
+                        overflow.push(child_term);
                     }
                 }
             }
@@ -2139,14 +2197,15 @@ impl Denotation {
                     continue;
                 }
                 memo.clear();
-                let Some((next, ctx)) = self.replacement_context_memo(stmt, eq, 0, rem, memo)?
+                let Some((next, context)) =
+                    self.replacement_context_memo(stmt, eq, 0, rem, memo)?
                 else {
                     return Ok(None);
                 };
                 if next != stmt {
                     reps.push(Replacement {
                         equation: eq,
-                        context: ctx,
+                        context,
                     });
                     stmt = next;
                     self.collect_reachable_handles(eq.to, reachable);
@@ -2389,7 +2448,7 @@ impl Denotation {
         if let Some(rel) = self.integer_relation(goal) {
             return match rel {
                 IntegerRelation::Equality { left, right } => {
-                    if let Some(res) = self.try_bridge_from_two(
+                    if let Some(bridge_proof) = self.try_bridge_from_two(
                         prem,
                         ev,
                         ops.int_eq_bool,
@@ -2398,8 +2457,8 @@ impl Denotation {
                         self.two_one,
                         ops.int_eq_bool_true_to_eq,
                     )? {
-                        Ok(Some(res))
-                    } else if let Some(res) = self.try_bridge_from_two(
+                        Ok(Some(bridge_proof))
+                    } else if let Some(bridge_proof) = self.try_bridge_from_two(
                         prem,
                         ev,
                         ops.int_eq_bool,
@@ -2409,14 +2468,14 @@ impl Denotation {
                         ops.int_eq_bool_true_to_eq,
                     )? {
                         let int = self.integer_constant()?;
-                        Ok(Some(self.symmetry(int, right, left, res)))
+                        Ok(Some(self.symmetry(int, right, left, bridge_proof)))
                     } else {
                         Ok(None)
                     }
                 }
                 IntegerRelation::LessThan { left, right } => {
                     let (_, _, ops, cmp) = self.integer_compare_laws()?;
-                    if let Some(res) = self.try_bridge_from_two(
+                    if let Some(bridge_proof) = self.try_bridge_from_two(
                         prem,
                         ev,
                         ops.int_lt_bool,
@@ -2425,7 +2484,7 @@ impl Denotation {
                         self.two_one,
                         cmp.int_lt_bool_true_to_lt,
                     )? {
-                        Ok(Some(res))
+                        Ok(Some(bridge_proof))
                     } else {
                         self.try_bridge_from_two(
                             prem,
@@ -2440,7 +2499,7 @@ impl Denotation {
                 }
                 IntegerRelation::LessOrEqual { left, right } => {
                     let (_, _, ops, cmp) = self.integer_compare_laws()?;
-                    if let Some(res) = self.try_bridge_from_two(
+                    if let Some(bridge_proof) = self.try_bridge_from_two(
                         prem,
                         ev,
                         ops.int_le_bool,
@@ -2449,7 +2508,7 @@ impl Denotation {
                         self.two_one,
                         cmp.int_le_bool_true_to_le,
                     )? {
-                        Ok(Some(res))
+                        Ok(Some(bridge_proof))
                     } else {
                         self.try_bridge_from_two(
                             prem,
@@ -2464,7 +2523,7 @@ impl Denotation {
                 }
             };
         }
-        if let Some((_, z, o)) = self.tagged_sum_parts(goal) {
+        if let Some((_, zero_arm, one_arm)) = self.tagged_sum_parts(goal) {
             if let (
                 Some(IntegerRelation::LessThan {
                     left: zl,
@@ -2474,12 +2533,14 @@ impl Denotation {
                     left: ol,
                     right: or,
                 }),
-            ) = (self.integer_relation(z), self.integer_relation(o))
-                && self.arena.structurally_equal(zl, or)
+            ) = (
+                self.integer_relation(zero_arm),
+                self.integer_relation(one_arm),
+            ) && self.arena.structurally_equal(zl, or)
                 && self.arena.structurally_equal(zr, ol)
             {
                 let (_, _, ops, cmp) = self.integer_compare_laws()?;
-                if let Some(res) = self.try_bridge_from_two(
+                if let Some(bridge_proof) = self.try_bridge_from_two(
                     prem,
                     ev,
                     ops.int_eq_bool,
@@ -2488,9 +2549,9 @@ impl Denotation {
                     self.two_zero,
                     cmp.int_eq_bool_false_to_ne,
                 )? {
-                    return Ok(Some(res));
+                    return Ok(Some(bridge_proof));
                 }
-                if let Some(res) = self.try_bridge_from_two(
+                if let Some(bridge_proof) = self.try_bridge_from_two(
                     prem,
                     ev,
                     ops.int_eq_bool,
@@ -2499,11 +2560,13 @@ impl Denotation {
                     self.two_zero,
                     cmp.int_eq_bool_false_to_ne,
                 )? {
-                    return Ok(Some(self.swap_tagged_sum(o, z, res)));
+                    return Ok(Some(self.swap_tagged_sum(one_arm, zero_arm, bridge_proof)));
                 }
             }
-            if let Some(res) = self.boolean_comparison_biconditional(prem, goal, z, o, ev)? {
-                return Ok(Some(res));
+            if let Some(bridge_proof) =
+                self.boolean_comparison_biconditional(prem, goal, zero_arm, one_arm, ev)?
+            {
+                return Ok(Some(bridge_proof));
             }
         }
         Ok(None)
@@ -2525,16 +2588,16 @@ impl Denotation {
         if !self.arena.structurally_equal(ty, self.two) {
             return Ok(None);
         }
-        let is_cmp_app = |s: &Self, t: TermHandle| {
+        let is_cmp_app = |denotation: &Self, term: TermHandle| {
             matches!(
-                s.arena.get(t),
+                denotation.arena.get(term),
                 Term::Apply { function, .. }
                     if matches!(
-                        s.arena.get(function),
+                        denotation.arena.get(function),
                         Term::Apply { function: head, .. }
                             if matches!(
-                                s.arena.get(head),
-                                Term::Constant { declaration, .. } if s.is_integer_compare_bool(declaration)
+                                denotation.arena.get(head),
+                                Term::Constant { declaration, .. } if denotation.is_integer_compare_bool(declaration)
                             )
                     )
             )
@@ -2546,50 +2609,65 @@ impl Denotation {
         } else {
             return Ok(None);
         };
-        let mut rem = MAX_ELABORATION_NODES;
+        let mut remaining = MAX_ELABORATION_NODES;
         let (Some(ag), Some(az), Some(ao)) = (
-            self.rewrite_atom(goal, atom, 1, AtomRewrite::Binder, &mut rem),
-            self.rewrite_atom(z, atom, 0, AtomRewrite::Literal(self.two_zero), &mut rem),
-            self.rewrite_atom(o, atom, 0, AtomRewrite::Literal(self.two_one), &mut rem),
+            self.rewrite_atom(goal, atom, 1, AtomRewrite::Binder, &mut remaining),
+            self.rewrite_atom(
+                z,
+                atom,
+                0,
+                AtomRewrite::Literal(self.two_zero),
+                &mut remaining,
+            ),
+            self.rewrite_atom(
+                o,
+                atom,
+                0,
+                AtomRewrite::Literal(self.two_one),
+                &mut remaining,
+            ),
         ) else {
             return Ok(None);
         };
         // Check that `z` at `atom = 0` is `(0 = 0 /\ rel_z)` (or `(rel_z /\ 0 = 0)`)
         // and `o` at `atom = 1` is `(1 = 1 /\ rel_o)` (or `(rel_o /\ 1 = 1)`).
-        let build_branch = |s: &mut Self,
+        let build_branch = |denotation: &mut Self,
                             lit: TermHandle,
                             branch_ty: TermHandle,
                             tag: TermHandle|
          -> Result<Option<TermHandle>, BoundedDenotationError> {
-            let Term::Sigma { domain, codomain } = s.arena.get(branch_ty) else {
+            let Term::Sigma { domain, codomain } = denotation.arena.get(branch_ty) else {
                 return Ok(None);
             };
-            if s.occurs_free(codomain, 0) {
+            if denotation.occurs_free(codomain, 0) {
                 return Ok(None);
             }
-            let eq_ty = s.id(s.two, lit, cmp_app);
-            let eq_var = s.var(0);
-            let cmp_eq = s.symmetry(s.two, lit, cmp_app, eq_var);
-            let cmp_eq_ty = s.id(s.two, cmp_app, lit);
-            let id_self = s.id(s.two, lit, lit);
-            let pair_val = if s.arena.structurally_equal(domain, id_self) {
-                let Some(rel_ev) = s.integer_comparison_from_two(cmp_eq_ty, codomain, cmp_eq)?
+            let eq_ty = denotation.id(denotation.two, lit, cmp_app);
+            let eq_var = denotation.var(0);
+            let cmp_eq = denotation.symmetry(denotation.two, lit, cmp_app, eq_var);
+            let cmp_eq_ty = denotation.id(denotation.two, cmp_app, lit);
+            let id_self = denotation.id(denotation.two, lit, lit);
+            let pair_val = if denotation.arena.structurally_equal(domain, id_self) {
+                let Some(rel_ev) =
+                    denotation.integer_comparison_from_two(cmp_eq_ty, codomain, cmp_eq)?
                 else {
                     return Ok(None);
                 };
-                let r = s.refl(s.two, lit);
-                s.pair(r, rel_ev)
-            } else if s.arena.structurally_equal(codomain, id_self) {
-                let Some(rel_ev) = s.integer_comparison_from_two(cmp_eq_ty, domain, cmp_eq)? else {
+                let refl_proof = denotation.refl(denotation.two, lit);
+                denotation.pair(refl_proof, rel_ev)
+            } else if denotation.arena.structurally_equal(codomain, id_self) {
+                let Some(rel_ev) =
+                    denotation.integer_comparison_from_two(cmp_eq_ty, domain, cmp_eq)?
+                else {
                     return Ok(None);
                 };
-                let r = s.refl(s.two, lit);
-                s.pair(rel_ev, r)
+                let refl_proof = denotation.refl(denotation.two, lit);
+                denotation.pair(rel_ev, refl_proof)
             } else {
                 return Ok(None);
             };
-            let tagged = s.pair(tag, pair_val);
-            Ok(Some(s.lam(eq_ty, tagged)))
+            let tagged = denotation.pair(tag, pair_val);
+            Ok(Some(denotation.lam(eq_ty, tagged)))
         };
         let Some(zb) = build_branch(self, self.two_zero, az, self.two_zero)? else {
             return Ok(None);
@@ -2618,7 +2696,7 @@ impl Denotation {
         if let Some(rel) = self.integer_relation(prem) {
             return match rel {
                 IntegerRelation::Equality { left, right } => {
-                    if let Some(res) = self.try_bridge_to_two(
+                    if let Some(bridge_proof) = self.try_bridge_to_two(
                         goal,
                         ops.int_eq_bool,
                         left,
@@ -2627,7 +2705,7 @@ impl Denotation {
                         ops.int_eq_to_eq_bool_true,
                         ev,
                     )? {
-                        Ok(Some(res))
+                        Ok(Some(bridge_proof))
                     } else {
                         let int = self.integer_constant()?;
                         let rev = self.symmetry(int, left, right, ev);
@@ -2644,7 +2722,7 @@ impl Denotation {
                 }
                 IntegerRelation::LessThan { left, right } => {
                     let (_, _, ops, cmp) = self.integer_compare_laws()?;
-                    if let Some(res) = self.try_bridge_to_two(
+                    if let Some(bridge_proof) = self.try_bridge_to_two(
                         goal,
                         ops.int_lt_bool,
                         left,
@@ -2653,7 +2731,7 @@ impl Denotation {
                         cmp.int_lt_to_lt_bool_true,
                         ev,
                     )? {
-                        Ok(Some(res))
+                        Ok(Some(bridge_proof))
                     } else {
                         self.try_bridge_to_two(
                             goal,
@@ -2668,7 +2746,7 @@ impl Denotation {
                 }
                 IntegerRelation::LessOrEqual { left, right } => {
                     let (_, _, ops, cmp) = self.integer_compare_laws()?;
-                    if let Some(res) = self.try_bridge_to_two(
+                    if let Some(bridge_proof) = self.try_bridge_to_two(
                         goal,
                         ops.int_le_bool,
                         left,
@@ -2677,7 +2755,7 @@ impl Denotation {
                         cmp.int_le_to_le_bool_true,
                         ev,
                     )? {
-                        Ok(Some(res))
+                        Ok(Some(bridge_proof))
                     } else {
                         self.try_bridge_to_two(
                             goal,
@@ -2692,7 +2770,7 @@ impl Denotation {
                 }
             };
         }
-        if let Some((_, z, o)) = self.tagged_sum_parts(prem)
+        if let Some((_, zero_arm, one_arm)) = self.tagged_sum_parts(prem)
             && let (
                 Some(IntegerRelation::LessThan {
                     left: zl,
@@ -2702,12 +2780,15 @@ impl Denotation {
                     left: ol,
                     right: or,
                 }),
-            ) = (self.integer_relation(z), self.integer_relation(o))
+            ) = (
+                self.integer_relation(zero_arm),
+                self.integer_relation(one_arm),
+            )
             && self.arena.structurally_equal(zl, or)
             && self.arena.structurally_equal(zr, ol)
         {
             let (_, _, ops, cmp) = self.integer_compare_laws()?;
-            if let Some(res) = self.try_bridge_to_two(
+            if let Some(bridge_proof) = self.try_bridge_to_two(
                 goal,
                 ops.int_eq_bool,
                 zl,
@@ -2716,9 +2797,9 @@ impl Denotation {
                 cmp.int_ne_to_eq_bool_false,
                 ev,
             )? {
-                return Ok(Some(res));
+                return Ok(Some(bridge_proof));
             }
-            let swapped = self.swap_tagged_sum(z, o, ev);
+            let swapped = self.swap_tagged_sum(zero_arm, one_arm, ev);
             return self.try_bridge_to_two(
                 goal,
                 ops.int_eq_bool,

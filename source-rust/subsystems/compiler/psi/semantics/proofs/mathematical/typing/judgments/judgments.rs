@@ -389,19 +389,20 @@ trait FlatMapKey: Copy + Eq {
 impl FlatMapKey for TermHandle {
     #[inline]
     fn hash_slot(self) -> usize {
-        let k = (self.arena_index() as u64) | ((self.generation() as u64) << 32);
-        let h = k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        (h ^ (h >> 32)) as usize
+        let handle_bits = (self.arena_index() as u64) | ((self.generation() as u64) << 32);
+        let mixed = handle_bits.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
     }
 }
 
 impl FlatMapKey for (InferenceScope, TermHandle) {
     #[inline]
     fn hash_slot(self) -> usize {
-        let a = self.0.0 as u64;
-        let b = (self.1.arena_index() as u64) | ((self.1.generation() as u64) << 32);
-        let h = a.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ b.wrapping_mul(0x517c_c1b7_2722_0a95);
-        (h ^ (h >> 32)) as usize
+        let scope_bits = self.0.0 as u64;
+        let handle_bits = (self.1.arena_index() as u64) | ((self.1.generation() as u64) << 32);
+        let mixed = scope_bits.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ handle_bits.wrapping_mul(0x517c_c1b7_2722_0a95);
+        (mixed ^ (mixed >> 32)) as usize
     }
 }
 
@@ -470,9 +471,9 @@ impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
             if entry == 0 {
                 return None;
             }
-            let (k, v) = self.entries[(entry - 1) as usize];
-            if k == key {
-                return Some(v);
+            let (entry_key, entry_value) = self.entries[(entry - 1) as usize];
+            if entry_key == key {
+                return Some(entry_value);
             }
             slot = (slot + 1) & mask;
         }
@@ -507,9 +508,9 @@ impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
                 self.buckets[slot] = self.entries.len() as u32;
                 return;
             }
-            let idx = (entry - 1) as usize;
-            if self.entries[idx].0 == key {
-                self.entries[idx].1 = value;
+            let entry_index = (entry - 1) as usize;
+            if self.entries[entry_index].0 == key {
+                self.entries[entry_index].1 = value;
                 return;
             }
             slot = (slot + 1) & mask;
@@ -544,9 +545,9 @@ impl<K: FlatMapKey, V: Copy> FlatOpenMap<K, V> {
                 self.buckets[slot] = self.entries.len() as u32;
                 return default;
             }
-            let (k, v) = self.entries[(entry - 1) as usize];
-            if k == key {
-                return v;
+            let (entry_key, entry_value) = self.entries[(entry - 1) as usize];
+            if entry_key == key {
+                return entry_value;
             }
             slot = (slot + 1) & mask;
         }
@@ -873,16 +874,20 @@ fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scop
     // and `types` spill and rehash their open-addressed bucket tables.
     let mut handles = Vec::new();
     let mut scope_ids = Vec::new();
-    for i in 0..20u32 {
-        let v = arena.insert(Term::Variable(i));
-        handles.push(v);
-        let sc = inferred.scope(&context.extend(v));
+    for var_index in 0..20u32 {
+        let var_term = arena.insert(Term::Variable(var_index));
+        handles.push(var_term);
+        let sc = inferred.scope(&context.extend(var_term));
         scope_ids.push(sc);
-        inferred.insert(sc, v, base_ty);
+        inferred.insert(sc, var_term, base_ty);
     }
-    for (idx, (&v, &sc)) in handles.iter().zip(scope_ids.iter()).enumerate() {
-        assert_eq!(inferred.scope(&context.extend(v)), sc, "scope {idx}");
-        assert_eq!(inferred.get(sc, v), Some(base_ty));
+    for (scope_index, (&var_term, &sc)) in handles.iter().zip(scope_ids.iter()).enumerate() {
+        assert_eq!(
+            inferred.scope(&context.extend(var_term)),
+            sc,
+            "scope {scope_index}"
+        );
+        assert_eq!(inferred.get(sc, var_term), Some(base_ty));
     }
     // `clear_scoped` wipes scoped entries & trie but retains scope-zero cache.
     inferred.clear_scoped();
@@ -898,10 +903,10 @@ fn flat_inferred_types_spills_buckets_and_preserves_scope_zero_across_clear_scop
 
     // Sparse O(dirty) clear and dense full-fill clear both leave the map empty and reusable.
     let mut map = FlatOpenMap::<TermHandle, TermHandle>::default();
-    for i in 1..=40u32 {
-        let key = TermHandle::from_parts(i, 1);
-        let val = TermHandle::from_parts(i + 100, 1);
-        map.insert(key, val);
+    for entry_num in 1..=40u32 {
+        let key = TermHandle::from_parts(entry_num, 1);
+        let value_handle = TermHandle::from_parts(entry_num + 100, 1);
+        map.insert(key, value_handle);
     }
     assert_eq!(map.len(), 40);
     // Overwrite in place does not inflate len/dirty.
@@ -940,7 +945,7 @@ fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
     let v2 = arena.insert(Term::Variable(2));
     // Dependent 3-argument function type:
     // Π (a : Two). Π (b : Two). Π (p : Id Two a b). Id Two b a
-    let ret = arena.insert(Term::Id {
+    let return_type = arena.insert(Term::Id {
         ty: two,
         left: v1,
         right: v2,
@@ -952,7 +957,7 @@ fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
     });
     let pi2 = arena.insert(Term::Pi {
         domain: dom_p,
-        codomain: ret,
+        codomain: return_type,
     });
     let pi1 = arena.insert(Term::Pi {
         domain: two,
@@ -968,9 +973,9 @@ fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
     });
     let mut context = Context::empty().extend(fn_ty);
     context.set_checked_environment(true);
-    let f = arena.insert(Term::Variable(0));
+    let fn_var = arena.insert(Term::Variable(0));
     let app1 = arena.insert(Term::Apply {
-        function: f,
+        function: fn_var,
         argument: zero,
     });
     let app2 = arena.insert(Term::Apply {

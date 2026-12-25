@@ -54,7 +54,7 @@ pub fn step_shape(
         module
             .identities
             .text(id)
-            .filter(|s| !s.is_empty())
+            .filter(|text| !text.is_empty())
             .ok_or("step has an absent identity")
     };
     let (expected_storage, expected_owner, expected_entry, requires_progress) =
@@ -133,7 +133,7 @@ pub fn step_shape(
         || prepare
             .declaration
             .as_ref()
-            .and_then(|d| d.method_arguments.get(..3))
+            .and_then(|declaration| declaration.method_arguments.get(..3))
             != Some(checked.method_arguments.as_slice())
     {
         return Err("step and preparation selected different applications");
@@ -295,22 +295,22 @@ pub fn step_shape(
     }
     if returned.fields.len() != 2
         || parked.fields.len() != 1
-        || rejected_case.is_some_and(|c| c.fields.len() != 1)
+        || rejected_case.is_some_and(|variant| variant.fields.len() != 1)
     {
         return Err("step changed a case's fields");
     }
     let (mut value, mut retained) = (None, None);
-    for f in &returned.fields {
-        if f.storage.is_some() {
+    for field_decl in &returned.fields {
+        if field_decl.storage.is_some() {
             continue;
         }
-        let Ok(field_name) = text(f.declaration_identity) else {
+        let Ok(field_name) = text(field_decl.declaration_identity) else {
             continue;
         };
         if field_name == returned_value_name && value.is_none() {
-            value = Some(f);
+            value = Some(field_decl);
         } else if field_name == returned_retained_name && retained.is_none() {
-            retained = Some(f);
+            retained = Some(field_decl);
         }
     }
     let (Some(value), Some(retained)) = (value, retained) else {
@@ -319,7 +319,9 @@ pub fn step_shape(
     let field = |fields: &[StructuralFieldDeclaration], name: &str| {
         fields
             .iter()
-            .position(|f| text(f.declaration_identity) == Ok(name) && f.storage.is_none())
+            .position(|field_decl| {
+                text(field_decl.declaration_identity) == Ok(name) && field_decl.storage.is_none()
+            })
             .ok_or("step is missing a declared runtime field")
     };
     let owner = &parked.fields[field(&parked.fields, parked_owner_name)?];
@@ -340,11 +342,12 @@ pub fn step_shape(
     let original = module
         .structural_type(prepared.result)
         .and_then(|ty| {
-            ty.shape.fields_with_case().find(|(case, f)| {
-                case.is_some_and(|c| c.id == prepared.rejected) && f.id == prepared.retained
+            ty.shape.fields_with_case().find(|(case, field_decl)| {
+                case.is_some_and(|variant| variant.id == prepared.rejected)
+                    && field_decl.id == prepared.retained
             })
         })
-        .map(|(_, f)| f)
+        .map(|(_, field_decl)| field_decl)
         .ok_or("preparation's retained field is absent")?;
     if retained.relevance.is_erased()
         || owner.relevance.is_erased()
@@ -354,13 +357,13 @@ pub fn step_shape(
         return Err("step changed the retained backing carrier");
     }
     let value_matches = match &body.result {
-        TerminalMachineResult::Scalar(s) => {
+        TerminalMachineResult::Scalar(scalar) => {
             !value.relevance.is_erased()
                 && value.field_type.canonical_leaf_shape()
-                    == Some(StructuralTypeShape::PrimitiveScalar(s.scalar_type))
+                    == Some(StructuralTypeShape::PrimitiveScalar(scalar.scalar_type))
         }
-        TerminalMachineResult::Structural(s) => {
-            super::field_matches_carrier(module, value, s.structural_type)
+        TerminalMachineResult::Structural(structural) => {
+            super::field_matches_carrier(module, value, structural.structural_type)
         }
         TerminalMachineResult::Unit => {
             let unit = application_identity::type_identity::encoding::bare(
@@ -368,7 +371,7 @@ pub fn step_shape(
             );
             let id = match value.field_type {
                 StructuralFieldType::Erased { type_identity, scalar: None } => Some(type_identity),
-                StructuralFieldType::Structural(id) => module.structural_type(id).filter(|t| matches!(&t.shape, StructuralTypeShape::Record { fields, .. } if fields.is_empty())).map(|t| t.identity),
+                StructuralFieldType::Structural(id) => module.structural_type(id).filter(|ty| matches!(&ty.shape, StructuralTypeShape::Record { fields, .. } if fields.is_empty())).map(|ty| ty.identity),
                 _ => None,
             };
             id.is_some_and(|id| text(id) == Ok(unit.as_str()))
@@ -452,10 +455,10 @@ fn execution_backing_carrier(
                 matches!(
                     ty.shape,
                     StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(
-                        i
-                    )) if !i.is_address()
-                        && i.bits() == Some(8)
-                        && i.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        integer,
+                    )) if !integer.is_address()
+                        && integer.bits() == Some(8)
+                        && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
                 )
             }) =>
         {
@@ -473,7 +476,7 @@ fn execution_backing_carrier(
             (access == Some(StructuralAccess::MutableBorrow)).then_some(input.id)
         }
         StructuralAccess::MutableBorrow
-            if !declared_access.is_some_and(|a| a != StructuralAccess::MutableBorrow) =>
+            if !declared_access.is_some_and(|access| access != StructuralAccess::MutableBorrow) =>
         {
             Some(input.id)
         }

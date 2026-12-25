@@ -26,16 +26,16 @@ pub(in crate::selected_form_encoding) const LT: u8 = 0xb;
 pub(in crate::selected_form_encoding) const GT: u8 = 0xc;
 pub(in crate::selected_form_encoding) const LE: u8 = 0xd;
 
-pub(in crate::selected_form_encoding) const fn rrr(op: u32, rd: u8, rn: u8, rm: u8) -> u32 {
-    op | ((rm as u32) << 16) | ((rn as u32) << 5) | rd as u32
+pub(in crate::selected_form_encoding) const fn rrr(opcode: u32, rd: u8, rn: u8, rm: u8) -> u32 {
+    opcode | ((rm as u32) << 16) | ((rn as u32) << 5) | rd as u32
 }
 
-pub(in crate::selected_form_encoding) const fn rr(op: u32, rd: u8, rn: u8) -> u32 {
-    op | ((rn as u32) << 5) | rd as u32
+pub(in crate::selected_form_encoding) const fn rr(opcode: u32, rd: u8, rn: u8) -> u32 {
+    opcode | ((rn as u32) << 5) | rd as u32
 }
 
-pub(in crate::selected_form_encoding) const fn rri12(op: u32, rd: u8, rn: u8, imm: u16) -> u32 {
-    op | ((imm as u32) << 10) | ((rn as u32) << 5) | rd as u32
+pub(in crate::selected_form_encoding) const fn rri12(opcode: u32, rd: u8, rn: u8, imm: u16) -> u32 {
+    opcode | ((imm as u32) << 10) | ((rn as u32) << 5) | rd as u32
 }
 
 pub(in crate::selected_form_encoding) const fn mov(rd: u8, rm: u8) -> u32 {
@@ -115,12 +115,12 @@ pub(in crate::selected_form_encoding) const fn sbfm(
 }
 
 pub(in crate::selected_form_encoding) const fn ldst_imm(
-    op: u32,
+    opcode: u32,
     rt: u8,
     rn: u8,
     scaled_imm: u32,
 ) -> u32 {
-    op | (scaled_imm << 10) | ((rn as u32) << 5) | rt as u32
+    opcode | (scaled_imm << 10) | ((rn as u32) << 5) | rt as u32
 }
 
 pub(in crate::selected_form_encoding) const fn fmov_to_v(double: bool, vd: u8, rn: u8) -> u32 {

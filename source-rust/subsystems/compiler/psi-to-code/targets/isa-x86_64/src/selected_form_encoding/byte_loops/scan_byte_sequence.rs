@@ -36,36 +36,36 @@ enum Op {
 }
 
 fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u8>, Error> {
-    let [base, count, cur, byte, res] = regs;
+    let [base, count, cursor, byte, result] = regs;
     let cap = match predicate {
         ByteSequencePredicate::NonEmpty => 5,
         ByteSequencePredicate::ValidUtf8 => 160,
         ByteSequencePredicate::NoNul | ByteSequencePredicate::AsciiOnly => 16,
     };
-    let mut s: Vec<(Option<Label>, Op)> = Vec::with_capacity(cap);
-    s.extend([
-        (None, Op::Zero(cur)),
+    let mut stream: Vec<(Option<Label>, Op)> = Vec::with_capacity(cap);
+    stream.extend([
+        (None, Op::Zero(cursor)),
         (None, Op::Zero(byte)),
-        (None, Op::Zero(res)),
+        (None, Op::Zero(result)),
     ]);
-    let cmp_br = |s: &mut Vec<(Option<Label>, Op)>, lbl, r, imm, cc, tgt| {
-        s.push((lbl, Op::CmpImm8(r, imm)));
-        s.push((None, Op::Jcc(cc, tgt)));
+    let cmp_br = |stream: &mut Vec<(Option<Label>, Op)>, lbl, reg, imm, cc, tgt| {
+        stream.push((lbl, Op::CmpImm8(reg, imm)));
+        stream.push((None, Op::Jcc(cc, tgt)));
     };
     if predicate == ByteSequencePredicate::NonEmpty {
-        s.push((None, Op::Test64(count)));
-        s.push((None, Op::SetNe8(res)));
+        stream.push((None, Op::Test64(count)));
+        stream.push((None, Op::SetNe8(result)));
     } else {
-        s.extend([
-            (None, Op::Inc(res)),
+        stream.extend([
+            (None, Op::Inc(result)),
             (None, Op::Test64(count)),
             (None, Op::Jcc(CC_E, Label::Done)),
         ]);
         if predicate == ByteSequencePredicate::ValidUtf8 {
-            s.extend([
-                (Some(Label::Loop), Op::Cmp64(count, cur)),
+            stream.extend([
+                (Some(Label::Loop), Op::Cmp64(count, cursor)),
                 (None, Op::Jcc(CC_AE, Label::Done)),
-                (None, Op::LoadByte(byte, base, cur, 0)),
+                (None, Op::LoadByte(byte, base, cursor, 0)),
             ]);
             for &(lbl, imm, cc, tgt) in &[
                 (None, 0x80, CC_B, Label::Advance1),
@@ -75,17 +75,17 @@ fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u
                 (None, 0xe0, CC_E, Label::E0Path),
                 (None, 0xed, CC_E, Label::EdPath),
             ] {
-                cmp_br(&mut s, lbl, byte, imm, cc, tgt);
+                cmp_br(&mut stream, lbl, byte, imm, cc, tgt);
             }
-            s.push((None, Op::Jmp(Label::Cont2Any)));
+            stream.push((None, Op::Jmp(Label::Cont2Any)));
             for &(lbl, imm, cc, tgt) in &[
                 (Some(Label::Lead3), 0xf5, CC_AE, Label::Fail),
                 (None, 0xf0, CC_E, Label::F0Path),
                 (None, 0xf4, CC_E, Label::F4Path),
             ] {
-                cmp_br(&mut s, lbl, byte, imm, cc, tgt);
+                cmp_br(&mut stream, lbl, byte, imm, cc, tgt);
             }
-            s.push((None, Op::Jmp(Label::Cont3Any)));
+            stream.push((None, Op::Jmp(Label::Cont3Any)));
             // Continuation-byte bounds per UTF-8 lead-byte class: `E0Path` rejects overlong 3-byte
             // encodings, `EdPath` rejects UTF-16 surrogates, `F0Path` rejects overlong 4-byte
             // encodings, and `F4Path` caps code points at U+10FFFF.
@@ -98,65 +98,69 @@ fn encode_bytes(predicate: ByteSequencePredicate, regs: [u8; 5]) -> Result<Vec<u
                 (Label::F0Path, 3, 0x90, 0xbf),
                 (Label::F4Path, 3, 0x80, 0x8f),
             ] {
-                s.extend([
-                    (Some(lbl), Op::Lea8(byte, cur, conts)),
+                stream.extend([
+                    (Some(lbl), Op::Lea8(byte, cursor, conts)),
                     (None, Op::Cmp64(count, byte)),
                     (None, Op::Jcc(CC_AE, Label::Fail)),
                 ]);
-                for off in 1..=u32::from(conts) {
-                    s.push((None, Op::LoadByte(byte, base, cur, off)));
-                    let (l, h) = if off == 1 { (lo, hi) } else { (0x80, 0xbf) };
-                    cmp_br(&mut s, None, byte, l, CC_B, Label::Fail);
-                    cmp_br(&mut s, None, byte, h, CC_A, Label::Fail);
+                for offset in 1..=u32::from(conts) {
+                    stream.push((None, Op::LoadByte(byte, base, cursor, offset)));
+                    let (min_byte, max_byte) = if offset == 1 { (lo, hi) } else { (0x80, 0xbf) };
+                    cmp_br(&mut stream, None, byte, min_byte, CC_B, Label::Fail);
+                    cmp_br(&mut stream, None, byte, max_byte, CC_A, Label::Fail);
                 }
-                s.push((None, Op::AddImm8(cur, conts + 1)));
-                s.push((None, Op::Jmp(Label::Loop)));
+                stream.push((None, Op::AddImm8(cursor, conts + 1)));
+                stream.push((None, Op::Jmp(Label::Loop)));
             }
-            s.push((Some(Label::Advance1), Op::Inc(cur)));
-            s.push((None, Op::Jmp(Label::Loop)));
+            stream.push((Some(Label::Advance1), Op::Inc(cursor)));
+            stream.push((None, Op::Jmp(Label::Loop)));
         } else {
-            s.push((Some(Label::Loop), Op::LoadByte(byte, base, cur, 0)));
+            stream.push((Some(Label::Loop), Op::LoadByte(byte, base, cursor, 0)));
             match predicate {
                 ByteSequencePredicate::NoNul => {
-                    s.push((None, Op::Test8(byte)));
-                    s.push((None, Op::Jcc(CC_E, Label::Fail)));
+                    stream.push((None, Op::Test8(byte)));
+                    stream.push((None, Op::Jcc(CC_E, Label::Fail)));
                 }
                 ByteSequencePredicate::AsciiOnly => {
-                    s.push((None, Op::TestImm8(byte, 0x80)));
-                    s.push((None, Op::Jcc(CC_NE, Label::Fail)));
+                    stream.push((None, Op::TestImm8(byte, 0x80)));
+                    stream.push((None, Op::Jcc(CC_NE, Label::Fail)));
                 }
                 ByteSequencePredicate::ValidUtf8 | ByteSequencePredicate::NonEmpty => {
                     unreachable!()
                 }
             }
-            s.extend([
-                (None, Op::Inc(cur)),
-                (None, Op::Cmp64(count, cur)),
+            stream.extend([
+                (None, Op::Inc(cursor)),
+                (None, Op::Cmp64(count, cursor)),
                 (None, Op::Jcc(CC_B, Label::Loop)),
                 (None, Op::Jmp(Label::Done)),
             ]);
         }
-        s.push((Some(Label::Fail), Op::Zero(res)));
-        s.push((Some(Label::Done), Op::Zero(cur)));
+        stream.push((Some(Label::Fail), Op::Zero(result)));
+        stream.push((Some(Label::Done), Op::Zero(cursor)));
     }
-    assemble_labeled_stream(&s, |bytes, op, patches| match op {
-        Op::Zero(r) => append_self_clear(bytes, r),
-        Op::Inc(r) => append_inc(bytes, r),
-        Op::AddImm8(r, imm) => bytes.extend([rex64(0, 0, r), 0x83, modrm(3, 0, r), imm]),
-        Op::Test64(r) => append_self_test(bytes, r),
-        Op::Test8(r) => bytes.extend([rex(false, r, 0, r), 0x84, modrm(3, r, r)]),
-        Op::TestImm8(r, imm) => bytes.extend([rex(false, 0, 0, r), 0xf6, modrm(3, 0, r), imm]),
-        Op::CmpImm8(r, imm) => bytes.extend([rex(false, 0, 0, r), 0x80, modrm(3, 7, r), imm]),
-        Op::Cmp64(src, dst) => rr64(bytes, 0x39, src, dst),
-        Op::LoadByte(v, b, i, off) => append_indexed_byte_load(bytes, v, b, i, off),
-        Op::SetNe8(r) => bytes.extend([rex(false, 0, 0, r), 0x0f, 0x95, modrm(3, 0, r)]),
-        Op::Lea8(v, b, off) => {
-            bytes.extend([rex64(v, 0, b), 0x8d]);
+    assemble_labeled_stream(&stream, |bytes, operation, patches| match operation {
+        Op::Zero(reg) => append_self_clear(bytes, reg),
+        Op::Inc(reg) => append_inc(bytes, reg),
+        Op::AddImm8(reg, imm) => bytes.extend([rex64(0, 0, reg), 0x83, modrm(3, 0, reg), imm]),
+        Op::Test64(reg) => append_self_test(bytes, reg),
+        Op::Test8(reg) => bytes.extend([rex(false, reg, 0, reg), 0x84, modrm(3, reg, reg)]),
+        Op::TestImm8(reg, imm) => {
+            bytes.extend([rex(false, 0, 0, reg), 0xf6, modrm(3, 0, reg), imm])
+        }
+        Op::CmpImm8(reg, imm) => bytes.extend([rex(false, 0, 0, reg), 0x80, modrm(3, 7, reg), imm]),
+        Op::Cmp64(source, destination) => rr64(bytes, 0x39, source, destination),
+        Op::LoadByte(value, base, index, offset) => {
+            append_indexed_byte_load(bytes, value, base, index, offset)
+        }
+        Op::SetNe8(reg) => bytes.extend([rex(false, 0, 0, reg), 0x0f, 0x95, modrm(3, 0, reg)]),
+        Op::Lea8(value, base, offset) => {
+            bytes.extend([rex64(value, 0, base), 0x8d]);
             // `rsp` and `r12` (low 3 bits == 4) require a SIB byte for `[base + disp8]`.
-            if b & 7 == 4 {
-                bytes.extend([modrm(1, v, 4), 0x24 | (b & 7), off]);
+            if base & 7 == 4 {
+                bytes.extend([modrm(1, value, 4), 0x24 | (base & 7), offset]);
             } else {
-                bytes.extend([modrm(1, v, b), off]);
+                bytes.extend([modrm(1, value, base), offset]);
             }
         }
         Op::Jcc(cc, target) => append_jcc_rel32(bytes, cc, target, patches),

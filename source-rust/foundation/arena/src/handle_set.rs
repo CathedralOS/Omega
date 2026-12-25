@@ -406,19 +406,19 @@ impl<T> Iterator for HandleSetIntoIter<T> {
     }
 
     #[inline]
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+    fn nth(&mut self, count: usize) -> Option<Self::Item> {
         match self {
             Self::Inline { items, front, back } => {
                 let remaining = (*back - *front) as usize;
-                if n >= remaining {
+                if count >= remaining {
                     *front = *back;
                     return None;
                 }
-                let index = *front as usize + n;
+                let index = *front as usize + count;
                 *front = (index + 1) as u8;
                 Some(items[index])
             }
-            Self::Spilled(iter) => iter.nth(n),
+            Self::Spilled(iter) => iter.nth(count),
         }
     }
 }
@@ -440,19 +440,19 @@ impl<T> DoubleEndedIterator for HandleSetIntoIter<T> {
     }
 
     #[inline]
-    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+    fn nth_back(&mut self, count: usize) -> Option<Self::Item> {
         match self {
             Self::Inline { items, front, back } => {
                 let remaining = (*back - *front) as usize;
-                if n >= remaining {
+                if count >= remaining {
                     *back = *front;
                     return None;
                 }
-                let index = *back as usize - 1 - n;
+                let index = *back as usize - 1 - count;
                 *back = index as u8;
                 Some(items[index])
             }
-            Self::Spilled(iter) => iter.nth_back(n),
+            Self::Spilled(iter) => iter.nth_back(count),
         }
     }
 }

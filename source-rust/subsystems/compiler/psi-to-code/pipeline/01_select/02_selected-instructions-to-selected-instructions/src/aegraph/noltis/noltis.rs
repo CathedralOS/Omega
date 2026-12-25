@@ -83,7 +83,7 @@ impl Problem {
             cover_head[target] = node_id;
             cover_counts[target] += 1;
         };
-        let mut pending: Vec<u32> = self.graph.roots.iter().map(|&r| r as u32).collect();
+        let mut pending: Vec<u32> = self.graph.roots.iter().map(|&root| root as u32).collect();
         while let Some(root_u32) = pending.pop() {
             let root = root_u32 as usize;
             if plan[root].is_some() {

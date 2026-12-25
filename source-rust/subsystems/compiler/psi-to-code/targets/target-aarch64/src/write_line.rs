@@ -16,8 +16,11 @@ pub fn layout(literal_bytes: usize) -> Option<(Range<usize>, usize)> {
 }
 
 pub fn decode(bytes: &[u8]) -> Option<&[u8]> {
-    let instruction = |n: usize| {
-        let word: [u8; 4] = bytes.get(n * 4..n * 4 + 4)?.try_into().ok()?;
+    let instruction = |word_index: usize| {
+        let word: [u8; 4] = bytes
+            .get(word_index * 4..word_index * 4 + 4)?
+            .try_into()
+            .ok()?;
         Some(u32::from_le_bytes(word))
     };
     let adr = instruction(0)?;
@@ -57,7 +60,7 @@ pub fn decode(bytes: &[u8]) -> Option<&[u8]> {
     if loop_words
         .into_iter()
         .enumerate()
-        .any(|(i, word)| instruction(call + i) != Some(word))
+        .any(|(offset, word)| instruction(call + offset) != Some(word))
     {
         return None;
     }

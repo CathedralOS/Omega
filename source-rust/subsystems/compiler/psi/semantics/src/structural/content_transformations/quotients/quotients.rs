@@ -173,7 +173,7 @@ pub fn validate_quotient_catalog(module: &TerminalModule) -> Result<(), &'static
             .or_else(|| {
                 machine
                     .producing_operation(row.source)
-                    .and_then(|(op, _)| op.result.structural())
+                    .and_then(|(producer, _)| producer.result.structural())
                     .map(|source| {
                         source.multiplicity == StructuralMultiplicity::Unrestricted
                             && source.claims.is_empty()

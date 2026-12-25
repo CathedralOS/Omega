@@ -349,16 +349,16 @@ impl PremiseRoster {
             }
             let head = (stored - 1) as usize;
             if self.premises[head].index == index {
-                let mut pos = head;
+                let mut cursor = head;
                 loop {
-                    if self.premises[pos].proposition == *proposition {
+                    if self.premises[cursor].proposition == *proposition {
                         return;
                     }
-                    let next = self.next_same_index[pos];
+                    let next = self.next_same_index[cursor];
                     if next == u32::MAX {
                         break;
                     }
-                    pos = next as usize;
+                    cursor = next as usize;
                 }
                 break Some((slot, head as u32));
             }
@@ -1163,16 +1163,16 @@ mod roster_flat_tests {
     fn premise_roster_spills_rehashes_and_dedups_chained_indices() {
         let mut roster = PremiseRoster::default();
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-        let mk_prop = |n: u128| {
-            let v = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
-            Proposition::Equal(v.clone(), v)
+        let mk_prop = |value: u128| {
+            let term = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(value)).unwrap();
+            Proposition::Equal(term.clone(), term)
         };
         // Insert 64 distinct indices (crossing inline 16 -> 64 buckets -> 128 rehash)
         // plus duplicate propositions and chained shadowed propositions on index 3.
-        for idx in 0..64usize {
-            let p = mk_prop(idx as u128);
-            roster.record(idx, &p);
-            roster.record(idx, &p);
+        for index in 0..64usize {
+            let proposition = mk_prop(index as u128);
+            roster.record(index, &proposition);
+            roster.record(index, &proposition);
         }
         assert_eq!(roster.premises.len(), 64);
 

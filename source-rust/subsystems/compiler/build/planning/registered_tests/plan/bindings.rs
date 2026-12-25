@@ -93,10 +93,12 @@ macro_rules! describe_with {
 }
 
 pub(super) fn describe(report: &CompletedProduct) -> Result<String, &'static str> {
-    let runtime = report.runtime_provisions().map(|p| p.execution());
+    let runtime = report
+        .runtime_provisions()
+        .map(|provisions| provisions.execution());
     let artifact = report
         .retained_native_program()
-        .map(|p| p.psi_artifact())
+        .map(|program| program.psi_artifact())
         .or_else(|| report.artifact());
     describe_with!(artifact, runtime)
 }

@@ -486,11 +486,21 @@ impl LegalizedScalarInstruction {
                 Self::try_visit_path_indices(&left.path, &mut visit)?;
                 Self::try_visit_path_indices(&right.path, &mut visit)?;
             }
-            LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
-            | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
-                Self::try_visit_path_indices(&a.path, &mut visit)?;
-                Self::try_visit_path_indices(&b.path, &mut visit)?;
-                Self::try_visit_path_indices(&c.path, &mut visit)?;
+            LegalizedScalarInstructionKind::PackedIntegerTernary {
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
+                ..
+            }
+            | LegalizedScalarInstructionKind::PackedFloatTernary {
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
+                ..
+            } => {
+                Self::try_visit_path_indices(&first_operand.path, &mut visit)?;
+                Self::try_visit_path_indices(&second_operand.path, &mut visit)?;
+                Self::try_visit_path_indices(&third_operand.path, &mut visit)?;
             }
             LegalizedScalarInstructionKind::EstablishStructuralArray { elements, .. } => {
                 for element in elements {
@@ -1908,7 +1918,9 @@ impl LegalizedScalarTerminator {
                     .any(|argument| argument.source.source_value() == value)
                     || structural_arguments.iter().any(|argument| {
                         argument.path.iter().any(|segment| {
-                            segment.runtime_index().is_some_and(|(idx, _)| idx == value)
+                            segment
+                                .runtime_index()
+                                .is_some_and(|(index, _)| index == value)
                         })
                     })
             }

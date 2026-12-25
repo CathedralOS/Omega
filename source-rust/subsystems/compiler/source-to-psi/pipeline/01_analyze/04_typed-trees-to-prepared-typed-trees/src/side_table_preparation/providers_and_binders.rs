@@ -563,7 +563,8 @@ pub(super) fn validate_call_static_binder_contracts(
                 .parameter_symbol(candidate.name.source_span())
                 == Some(selected)
         });
-        let forwarded = forwarded_pos.and_then(|pos| caller_type_params.get(pos));
+        let forwarded =
+            forwarded_pos.and_then(|param_position| caller_type_params.get(param_position));
         if let Some((owner, member)) = traits.requirement(parameter) {
             let valid = if let Some(binder) = forwarded {
                 traits
@@ -572,7 +573,7 @@ pub(super) fn validate_call_static_binder_contracts(
                         method == member && traits.satisfies(contract, owner)
                     })
                     || forwarded_pos
-                        .and_then(|pos| active_spec_args.get(pos).copied())
+                        .and_then(|param_position| active_spec_args.get(param_position).copied())
                         .is_some_and(|raw| encoded_binding_satisfies(raw, owner, member))
             } else if let Some(const_binding_expr) =
                 traits.declarations.requirement_binding(syntax, selected)

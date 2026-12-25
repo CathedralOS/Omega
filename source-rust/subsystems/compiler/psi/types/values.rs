@@ -81,20 +81,33 @@ pub(crate) mod places {
         fn eq_uncommon(&self, other: &Self) -> bool {
             match (self, other) {
                 (
-                    Self::FixedRange { start: s1, end: e1 },
-                    Self::FixedRange { start: s2, end: e2 },
-                ) => s1 == s2 && e1 == e2,
-                (Self::RuntimeIndex { selector: a }, Self::RuntimeIndex { selector: b }) => a == b,
+                    Self::FixedRange {
+                        start: left_start,
+                        end: left_end,
+                    },
+                    Self::FixedRange {
+                        start: right_start,
+                        end: right_end,
+                    },
+                ) => left_start == right_start && left_end == right_end,
+                (
+                    Self::RuntimeIndex {
+                        selector: left_selector,
+                    },
+                    Self::RuntimeIndex {
+                        selector: right_selector,
+                    },
+                ) => left_selector == right_selector,
                 (
                     Self::RepresentationView {
-                        structural_type: t1,
-                        stored_scalar: s1,
+                        structural_type: left_type,
+                        stored_scalar: left_scalar,
                     },
                     Self::RepresentationView {
-                        structural_type: t2,
-                        stored_scalar: s2,
+                        structural_type: right_type,
+                        stored_scalar: right_scalar,
                     },
-                ) => t1 == t2 && s1 == s2,
+                ) => left_type == right_type && left_scalar == right_scalar,
                 _ => false,
             }
         }
@@ -103,22 +116,37 @@ pub(crate) mod places {
         fn cmp_uncommon(&self, other: &Self) -> std::cmp::Ordering {
             match (self, other) {
                 (
-                    Self::FixedRange { start: s1, end: e1 },
-                    Self::FixedRange { start: s2, end: e2 },
-                ) => s1.cmp(s2).then_with(|| e1.cmp(e2)),
-                (Self::RuntimeIndex { selector: a }, Self::RuntimeIndex { selector: b }) => {
-                    a.cmp(b)
-                }
+                    Self::FixedRange {
+                        start: left_start,
+                        end: left_end,
+                    },
+                    Self::FixedRange {
+                        start: right_start,
+                        end: right_end,
+                    },
+                ) => left_start
+                    .cmp(right_start)
+                    .then_with(|| left_end.cmp(right_end)),
+                (
+                    Self::RuntimeIndex {
+                        selector: left_selector,
+                    },
+                    Self::RuntimeIndex {
+                        selector: right_selector,
+                    },
+                ) => left_selector.cmp(right_selector),
                 (
                     Self::RepresentationView {
-                        structural_type: t1,
-                        stored_scalar: s1,
+                        structural_type: left_type,
+                        stored_scalar: left_scalar,
                     },
                     Self::RepresentationView {
-                        structural_type: t2,
-                        stored_scalar: s2,
+                        structural_type: right_type,
+                        stored_scalar: right_scalar,
                     },
-                ) => t1.cmp(t2).then_with(|| s1.cmp(s2)),
+                ) => left_type
+                    .cmp(right_type)
+                    .then_with(|| left_scalar.cmp(right_scalar)),
                 _ => std::cmp::Ordering::Equal,
             }
         }
@@ -131,9 +159,9 @@ pub(crate) mod places {
                 return false;
             }
             match (self, other) {
-                (Self::Field(a), Self::Field(b)) => a == b,
-                (Self::Case(a), Self::Case(b)) => a == b,
-                (Self::FixedIndex(a), Self::FixedIndex(b)) => a == b,
+                (Self::Field(left), Self::Field(right)) => left == right,
+                (Self::Case(left), Self::Case(right)) => left == right,
+                (Self::FixedIndex(left), Self::FixedIndex(right)) => left == right,
                 (Self::Extent, Self::Extent)
                 | (Self::Referent, Self::Referent)
                 | (Self::AnyElement, Self::AnyElement)
@@ -183,9 +211,9 @@ pub(crate) mod places {
                 return rank;
             }
             match (self, other) {
-                (Self::Field(a), Self::Field(b)) => a.cmp(b),
-                (Self::Case(a), Self::Case(b)) => a.cmp(b),
-                (Self::FixedIndex(a), Self::FixedIndex(b)) => a.cmp(b),
+                (Self::Field(left), Self::Field(right)) => left.cmp(right),
+                (Self::Case(left), Self::Case(right)) => left.cmp(right),
+                (Self::FixedIndex(left), Self::FixedIndex(right)) => left.cmp(right),
                 (Self::Extent, Self::Extent)
                 | (Self::Referent, Self::Referent)
                 | (Self::AnyElement, Self::AnyElement)
@@ -459,11 +487,21 @@ pub(crate) mod places {
                     lower.place = map(lower.place, lower.access);
                     upper.place = map(upper.place, upper.access);
                 }
-                Self::PackedIntegerTernary { a, b, c, .. }
-                | Self::PackedFloatTernary { a, b, c, .. } => {
-                    a.place = map(a.place, a.access);
-                    b.place = map(b.place, b.access);
-                    c.place = map(c.place, c.access);
+                Self::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | Self::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    first_operand.place = map(first_operand.place, first_operand.access);
+                    second_operand.place = map(second_operand.place, second_operand.access);
+                    third_operand.place = map(third_operand.place, third_operand.access);
                 }
                 Self::ElementViewLength { source }
                 | Self::ElementViewRead { source, .. }
@@ -734,9 +772,19 @@ pub(crate) mod places {
                         push(argument_projection(source).into(), Some(Read));
                     }
                 }
-                Self::PackedIntegerTernary { a, b, c, .. }
-                | Self::PackedFloatTernary { a, b, c, .. } => {
-                    for source in [a, b, c] {
+                Self::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | Self::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    for source in [first_operand, second_operand, third_operand] {
                         push(argument_projection(source).into(), Some(Read));
                     }
                 }
@@ -959,7 +1007,10 @@ pub(crate) mod places {
                     }
                 }
                 crate::call_structural_argument_variants!(structural_arguments) => {
-                    for argument in structural_arguments.iter().filter(|arg| include(arg)) {
+                    for argument in structural_arguments
+                        .iter()
+                        .filter(|argument| include(argument))
+                    {
                         push(
                             argument_projection(argument).into(),
                             projected_transfer_operation(argument),
@@ -1091,11 +1142,21 @@ pub(crate) mod places {
                     paths.push(&mut lower.path);
                     paths.push(&mut upper.path);
                 }
-                Self::PackedIntegerTernary { a, b, c, .. }
-                | Self::PackedFloatTernary { a, b, c, .. } => {
-                    paths.push(&mut a.path);
-                    paths.push(&mut b.path);
-                    paths.push(&mut c.path);
+                Self::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | Self::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    paths.push(&mut first_operand.path);
+                    paths.push(&mut second_operand.path);
+                    paths.push(&mut third_operand.path);
                 }
                 Self::TransformContent {
                     source, parents, ..

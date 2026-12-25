@@ -85,7 +85,7 @@ impl ConfinedPosixLibcImport {
                     return Err(invalid());
                 }
                 let outcome = darwin.borrow().pread(fd, buf.bytes_mut(), offset);
-                self.finish_result(outcome.map(|n| n as i128))
+                self.finish_result(outcome.map(|byte_count| byte_count as i128))
             }
             FileOperation::Pwrite => {
                 let fd = scalar(0)? as i32;
@@ -94,7 +94,7 @@ impl ConfinedPosixLibcImport {
                     return Err(invalid());
                 };
                 let outcome = darwin.borrow().pwrite(fd, input.as_slice(), offset);
-                self.finish_result(outcome.map(|n| n as i128))
+                self.finish_result(outcome.map(|byte_count| byte_count as i128))
             }
             FileOperation::Unlink => {
                 let path = path_at(0)?;
@@ -146,7 +146,7 @@ impl ConfinedPosixLibcImport {
                     return Err(invalid());
                 }
                 let outcome = darwin.borrow().readlink(&path, buf.bytes_mut());
-                self.finish_result(outcome.map(|n| n as i128))
+                self.finish_result(outcome.map(|byte_count| byte_count as i128))
             }
             FileOperation::Fstat => {
                 let fd = scalar(0)? as i32;

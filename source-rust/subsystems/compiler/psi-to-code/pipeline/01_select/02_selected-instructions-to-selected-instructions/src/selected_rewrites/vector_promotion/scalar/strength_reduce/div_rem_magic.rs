@@ -20,15 +20,15 @@ use semantic_vocabulary::IntegerValue;
 // Multiplication by the inverse of the odd part permutes the 64-bit words.
 // Multiples d*k become k << t for 0 <= k <= MAX/d. Rotating right by t
 // maps precisely those distinct words onto the interval [0, MAX/d].
-fn parameters(d: u64) -> (u64, u8, u64) {
-    let t = d.trailing_zeros();
-    let odd = d >> t;
+fn parameters(divisor: u64) -> (u64, u8, u64) {
+    let trailing_zero_count = divisor.trailing_zeros();
+    let odd = divisor >> trailing_zero_count;
     let mut inv = 1u64;
     // Newton's iteration squares the error 1 - odd*inv, doubling correct bits.
     for _ in 0..6 {
         inv = inv.wrapping_mul(2u64.wrapping_sub(odd.wrapping_mul(inv)));
     }
-    (inv, t as u8, u64::MAX / d)
+    (inv, trailing_zero_count as u8, u64::MAX / divisor)
 }
 
 fn instruction(
@@ -52,29 +52,32 @@ fn instruction(
 
 fn compares_with_zero(
     test: &SelectedInstruction,
-    dst: VirtualRegisterId,
+    destination: VirtualRegisterId,
     constant: impl Fn(VirtualRegisterId) -> Option<u64>,
 ) -> bool {
     if test
         .operands
         .iter()
-        .any(|o| o.access != RegisterOperandAccess::Use)
+        .any(|operand| operand.access != RegisterOperandAccess::Use)
     {
         return false;
     }
     #[allow(clippy::wildcard_enum_match_arm)]
     // Only integer comparisons against zero qualify.
     match test.kind {
-        Op::CompareI64Zero => test.operands.len() == 1 && test.operands[0].virtual_register == dst,
+        Op::CompareI64Zero => {
+            test.operands.len() == 1 && test.operands[0].virtual_register == destination
+        }
         Op::CompareI64Immediate { immediate } => {
             integer_value_to_u64(immediate) == Some(0)
                 && test.operands.len() == 1
-                && test.operands[0].virtual_register == dst
+                && test.operands[0].virtual_register == destination
         }
         Op::CompareI64 if test.operands.len() == 2 => {
-            let a = test.operands[0].virtual_register;
-            let b = test.operands[1].virtual_register;
-            (a == dst && constant(b) == Some(0)) || (b == dst && constant(a) == Some(0))
+            let first_operand = test.operands[0].virtual_register;
+            let second_operand = test.operands[1].virtual_register;
+            (first_operand == destination && constant(second_operand) == Some(0))
+                || (second_operand == destination && constant(first_operand) == Some(0))
         }
         _ => false,
     }
@@ -92,7 +95,7 @@ fn rewrite_branch(term: &mut SelectedTerminator, flag_units: &[RegisterUnitId]) 
             && instruction
                 .implicit_uses
                 .iter()
-                .any(|u| flag_units.contains(u))
+                .any(|unit| flag_units.contains(unit))
             && when_zero.role != SelectedSuccessorRole::CaseDispatchContinuation
             && when_nonzero.role != SelectedSuccessorRole::CaseDispatchContinuation =>
         {
@@ -107,7 +110,7 @@ fn rewrite_branch(term: &mut SelectedTerminator, flag_units: &[RegisterUnitId]) 
             && instruction
                 .implicit_uses
                 .iter()
-                .any(|u| flag_units.contains(u))
+                .any(|unit| flag_units.contains(unit))
             && when_zero.role != SelectedSuccessorRole::CaseDispatchContinuation
             && when_nonzero.role != SelectedSuccessorRole::CaseDispatchContinuation =>
         {
@@ -160,7 +163,7 @@ pub(super) fn fold(
         pure_row(keys.multiply_i64, 3),
         pure_row(keys.extend_integer_word, 2),
         env.constraint(keys.compare_i64)
-            .filter(|r| is_untied_row(r, 2)),
+            .filter(|row| is_untied_row(row, 2)),
     ) else {
         return false;
     };
@@ -168,7 +171,7 @@ pub(super) fn fold(
         block
             .instructions
             .iter()
-            .any(|i| matches!(i.kind, Op::ExactRemainderU64 { .. }))
+            .any(|instruction| matches!(instruction.kind, Op::ExactRemainderU64 { .. }))
     }) {
         return false;
     }
@@ -176,74 +179,77 @@ pub(super) fn fold(
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
     let is_single_unpinned = |reg: VirtualRegisterId| {
-        let idx = reg.0 as usize;
-        defs.get(idx) == Some(&1)
-            && uses.get(idx) == Some(&1)
-            && pinned_or_tied.get(idx) == Some(&false)
+        let register_index = reg.0 as usize;
+        defs.get(register_index) == Some(&1)
+            && uses.get(register_index) == Some(&1)
+            && pinned_or_tied.get(register_index) == Some(&false)
     };
     let operands_unpinned = |inst: &SelectedInstruction| {
-        inst.operands
-            .iter()
-            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+        inst.operands.iter().all(|operand| {
+            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+        })
     };
-    let constant = |v: VirtualRegisterId| constants.get(v.0 as usize).copied().flatten();
+    let constant =
+        |register: VirtualRegisterId| constants.get(register.0 as usize).copied().flatten();
     let (has_settlements, settled_blocks) = super::super::cleanup::collect_settled_blocks(function);
     let mut changed = false;
-    for b in 0..function.blocks.len() {
-        if (has_settlements && settled_blocks.contains(function.blocks[b].id.0))
-            || !function.blocks[b]
+    for block_index in 0..function.blocks.len() {
+        if (has_settlements && settled_blocks.contains(function.blocks[block_index].id.0))
+            || !function.blocks[block_index]
                 .instructions
                 .iter()
-                .any(|i| matches!(i.kind, Op::ExactRemainderU64 { .. }))
+                .any(|instruction| matches!(instruction.kind, Op::ExactRemainderU64 { .. }))
         {
             continue;
         }
-        let mut stream = std::mem::take(&mut function.blocks[b].instructions).into_iter();
+        let mut stream = std::mem::take(&mut function.blocks[block_index].instructions).into_iter();
         let mut out = Vec::with_capacity(stream.len());
-        while let Some(rem) = stream.next() {
+        while let Some(remainder_inst) = stream.next() {
             let remaining = stream.as_mut_slice();
-            if !matches!(rem.kind, Op::ExactRemainderU64 { .. })
-                || rem.operands.len() != 3
-                || rem.operands[0].access != RegisterOperandAccess::Use
-                || rem.operands[1].access != RegisterOperandAccess::Use
-                || rem.operands[2].access != RegisterOperandAccess::Def
-                || !rem.implicit_uses.is_empty()
-                || !rem.implicit_defs.is_empty()
-                || memory.contains(rem.id.0)
-                || rem.operands.iter().any(|o| {
-                    o.class != class
-                        || o.fixed_view.is_some()
-                        || o.tied_to.is_some()
-                        || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+            if !matches!(remainder_inst.kind, Op::ExactRemainderU64 { .. })
+                || remainder_inst.operands.len() != 3
+                || remainder_inst.operands[0].access != RegisterOperandAccess::Use
+                || remainder_inst.operands[1].access != RegisterOperandAccess::Use
+                || remainder_inst.operands[2].access != RegisterOperandAccess::Def
+                || !remainder_inst.implicit_uses.is_empty()
+                || !remainder_inst.implicit_defs.is_empty()
+                || memory.contains(remainder_inst.id.0)
+                || remainder_inst.operands.iter().any(|operand| {
+                    operand.class != class
+                        || operand.fixed_view.is_some()
+                        || operand.tied_to.is_some()
+                        || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
                 })
             {
-                out.push(rem);
+                out.push(remainder_inst);
                 continue;
             }
-            let x = rem.operands[0].virtual_register;
-            let dst = rem.operands[2].virtual_register;
-            let Some(d) = constant(rem.operands[1].virtual_register)
-                .filter(|d| *d >= 3 && !d.is_power_of_two())
+            let dividend = remainder_inst.operands[0].virtual_register;
+            let destination = remainder_inst.operands[2].virtual_register;
+            let Some(divisor) =
+                constant(remainder_inst.operands[1].virtual_register).filter(|candidate_divisor| {
+                    *candidate_divisor >= 3 && !candidate_divisor.is_power_of_two()
+                })
             else {
-                out.push(rem);
+                out.push(remainder_inst);
                 continue;
             };
             let Some(test) = remaining.first() else {
-                out.push(rem);
+                out.push(remainder_inst);
                 continue;
             };
-            if !compares_with_zero(test, dst, constant)
-                || !is_single_unpinned(dst)
+            if !compares_with_zero(test, destination, constant)
+                || !is_single_unpinned(destination)
                 || !operands_unpinned(test)
                 || memory.contains(test.id.0)
                 || test.implicit_defs != cmp.implicit_defs
                 || test.clobbers != cmp.clobbers
                 || test.implicit_uses != cmp.implicit_uses
             {
-                out.push(rem);
+                out.push(remainder_inst);
                 continue;
             }
-            let term = &mut function.blocks[b].terminator;
+            let term = &mut function.blocks[block_index].terminator;
             // Psi represents a returned inequality as equality followed by boolean
             // negation. Reverse the comparison so CSET LO returns limit < value.
             let inverted = if let [_, boolean, retest, output, ..] = &*remaining {
@@ -255,7 +261,7 @@ pub(super) fn fold(
                     && boolean
                         .implicit_uses
                         .iter()
-                        .any(|u| cmp.implicit_defs.contains(u))
+                        .any(|unit| cmp.implicit_defs.contains(unit))
                     && boolean.implicit_defs.is_empty()
                     && boolean.clobbers.is_empty()
                     && !boolean.provenance.has_any_obligations()
@@ -272,7 +278,7 @@ pub(super) fn fold(
                     && output
                         .implicit_uses
                         .iter()
-                        .any(|u| cmp.implicit_defs.contains(u))
+                        .any(|unit| cmp.implicit_defs.contains(unit))
                     && !output.provenance.has_any_obligations()
                     && !memory.contains(boolean.id.0)
                     && !memory.contains(retest.id.0)
@@ -302,7 +308,7 @@ pub(super) fn fold(
                 if !flags_dead_into_successors(term, &flags_live_on_entry)
                     || !rewrite_branch(term, &cmp.implicit_defs)
                 {
-                    out.push(rem);
+                    out.push(remainder_inst);
                     continue;
                 }
             } else {
@@ -321,7 +327,7 @@ pub(super) fn fold(
                         condition: Cond::U64GreaterThan,
                     },
                     _ => {
-                        out.push(rem);
+                        out.push(remainder_inst);
                         continue;
                     }
                 };
@@ -329,7 +335,7 @@ pub(super) fn fold(
                     || !remaining[1]
                         .implicit_uses
                         .iter()
-                        .any(|u| cmp.implicit_defs.contains(u))
+                        .any(|unit| cmp.implicit_defs.contains(unit))
                     || !flags_dead_after(
                         remaining,
                         term,
@@ -338,12 +344,12 @@ pub(super) fn fold(
                         &flags_live_on_entry,
                     )
                 {
-                    out.push(rem);
+                    out.push(remainder_inst);
                     continue;
                 }
                 remaining[1].kind = new_kind;
             }
-            let (inverse, shift, limit) = parameters(d);
+            let (inverse, shift, limit) = parameters(divisor);
             let mut materialize = |value: u64, function: &mut SelectedFunction| {
                 let id = next_instruction_id(next_inst);
                 let reg = alloc_scratch_vreg(function, next_reg, id, 0, class);
@@ -364,14 +370,14 @@ pub(super) fn fold(
             let (bound, bound_literal) = materialize(limit, function);
             out.push(literal);
             out.push(instruction(
-                rem.id,
+                remainder_inst.id,
                 Op::WrappingMultiplyI64,
                 mul,
-                &[x, inv, dst],
-                rem.provenance,
+                &[dividend, inv, destination],
+                remainder_inst.provenance,
             ));
             let value = if shift == 0 {
-                dst
+                destination
             } else {
                 let id = next_instruction_id(next_inst);
                 let rotated = alloc_scratch_vreg(function, next_reg, id, 1, class);
@@ -379,7 +385,7 @@ pub(super) fn fold(
                     id,
                     Op::RotateRightI64Immediate { shift },
                     ror,
-                    &[dst, rotated],
+                    &[destination, rotated],
                     SelectedInstructionProvenance::default(),
                 ));
                 rotated
@@ -407,7 +413,7 @@ pub(super) fn fold(
             }
             changed = true;
         }
-        function.blocks[b].instructions = out;
+        function.blocks[block_index].instructions = out;
     }
     changed
 }

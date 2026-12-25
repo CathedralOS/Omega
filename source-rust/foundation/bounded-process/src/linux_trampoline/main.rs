@@ -178,8 +178,8 @@ unsafe extern "C" {
     fn chdir(path: *const c_char) -> c_int;
     fn chroot(path: *const c_char) -> c_int;
     fn open(path: *const c_char, oflag: c_int, ...) -> c_int;
-    fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
-    fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
+    fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
+    fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
     fn close(fd: c_int) -> c_int;
     fn dup2(oldfd: c_int, newfd: c_int) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
@@ -196,7 +196,7 @@ unsafe extern "C" {
     fn prctl(option: c_int, ...) -> c_int;
     fn recvmsg(sockfd: c_int, msg: *mut MsgHdr, flags: c_int) -> isize;
     fn sendmsg(sockfd: c_int, msg: *const MsgHdr, flags: c_int) -> isize;
-    fn send(sockfd: c_int, buf: *const c_void, len: usize, flags: c_int) -> isize;
+    fn send(sockfd: c_int, buffer: *const c_void, len: usize, flags: c_int) -> isize;
     fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
     fn wait4(pid: c_int, wstatus: *mut c_int, options: c_int, rusage: *mut [u8; 144]) -> c_int;
     fn waitpid(pid: c_int, wstatus: *mut c_int, options: c_int) -> c_int;
@@ -324,7 +324,7 @@ struct CStringArray {
 impl CStringArray {
     fn new(strings: Vec<CString>) -> Self {
         let mut pointers = Vec::with_capacity(strings.len() + 1);
-        pointers.extend(strings.iter().map(|s| s.as_ptr()));
+        pointers.extend(strings.iter().map(|entry| entry.as_ptr()));
         pointers.push(std::ptr::null());
         Self {
             _strings: strings,
@@ -478,38 +478,38 @@ fn recv_fd_batch(
 }
 
 fn read_request() -> io::Result<LaunchRequest> {
-    let mut r = LaunchControlStream;
-    let magic = read_u32(&mut r)?;
+    let mut reader = LaunchControlStream;
+    let magic = read_u32(&mut reader)?;
     if magic != MAGIC {
         return Err(io::Error::from_raw_os_error(22));
     }
-    let flags = read_u32(&mut r)?;
+    let flags = read_u32(&mut reader)?;
     let create_private_files = (flags & FLAG_CREATE_PRIVATE_FILES) != 0;
     let has_current_dir = (flags & FLAG_HAS_CURRENT_DIR) != 0;
     let has_private_root = (flags & FLAG_HAS_PRIVATE_ROOT) != 0;
 
-    let limit_count = read_u32(&mut r)? as usize;
+    let limit_count = read_u32(&mut reader)? as usize;
     let mut limits = Vec::with_capacity(limit_count);
     for _ in 0..limit_count {
-        let resource = read_i32(&mut r)?;
-        let rlim_cur = read_u64(&mut r)?;
-        let rlim_max = read_u64(&mut r)?;
+        let resource = read_i32(&mut reader)?;
+        let rlim_cur = read_u64(&mut reader)?;
+        let rlim_max = read_u64(&mut reader)?;
         limits.push((resource, Rlimit { rlim_cur, rlim_max }));
     }
 
-    let program_candidates = read_cstring_vec(&mut r)?;
-    let argv = CStringArray::new(read_cstring_vec(&mut r)?);
-    let envp = CStringArray::new(read_cstring_vec(&mut r)?);
+    let program_candidates = read_cstring_vec(&mut reader)?;
+    let argv = CStringArray::new(read_cstring_vec(&mut reader)?);
+    let envp = CStringArray::new(read_cstring_vec(&mut reader)?);
     let current_dir = if has_current_dir {
-        Some(read_cstring(&mut r)?)
+        Some(read_cstring(&mut reader)?)
     } else {
         None
     };
 
-    let retained_count = read_u32(&mut r)? as usize;
+    let retained_count = read_u32(&mut reader)? as usize;
     let mut target_fds = Vec::with_capacity(retained_count);
     for _ in 0..retained_count {
-        let target_fd = read_i32(&mut r)?;
+        let target_fd = read_i32(&mut reader)?;
         if target_fd < 3 || target_fd >= c_int::MAX - 1 || target_fds.contains(&target_fd) {
             return Err(io::Error::from_raw_os_error(22));
         }
@@ -519,29 +519,29 @@ fn read_request() -> io::Result<LaunchRequest> {
     let mut private_root_meta = None;
     let mut extra_fds = 0usize;
     if has_private_root {
-        let purpose = read_u8(&mut r)?;
-        let has_sender = read_u8(&mut r)? != 0;
-        let o_tmpfile_flags = read_i32(&mut r)?;
-        let o_path_dir_flags = read_i32(&mut r)?;
-        let mount_point = read_cstring(&mut r)?;
-        let uid_map = read_cstring(&mut r)?;
-        let gid_map = read_cstring(&mut r)?;
-        let directories = read_cstring_vec(&mut r)?;
-        let file_count = read_u32(&mut r)? as usize;
+        let purpose = read_u8(&mut reader)?;
+        let has_sender = read_u8(&mut reader)? != 0;
+        let o_tmpfile_flags = read_i32(&mut reader)?;
+        let o_path_dir_flags = read_i32(&mut reader)?;
+        let mount_point = read_cstring(&mut reader)?;
+        let uid_map = read_cstring(&mut reader)?;
+        let gid_map = read_cstring(&mut reader)?;
+        let directories = read_cstring_vec(&mut reader)?;
+        let file_count = read_u32(&mut reader)? as usize;
         let mut files = Vec::with_capacity(file_count);
         for _ in 0..file_count {
-            let path = read_cstring(&mut r)?;
-            let read_only = read_u8(&mut r)? != 0;
-            let len = read_u32(&mut r)? as usize;
+            let path = read_cstring(&mut reader)?;
+            let read_only = read_u8(&mut reader)? != 0;
+            let len = read_u32(&mut reader)? as usize;
             let mut content = vec![0u8; len];
-            r.read_exact(&mut content)?;
+            reader.read_exact(&mut content)?;
             files.push(PrivateFile {
                 path,
                 read_only,
                 content,
             });
         }
-        let seccomp_filter = read_u64_words(&mut r)?;
+        let seccomp_filter = read_u64_words(&mut reader)?;
         extra_fds = if has_sender { 2 } else { 1 };
         private_root_meta = Some((
             purpose,
@@ -621,7 +621,7 @@ fn send_all_nosignal(bytes: &[u8]) {
     let mut offset = 0usize;
     while offset < bytes.len() {
         // SAFETY: `CTRL_FD` is open and `bytes[offset..]` is readable.
-        let n = unsafe {
+        let sent_count = unsafe {
             send(
                 CTRL_FD,
                 bytes[offset..].as_ptr().cast(),
@@ -629,16 +629,16 @@ fn send_all_nosignal(bytes: &[u8]) {
                 MSG_NOSIGNAL,
             )
         };
-        if n < 0 {
+        if sent_count < 0 {
             if last_errno() == 4 {
                 continue;
             }
             return;
         }
-        if n == 0 {
+        if sent_count == 0 {
             return;
         }
-        offset += n as usize;
+        offset += sent_count as usize;
     }
 }
 
@@ -677,20 +677,20 @@ unsafe fn write_proc_file(path: *const c_char, bytes: &[u8]) -> Result<(), c_int
         }
         let mut written = 0usize;
         while written < bytes.len() {
-            let n = write(fd, bytes[written..].as_ptr().cast(), bytes.len() - written);
-            if n < 0 {
-                let err = last_errno();
-                if err == 4 {
+            let written_count = write(fd, bytes[written..].as_ptr().cast(), bytes.len() - written);
+            if written_count < 0 {
+                let error_code = last_errno();
+                if error_code == 4 {
                     continue;
                 }
                 close(fd);
-                return Err(err);
+                return Err(error_code);
             }
-            if n == 0 {
+            if written_count == 0 {
                 close(fd);
                 return Err(5);
             }
-            written += n as usize;
+            written += written_count as usize;
         }
         close(fd);
     }
@@ -737,11 +737,11 @@ unsafe fn send_root_fd(sender: c_int, root_fd: c_int) -> Result<(), c_int> {
         loop {
             let sent = sendmsg(sender, &raw const msg, MSG_NOSIGNAL);
             if sent < 0 {
-                let err = last_errno();
-                if err == 4 {
+                let error_code = last_errno();
+                if error_code == 4 {
                     continue;
                 }
-                return Err(err);
+                return Err(error_code);
             }
             if sent != 1 {
                 return Err(5); // EIO
@@ -768,14 +768,18 @@ unsafe fn enter_private_root(
     // SAFETY: runs inside the forked child using pre-allocated CStrings and descriptors.
     unsafe {
         check!(unshare(CLONE_NEWUSER | CLONE_NEWNS));
-        if let Err(err) = write_proc_file(c"/proc/self/setgroups".as_ptr(), b"deny") {
-            return err;
+        if let Err(error_code) = write_proc_file(c"/proc/self/setgroups".as_ptr(), b"deny") {
+            return error_code;
         }
-        if let Err(err) = write_proc_file(c"/proc/self/uid_map".as_ptr(), spec.uid_map.as_bytes()) {
-            return err;
+        if let Err(error_code) =
+            write_proc_file(c"/proc/self/uid_map".as_ptr(), spec.uid_map.as_bytes())
+        {
+            return error_code;
         }
-        if let Err(err) = write_proc_file(c"/proc/self/gid_map".as_ptr(), spec.gid_map.as_bytes()) {
-            return err;
+        if let Err(error_code) =
+            write_proc_file(c"/proc/self/gid_map".as_ptr(), spec.gid_map.as_bytes())
+        {
+            return error_code;
         }
         check!(mount(
             std::ptr::null(),
@@ -810,32 +814,38 @@ unsafe fn enter_private_root(
             }
             let mut offset = 0usize;
             while offset < file.content.len() {
-                let n = write(
+                let written_count = write(
                     fd,
                     file.content[offset..].as_ptr().cast(),
                     file.content.len() - offset,
                 );
-                if n < 0 {
-                    let err = last_errno();
-                    if err == 4 {
+                if written_count < 0 {
+                    let error_code = last_errno();
+                    if error_code == 4 {
                         continue;
                     }
                     close(fd);
-                    return err;
+                    return error_code;
                 }
-                if n == 0 {
+                if written_count == 0 {
                     close(fd);
                     return 5;
                 }
-                offset += n as usize;
+                offset += written_count as usize;
             }
             close(fd);
             if file.read_only {
-                let p = file.path.as_ptr();
-                check!(mount(p, p, std::ptr::null(), MS_BIND, std::ptr::null()));
+                let file_path_ptr = file.path.as_ptr();
+                check!(mount(
+                    file_path_ptr,
+                    file_path_ptr,
+                    std::ptr::null(),
+                    MS_BIND,
+                    std::ptr::null()
+                ));
                 check!(mount(
                     std::ptr::null(),
-                    p,
+                    file_path_ptr,
                     std::ptr::null(),
                     MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
                     std::ptr::null(),
@@ -847,10 +857,10 @@ unsafe fn enter_private_root(
             if root_fd < 0 {
                 return last_errno();
             }
-            let res = send_root_fd(sender_fd, root_fd);
+            let send_result = send_root_fd(sender_fd, root_fd);
             close(root_fd);
-            if let Err(err) = res {
-                return err;
+            if let Err(error_code) = send_result {
+                return error_code;
             }
         }
 
@@ -861,16 +871,16 @@ unsafe fn enter_private_root(
             }
             let output = open(c"/".as_ptr(), spec.o_tmpfile_flags, 0o600_u32);
             if output < 0 {
-                let err = last_errno();
+                let error_code = last_errno();
                 close(input);
-                return err;
+                return error_code;
             }
-            for (src, dst) in [(input, 0), (output, 1), (output, 2)] {
-                if dup2(src, dst) < 0 {
-                    let err = last_errno();
+            for (source_fd, destination_fd) in [(input, 0), (output, 1), (output, 2)] {
+                if dup2(source_fd, destination_fd) < 0 {
+                    let error_code = last_errno();
                     close(input);
                     close(output);
-                    return err;
+                    return error_code;
                 }
             }
             close(input);
@@ -1042,14 +1052,14 @@ unsafe fn run_child(
         }
 
         if let (Some(spec), Some((image_fd, sender_fd))) = (&req.private_root, private_root_fds) {
-            let err = enter_private_root(
+            let error_code = enter_private_root(
                 spec,
                 image_fd,
                 sender_fd,
                 req.argv.pointers.as_ptr(),
                 req.envp.pointers.as_ptr(),
             );
-            child_fail(err_fd, err);
+            child_fail(err_fd, error_code);
         }
 
         let mut first_err: Option<c_int> = None;
@@ -1059,10 +1069,10 @@ unsafe fn run_child(
                 req.argv.pointers.as_ptr(),
                 req.envp.pointers.as_ptr(),
             );
-            let err = last_errno();
+            let error_code = last_errno();
             // ENOENT (2), ENOTDIR (20): keep trying remaining PATH candidates.
-            if err != 2 && err != 20 && first_err.is_none() {
-                first_err = Some(err);
+            if error_code != 2 && error_code != 20 && first_err.is_none() {
+                first_err = Some(error_code);
             }
         }
         child_fail(err_fd, first_err.unwrap_or(2));
@@ -1113,8 +1123,8 @@ fn main() {
 
     let req = match read_request() {
         Ok(req) => req,
-        Err(err) => {
-            send_spawn_reply(1, err.raw_os_error().unwrap_or(22));
+        Err(error) => {
+            send_spawn_reply(1, error.raw_os_error().unwrap_or(22));
             return;
         }
     };
@@ -1133,12 +1143,12 @@ fn main() {
     // SAFETY: all heap allocations are complete; child calls only async-signal-safe syscalls.
     let target_pid = unsafe { fork() };
     if target_pid < 0 {
-        let err = last_errno();
+        let error_code = last_errno();
         unsafe {
             close(err_pipe[0]);
             close(err_pipe[1]);
         }
-        send_spawn_reply(1, err);
+        send_spawn_reply(1, error_code);
         return;
     }
 
@@ -1172,23 +1182,23 @@ fn main() {
     let mut err_len = 0usize;
     while err_len < 4 {
         // SAFETY: `err_pipe[0]` is open and `err_buf` is valid.
-        let n = unsafe {
+        let read_count = unsafe {
             read(
                 err_pipe[0],
                 err_buf[err_len..].as_mut_ptr().cast(),
                 4 - err_len,
             )
         };
-        if n < 0 {
+        if read_count < 0 {
             if last_errno() == 4 {
                 continue;
             }
             break;
         }
-        if n == 0 {
+        if read_count == 0 {
             break;
         }
-        err_len += n as usize;
+        err_len += read_count as usize;
     }
     unsafe { close(err_pipe[0]) };
 
@@ -1196,8 +1206,8 @@ fn main() {
         let errno = i32::from_le_bytes(err_buf);
         let mut status = 0;
         loop {
-            let w = unsafe { waitpid(target_pid, &mut status, 0) };
-            if w < 0 && last_errno() == 4 {
+            let waited = unsafe { waitpid(target_pid, &mut status, 0) };
+            if waited < 0 && last_errno() == 4 {
                 continue;
             }
             break;
@@ -1261,14 +1271,14 @@ fn main() {
                     revents: 0,
                 },
             ];
-            let p = unsafe { poll(fds.as_mut_ptr(), 2, -1) };
-            if p < 0 && last_errno() != 4 {
+            let polled = unsafe { poll(fds.as_mut_ptr(), 2, -1) };
+            if polled < 0 && last_errno() != 4 {
                 unsafe {
                     terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
                 }
                 break;
             }
-            if p > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
+            if polled > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 // Parent dropped `BoundedProcessChild` or died: terminate target group & reap.
                 unsafe {
                     terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
@@ -1281,14 +1291,14 @@ fn main() {
                 events: POLLIN,
                 revents: 0,
             }];
-            let p = unsafe { poll(fds.as_mut_ptr(), 1, 5) };
-            if p < 0 && last_errno() != 4 {
+            let polled = unsafe { poll(fds.as_mut_ptr(), 1, 5) };
+            if polled < 0 && last_errno() != 4 {
                 unsafe {
                     terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
                 }
                 break;
             }
-            if p > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
+            if polled > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 unsafe {
                     terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
                 }

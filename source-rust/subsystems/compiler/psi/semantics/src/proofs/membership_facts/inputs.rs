@@ -364,8 +364,8 @@ pub(super) fn entails(
         required.rows,
         None,
     )
-    .map_err(|e| e.detail)?;
-    let scalar = scalar_declarations(module, required.values).map_err(|e| e.detail)?;
+    .map_err(|error| error.detail)?;
+    let scalar = scalar_declarations(module, required.values).map_err(|error| error.detail)?;
     for fact in exact.into_iter().chain(scalar) {
         provided.insert(fact, Some(DependencySet::new()));
     }
@@ -391,7 +391,7 @@ pub(super) fn entails(
             &formal.qualifications,
             &formal.projected_qualifications,
         )
-        .map_err(|e| e.detail)?;
+        .map_err(|error| error.detail)?;
         for fact in facts {
             provided.insert(fact, Some(DependencySet::new()));
         }
@@ -399,7 +399,7 @@ pub(super) fn entails(
     for row in selected.rows {
         let (_, index, mut binding) =
             formal_binding(type_index, selected.values, selected.places, row, None)
-                .map_err(|e| e.detail)?;
+                .map_err(|error| error.detail)?;
         match &mut binding {
             SubjectBinding::Scalar { actual, .. } => {
                 *actual = required
@@ -421,7 +421,7 @@ pub(super) fn entails(
         }
         let query = binding
             .membership(module, type_index, None, row)
-            .map_err(|e| e.detail)?;
+            .map_err(|error| error.detail)?;
         if provided.proves(module, &query) {
             continue;
         }

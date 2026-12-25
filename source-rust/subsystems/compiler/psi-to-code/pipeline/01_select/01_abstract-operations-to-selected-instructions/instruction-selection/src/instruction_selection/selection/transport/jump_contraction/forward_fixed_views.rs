@@ -26,14 +26,14 @@ const MAX_FORWARD_WINDOW: usize = 16;
 
 fn views_overlap(
     physical: &ValidatedPhysicalRegisterModel,
-    a: RegisterViewId,
-    b: RegisterViewId,
+    first_view: RegisterViewId,
+    second_view: RegisterViewId,
 ) -> bool {
-    if a == b {
+    if first_view == second_view {
         return true;
     }
     let model = physical.model();
-    let (Some(va), Some(vb)) = (model.view(a), model.view(b)) else {
+    let (Some(va), Some(vb)) = (model.view(first_view), model.view(second_view)) else {
         return true;
     };
     va.footprints_overlap(vb)
@@ -47,12 +47,13 @@ fn view_overlaps_units(
     if units.is_empty() {
         return false;
     }
-    let Some(v) = physical.model().view(view) else {
+    let Some(view_info) = physical.model().view(view) else {
         return true;
     };
-    v.units
+    view_info
+        .units
         .iter()
-        .chain(&v.write_units)
+        .chain(&view_info.write_units)
         .any(|unit| units.contains(unit))
 }
 
@@ -136,15 +137,15 @@ impl<'a> VregFixedViewTable<'a> {
     }
 
     fn record(&mut self, flags: &mut [u8], reg: VirtualRegisterId, view: RegisterViewId) {
-        let idx = reg.0 as usize;
-        let Some(slot) = self.first.get_mut(idx) else {
+        let reg_index = reg.0 as usize;
+        let Some(slot) = self.first.get_mut(reg_index) else {
             return;
         };
         match *slot {
             None => *slot = Some(view),
             Some(existing) if existing == view => {}
             Some(_) => {
-                flags[idx] |= FLAG_HAS_EXTRA_FIXED_VIEWS;
+                flags[reg_index] |= FLAG_HAS_EXTRA_FIXED_VIEWS;
                 self.extra.push((reg.0, view));
             }
         }
@@ -152,7 +153,8 @@ impl<'a> VregFixedViewTable<'a> {
 
     fn finish(&mut self) {
         if !self.extra.is_empty() {
-            self.extra.sort_unstable_by_key(|&(r, v)| (r, v.0));
+            self.extra
+                .sort_unstable_by_key(|&(reg_id, view_id)| (reg_id, view_id.0));
             self.extra.dedup();
         }
     }
@@ -164,19 +166,19 @@ impl<'a> VregFixedViewTable<'a> {
         reg: VirtualRegisterId,
         view: RegisterViewId,
     ) -> bool {
-        let idx = reg.0 as usize;
-        let Some(Some(first)) = self.first.get(idx).copied() else {
+        let reg_index = reg.0 as usize;
+        let Some(Some(first)) = self.first.get(reg_index).copied() else {
             return false;
         };
         if views_overlap(physical, first, view) {
             return true;
         }
-        if flags[idx] & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
+        if flags[reg_index] & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
             return false;
         }
-        let start = self.extra.partition_point(|&(r, _)| r < reg.0);
-        for &(r, extra_view) in &self.extra[start..] {
-            if r != reg.0 {
+        let start = self.extra.partition_point(|&(reg_id, _)| reg_id < reg.0);
+        for &(reg_id, extra_view) in &self.extra[start..] {
+            if reg_id != reg.0 {
                 break;
             }
             if views_overlap(physical, extra_view, view) {
@@ -190,22 +192,22 @@ impl<'a> VregFixedViewTable<'a> {
         &self,
         flags: &[u8],
         reg: VirtualRegisterId,
-        mut f: impl FnMut(RegisterViewId),
+        mut visitor: impl FnMut(RegisterViewId),
     ) {
-        let idx = reg.0 as usize;
-        let Some(Some(first)) = self.first.get(idx).copied() else {
+        let reg_index = reg.0 as usize;
+        let Some(Some(first)) = self.first.get(reg_index).copied() else {
             return;
         };
-        f(first);
-        if flags[idx] & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
+        visitor(first);
+        if flags[reg_index] & FLAG_HAS_EXTRA_FIXED_VIEWS == 0 {
             return;
         }
-        let start = self.extra.partition_point(|&(r, _)| r < reg.0);
-        for &(r, extra_view) in &self.extra[start..] {
-            if r != reg.0 {
+        let start = self.extra.partition_point(|&(reg_id, _)| reg_id < reg.0);
+        for &(reg_id, extra_view) in &self.extra[start..] {
+            if reg_id != reg.0 {
                 break;
             }
-            f(extra_view);
+            visitor(extra_view);
         }
     }
 }
@@ -311,21 +313,21 @@ fn forward_fixed_views_inner(
         }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
             for target in [register, vreg.id] {
-                let idx = target.0 as usize;
-                if idx < vreg_count {
-                    total_uses[idx] = total_uses[idx].saturating_add(2);
-                    flags[idx] |= FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USE_AMBIGUOUS;
+                let reg_index = target.0 as usize;
+                if reg_index < vreg_count {
+                    total_uses[reg_index] = total_uses[reg_index].saturating_add(2);
+                    flags[reg_index] |= FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USE_AMBIGUOUS;
                 }
             }
         }
     }
 
     let (entry_idx, entry_has_no_preds) = if has_entry_fixed_view {
-        let idx = function
+        let block_index = function
             .blocks
             .iter()
             .position(|block| block.id == function.entry_block);
-        let no_preds = idx.is_some()
+        let no_preds = block_index.is_some()
             && !function.blocks.iter().any(|block| {
                 crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
                     &block.terminator,
@@ -333,7 +335,7 @@ fn forward_fixed_views_inner(
                 .iter()
                 .any(|succ| succ.block == function.entry_block)
             });
-        (idx, no_preds)
+        (block_index, no_preds)
     } else {
         (None, false)
     };
@@ -352,81 +354,81 @@ fn forward_fixed_views_inner(
             )))
         {
             let inst_idx_u32 = inst_idx as u32;
-            for op in &inst.operands {
-                let idx = op.virtual_register.0 as usize;
-                if idx >= vreg_count {
+            for operand in &inst.operands {
+                let reg_index = operand.virtual_register.0 as usize;
+                if reg_index >= vreg_count {
                     continue;
                 }
-                if let Some(view) = op.fixed_view {
-                    vreg_fixed_views.record(flags, op.virtual_register, view);
-                    if op.access == RegisterOperandAccess::Def
-                        && op.tied_to.is_none()
-                        && !op.early_clobber
+                if let Some(view) = operand.fixed_view {
+                    vreg_fixed_views.record(flags, operand.virtual_register, view);
+                    if operand.access == RegisterOperandAccess::Def
+                        && operand.tied_to.is_none()
+                        && !operand.early_clobber
                         && inst_idx < term_idx
                     {
                         has_any_fixed_source = true;
                     }
                 }
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    total_defs[idx] = total_defs[idx].saturating_add(1);
+                    total_defs[reg_index] = total_defs[reg_index].saturating_add(1);
                 }
                 if !matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
                     continue;
                 }
-                total_uses[idx] = total_uses[idx].saturating_add(1);
-                let prev_block = use_block[idx];
+                total_uses[reg_index] = total_uses[reg_index].saturating_add(1);
+                let prev_block = use_block[reg_index];
                 if prev_block == NONE_INDEX {
-                    use_block[idx] = b_idx_u32;
+                    use_block[reg_index] = b_idx_u32;
                 } else if prev_block != b_idx_u32 {
-                    flags[idx] |= FLAG_USED_IN_MULTIPLE_BLOCKS;
+                    flags[reg_index] |= FLAG_USED_IN_MULTIPLE_BLOCKS;
                 }
                 if inst_idx == term_idx {
-                    flags[idx] |= FLAG_USED_IN_TERM;
+                    flags[reg_index] |= FLAG_USED_IN_TERM;
                 } else {
-                    let prev_max = max_non_term_use_idx[idx];
-                    max_non_term_use_idx[idx] = if prev_max == NONE_INDEX {
+                    let prev_max = max_non_term_use_idx[reg_index];
+                    max_non_term_use_idx[reg_index] = if prev_max == NONE_INDEX {
                         inst_idx_u32
                     } else {
                         prev_max.max(inst_idx_u32)
                     };
                 }
-                if op.access == RegisterOperandAccess::Use
-                    && op.tied_to.is_none()
-                    && !op.early_clobber
-                    && let Some(view) = op.fixed_view
+                if operand.access == RegisterOperandAccess::Use
+                    && operand.tied_to.is_none()
+                    && !operand.early_clobber
+                    && let Some(view) = operand.fixed_view
                 {
-                    if single_fixed_use[idx].is_some() {
-                        flags[idx] |= FLAG_USE_AMBIGUOUS;
+                    if single_fixed_use[reg_index].is_some() {
+                        flags[reg_index] |= FLAG_USE_AMBIGUOUS;
                     } else {
-                        single_fixed_use[idx] = SingleFixedUse {
+                        single_fixed_use[reg_index] = SingleFixedUse {
                             block: b_idx_u32,
                             inst: inst_idx_u32,
                             view,
                         };
                     }
                 } else {
-                    flags[idx] |= FLAG_USE_AMBIGUOUS;
+                    flags[reg_index] |= FLAG_USE_AMBIGUOUS;
                 }
             }
         }
         for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             let mut mark_edge_use = |reg: VirtualRegisterId| {
-                let idx = reg.0 as usize;
-                if idx < vreg_count {
-                    total_uses[idx] = total_uses[idx].saturating_add(2);
-                    flags[idx] |= FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USE_AMBIGUOUS;
+                let reg_index = reg.0 as usize;
+                if reg_index < vreg_count {
+                    total_uses[reg_index] = total_uses[reg_index].saturating_add(2);
+                    flags[reg_index] |= FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USE_AMBIGUOUS;
                 }
             };
             let mut mark_edge_def = |reg: VirtualRegisterId| {
-                let idx = reg.0 as usize;
-                if idx < vreg_count {
-                    total_defs[idx] = total_defs[idx].saturating_add(1);
+                let reg_index = reg.0 as usize;
+                if reg_index < vreg_count {
+                    total_defs[reg_index] = total_defs[reg_index].saturating_add(1);
                 }
             };
             for binding in &succ.bindings {
@@ -528,14 +530,15 @@ fn forward_fixed_views_inner(
 
         if entry_has_no_preds && entry_idx == Some(b_idx) {
             for vreg in &function.virtual_registers {
-                let idx = vreg.id.0 as usize;
+                let reg_index = vreg.id.0 as usize;
                 if let Some(view) = vreg.entry_fixed_view
-                    && total_defs[idx] == 0
-                    && flags[idx] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM) == 0
-                    && use_block[idx] == b_idx_u32
-                    && !fixed_sources
-                        .iter()
-                        .any(|s| s.reg == vreg.id || views_overlap(physical, s.fixed_view, view))
+                    && total_defs[reg_index] == 0
+                    && flags[reg_index] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM) == 0
+                    && use_block[reg_index] == b_idx_u32
+                    && !fixed_sources.iter().any(|source_entry| {
+                        source_entry.reg == vreg.id
+                            || views_overlap(physical, source_entry.fixed_view, view)
+                    })
                 {
                     fixed_sources.push(FixedSource {
                         reg: vreg.id,
@@ -545,9 +548,9 @@ fn forward_fixed_views_inner(
             }
         }
 
-        for idx in 0..block_len {
-            let idx_u32 = idx as u32;
-            let inst = &block.instructions[idx];
+        for inst_index in 0..block_len {
+            let idx_u32 = inst_index as u32;
+            let inst = &block.instructions[inst_index];
             let is_pure_copy = matches!(
                 inst.kind,
                 SelectedInstructionKind::CopyI64
@@ -572,15 +575,19 @@ fn forward_fixed_views_inner(
             let mut recorded_copy_reg: Option<VirtualRegisterId> = None;
 
             if is_pure_copy {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                let src_idx = src.0 as usize;
-                let dst_idx = dst.0 as usize;
+                let source_reg = inst.operands[0].virtual_register;
+                let destination_reg = inst.operands[1].virtual_register;
+                let src_idx = source_reg.0 as usize;
+                let dst_idx = destination_reg.0 as usize;
                 if src_idx < vreg_count && dst_idx < vreg_count {
                     let src_vreg = &function.virtual_registers[src_idx];
                     let dst_vreg = &function.virtual_registers[dst_idx];
 
-                    if let Some(source) = fixed_sources.iter().copied().find(|s| s.reg == src) {
+                    if let Some(source) = fixed_sources
+                        .iter()
+                        .copied()
+                        .find(|source_entry| source_entry.reg == source_reg)
+                    {
                         let already_targeting_same_view = flags[dst_idx] & FLAG_USE_AMBIGUOUS == 0
                             && single_fixed_use[dst_idx].get().is_some_and(|(ub, _, uv)| {
                                 ub == b_idx_u32 && uv == source.fixed_view
@@ -592,20 +599,23 @@ fn forward_fixed_views_inner(
                             && flags[src_idx] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM)
                                 == 0
                             && use_block[src_idx] == b_idx_u32
-                            && !aliases.iter().any(|a| {
-                                a.source_reg == src
-                                    || views_overlap(physical, a.fixed_view, source.fixed_view)
+                            && !aliases.iter().any(|alias| {
+                                alias.source_reg == source_reg
+                                    || views_overlap(physical, alias.fixed_view, source.fixed_view)
                             })
                         {
                             aliases.push(FixedAlias {
-                                copy_reg: dst,
-                                source_reg: src,
+                                copy_reg: destination_reg,
+                                source_reg,
                                 fixed_view: source.fixed_view,
                                 copy_inst_idx: idx_u32,
                             });
-                            recorded_copy_reg = Some(dst);
+                            recorded_copy_reg = Some(destination_reg);
                         }
-                    } else if let Some(alias_pos) = aliases.iter().position(|a| a.copy_reg == src) {
+                    } else if let Some(alias_pos) = aliases
+                        .iter()
+                        .position(|alias| alias.copy_reg == source_reg)
+                    {
                         let alias = aliases[alias_pos];
                         let source_idx = alias.source_reg.0 as usize;
                         let source_vreg = &function.virtual_registers[source_idx];
@@ -628,23 +638,28 @@ fn forward_fixed_views_inner(
                             && (max_non_term_use_idx[source_idx] == NONE_INDEX
                                 || max_non_term_use_idx[source_idx] < idx_u32)
                         {
-                            let path_clear =
-                                ((idx + 1)..(use_idx as usize).min(block_len)).all(|mid| {
+                            let path_clear = ((inst_index + 1)..(use_idx as usize).min(block_len))
+                                .all(|mid| {
                                     let mid_inst = &block.instructions[mid];
                                     !inst_clobbers_view(physical, mid_inst, alias.fixed_view)
-                                        && mid_inst.operands.iter().all(|op| {
-                                            let op_view_clear = op.fixed_view.is_none_or(|v| {
-                                                !views_overlap(physical, v, alias.fixed_view)
-                                            });
+                                        && mid_inst.operands.iter().all(|operand| {
+                                            let op_view_clear =
+                                                operand.fixed_view.is_none_or(|fixed_view| {
+                                                    !views_overlap(
+                                                        physical,
+                                                        fixed_view,
+                                                        alias.fixed_view,
+                                                    )
+                                                });
                                             let def_vreg_clear = !matches!(
-                                                op.access,
+                                                operand.access,
                                                 RegisterOperandAccess::Def
                                                     | RegisterOperandAccess::UseDef
                                             ) || !vreg_fixed_views
                                                 .overlaps_view(
                                                     physical,
                                                     flags,
-                                                    op.virtual_register,
+                                                    operand.virtual_register,
                                                     alias.fixed_view,
                                                 );
                                             op_view_clear && def_vreg_clear
@@ -654,7 +669,7 @@ fn forward_fixed_views_inner(
                                 rewrites.push(Rewrite {
                                     block_idx: b_idx_u32,
                                     inst_idx: idx_u32,
-                                    old_src: src,
+                                    old_src: source_reg,
                                     new_src: alias.source_reg,
                                     copy_inst_idx: alias.copy_inst_idx,
                                 });
@@ -662,8 +677,12 @@ fn forward_fixed_views_inner(
                                 total_uses[source_idx] = total_uses[source_idx].saturating_add(1);
                                 max_non_term_use_idx[source_idx] = idx_u32;
                                 aliases.remove(alias_pos);
-                                fixed_sources.retain(|s| {
-                                    !views_overlap(physical, s.fixed_view, alias.fixed_view)
+                                fixed_sources.retain(|source_entry| {
+                                    !views_overlap(
+                                        physical,
+                                        source_entry.fixed_view,
+                                        alias.fixed_view,
+                                    )
                                 });
                                 forwarded_view = Some(alias.fixed_view);
                             }
@@ -680,52 +699,63 @@ fn forward_fixed_views_inner(
                 } else {
                     if !inst.clobbers.is_empty() || !inst.implicit_defs.is_empty() {
                         if !aliases.is_empty() {
-                            aliases.retain(|a| !inst_clobbers_view(physical, inst, a.fixed_view));
+                            aliases.retain(|alias| {
+                                !inst_clobbers_view(physical, inst, alias.fixed_view)
+                            });
                         }
                         if !fixed_sources.is_empty() {
-                            fixed_sources
-                                .retain(|s| !inst_clobbers_view(physical, inst, s.fixed_view));
+                            fixed_sources.retain(|source_entry| {
+                                !inst_clobbers_view(physical, inst, source_entry.fixed_view)
+                            });
                         }
                     }
-                    for op in &inst.operands {
+                    for operand in &inst.operands {
                         if aliases.is_empty() && fixed_sources.is_empty() {
                             break;
                         }
-                        if let Some(view) = op.fixed_view {
+                        if let Some(view) = operand.fixed_view {
                             if !aliases.is_empty() {
-                                aliases.retain(|a| !views_overlap(physical, a.fixed_view, view));
+                                aliases.retain(|alias| {
+                                    !views_overlap(physical, alias.fixed_view, view)
+                                });
                             }
                             if !fixed_sources.is_empty() {
-                                fixed_sources
-                                    .retain(|s| !views_overlap(physical, s.fixed_view, view));
+                                fixed_sources.retain(|source_entry| {
+                                    !views_overlap(physical, source_entry.fixed_view, view)
+                                });
                             }
                         }
                         if matches!(
-                            op.access,
+                            operand.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            let def_reg = op.virtual_register;
+                            let def_reg = operand.virtual_register;
                             if recorded_copy_reg != Some(def_reg) {
                                 if !aliases.is_empty() {
-                                    aliases.retain(|a| {
-                                        a.copy_reg != def_reg && a.source_reg != def_reg
+                                    aliases.retain(|alias| {
+                                        alias.copy_reg != def_reg && alias.source_reg != def_reg
                                     });
                                 }
                                 if !fixed_sources.is_empty() {
-                                    fixed_sources.retain(|s| s.reg != def_reg);
+                                    fixed_sources
+                                        .retain(|source_entry| source_entry.reg != def_reg);
                                 }
                             }
                             if !aliases.is_empty() || !fixed_sources.is_empty() {
                                 vreg_fixed_views.for_each_view(flags, def_reg, |fv| {
                                     if forwarded_view != Some(fv) {
                                         if !aliases.is_empty() {
-                                            aliases.retain(|a| {
-                                                !views_overlap(physical, a.fixed_view, fv)
+                                            aliases.retain(|alias| {
+                                                !views_overlap(physical, alias.fixed_view, fv)
                                             });
                                         }
                                         if !fixed_sources.is_empty() {
-                                            fixed_sources.retain(|s| {
-                                                !views_overlap(physical, s.fixed_view, fv)
+                                            fixed_sources.retain(|source_entry| {
+                                                !views_overlap(
+                                                    physical,
+                                                    source_entry.fixed_view,
+                                                    fv,
+                                                )
                                             });
                                         }
                                     }
@@ -747,13 +777,13 @@ fn forward_fixed_views_inner(
             ) {
                 continue;
             }
-            for op in &inst.operands {
-                if op.access == RegisterOperandAccess::Def
-                    && op.tied_to.is_none()
-                    && !op.early_clobber
-                    && let Some(view) = op.fixed_view
+            for operand in &inst.operands {
+                if operand.access == RegisterOperandAccess::Def
+                    && operand.tied_to.is_none()
+                    && !operand.early_clobber
+                    && let Some(view) = operand.fixed_view
                 {
-                    let def_reg = op.virtual_register;
+                    let def_reg = operand.virtual_register;
                     let def_idx = def_reg.0 as usize;
                     if def_idx < vreg_count
                         && total_defs[def_idx] == 1
@@ -765,8 +795,9 @@ fn forward_fixed_views_inner(
                             .is_none()
                         && flags[def_idx] & (FLAG_USED_IN_MULTIPLE_BLOCKS | FLAG_USED_IN_TERM) == 0
                         && use_block[def_idx] == b_idx_u32
-                        && !fixed_sources.iter().any(|s| {
-                            s.reg == def_reg || views_overlap(physical, s.fixed_view, view)
+                        && !fixed_sources.iter().any(|source_entry| {
+                            source_entry.reg == def_reg
+                                || views_overlap(physical, source_entry.fixed_view, view)
                         })
                     {
                         fixed_sources.push(FixedSource {
@@ -844,29 +875,31 @@ fn forward_fixed_views_inner(
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
     let mut any_removed = false;
 
-    let mut pos = 0usize;
+    let mut position = 0usize;
     let mut remove_indices: Vec<bool> = Vec::new();
-    while pos < candidate_dead_copies.len() {
-        let b_idx_u32 = candidate_dead_copies[pos].0;
+    while position < candidate_dead_copies.len() {
+        let b_idx_u32 = candidate_dead_copies[position].0;
         let b_idx = b_idx_u32 as usize;
         let block_id = function.blocks[b_idx].id;
         let block_len = function.blocks[b_idx].instructions.len();
         remove_indices.clear();
         remove_indices.resize(block_len, false);
         let mut block_removed = false;
-        while pos < candidate_dead_copies.len() && candidate_dead_copies[pos].0 == b_idx_u32 {
-            let copy_idx = candidate_dead_copies[pos].1 as usize;
-            pos += 1;
+        while position < candidate_dead_copies.len()
+            && candidate_dead_copies[position].0 == b_idx_u32
+        {
+            let copy_idx = candidate_dead_copies[position].1 as usize;
+            position += 1;
             let inst = &function.blocks[b_idx].instructions[copy_idx];
             let anchored_by_settlement = has_settlements
-                && function
-                    .boundary_settlements
-                    .iter()
-                    .any(|s| s.block == block_id && s.instruction_index as usize == copy_idx);
+                && function.boundary_settlements.iter().any(|source_entry| {
+                    source_entry.block == block_id
+                        && source_entry.instruction_index as usize == copy_idx
+                });
             let origin_blocked = match inst
                 .operands
                 .iter()
-                .find(|op| op.access == RegisterOperandAccess::Def)
+                .find(|operand| operand.access == RegisterOperandAccess::Def)
             {
                 Some(def_op) => origin_index.has_other(inst.id, def_op.virtual_register),
                 None => origin_index.has_any(inst.id),
@@ -876,7 +909,7 @@ fn forward_fixed_views_inner(
                     .provenance
                     .operations
                     .iter()
-                    .any(|op| protected_foreign_ops.binary_search(op).is_ok());
+                    .any(|operation| protected_foreign_ops.binary_search(operation).is_ok());
             if inst.provenance.work.is_empty()
                 && !inst.provenance.has_any_obligations()
                 && inst.provenance.edges.is_empty()
@@ -900,7 +933,7 @@ fn forward_fixed_views_inner(
             && function
                 .boundary_settlements
                 .iter()
-                .any(|s| s.block == block_id)
+                .any(|source_entry| source_entry.block == block_id)
         {
             let mut prefix = Vec::with_capacity(block_len + 1);
             let mut kept = 0u32;
@@ -913,10 +946,10 @@ fn forward_fixed_views_inner(
             prefix.push(kept);
             settlement_remaps.push((block_id, prefix));
         }
-        let mut cur = 0usize;
+        let mut cursor = 0usize;
         function.blocks[b_idx].instructions.retain(|_| {
-            let keep = !remove_indices[cur];
-            cur += 1;
+            let keep = !remove_indices[cursor];
+            cursor += 1;
             keep
         });
     }
@@ -931,9 +964,9 @@ fn forward_fixed_views_inner(
         }
         let contracts = std::sync::Arc::make_mut(&mut function.contracts);
         for settlement in &mut contracts.boundary_settlements {
-            if let Ok(pos) =
+            if let Ok(position) =
                 settlement_remaps.binary_search_by_key(&settlement.block, |(block_id, _)| *block_id)
-                && let Some(&mapped) = settlement_remaps[pos]
+                && let Some(&mapped) = settlement_remaps[position]
                     .1
                     .get(settlement.instruction_index as usize)
             {

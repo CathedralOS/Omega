@@ -101,13 +101,15 @@ impl StampSet {
     /// Inserts `id`, returning `true` if it was not already present.
     #[inline]
     pub fn insert(&mut self, id: u32) -> bool {
-        let idx = id as usize;
-        if idx < Self::MAX_DENSE_LEN {
-            if idx >= self.stamps.len() {
-                let next_len = (idx + 1).next_power_of_two().min(Self::MAX_DENSE_LEN);
+        let slot_index = id as usize;
+        if slot_index < Self::MAX_DENSE_LEN {
+            if slot_index >= self.stamps.len() {
+                let next_len = (slot_index + 1)
+                    .next_power_of_two()
+                    .min(Self::MAX_DENSE_LEN);
                 self.stamps.resize(next_len, 0);
             }
-            let slot = &mut self.stamps[idx];
+            let slot = &mut self.stamps[slot_index];
             if *slot == self.generation {
                 false
             } else {
@@ -138,10 +140,10 @@ impl StampSet {
 
     #[inline]
     pub fn contains(&self, id: u32) -> bool {
-        let idx = id as usize;
-        if idx < self.stamps.len() {
-            self.stamps[idx] == self.generation
-        } else if idx >= Self::MAX_DENSE_LEN && self.overflow_occupied > 0 {
+        let slot_index = id as usize;
+        if slot_index < self.stamps.len() {
+            self.stamps[slot_index] == self.generation
+        } else if slot_index >= Self::MAX_DENSE_LEN && self.overflow_occupied > 0 {
             let mask = self.overflow_keys.len() - 1;
             let mut slot_index = mix_overflow_key(id) & mask;
             loop {
@@ -289,19 +291,21 @@ impl<V> StampMap<V> {
 
     #[inline]
     pub fn insert(&mut self, id: u32, value: V) -> Option<V> {
-        let idx = id as usize;
-        if idx < Self::MAX_DENSE_LEN {
-            if idx >= self.stamps.len() {
-                let next_len = (idx + 1).next_power_of_two().min(Self::MAX_DENSE_LEN);
+        let slot_index = id as usize;
+        if slot_index < Self::MAX_DENSE_LEN {
+            if slot_index >= self.stamps.len() {
+                let next_len = (slot_index + 1)
+                    .next_power_of_two()
+                    .min(Self::MAX_DENSE_LEN);
                 self.stamps.resize(next_len, 0);
                 self.values.resize_with(next_len, || None);
             }
-            let stamp = &mut self.stamps[idx];
+            let stamp = &mut self.stamps[slot_index];
             if *stamp == self.generation {
-                self.values[idx].replace(value)
+                self.values[slot_index].replace(value)
             } else {
                 *stamp = self.generation;
-                self.values[idx] = Some(value);
+                self.values[slot_index] = Some(value);
                 None
             }
         } else {
@@ -329,14 +333,14 @@ impl<V> StampMap<V> {
 
     #[inline]
     pub fn get(&self, id: u32) -> Option<&V> {
-        let idx = id as usize;
-        if idx < self.stamps.len() {
-            if self.stamps[idx] == self.generation {
-                self.values[idx].as_ref()
+        let slot_index = id as usize;
+        if slot_index < self.stamps.len() {
+            if self.stamps[slot_index] == self.generation {
+                self.values[slot_index].as_ref()
             } else {
                 None
             }
-        } else if idx >= Self::MAX_DENSE_LEN {
+        } else if slot_index >= Self::MAX_DENSE_LEN {
             let slot_index = self.find_overflow_slot(id)?;
             self.overflow_values[slot_index].as_ref()
         } else {
@@ -346,14 +350,14 @@ impl<V> StampMap<V> {
 
     #[inline]
     pub fn get_mut(&mut self, id: u32) -> Option<&mut V> {
-        let idx = id as usize;
-        if idx < self.stamps.len() {
-            if self.stamps[idx] == self.generation {
-                self.values[idx].as_mut()
+        let slot_index = id as usize;
+        if slot_index < self.stamps.len() {
+            if self.stamps[slot_index] == self.generation {
+                self.values[slot_index].as_mut()
             } else {
                 None
             }
-        } else if idx >= Self::MAX_DENSE_LEN {
+        } else if slot_index >= Self::MAX_DENSE_LEN {
             let slot_index = self.find_overflow_slot(id)?;
             self.overflow_values[slot_index].as_mut()
         } else {
@@ -363,19 +367,23 @@ impl<V> StampMap<V> {
 
     #[inline]
     pub fn get_or_insert_with(&mut self, id: u32, default: impl FnOnce() -> V) -> &mut V {
-        let idx = id as usize;
-        if idx < Self::MAX_DENSE_LEN {
-            if idx >= self.stamps.len() {
-                let next_len = (idx + 1).next_power_of_two().min(Self::MAX_DENSE_LEN);
+        let slot_index = id as usize;
+        if slot_index < Self::MAX_DENSE_LEN {
+            if slot_index >= self.stamps.len() {
+                let next_len = (slot_index + 1)
+                    .next_power_of_two()
+                    .min(Self::MAX_DENSE_LEN);
                 self.stamps.resize(next_len, 0);
                 self.values.resize_with(next_len, || None);
             }
-            let stamp = &mut self.stamps[idx];
+            let stamp = &mut self.stamps[slot_index];
             if *stamp != self.generation {
                 *stamp = self.generation;
-                self.values[idx] = Some(default());
+                self.values[slot_index] = Some(default());
             }
-            self.values[idx].as_mut().expect("stamped slot initialized")
+            self.values[slot_index]
+                .as_mut()
+                .expect("stamped slot initialized")
         } else {
             // Maintain <= 75% load factor using integer multiply to avoid division/floats.
             if (self.overflow_occupied + 1) * 4 > self.overflow_keys.len() * 3 {
@@ -405,15 +413,15 @@ impl<V> StampMap<V> {
 
     #[inline]
     pub fn remove(&mut self, id: u32) -> Option<V> {
-        let idx = id as usize;
-        if idx < self.stamps.len() {
-            if self.stamps[idx] == self.generation {
-                self.stamps[idx] = 0;
-                self.values[idx].take()
+        let slot_index = id as usize;
+        if slot_index < self.stamps.len() {
+            if self.stamps[slot_index] == self.generation {
+                self.stamps[slot_index] = 0;
+                self.values[slot_index].take()
             } else {
                 None
             }
-        } else if idx >= Self::MAX_DENSE_LEN {
+        } else if slot_index >= Self::MAX_DENSE_LEN {
             let slot_index = self.find_overflow_slot(id)?;
             let mask = self.overflow_keys.len() - 1;
             let removed = self.overflow_values[slot_index].take();
@@ -447,10 +455,10 @@ impl<V> StampMap<V> {
 
     #[inline]
     pub fn contains_key(&self, id: u32) -> bool {
-        let idx = id as usize;
-        if idx < self.stamps.len() {
-            self.stamps[idx] == self.generation
-        } else if idx >= Self::MAX_DENSE_LEN {
+        let slot_index = id as usize;
+        if slot_index < self.stamps.len() {
+            self.stamps[slot_index] == self.generation
+        } else if slot_index >= Self::MAX_DENSE_LEN {
             self.find_overflow_slot(id).is_some()
         } else {
             false

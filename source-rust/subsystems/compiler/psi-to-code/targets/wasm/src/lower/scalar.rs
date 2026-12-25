@@ -47,14 +47,14 @@ pub fn integer_bit_width(int: IntegerType, is_memory64: bool) -> u32 {
 }
 
 pub fn emit_trapping_arithmetic(
-    op: IntegerArithmeticOperator,
+    operator: IntegerArithmeticOperator,
     ty: IntegerType,
     memory64: bool,
     left: u32,
     right: u32,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    Arithmetic::new(op, ty, memory64, left, right)?.emit_trapping(out);
+    Arithmetic::new(operator, ty, memory64, left, right)?.emit_trapping(out);
     Ok(())
 }
 

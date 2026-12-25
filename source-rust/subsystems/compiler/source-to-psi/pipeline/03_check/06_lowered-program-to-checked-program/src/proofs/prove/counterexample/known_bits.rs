@@ -216,8 +216,8 @@ impl KnownBits {
 fn literal_bits(integer: IntegerType, value: IntegerValue) -> Option<KnownBits> {
     let width = fixed_width(integer)?;
     let raw = match value {
-        IntegerValue::Unsigned(v) => v,
-        IntegerValue::Signed(v) => v as u128,
+        IntegerValue::Unsigned(unsigned_value) => unsigned_value,
+        IntegerValue::Signed(signed_value) => signed_value as u128,
     };
     Some(KnownBits::constant(width, raw))
 }
@@ -386,9 +386,11 @@ fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable<'_>) -> Option<KnownB
             right,
         } => {
             let width = fixed_width(*scalar_type)?;
-            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
-            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
-            Some(l.bit_and(r))
+            let left_bits =
+                eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let right_bits =
+                eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(left_bits.bit_and(right_bits))
         }
         ScalarTerm::IntegerBitwiseOr {
             scalar_type,
@@ -396,9 +398,11 @@ fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable<'_>) -> Option<KnownB
             right,
         } => {
             let width = fixed_width(*scalar_type)?;
-            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
-            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
-            Some(l.bit_or(r))
+            let left_bits =
+                eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let right_bits =
+                eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(left_bits.bit_or(right_bits))
         }
         ScalarTerm::IntegerBitwiseXor {
             scalar_type,
@@ -406,9 +410,11 @@ fn eval_term_bits(term: &ScalarTerm, table: &KnownBitTable<'_>) -> Option<KnownB
             right,
         } => {
             let width = fixed_width(*scalar_type)?;
-            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
-            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
-            Some(l.bit_xor(r))
+            let left_bits =
+                eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let right_bits =
+                eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            Some(left_bits.bit_xor(right_bits))
         }
         ScalarTerm::IntegerBitwiseNot {
             scalar_type,
@@ -540,19 +546,21 @@ fn constrain_term_bits(
             let Some(width) = fixed_width(*scalar_type) else {
                 return Ok(false);
             };
-            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
-            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let left_bits =
+                eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let right_bits =
+                eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
             // Where `target` is 1, both operands must be 1.
             // Where one operand is known 1 and `target` is 0, the other must be 0.
             let target_ones = target.known_ones();
             let target_zeros = target.known_zeros();
             let left_target = KnownBits {
-                mask: target_ones | (target_zeros & r.known_ones()),
+                mask: target_ones | (target_zeros & right_bits.known_ones()),
                 value: target_ones,
                 width,
             };
             let right_target = KnownBits {
-                mask: target_ones | (target_zeros & l.known_ones()),
+                mask: target_ones | (target_zeros & left_bits.known_ones()),
                 value: target_ones,
                 width,
             };
@@ -569,14 +577,16 @@ fn constrain_term_bits(
             let Some(width) = fixed_width(*scalar_type) else {
                 return Ok(false);
             };
-            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
-            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let left_bits =
+                eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let right_bits =
+                eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
             // Where `target` is 0, both operands must be 0.
             // Where one operand is known 0 and `target` is 1, the other must be 1.
             let target_ones = target.known_ones();
             let target_zeros = target.known_zeros();
-            let left_ones = target_ones & r.known_zeros();
-            let right_ones = target_ones & l.known_zeros();
+            let left_ones = target_ones & right_bits.known_zeros();
+            let right_ones = target_ones & left_bits.known_zeros();
             let left_target = KnownBits {
                 mask: target_zeros | left_ones,
                 value: left_ones,
@@ -600,10 +610,12 @@ fn constrain_term_bits(
             let Some(width) = fixed_width(*scalar_type) else {
                 return Ok(false);
             };
-            let l = eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
-            let r = eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
-            let left_target = target.bit_xor(r);
-            let right_target = target.bit_xor(l);
+            let left_bits =
+                eval_term_bits(left, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let right_bits =
+                eval_term_bits(right, table).unwrap_or_else(|| KnownBits::unknown(width));
+            let left_target = target.bit_xor(right_bits);
+            let right_target = target.bit_xor(left_bits);
             let mut changed = false;
             changed |= constrain_term_bits(left, left_target, table)?;
             changed |= constrain_term_bits(right, right_target, table)?;
@@ -844,10 +856,10 @@ fn propagate_equalities(
                 id,
                 scalar_type: ScalarType::Boolean,
             } = subject
-                && let Some(ScalarTerm::Boolean(val)) =
-                    known_scalar_literal_with(expr, |v| table.full_constant(v))
+                && let Some(ScalarTerm::Boolean(bool_value)) =
+                    known_scalar_literal_with(expr, |value_id| table.full_constant(value_id))
             {
-                table.merge_bool(*id, val)?;
+                table.merge_bool(*id, bool_value)?;
             }
         }
 
@@ -915,7 +927,8 @@ impl Prover<'_> {
         }
         let mut equalities = Vec::new();
         let mut disjunctions = Vec::new();
-        let mut pending: Vec<&Proposition> = self.facts.iter().map(|f| f.proposition()).collect();
+        let mut pending: Vec<&Proposition> =
+            self.facts.iter().map(|fact| fact.proposition()).collect();
         while let Some(prop) = pending.pop() {
             match prop {
                 Proposition::Conjunction(parts) => pending.extend(parts.iter()),
@@ -1027,7 +1040,7 @@ impl Prover<'_> {
                 // assumption outside this disjunction.
                 let guard_constrained_elsewhere = self.assumptions.iter().any(|assumption| {
                     !std::ptr::eq(assumption, disj_prop)
-                        && assumption.any_value_id(|v| v == guard_id)
+                        && assumption.any_value_id(|value_id| value_id == guard_id)
                 });
                 if guard_constrained_elsewhere {
                     continue;
@@ -1083,10 +1096,10 @@ fn boolean_input_equality(
             id,
             scalar_type: ScalarType::Boolean,
         } = subject
-            && let ScalarTerm::Boolean(val) = lit
+            && let ScalarTerm::Boolean(bool_value) = lit
             && values.is_scalar_input(*id)
         {
-            return Some((*id, *val));
+            return Some((*id, *bool_value));
         }
     }
     None

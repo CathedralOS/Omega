@@ -950,25 +950,25 @@ impl<'a> Lowering<'a> {
                         }
                     }
                     crate::body::PackedIntegerOperation::Ternary(primitive) => {
-                        let [a, b, c] = arguments.try_into().map_err(|_| {
+                        let [first, second, third] = arguments.try_into().map_err(|_| {
                             self.internal("packed integer ternary operation requires three arrays")
                         })?;
                         OperationKind::PackedIntegerTernary {
                             operation: *primitive,
-                            a,
-                            b,
-                            c,
+                            a: first,
+                            b: second,
+                            c: third,
                         }
                     }
                     crate::body::PackedIntegerOperation::FloatTernary(primitive) => {
-                        let [a, b, c] = arguments.try_into().map_err(|_| {
+                        let [first, second, third] = arguments.try_into().map_err(|_| {
                             self.internal("packed float ternary operation requires three arrays")
                         })?;
                         OperationKind::PackedFloatTernary {
                             operation: *primitive,
-                            a,
-                            b,
-                            c,
+                            a: first,
+                            b: second,
+                            c: third,
                         }
                     }
                 };

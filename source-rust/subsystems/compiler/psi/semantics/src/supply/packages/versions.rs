@@ -21,15 +21,15 @@ pub(super) fn same_storage_version(
     };
     let (mut read, mut use_site, mut read_block_index) = (None, None, None);
     for (block_index, block) in machine.blocks.iter().enumerate() {
-        for (index, op) in block.operations.iter().enumerate() {
-            if read.is_none() && op.id == projection {
+        for (index, operation) in block.operations.iter().enumerate() {
+            if read.is_none() && operation.id == projection {
                 let Ok(offset) = u32::try_from(index) else {
                     return false;
                 };
                 read = Some((block.id, offset));
                 read_block_index = Some(block_index);
             }
-            if use_site.is_none() && op.id == call {
+            if use_site.is_none() && operation.id == call {
                 let Ok(offset) = u32::try_from(index) else {
                     return false;
                 };
@@ -88,8 +88,8 @@ pub(super) fn same_storage_version(
                     }
                     let sites = &module.execution.packages.sites;
                     let same_opening = sites
-                        .binary_search_by_key(&(machine.id, operation.id), |s| {
-                            (s.machine, s.operation)
+                        .binary_search_by_key(&(machine.id, operation.id), |site| {
+                            (site.machine, site.operation)
                         })
                         .ok()
                         .and_then(|index| match sites[index].event {
@@ -208,9 +208,9 @@ fn preserves_package_witness(
         return false;
     }
     let sites = &module.execution.packages.sites;
-    if let Ok(index) =
-        sites.binary_search_by_key(&(machine.id, operation.id), |s| (s.machine, s.operation))
-    {
+    if let Ok(index) = sites.binary_search_by_key(&(machine.id, operation.id), |site| {
+        (site.machine, site.operation)
+    }) {
         // Every Store in the returned module must independently prove its exact
         // destination, source and witness. Whole-package replacements cannot
         // supply this receipt, even when they write another value of the same type.

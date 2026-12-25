@@ -111,23 +111,33 @@ pub(crate) fn module_positions(module: &TerminalModule) -> u64 {
     let witnesses = packages
         .schemas
         .iter()
-        .map(|s| s.witnesses.len())
-        .chain(packages.openings.iter().map(|o| o.witnesses.len()))
-        .chain(packages.sites.iter().filter_map(|s| {
-            if let terminal_psi::TerminalPackageEvent::Construct { witnesses } = &s.event {
+        .map(|schema| schema.witnesses.len())
+        .chain(
+            packages
+                .openings
+                .iter()
+                .map(|opening| opening.witnesses.len()),
+        )
+        .chain(packages.sites.iter().filter_map(|site| {
+            if let terminal_psi::TerminalPackageEvent::Construct { witnesses } = &site.event {
                 Some(witnesses.len())
             } else {
                 None
             }
         }));
     let package_positions = witnesses
-        .chain(packages.openings.iter().map(|o| o.subject.path.len()))
+        .chain(
+            packages
+                .openings
+                .iter()
+                .map(|opening| opening.subject.path.len()),
+        )
         .chain([
             packages.schemas.len(),
             packages.openings.len(),
             packages.sites.len(),
         ])
-        .fold(0_u64, |total, n| total.saturating_add(n as u64));
+        .fold(0_u64, |total, count| total.saturating_add(count as u64));
     bodies
         .saturating_add(module.machines.len() as u64)
         .saturating_add(module.types.structural_types.len() as u64)

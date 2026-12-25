@@ -126,8 +126,22 @@ fn compare(left: Class, right: Class) -> Relations {
     use Class::*;
     let order = match (left, right) {
         (NaN { .. }, _) | (_, NaN { .. }) => None,
-        (Finite { quarters: a }, Finite { quarters: b }) => Some(a.cmp(&b)),
-        (Infinity { negative: a }, Infinity { negative: b }) => Some(b.cmp(&a)),
+        (
+            Finite {
+                quarters: left_value,
+            },
+            Finite {
+                quarters: right_value,
+            },
+        ) => Some(left_value.cmp(&right_value)),
+        (
+            Infinity {
+                negative: left_value,
+            },
+            Infinity {
+                negative: right_value,
+            },
+        ) => Some(right_value.cmp(&left_value)),
         (Infinity { negative }, _) => Some(if negative {
             Ordering::Less
         } else {
@@ -161,9 +175,11 @@ pub struct Model {
 
 impl Model {
     pub fn new() -> Self {
-        let values = std::array::from_fn(|i| Value::from_encoding(i as u8));
-        let pairs = std::array::from_fn(|a| {
-            std::array::from_fn(|b| compare(values[a].class, values[b].class))
+        let values = std::array::from_fn(|encoding| Value::from_encoding(encoding as u8));
+        let pairs = std::array::from_fn(|first_index| {
+            std::array::from_fn(|second_index| {
+                compare(values[first_index].class, values[second_index].class)
+            })
         });
         Self { values, pairs }
     }
@@ -171,13 +187,18 @@ impl Model {
     /// Exactly 32768 triples, including every NaN payload/sign and signed zero.
     pub fn triples(&self, format: Format) -> impl ExactSizeIterator<Item = Triple> + '_ {
         (0..TRIPLES_PER_FORMAT).map(move |index| {
-            let [a, b, c] = [index / 1024, (index / 32) % 32, index % 32];
+            let [first_index, second_index, third_index] =
+                [index / 1024, (index / 32) % 32, index % 32];
             Triple {
                 format,
-                values: [self.values[a], self.values[b], self.values[c]],
-                ab: self.pairs[a][b],
-                bc: self.pairs[b][c],
-                ac: self.pairs[a][c],
+                values: [
+                    self.values[first_index],
+                    self.values[second_index],
+                    self.values[third_index],
+                ],
+                ab: self.pairs[first_index][second_index],
+                bc: self.pairs[second_index][third_index],
+                ac: self.pairs[first_index][third_index],
             }
         })
     }

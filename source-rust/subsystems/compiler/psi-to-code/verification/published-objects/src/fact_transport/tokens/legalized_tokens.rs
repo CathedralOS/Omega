@@ -31,17 +31,17 @@ pub(super) fn collect_legalized_exact_tokens(
     let mut evidence = Vec::new();
     if let Some(table) = origins {
         for row in table.all_sealed_site_facts() {
-            if let SealedSiteOwner::Operation(op) = row.owner {
-                evidence.push((row.machine, op, row.obligation, row.accepted_fact));
+            if let SealedSiteOwner::Operation(operation) = row.owner {
+                evidence.push((row.machine, operation, row.obligation, row.accepted_fact));
             }
         }
         for row in table.obligation_origins() {
             if let ObligationOrigin::Reconstructed {
-                owner: SealedSiteOwner::Operation(op),
+                owner: SealedSiteOwner::Operation(operation),
                 accepted_fact,
             } = row.origin
             {
-                evidence.push((row.machine, op, row.obligation, accepted_fact));
+                evidence.push((row.machine, operation, row.obligation, accepted_fact));
             }
         }
         sort_if_needed(&mut evidence);

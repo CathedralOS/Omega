@@ -548,14 +548,14 @@ impl DominatingStorageScope {
     }
 
     fn push_extra(&mut self, inclusive: bool, block: u32, next: u32) -> u32 {
-        let idx =
+        let entry_index =
             u32::try_from(self.extra_nodes.len()).expect("storage def extra nodes fit in u32");
         assert!(
-            idx != EXTRA_DEF_EMPTY,
+            entry_index != EXTRA_DEF_EMPTY,
             "storage def extra sentinel overflow"
         );
         self.extra_nodes.push((inclusive, block, next));
-        idx
+        entry_index
     }
 
     #[inline]
@@ -1129,13 +1129,13 @@ pub(crate) fn lower(
     }
     let mut in_targets = vec![0usize; out_targets.len()];
     let mut in_cursors = in_offsets[..block_count].to_vec();
-    for src in 0..block_count {
-        let start = out_offsets[src] as usize;
-        let end = out_offsets[src + 1] as usize;
-        for &dst in &out_targets[start..end] {
-            let dst_idx = dst as usize;
+    for source_block in 0..block_count {
+        let start = out_offsets[source_block] as usize;
+        let end = out_offsets[source_block + 1] as usize;
+        for &target_block in &out_targets[start..end] {
+            let dst_idx = target_block as usize;
             let slot = in_cursors[dst_idx];
-            in_targets[slot] = src;
+            in_targets[slot] = source_block;
             in_cursors[dst_idx] = slot + 1;
         }
     }
@@ -1701,8 +1701,8 @@ mod dominating_storage_scope_tests {
     use super::{DominatingStorageScope, dominance};
     use semantic_vocabulary::PlaceId;
 
-    fn pid(v: u64) -> PlaceId {
-        PlaceId::new(v).expect("non-zero place id")
+    fn pid(raw_id: u64) -> PlaceId {
+        PlaceId::new(raw_id).expect("non-zero place id")
     }
 
     #[test]

@@ -346,7 +346,7 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
     fn previous_build_requests(&self) -> restricted_build::Requests {
         self.recovered
             .as_ref()
-            .map(|p| p.build_requests.clone())
+            .map(|proposal| proposal.build_requests.clone())
             .unwrap_or_default()
     }
 

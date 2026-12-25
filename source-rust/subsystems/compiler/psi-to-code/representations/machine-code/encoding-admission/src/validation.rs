@@ -617,13 +617,16 @@ impl<T: Copy> InlineSlice<T> {
         }
         if len <= 8 {
             let first = iter.next().expect("non-empty ExactSizeIterator");
-            let mut buf = [first; 8];
-            for slot in &mut buf[1..len] {
+            let mut stack_items = [first; 8];
+            for slot in &mut stack_items[1..len] {
                 if let Some(value) = iter.next() {
                     *slot = value;
                 }
             }
-            Self::Stack { buf, len }
+            Self::Stack {
+                buf: stack_items,
+                len,
+            }
         } else {
             Self::Heap(iter.collect())
         }
@@ -632,7 +635,10 @@ impl<T: Copy> InlineSlice<T> {
     fn as_slice(&self) -> &[T] {
         match self {
             Self::Empty => &[],
-            Self::Stack { buf, len } => &buf[..*len],
+            Self::Stack {
+                buf: stack_items,
+                len,
+            } => &stack_items[..*len],
             Self::Heap(vec) => vec.as_slice(),
         }
     }

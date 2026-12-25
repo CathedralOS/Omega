@@ -1498,10 +1498,12 @@ pub fn attach_native_services(
                     for question in static_conformances.iter_mut() {
                         if question.application == previous_name
                             && question.provider.as_ref().is_some_and(|provider| {
-                                module.boundary_machine(provider.boundary).is_some_and(|b| {
-                                    b.owning_service == Some(service_id)
-                                        || renamed_schemas.contains(&b.owner.identity())
-                                })
+                                module
+                                    .boundary_machine(provider.boundary)
+                                    .is_some_and(|boundary| {
+                                        boundary.owning_service == Some(service_id)
+                                            || renamed_schemas.contains(&boundary.owner.identity())
+                                    })
                             })
                         {
                             owner_name.clone_into(&mut question.application);
@@ -2353,8 +2355,8 @@ fn qualify_service_references(
             .receiver_applications
             .iter()
             .enumerate()
-            .any(|(idx, left)| {
-                surface.receiver_applications[idx + 1..]
+            .any(|(left_index, left)| {
+                surface.receiver_applications[left_index + 1..]
                     .iter()
                     .any(|right| {
                         left.trait_package_identity == right.trait_package_identity

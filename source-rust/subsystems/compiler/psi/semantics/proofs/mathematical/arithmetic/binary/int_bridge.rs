@@ -9,7 +9,7 @@ use super::*;
 pub(in crate::arithmetic) fn emit_binary_int_bridge(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
+    core: IntegerCore,
     ops: BinaryOps,
     arith: BinaryArithOps,
 ) -> Option<BinaryIntBridge> {
@@ -43,21 +43,25 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let pos_to_int = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(bin_pos), b.c0(c.int)),
-        |b| {
-            let p = b.c0(bin_pos);
-            let i = b.c0(c.int);
-            let rec = b.c_level(pos_rec, 0);
-            b.lam("x", p, |b| {
-                let m = b.lam("_", p, |_| i);
-                let c1 = b.c0(c.int_one);
-                let c0 = b.lam("_a", p, |b| {
-                    b.lam("ih", i, |b| b.app1(c.int_double, b.var("ih")))
+        |builder| builder.arrow(builder.c0(bin_pos), builder.c0(core.int)),
+        |builder| {
+            let bin_pos_type = builder.c0(bin_pos);
+            let int_type = builder.c0(core.int);
+            let rec = builder.c_level(pos_rec, 0);
+            builder.lam("x", bin_pos_type, |builder| {
+                let motive = builder.lam("_", bin_pos_type, |_| int_type);
+                let c1 = builder.c0(core.int_one);
+                let c0 = builder.lam("_a", bin_pos_type, |builder| {
+                    builder.lam("ih", int_type, |builder| {
+                        builder.app1(core.int_double, builder.var("ih"))
+                    })
                 });
-                let cx1 = b.lam("_a", p, |b| {
-                    b.lam("ih", i, |b| b.app1(c.int_odd, b.var("ih")))
+                let cx1 = builder.lam("_a", bin_pos_type, |builder| {
+                    builder.lam("ih", int_type, |builder| {
+                        builder.app1(core.int_odd, builder.var("ih"))
+                    })
                 });
-                b.apps(rec, &[m, c1, c0, cx1, b.var("x")])
+                builder.apps(rec, &[motive, c1, c0, cx1, builder.var("x")])
             })
         },
     )?;
@@ -66,24 +70,26 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_to_int = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(bin_int), b.c0(c.int)),
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let i = b.c0(c.int);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("x", bi, |b| {
-                let m = b.lam("_", bi, |_| i);
-                b.apps(
+        |builder| builder.arrow(builder.c0(bin_int), builder.c0(core.int)),
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let int_type = builder.c0(core.int);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("x", bi, |builder| {
+                let motive = builder.lam("_", bi, |_| int_type);
+                builder.apps(
                     rec,
                     &[
-                        m,
-                        b.c0(c.int_zero),
-                        b.lam("a", p, |b| b.app1(pos_to_int, b.var("a"))),
-                        b.lam("a", p, |b| {
-                            b.app1(c.int_neg, b.app1(pos_to_int, b.var("a")))
+                        motive,
+                        builder.c0(core.int_zero),
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.app1(pos_to_int, builder.var("a"))
                         }),
-                        b.var("x"),
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.app1(core.int_neg, builder.app1(pos_to_int, builder.var("a")))
+                        }),
+                        builder.var("x"),
                     ],
                 )
             })
@@ -94,17 +100,22 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let nat_to_bin = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(c.nat), b.c0(bin_int)),
-        |b| {
-            let n = b.c0(c.nat);
-            let bi = b.c0(bin_int);
-            let nrec = b.c_level(c.nat_rec, 0);
-            b.lam("k", n, |b| {
-                let m = b.lam("_", n, |_| bi);
-                let s = b.lam("_m", n, |b| {
-                    b.lam("ih", bi, |b| b.app1(bin_succ, b.var("ih")))
+        |builder| builder.arrow(builder.c0(core.nat), builder.c0(bin_int)),
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let bi = builder.c0(bin_int);
+            let nrec = builder.c_level(core.nat_rec, 0);
+            builder.lam("k", nat_type, |builder| {
+                let motive = builder.lam("_", nat_type, |_| bi);
+                let succ_case = builder.lam("_m", nat_type, |builder| {
+                    builder.lam("ih", bi, |builder| {
+                        builder.app1(bin_succ, builder.var("ih"))
+                    })
                 });
-                b.apps(nrec, &[m, b.c0(bin_zero), s, b.var("k")])
+                builder.apps(
+                    nrec,
+                    &[motive, builder.c0(bin_zero), succ_case, builder.var("k")],
+                )
             })
         },
     )?;
@@ -113,19 +124,24 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let int_to_bin = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(c.int), b.c0(bin_int)),
-        |b| {
-            let n = b.c0(c.nat);
-            let i = b.c0(c.int);
-            let bi = b.c0(bin_int);
-            let irec = b.c_level(c.int_rec, 0);
-            b.lam("x", i, |b| {
-                let m = b.lam("_", i, |_| bi);
-                let nn = b.lam("k", n, |b| b.app1(nat_to_bin, b.var("k")));
-                let ns = b.lam("k", n, |b| {
-                    b.app1(bin_pred, b.app1(bin_neg, b.app1(nat_to_bin, b.var("k"))))
+        |builder| builder.arrow(builder.c0(core.int), builder.c0(bin_int)),
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let int_type = builder.c0(core.int);
+            let bi = builder.c0(bin_int);
+            let irec = builder.c_level(core.int_rec, 0);
+            builder.lam("x", int_type, |builder| {
+                let motive = builder.lam("_", int_type, |_| bi);
+                let nn = builder.lam("k", nat_type, |builder| {
+                    builder.app1(nat_to_bin, builder.var("k"))
                 });
-                b.apps(irec, &[m, nn, ns, b.var("x")])
+                let ns = builder.lam("k", nat_type, |builder| {
+                    builder.app1(
+                        bin_pred,
+                        builder.app1(bin_neg, builder.app1(nat_to_bin, builder.var("k"))),
+                    )
+                });
+                builder.apps(irec, &[motive, nn, ns, builder.var("x")])
             })
         },
     )?;
@@ -135,32 +151,40 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_neg_neg = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                b.id(bi, b.app1(bin_neg, b.app1(bin_neg, b.var("z"))), b.var("z"))
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                builder.id(
+                    bi,
+                    builder.app1(bin_neg, builder.app1(bin_neg, builder.var("z"))),
+                    builder.var("z"),
+                )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    builder.id(
                         bi,
-                        b.app1(bin_neg, b.app1(bin_neg, b.var("z_"))),
-                        b.var("z_"),
+                        builder.app1(bin_neg, builder.app1(bin_neg, builder.var("z_"))),
+                        builder.var("z_"),
                     )
                 });
-                b.apps(
+                builder.apps(
                     rec,
                     &[
-                        m,
-                        b.refl(bi, b.c0(bin_zero)),
-                        b.lam("a", p, |b| b.refl(bi, b.app1(bin_pos_ctor, b.var("a")))),
-                        b.lam("a", p, |b| b.refl(bi, b.app1(bin_neg_ctor, b.var("a")))),
-                        b.var("z"),
+                        motive,
+                        builder.refl(bi, builder.c0(bin_zero)),
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.refl(bi, builder.app1(bin_pos_ctor, builder.var("a")))
+                        }),
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.refl(bi, builder.app1(bin_neg_ctor, builder.var("a")))
+                        }),
+                        builder.var("z"),
                     ],
                 )
             })
@@ -171,38 +195,41 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_neg_succ = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
                     bi,
-                    b.app1(bin_neg, b.app1(bin_succ, z)),
-                    b.app1(bin_pred, b.app1(bin_neg, z)),
+                    builder.app1(bin_neg, builder.app1(bin_succ, bin_int_term)),
+                    builder.app1(bin_pred, builder.app1(bin_neg, bin_int_term)),
                 )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
                         bi,
-                        b.app1(bin_neg, b.app1(bin_succ, z)),
-                        b.app1(bin_pred, b.app1(bin_neg, z)),
+                        builder.app1(bin_neg, builder.app1(bin_succ, bin_int_term)),
+                        builder.app1(bin_pred, builder.app1(bin_neg, bin_int_term)),
                     )
                 });
-                let cz = b.refl(bi, b.app1(bin_neg_ctor, b.c0(pos_one)));
-                let cp = b.lam("a", p, |b| {
-                    b.refl(bi, b.app1(bin_neg_ctor, b.app1(pos_succ, b.var("a"))))
+                let cz = builder.refl(bi, builder.app1(bin_neg_ctor, builder.c0(pos_one)));
+                let cp = builder.lam("a", bin_pos_type, |builder| {
+                    builder.refl(
+                        bi,
+                        builder.app1(bin_neg_ctor, builder.app1(pos_succ, builder.var("a"))),
+                    )
                 });
-                let cn = b.lam("a", p, |b| {
-                    b.app1(bin_neg_neg, b.app1(pos_pred_int, b.var("a")))
+                let cn = builder.lam("a", bin_pos_type, |builder| {
+                    builder.app1(bin_neg_neg, builder.app1(pos_pred_int, builder.var("a")))
                 });
-                b.apps(rec, &[m, cz, cp, cn, b.var("z")])
+                builder.apps(rec, &[motive, cz, cp, cn, builder.var("z")])
             })
         },
     )?;
@@ -211,38 +238,44 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_neg_pred = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
                     bi,
-                    b.app1(bin_neg, b.app1(bin_pred, z)),
-                    b.app1(bin_succ, b.app1(bin_neg, z)),
+                    builder.app1(bin_neg, builder.app1(bin_pred, bin_int_term)),
+                    builder.app1(bin_succ, builder.app1(bin_neg, bin_int_term)),
                 )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
                         bi,
-                        b.app1(bin_neg, b.app1(bin_pred, z)),
-                        b.app1(bin_succ, b.app1(bin_neg, z)),
+                        builder.app1(bin_neg, builder.app1(bin_pred, bin_int_term)),
+                        builder.app1(bin_succ, builder.app1(bin_neg, bin_int_term)),
                     )
                 });
-                let cz = b.refl(bi, b.app1(bin_pos_ctor, b.c0(pos_one)));
-                let cp = b.lam("a", p, |b| {
-                    b.refl(bi, b.app1(bin_neg, b.app1(pos_pred_int, b.var("a"))))
+                let cz = builder.refl(bi, builder.app1(bin_pos_ctor, builder.c0(pos_one)));
+                let cp = builder.lam("a", bin_pos_type, |builder| {
+                    builder.refl(
+                        bi,
+                        builder.app1(bin_neg, builder.app1(pos_pred_int, builder.var("a"))),
+                    )
                 });
-                let cn = b.lam("a", p, |b| {
-                    b.refl(bi, b.app1(bin_pos_ctor, b.app1(pos_succ, b.var("a"))))
+                let cn = builder.lam("a", bin_pos_type, |builder| {
+                    builder.refl(
+                        bi,
+                        builder.app1(bin_pos_ctor, builder.app1(pos_succ, builder.var("a"))),
+                    )
                 });
-                b.apps(rec, &[m, cz, cp, cn, b.var("z")])
+                builder.apps(rec, &[motive, cz, cp, cn, builder.var("z")])
             })
         },
     )?;
@@ -251,73 +284,97 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_succ_succ_double = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
                     bi,
-                    b.app1(bin_succ, b.app1(bin_succ, b.app1(bin_double, z))),
-                    b.app1(bin_double, b.app1(bin_succ, z)),
+                    builder.app1(
+                        bin_succ,
+                        builder.app1(bin_succ, builder.app1(bin_double, bin_int_term)),
+                    ),
+                    builder.app1(bin_double, builder.app1(bin_succ, bin_int_term)),
                 )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
                         bi,
-                        b.app1(bin_succ, b.app1(bin_succ, b.app1(bin_double, z))),
-                        b.app1(bin_double, b.app1(bin_succ, z)),
+                        builder.app1(
+                            bin_succ,
+                            builder.app1(bin_succ, builder.app1(bin_double, bin_int_term)),
+                        ),
+                        builder.app1(bin_double, builder.app1(bin_succ, bin_int_term)),
                     )
                 });
-                let cz = b.refl(bi, b.app1(bin_pos_ctor, b.app1(pos_x0, b.c0(pos_one))));
-                let cp = b.lam("a", p, |b| {
-                    b.refl(
+                let cz = builder.refl(
+                    bi,
+                    builder.app1(bin_pos_ctor, builder.app1(pos_x0, builder.c0(pos_one))),
+                );
+                let cp = builder.lam("a", bin_pos_type, |builder| {
+                    builder.refl(
                         bi,
-                        b.app1(bin_pos_ctor, b.app1(pos_x0, b.app1(pos_succ, b.var("a")))),
+                        builder.app1(
+                            bin_pos_ctor,
+                            builder.app1(pos_x0, builder.app1(pos_succ, builder.var("a"))),
+                        ),
                     )
                 });
-                let cn = b.lam("a", p, |b| {
-                    let ma = b.lam("a_", p, |b| {
-                        let z = b.app1(bin_neg_ctor, b.var("a_"));
-                        b.id(
+                let cn = builder.lam("a", bin_pos_type, |builder| {
+                    let ma = builder.lam("a_", bin_pos_type, |builder| {
+                        let bin_int_term = builder.app1(bin_neg_ctor, builder.var("a_"));
+                        builder.id(
                             bi,
-                            b.app1(bin_succ, b.app1(bin_succ, b.app1(bin_double, z))),
-                            b.app1(bin_double, b.app1(bin_succ, z)),
+                            builder.app1(
+                                bin_succ,
+                                builder.app1(bin_succ, builder.app1(bin_double, bin_int_term)),
+                            ),
+                            builder.app1(bin_double, builder.app1(bin_succ, bin_int_term)),
                         )
                     });
                     pos_case(
-                        b,
+                        builder,
                         ops,
                         ma,
-                        b.var("a"),
-                        |b| b.refl(bi, b.c0(bin_zero)),
-                        |b, x| {
+                        builder.var("a"),
+                        |builder| builder.refl(bi, builder.c0(bin_zero)),
+                        |builder, value_term| {
                             // a = X0 x:
                             //   double (BNeg (X0 x)) = BNeg (X0 (X0 x))
                             //   succ^2 (BNeg (X0 (X0 x))) = BNeg (X0 (pred_double x))  (Refl!)
                             //   double (succ (BNeg (X0 x))) = double (BNeg (pred_double x)) = BNeg (X0 (pred_double x))
-                            b.refl(
+                            builder.refl(
                                 bi,
-                                b.app1(bin_neg_ctor, b.app1(pos_x0, b.app1(pos_pred_double, x))),
+                                builder.app1(
+                                    bin_neg_ctor,
+                                    builder.app1(pos_x0, builder.app1(pos_pred_double, value_term)),
+                                ),
                             )
                         },
-                        |b, x| {
+                        |builder, value_term| {
                             // a = X1 x:
                             //   double (BNeg (X1 x)) = BNeg (X0 (X1 x))
                             //   succ (BNeg (X0 (X1 x))) = BNeg (X1 (X0 x))
                             //   succ (BNeg (X1 (X0 x))) = BNeg (X0 (X0 x))
                             //   double (succ (BNeg (X1 x))) = double (BNeg (X0 x)) = BNeg (X0 (X0 x))
-                            b.refl(bi, b.app1(bin_neg_ctor, b.app1(pos_x0, b.app1(pos_x0, x))))
+                            builder.refl(
+                                bi,
+                                builder.app1(
+                                    bin_neg_ctor,
+                                    builder.app1(pos_x0, builder.app1(pos_x0, value_term)),
+                                ),
+                            )
                         },
                     )
                 });
-                b.apps(rec, &[m, cz, cp, cn, b.var("z")])
+                builder.apps(rec, &[motive, cz, cp, cn, builder.var("z")])
             })
         },
     )?;
@@ -326,60 +383,61 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let nat_to_bin_double = push_def(
         arena,
         declarations,
-        |b| {
-            let n = b.c0(c.nat);
-            let bi = b.c0(bin_int);
-            b.pi("k", n, |b| {
-                let k = b.var("k");
-                b.id(
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let bi = builder.c0(bin_int);
+            builder.pi("k", nat_type, |builder| {
+                let index_term = builder.var("k");
+                builder.id(
                     bi,
-                    b.app1(nat_to_bin, b.app1(c.nat_double, k)),
-                    b.app1(bin_double, b.app1(nat_to_bin, k)),
+                    builder.app1(nat_to_bin, builder.app1(core.nat_double, index_term)),
+                    builder.app1(bin_double, builder.app1(nat_to_bin, index_term)),
                 )
             })
         },
-        |b| {
-            let n = b.c0(c.nat);
-            let bi = b.c0(bin_int);
-            let nrec = b.c_level(c.nat_rec, 0);
-            b.lam("k", n, |b| {
-                let m = b.lam("k_", n, |b| {
-                    let k = b.var("k_");
-                    b.id(
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let bi = builder.c0(bin_int);
+            let nrec = builder.c_level(core.nat_rec, 0);
+            builder.lam("k", nat_type, |builder| {
+                let motive = builder.lam("k_", nat_type, |builder| {
+                    let index_term = builder.var("k_");
+                    builder.id(
                         bi,
-                        b.app1(nat_to_bin, b.app1(c.nat_double, k)),
-                        b.app1(bin_double, b.app1(nat_to_bin, k)),
+                        builder.app1(nat_to_bin, builder.app1(core.nat_double, index_term)),
+                        builder.app1(bin_double, builder.app1(nat_to_bin, index_term)),
                     )
                 });
-                let cz = b.refl(bi, b.c0(bin_zero));
-                let cs = b.lam("j", n, |b| {
-                    let j = b.var("j");
-                    let ih_ty = b.id(
+                let cz = builder.refl(bi, builder.c0(bin_zero));
+                let cs = builder.lam("j", nat_type, |builder| {
+                    let inner_index = builder.var("j");
+                    let ih_ty = builder.id(
                         bi,
-                        b.app1(nat_to_bin, b.app1(c.nat_double, j)),
-                        b.app1(bin_double, b.app1(nat_to_bin, j)),
+                        builder.app1(nat_to_bin, builder.app1(core.nat_double, inner_index)),
+                        builder.app1(bin_double, builder.app1(nat_to_bin, inner_index)),
                     );
-                    b.lam("ih", ih_ty, |b| {
-                        let j = b.var("j");
-                        let ntj = b.app1(nat_to_bin, j);
-                        let lhs = b.app1(nat_to_bin, b.app1(c.nat_double, j));
-                        let mid = b.app1(bin_double, ntj);
-                        let f = b.lam("_z", bi, |b| {
-                            b.app1(bin_succ, b.app1(bin_succ, b.var("_z")))
+                    builder.lam("ih", ih_ty, |builder| {
+                        let inner_index = builder.var("j");
+                        let ntj = builder.app1(nat_to_bin, inner_index);
+                        let lhs =
+                            builder.app1(nat_to_bin, builder.app1(core.nat_double, inner_index));
+                        let mid = builder.app1(bin_double, ntj);
+                        let branch_fn = builder.lam("_z", bi, |builder| {
+                            builder.app1(bin_succ, builder.app1(bin_succ, builder.var("_z")))
                         });
-                        let s1 = b.cong(bi, bi, f, lhs, mid, b.var("ih"));
-                        let s2 = b.app1(bin_succ_succ_double, ntj);
-                        b.trans(
+                        let s1 = builder.cong(bi, bi, branch_fn, lhs, mid, builder.var("ih"));
+                        let s2 = builder.app1(bin_succ_succ_double, ntj);
+                        builder.trans(
                             bi,
-                            b.app1(bin_succ, b.app1(bin_succ, lhs)),
-                            b.app1(bin_succ, b.app1(bin_succ, mid)),
-                            b.app1(bin_double, b.app1(bin_succ, ntj)),
+                            builder.app1(bin_succ, builder.app1(bin_succ, lhs)),
+                            builder.app1(bin_succ, builder.app1(bin_succ, mid)),
+                            builder.app1(bin_double, builder.app1(bin_succ, ntj)),
                             s1,
                             s2,
                         )
                     })
                 });
-                b.apps(nrec, &[m, cz, cs, b.var("k")])
+                builder.apps(nrec, &[motive, cz, cs, builder.var("k")])
             })
         },
     )?;
@@ -388,42 +446,48 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_neg_double = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
                     bi,
-                    b.app1(bin_neg, b.app1(bin_double, z)),
-                    b.app1(bin_double, b.app1(bin_neg, z)),
+                    builder.app1(bin_neg, builder.app1(bin_double, bin_int_term)),
+                    builder.app1(bin_double, builder.app1(bin_neg, bin_int_term)),
                 )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
                         bi,
-                        b.app1(bin_neg, b.app1(bin_double, z)),
-                        b.app1(bin_double, b.app1(bin_neg, z)),
+                        builder.app1(bin_neg, builder.app1(bin_double, bin_int_term)),
+                        builder.app1(bin_double, builder.app1(bin_neg, bin_int_term)),
                     )
                 });
-                b.apps(
+                builder.apps(
                     rec,
                     &[
-                        m,
-                        b.refl(bi, b.c0(bin_zero)),
-                        b.lam("a", p, |b| {
-                            b.refl(bi, b.app1(bin_neg_ctor, b.app1(pos_x0, b.var("a"))))
+                        motive,
+                        builder.refl(bi, builder.c0(bin_zero)),
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.refl(
+                                bi,
+                                builder.app1(bin_neg_ctor, builder.app1(pos_x0, builder.var("a"))),
+                            )
                         }),
-                        b.lam("a", p, |b| {
-                            b.refl(bi, b.app1(bin_pos_ctor, b.app1(pos_x0, b.var("a"))))
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.refl(
+                                bi,
+                                builder.app1(bin_pos_ctor, builder.app1(pos_x0, builder.var("a"))),
+                            )
                         }),
-                        b.var("z"),
+                        builder.var("z"),
                     ],
                 )
             })
@@ -434,62 +498,88 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_pred_pred_double = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
                     bi,
-                    b.app1(bin_pred, b.app1(bin_pred, b.app1(bin_double, z))),
-                    b.app1(bin_double, b.app1(bin_pred, z)),
+                    builder.app1(
+                        bin_pred,
+                        builder.app1(bin_pred, builder.app1(bin_double, bin_int_term)),
+                    ),
+                    builder.app1(bin_double, builder.app1(bin_pred, bin_int_term)),
                 )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
                         bi,
-                        b.app1(bin_pred, b.app1(bin_pred, b.app1(bin_double, z))),
-                        b.app1(bin_double, b.app1(bin_pred, z)),
+                        builder.app1(
+                            bin_pred,
+                            builder.app1(bin_pred, builder.app1(bin_double, bin_int_term)),
+                        ),
+                        builder.app1(bin_double, builder.app1(bin_pred, bin_int_term)),
                     )
                 });
-                let cz = b.refl(bi, b.app1(bin_neg_ctor, b.app1(pos_x0, b.c0(pos_one))));
-                let cn = b.lam("a", p, |b| {
-                    b.refl(
+                let cz = builder.refl(
+                    bi,
+                    builder.app1(bin_neg_ctor, builder.app1(pos_x0, builder.c0(pos_one))),
+                );
+                let cn = builder.lam("a", bin_pos_type, |builder| {
+                    builder.refl(
                         bi,
-                        b.app1(bin_neg_ctor, b.app1(pos_x0, b.app1(pos_succ, b.var("a")))),
+                        builder.app1(
+                            bin_neg_ctor,
+                            builder.app1(pos_x0, builder.app1(pos_succ, builder.var("a"))),
+                        ),
                     )
                 });
-                let cp = b.lam("a", p, |b| {
-                    let ma = b.lam("a_", p, |b| {
-                        let z = b.app1(bin_pos_ctor, b.var("a_"));
-                        b.id(
+                let cp = builder.lam("a", bin_pos_type, |builder| {
+                    let ma = builder.lam("a_", bin_pos_type, |builder| {
+                        let bin_int_term = builder.app1(bin_pos_ctor, builder.var("a_"));
+                        builder.id(
                             bi,
-                            b.app1(bin_pred, b.app1(bin_pred, b.app1(bin_double, z))),
-                            b.app1(bin_double, b.app1(bin_pred, z)),
+                            builder.app1(
+                                bin_pred,
+                                builder.app1(bin_pred, builder.app1(bin_double, bin_int_term)),
+                            ),
+                            builder.app1(bin_double, builder.app1(bin_pred, bin_int_term)),
                         )
                     });
                     pos_case(
-                        b,
+                        builder,
                         ops,
                         ma,
-                        b.var("a"),
-                        |b| b.refl(bi, b.c0(bin_zero)),
-                        |b, x| {
-                            b.refl(
+                        builder.var("a"),
+                        |builder| builder.refl(bi, builder.c0(bin_zero)),
+                        |builder, value_term| {
+                            builder.refl(
                                 bi,
-                                b.app1(bin_pos_ctor, b.app1(pos_x0, b.app1(pos_pred_double, x))),
+                                builder.app1(
+                                    bin_pos_ctor,
+                                    builder.app1(pos_x0, builder.app1(pos_pred_double, value_term)),
+                                ),
                             )
                         },
-                        |b, x| b.refl(bi, b.app1(bin_pos_ctor, b.app1(pos_x0, b.app1(pos_x0, x)))),
+                        |builder, value_term| {
+                            builder.refl(
+                                bi,
+                                builder.app1(
+                                    bin_pos_ctor,
+                                    builder.app1(pos_x0, builder.app1(pos_x0, value_term)),
+                                ),
+                            )
+                        },
                     )
                 });
-                b.apps(rec, &[m, cz, cp, cn, b.var("z")])
+                builder.apps(rec, &[motive, cz, cp, cn, builder.var("z")])
             })
         },
     )?;
@@ -498,45 +588,51 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_succ_double_eq_odd = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
                     bi,
-                    b.app1(bin_succ, b.app1(bin_double, z)),
-                    b.app1(bin_odd, z),
+                    builder.app1(bin_succ, builder.app1(bin_double, bin_int_term)),
+                    builder.app1(bin_odd, bin_int_term),
                 )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
                         bi,
-                        b.app1(bin_succ, b.app1(bin_double, z)),
-                        b.app1(bin_odd, z),
+                        builder.app1(bin_succ, builder.app1(bin_double, bin_int_term)),
+                        builder.app1(bin_odd, bin_int_term),
                     )
                 });
-                b.apps(
+                builder.apps(
                     rec,
                     &[
-                        m,
-                        b.refl(bi, b.app1(bin_pos_ctor, b.c0(pos_one))),
-                        b.lam("a", p, |b| {
-                            b.refl(bi, b.app1(bin_pos_ctor, b.app1(pos_x1, b.var("a"))))
-                        }),
-                        b.lam("a", p, |b| {
-                            b.refl(
+                        motive,
+                        builder.refl(bi, builder.app1(bin_pos_ctor, builder.c0(pos_one))),
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.refl(
                                 bi,
-                                b.app1(bin_neg_ctor, b.app1(pos_pred_double, b.var("a"))),
+                                builder.app1(bin_pos_ctor, builder.app1(pos_x1, builder.var("a"))),
                             )
                         }),
-                        b.var("z"),
+                        builder.lam("a", bin_pos_type, |builder| {
+                            builder.refl(
+                                bi,
+                                builder.app1(
+                                    bin_neg_ctor,
+                                    builder.app1(pos_pred_double, builder.var("a")),
+                                ),
+                            )
+                        }),
+                        builder.var("z"),
                     ],
                 )
             })
@@ -547,65 +643,84 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let bin_pred_double_eq_odd_pred = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
                     bi,
-                    b.app1(bin_pred, b.app1(bin_double, z)),
-                    b.app1(bin_odd, b.app1(bin_pred, z)),
+                    builder.app1(bin_pred, builder.app1(bin_double, bin_int_term)),
+                    builder.app1(bin_odd, builder.app1(bin_pred, bin_int_term)),
                 )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
                         bi,
-                        b.app1(bin_pred, b.app1(bin_double, z)),
-                        b.app1(bin_odd, b.app1(bin_pred, z)),
+                        builder.app1(bin_pred, builder.app1(bin_double, bin_int_term)),
+                        builder.app1(bin_odd, builder.app1(bin_pred, bin_int_term)),
                     )
                 });
-                let cz = b.refl(bi, b.app1(bin_neg_ctor, b.c0(pos_one)));
-                let cp = b.lam("a", p, |b| {
-                    let ma = b.lam("a_", p, |b| {
-                        let z = b.app1(bin_pos_ctor, b.var("a_"));
-                        b.id(
+                let cz = builder.refl(bi, builder.app1(bin_neg_ctor, builder.c0(pos_one)));
+                let cp = builder.lam("a", bin_pos_type, |builder| {
+                    let ma = builder.lam("a_", bin_pos_type, |builder| {
+                        let bin_int_term = builder.app1(bin_pos_ctor, builder.var("a_"));
+                        builder.id(
                             bi,
-                            b.app1(bin_pred, b.app1(bin_double, z)),
-                            b.app1(bin_odd, b.app1(bin_pred, z)),
+                            builder.app1(bin_pred, builder.app1(bin_double, bin_int_term)),
+                            builder.app1(bin_odd, builder.app1(bin_pred, bin_int_term)),
                         )
                     });
                     pos_case(
-                        b,
+                        builder,
                         ops,
                         ma,
-                        b.var("a"),
-                        |b| b.refl(bi, b.app1(bin_pos_ctor, b.c0(pos_one))),
-                        |b, x| {
-                            b.refl(
+                        builder.var("a"),
+                        |builder| builder.refl(bi, builder.app1(bin_pos_ctor, builder.c0(pos_one))),
+                        |builder, value_term| {
+                            builder.refl(
                                 bi,
-                                b.app1(bin_pos_ctor, b.app1(pos_x1, b.app1(pos_pred_double, x))),
+                                builder.app1(
+                                    bin_pos_ctor,
+                                    builder.app1(pos_x1, builder.app1(pos_pred_double, value_term)),
+                                ),
                             )
                         },
-                        |b, x| b.refl(bi, b.app1(bin_pos_ctor, b.app1(pos_x1, b.app1(pos_x0, x)))),
+                        |builder, value_term| {
+                            builder.refl(
+                                bi,
+                                builder.app1(
+                                    bin_pos_ctor,
+                                    builder.app1(pos_x1, builder.app1(pos_x0, value_term)),
+                                ),
+                            )
+                        },
                     )
                 });
-                let cn = b.lam("a", p, |b| {
+                let cn = builder.lam("a", bin_pos_type, |builder| {
                     // Congruence under BNeg needs the arithmetic lemma in reverse.
-                    let a = b.var("a");
-                    let odd = b.app1(pos_x1, a);
-                    let predecessor = b.app1(pos_pred_double, b.app1(pos_succ, a));
-                    let eq_p = b.sym(p, predecessor, odd, b.app1(pos_pred_double_succ, a));
-                    let f = b.lam("_z", p, |b| b.app1(bin_neg_ctor, b.var("_z")));
-                    b.cong(p, bi, f, odd, predecessor, eq_p)
+                    let left_term = builder.var("a");
+                    let odd = builder.app1(pos_x1, left_term);
+                    let predecessor =
+                        builder.app1(pos_pred_double, builder.app1(pos_succ, left_term));
+                    let eq_p = builder.sym(
+                        bin_pos_type,
+                        predecessor,
+                        odd,
+                        builder.app1(pos_pred_double_succ, left_term),
+                    );
+                    let branch_fn = builder.lam("_z", bin_pos_type, |builder| {
+                        builder.app1(bin_neg_ctor, builder.var("_z"))
+                    });
+                    builder.cong(bin_pos_type, bi, branch_fn, odd, predecessor, eq_p)
                 });
-                b.apps(rec, &[m, cz, cp, cn, b.var("z")])
+                builder.apps(rec, &[motive, cz, cp, cn, builder.var("z")])
             })
         },
     )?;
@@ -614,115 +729,142 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let int_to_bin_zero = push_def(
         arena,
         declarations,
-        |b| {
-            b.id(
-                b.c0(bin_int),
-                b.app1(int_to_bin, b.c0(c.int_zero)),
-                b.c0(bin_zero),
+        |builder| {
+            builder.id(
+                builder.c0(bin_int),
+                builder.app1(int_to_bin, builder.c0(core.int_zero)),
+                builder.c0(bin_zero),
             )
         },
-        |b| b.refl(b.c0(bin_int), b.c0(bin_zero)),
+        |builder| builder.refl(builder.c0(bin_int), builder.c0(bin_zero)),
     )?;
     let int_to_bin_one = push_def(
         arena,
         declarations,
-        |b| {
-            b.id(
-                b.c0(bin_int),
-                b.app1(int_to_bin, b.c0(c.int_one)),
-                b.app1(bin_pos_ctor, b.c0(pos_one)),
+        |builder| {
+            builder.id(
+                builder.c0(bin_int),
+                builder.app1(int_to_bin, builder.c0(core.int_one)),
+                builder.app1(bin_pos_ctor, builder.c0(pos_one)),
             )
         },
-        |b| b.refl(b.c0(bin_int), b.app1(bin_pos_ctor, b.c0(pos_one))),
+        |builder| {
+            builder.refl(
+                builder.c0(bin_int),
+                builder.app1(bin_pos_ctor, builder.c0(pos_one)),
+            )
+        },
     )?;
 
     // 7. int_to_bin_double : Π(x : Int). Id BinInt (int_to_bin (int_double x)) (bin_double (int_to_bin x))
     let int_to_bin_double = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            let bi = b.c0(bin_int);
-            b.pi("x", i, |b| {
-                let x = b.var("x");
-                b.id(
+        |builder| {
+            let int_type = builder.c0(core.int);
+            let bi = builder.c0(bin_int);
+            builder.pi("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.id(
                     bi,
-                    b.app1(int_to_bin, b.app1(c.int_double, x)),
-                    b.app1(bin_double, b.app1(int_to_bin, x)),
+                    builder.app1(int_to_bin, builder.app1(core.int_double, value_term)),
+                    builder.app1(bin_double, builder.app1(int_to_bin, value_term)),
                 )
             })
         },
-        |b| {
-            let n = b.c0(c.nat);
-            let i = b.c0(c.int);
-            let bi = b.c0(bin_int);
-            let irec = b.c_level(c.int_rec, 0);
-            b.lam("x", i, |b| {
-                let m = b.lam("x_", i, |b| {
-                    let x = b.var("x_");
-                    b.id(
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let int_type = builder.c0(core.int);
+            let bi = builder.c0(bin_int);
+            let irec = builder.c_level(core.int_rec, 0);
+            builder.lam("x", int_type, |builder| {
+                let motive = builder.lam("x_", int_type, |builder| {
+                    let value_term = builder.var("x_");
+                    builder.id(
                         bi,
-                        b.app1(int_to_bin, b.app1(c.int_double, x)),
-                        b.app1(bin_double, b.app1(int_to_bin, x)),
+                        builder.app1(int_to_bin, builder.app1(core.int_double, value_term)),
+                        builder.app1(bin_double, builder.app1(int_to_bin, value_term)),
                     )
                 });
-                let nn = b.lam("k", n, |b| b.app1(nat_to_bin_double, b.var("k")));
+                let nn = builder.lam("k", nat_type, |builder| {
+                    builder.app1(nat_to_bin_double, builder.var("k"))
+                });
                 // NegSucc k:
                 //   lhs: bin_pred (bin_neg (bin_succ (nat_to_bin (nat_double k))))
                 //   step 1 (bin_neg_succ): bin_pred (bin_pred (bin_neg (nat_to_bin (nat_double k))))
                 //   step 2 (nat_to_bin_double): bin_pred (bin_pred (bin_neg (bin_double (nat_to_bin k))))
                 //   step 3 (bin_neg_double): bin_pred (bin_pred (bin_double (bin_neg (nat_to_bin k))))
                 //   step 4 (bin_pred_pred_double): bin_double (bin_pred (bin_neg (nat_to_bin k))) = rhs!
-                let ns = b.lam("k", n, |b| {
-                    let k = b.var("k");
-                    let ntk = b.app1(nat_to_bin, k);
-                    let ntdk = b.app1(nat_to_bin, b.app1(c.nat_double, k));
-                    let t0 = b.app1(bin_pred, b.app1(bin_neg, b.app1(bin_succ, ntdk)));
-                    let t1 = b.app1(bin_pred, b.app1(bin_pred, b.app1(bin_neg, ntdk)));
-                    let t2 = b.app1(
+                let ns = builder.lam("k", nat_type, |builder| {
+                    let index_term = builder.var("k");
+                    let ntk = builder.app1(nat_to_bin, index_term);
+                    let ntdk = builder.app1(nat_to_bin, builder.app1(core.nat_double, index_term));
+                    let t0 = builder.app1(
                         bin_pred,
-                        b.app1(bin_pred, b.app1(bin_neg, b.app1(bin_double, ntk))),
+                        builder.app1(bin_neg, builder.app1(bin_succ, ntdk)),
                     );
-                    let t3 = b.app1(
+                    let t1 = builder.app1(
                         bin_pred,
-                        b.app1(bin_pred, b.app1(bin_double, b.app1(bin_neg, ntk))),
+                        builder.app1(bin_pred, builder.app1(bin_neg, ntdk)),
                     );
-                    let t4 = b.app1(bin_double, b.app1(bin_pred, b.app1(bin_neg, ntk)));
-                    let fp = b.lam("_z", bi, |b| b.app1(bin_pred, b.var("_z")));
-                    let fppn = b.lam("_z", bi, |b| {
-                        b.app1(bin_pred, b.app1(bin_pred, b.app1(bin_neg, b.var("_z"))))
+                    let t2 = builder.app1(
+                        bin_pred,
+                        builder.app1(
+                            bin_pred,
+                            builder.app1(bin_neg, builder.app1(bin_double, ntk)),
+                        ),
+                    );
+                    let t3 = builder.app1(
+                        bin_pred,
+                        builder.app1(
+                            bin_pred,
+                            builder.app1(bin_double, builder.app1(bin_neg, ntk)),
+                        ),
+                    );
+                    let t4 = builder.app1(
+                        bin_double,
+                        builder.app1(bin_pred, builder.app1(bin_neg, ntk)),
+                    );
+                    let fp = builder.lam("_z", bi, |builder| {
+                        builder.app1(bin_pred, builder.var("_z"))
                     });
-                    let fpp = b.lam("_z", bi, |b| {
-                        b.app1(bin_pred, b.app1(bin_pred, b.var("_z")))
+                    let fppn = builder.lam("_z", bi, |builder| {
+                        builder.app1(
+                            bin_pred,
+                            builder.app1(bin_pred, builder.app1(bin_neg, builder.var("_z"))),
+                        )
                     });
-                    let s1 = b.cong(
+                    let fpp = builder.lam("_z", bi, |builder| {
+                        builder.app1(bin_pred, builder.app1(bin_pred, builder.var("_z")))
+                    });
+                    let s1 = builder.cong(
                         bi,
                         bi,
                         fp,
-                        b.app1(bin_neg, b.app1(bin_succ, ntdk)),
-                        b.app1(bin_pred, b.app1(bin_neg, ntdk)),
-                        b.app1(bin_neg_succ, ntdk),
+                        builder.app1(bin_neg, builder.app1(bin_succ, ntdk)),
+                        builder.app1(bin_pred, builder.app1(bin_neg, ntdk)),
+                        builder.app1(bin_neg_succ, ntdk),
                     );
-                    let s2 = b.cong(
+                    let s2 = builder.cong(
                         bi,
                         bi,
                         fppn,
                         ntdk,
-                        b.app1(bin_double, ntk),
-                        b.app1(nat_to_bin_double, k),
+                        builder.app1(bin_double, ntk),
+                        builder.app1(nat_to_bin_double, index_term),
                     );
-                    let s3 = b.cong(
+                    let s3 = builder.cong(
                         bi,
                         bi,
                         fpp,
-                        b.app1(bin_neg, b.app1(bin_double, ntk)),
-                        b.app1(bin_double, b.app1(bin_neg, ntk)),
-                        b.app1(bin_neg_double, ntk),
+                        builder.app1(bin_neg, builder.app1(bin_double, ntk)),
+                        builder.app1(bin_double, builder.app1(bin_neg, ntk)),
+                        builder.app1(bin_neg_double, ntk),
                     );
-                    let s4 = b.app1(bin_pred_pred_double, b.app1(bin_neg, ntk));
-                    b.trans_chain(bi, t0, &[(t1, s1), (t2, s2), (t3, s3), (t4, s4)])
+                    let s4 = builder.app1(bin_pred_pred_double, builder.app1(bin_neg, ntk));
+                    builder.trans_chain(bi, t0, &[(t1, s1), (t2, s2), (t3, s3), (t4, s4)])
                 });
-                b.apps(irec, &[m, nn, ns, b.var("x")])
+                builder.apps(irec, &[motive, nn, ns, builder.var("x")])
             })
         },
     )?;
@@ -731,52 +873,54 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let int_to_bin_odd = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            let bi = b.c0(bin_int);
-            b.pi("x", i, |b| {
-                let x = b.var("x");
-                b.id(
+        |builder| {
+            let int_type = builder.c0(core.int);
+            let bi = builder.c0(bin_int);
+            builder.pi("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.id(
                     bi,
-                    b.app1(int_to_bin, b.app1(c.int_odd, x)),
-                    b.app1(bin_odd, b.app1(int_to_bin, x)),
+                    builder.app1(int_to_bin, builder.app1(core.int_odd, value_term)),
+                    builder.app1(bin_odd, builder.app1(int_to_bin, value_term)),
                 )
             })
         },
-        |b| {
-            let n = b.c0(c.nat);
-            let i = b.c0(c.int);
-            let bi = b.c0(bin_int);
-            let irec = b.c_level(c.int_rec, 0);
-            b.lam("x", i, |b| {
-                let m = b.lam("x_", i, |b| {
-                    let x = b.var("x_");
-                    b.id(
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let int_type = builder.c0(core.int);
+            let bi = builder.c0(bin_int);
+            let irec = builder.c_level(core.int_rec, 0);
+            builder.lam("x", int_type, |builder| {
+                let motive = builder.lam("x_", int_type, |builder| {
+                    let value_term = builder.var("x_");
+                    builder.id(
                         bi,
-                        b.app1(int_to_bin, b.app1(c.int_odd, x)),
-                        b.app1(bin_odd, b.app1(int_to_bin, x)),
+                        builder.app1(int_to_bin, builder.app1(core.int_odd, value_term)),
+                        builder.app1(bin_odd, builder.app1(int_to_bin, value_term)),
                     )
                 });
                 // NonNeg k: bin_succ (nat_to_bin (nat_double k)) = bin_succ (bin_double (nat_to_bin k)) = bin_odd (nat_to_bin k)
-                let nn = b.lam("k", n, |b| {
-                    let k = b.var("k");
-                    let ntk = b.app1(nat_to_bin, k);
-                    let ntdk = b.app1(nat_to_bin, b.app1(c.nat_double, k));
-                    let fs = b.lam("_z", bi, |b| b.app1(bin_succ, b.var("_z")));
-                    let s1 = b.cong(
+                let nn = builder.lam("k", nat_type, |builder| {
+                    let index_term = builder.var("k");
+                    let ntk = builder.app1(nat_to_bin, index_term);
+                    let ntdk = builder.app1(nat_to_bin, builder.app1(core.nat_double, index_term));
+                    let fs = builder.lam("_z", bi, |builder| {
+                        builder.app1(bin_succ, builder.var("_z"))
+                    });
+                    let s1 = builder.cong(
                         bi,
                         bi,
                         fs,
                         ntdk,
-                        b.app1(bin_double, ntk),
-                        b.app1(nat_to_bin_double, k),
+                        builder.app1(bin_double, ntk),
+                        builder.app1(nat_to_bin_double, index_term),
                     );
-                    let s2 = b.app1(bin_succ_double_eq_odd, ntk);
-                    b.trans(
+                    let s2 = builder.app1(bin_succ_double_eq_odd, ntk);
+                    builder.trans(
                         bi,
-                        b.app1(bin_succ, ntdk),
-                        b.app1(bin_succ, b.app1(bin_double, ntk)),
-                        b.app1(bin_odd, ntk),
+                        builder.app1(bin_succ, ntdk),
+                        builder.app1(bin_succ, builder.app1(bin_double, ntk)),
+                        builder.app1(bin_odd, ntk),
                         s1,
                         s2,
                     )
@@ -785,36 +929,47 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
                 //   = bin_pred (bin_neg (bin_double (nat_to_bin k)))
                 //   = bin_pred (bin_double (bin_neg (nat_to_bin k)))
                 //   = bin_odd (bin_pred (bin_neg (nat_to_bin k)))!
-                let ns = b.lam("k", n, |b| {
-                    let k = b.var("k");
-                    let ntk = b.app1(nat_to_bin, k);
-                    let ntdk = b.app1(nat_to_bin, b.app1(c.nat_double, k));
-                    let t0 = b.app1(bin_pred, b.app1(bin_neg, ntdk));
-                    let t1 = b.app1(bin_pred, b.app1(bin_neg, b.app1(bin_double, ntk)));
-                    let t2 = b.app1(bin_pred, b.app1(bin_double, b.app1(bin_neg, ntk)));
-                    let t3 = b.app1(bin_odd, b.app1(bin_pred, b.app1(bin_neg, ntk)));
-                    let fpn = b.lam("_z", bi, |b| b.app1(bin_pred, b.app1(bin_neg, b.var("_z"))));
-                    let fp = b.lam("_z", bi, |b| b.app1(bin_pred, b.var("_z")));
-                    let s1 = b.cong(
+                let ns = builder.lam("k", nat_type, |builder| {
+                    let index_term = builder.var("k");
+                    let ntk = builder.app1(nat_to_bin, index_term);
+                    let ntdk = builder.app1(nat_to_bin, builder.app1(core.nat_double, index_term));
+                    let t0 = builder.app1(bin_pred, builder.app1(bin_neg, ntdk));
+                    let t1 = builder.app1(
+                        bin_pred,
+                        builder.app1(bin_neg, builder.app1(bin_double, ntk)),
+                    );
+                    let t2 = builder.app1(
+                        bin_pred,
+                        builder.app1(bin_double, builder.app1(bin_neg, ntk)),
+                    );
+                    let t3 =
+                        builder.app1(bin_odd, builder.app1(bin_pred, builder.app1(bin_neg, ntk)));
+                    let fpn = builder.lam("_z", bi, |builder| {
+                        builder.app1(bin_pred, builder.app1(bin_neg, builder.var("_z")))
+                    });
+                    let fp = builder.lam("_z", bi, |builder| {
+                        builder.app1(bin_pred, builder.var("_z"))
+                    });
+                    let s1 = builder.cong(
                         bi,
                         bi,
                         fpn,
                         ntdk,
-                        b.app1(bin_double, ntk),
-                        b.app1(nat_to_bin_double, k),
+                        builder.app1(bin_double, ntk),
+                        builder.app1(nat_to_bin_double, index_term),
                     );
-                    let s2 = b.cong(
+                    let s2 = builder.cong(
                         bi,
                         bi,
                         fp,
-                        b.app1(bin_neg, b.app1(bin_double, ntk)),
-                        b.app1(bin_double, b.app1(bin_neg, ntk)),
-                        b.app1(bin_neg_double, ntk),
+                        builder.app1(bin_neg, builder.app1(bin_double, ntk)),
+                        builder.app1(bin_double, builder.app1(bin_neg, ntk)),
+                        builder.app1(bin_neg_double, ntk),
                     );
-                    let s3 = b.app1(bin_pred_double_eq_odd_pred, b.app1(bin_neg, ntk));
-                    b.trans_chain(bi, t0, &[(t1, s1), (t2, s2), (t3, s3)])
+                    let s3 = builder.app1(bin_pred_double_eq_odd_pred, builder.app1(bin_neg, ntk));
+                    builder.trans_chain(bi, t0, &[(t1, s1), (t2, s2), (t3, s3)])
                 });
-                b.apps(irec, &[m, nn, ns, b.var("x")])
+                builder.apps(irec, &[motive, nn, ns, builder.var("x")])
             })
         },
     )?;
@@ -823,85 +978,89 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let int_to_bin_neg = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            let bi = b.c0(bin_int);
-            b.pi("x", i, |b| {
-                let x = b.var("x");
-                b.id(
+        |builder| {
+            let int_type = builder.c0(core.int);
+            let bi = builder.c0(bin_int);
+            builder.pi("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.id(
                     bi,
-                    b.app1(int_to_bin, b.app1(c.int_neg, x)),
-                    b.app1(bin_neg, b.app1(int_to_bin, x)),
+                    builder.app1(int_to_bin, builder.app1(core.int_neg, value_term)),
+                    builder.app1(bin_neg, builder.app1(int_to_bin, value_term)),
                 )
             })
         },
-        |b| {
-            let n = b.c0(c.nat);
-            let i = b.c0(c.int);
-            let bi = b.c0(bin_int);
-            let irec = b.c_level(c.int_rec, 0);
-            let nrec = b.c_level(c.nat_rec, 0);
-            b.lam("x", i, |b| {
-                let m = b.lam("x_", i, |b| {
-                    let x = b.var("x_");
-                    b.id(
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let int_type = builder.c0(core.int);
+            let bi = builder.c0(bin_int);
+            let irec = builder.c_level(core.int_rec, 0);
+            let nrec = builder.c_level(core.nat_rec, 0);
+            builder.lam("x", int_type, |builder| {
+                let motive = builder.lam("x_", int_type, |builder| {
+                    let value_term = builder.var("x_");
+                    builder.id(
                         bi,
-                        b.app1(int_to_bin, b.app1(c.int_neg, x)),
-                        b.app1(bin_neg, b.app1(int_to_bin, x)),
+                        builder.app1(int_to_bin, builder.app1(core.int_neg, value_term)),
+                        builder.app1(bin_neg, builder.app1(int_to_bin, value_term)),
                     )
                 });
-                let nn = b.lam("k", n, |b| {
-                    let mn = b.lam("k_", n, |b| {
-                        let x = b.app1(c.int_nonneg, b.var("k_"));
-                        b.id(
+                let nn = builder.lam("k", nat_type, |builder| {
+                    let mn = builder.lam("k_", nat_type, |builder| {
+                        let value_term = builder.app1(core.int_nonneg, builder.var("k_"));
+                        builder.id(
                             bi,
-                            b.app1(int_to_bin, b.app1(c.int_neg, x)),
-                            b.app1(bin_neg, b.app1(int_to_bin, x)),
+                            builder.app1(int_to_bin, builder.app1(core.int_neg, value_term)),
+                            builder.app1(bin_neg, builder.app1(int_to_bin, value_term)),
                         )
                     });
-                    let z = b.refl(bi, b.c0(bin_zero));
-                    let s = b.lam("j", n, |b| {
-                        let x = b.app1(c.int_nonneg, b.var("j"));
-                        let ih_ty = b.id(
+                    let zero_proof = builder.refl(bi, builder.c0(bin_zero));
+                    let succ_case = builder.lam("j", nat_type, |builder| {
+                        let value_term = builder.app1(core.int_nonneg, builder.var("j"));
+                        let ih_ty = builder.id(
                             bi,
-                            b.app1(int_to_bin, b.app1(c.int_neg, x)),
-                            b.app1(bin_neg, b.app1(int_to_bin, x)),
+                            builder.app1(int_to_bin, builder.app1(core.int_neg, value_term)),
+                            builder.app1(bin_neg, builder.app1(int_to_bin, value_term)),
                         );
-                        b.lam("_ih", ih_ty, |b| {
-                            let ntj = b.app1(nat_to_bin, b.var("j"));
-                            b.sym(
+                        builder.lam("_ih", ih_ty, |builder| {
+                            let ntj = builder.app1(nat_to_bin, builder.var("j"));
+                            builder.sym(
                                 bi,
-                                b.app1(bin_neg, b.app1(bin_succ, ntj)),
-                                b.app1(bin_pred, b.app1(bin_neg, ntj)),
-                                b.app1(bin_neg_succ, ntj),
+                                builder.app1(bin_neg, builder.app1(bin_succ, ntj)),
+                                builder.app1(bin_pred, builder.app1(bin_neg, ntj)),
+                                builder.app1(bin_neg_succ, ntj),
                             )
                         })
                     });
-                    b.apps(nrec, &[mn, z, s, b.var("k")])
+                    builder.apps(nrec, &[mn, zero_proof, succ_case, builder.var("k")])
                 });
-                let ns = b.lam("k", n, |b| {
+                let ns = builder.lam("k", nat_type, |builder| {
                     // lhs: bin_succ (nat_to_bin k)
                     // rhs: bin_neg (bin_pred (bin_neg (nat_to_bin k)))
                     //   = bin_succ (bin_neg (bin_neg (nat_to_bin k)))  [bin_neg_pred]
                     //   = bin_succ (nat_to_bin k)                      [bin_neg_neg]
-                    let ntk = b.app1(nat_to_bin, b.var("k"));
-                    let t0 = b.app1(bin_neg, b.app1(bin_pred, b.app1(bin_neg, ntk)));
-                    let t1 = b.app1(bin_succ, b.app1(bin_neg, b.app1(bin_neg, ntk)));
-                    let t2 = b.app1(bin_succ, ntk);
-                    let s1 = b.app1(bin_neg_pred, b.app1(bin_neg, ntk));
-                    let fs = b.lam("_z", bi, |b| b.app1(bin_succ, b.var("_z")));
-                    let s2 = b.cong(
+                    let ntk = builder.app1(nat_to_bin, builder.var("k"));
+                    let t0 =
+                        builder.app1(bin_neg, builder.app1(bin_pred, builder.app1(bin_neg, ntk)));
+                    let t1 =
+                        builder.app1(bin_succ, builder.app1(bin_neg, builder.app1(bin_neg, ntk)));
+                    let t2 = builder.app1(bin_succ, ntk);
+                    let s1 = builder.app1(bin_neg_pred, builder.app1(bin_neg, ntk));
+                    let fs = builder.lam("_z", bi, |builder| {
+                        builder.app1(bin_succ, builder.var("_z"))
+                    });
+                    let s2 = builder.cong(
                         bi,
                         bi,
                         fs,
-                        b.app1(bin_neg, b.app1(bin_neg, ntk)),
+                        builder.app1(bin_neg, builder.app1(bin_neg, ntk)),
                         ntk,
-                        b.app1(bin_neg_neg, ntk),
+                        builder.app1(bin_neg_neg, ntk),
                     );
-                    let rhs_eq_lhs = b.trans(bi, t0, t1, t2, s1, s2);
-                    b.sym(bi, t0, t2, rhs_eq_lhs)
+                    let rhs_eq_lhs = builder.trans(bi, t0, t1, t2, s1, s2);
+                    builder.sym(bi, t0, t2, rhs_eq_lhs)
                 });
-                b.apps(irec, &[m, nn, ns, b.var("x")])
+                builder.apps(irec, &[motive, nn, ns, builder.var("x")])
             })
         },
     )?;
@@ -910,34 +1069,34 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let int_to_bin_pos_to_int = push_def(
         arena,
         declarations,
-        |b| {
-            let p = b.c0(bin_pos);
-            let bi = b.c0(bin_int);
-            b.pi("a", p, |b| {
-                let a = b.var("a");
-                b.id(
+        |builder| {
+            let bin_pos_type = builder.c0(bin_pos);
+            let bi = builder.c0(bin_int);
+            builder.pi("a", bin_pos_type, |builder| {
+                let left_term = builder.var("a");
+                builder.id(
                     bi,
-                    b.app1(int_to_bin, b.app1(pos_to_int, a)),
-                    b.app1(bin_pos_ctor, a),
+                    builder.app1(int_to_bin, builder.app1(pos_to_int, left_term)),
+                    builder.app1(bin_pos_ctor, left_term),
                 )
             })
         },
-        |b| {
-            let p = b.c0(bin_pos);
-            let bi = b.c0(bin_int);
-            let rec = b.c_level(pos_rec, 0);
-            b.lam("a", p, |b| {
-                let m = b.lam("a_", p, |b| {
-                    let a = b.var("a_");
-                    b.id(
+        |builder| {
+            let bin_pos_type = builder.c0(bin_pos);
+            let bi = builder.c0(bin_int);
+            let rec = builder.c_level(pos_rec, 0);
+            builder.lam("a", bin_pos_type, |builder| {
+                let motive = builder.lam("a_", bin_pos_type, |builder| {
+                    let left_term = builder.var("a_");
+                    builder.id(
                         bi,
-                        b.app1(int_to_bin, b.app1(pos_to_int, a)),
-                        b.app1(bin_pos_ctor, a),
+                        builder.app1(int_to_bin, builder.app1(pos_to_int, left_term)),
+                        builder.app1(bin_pos_ctor, left_term),
                     )
                 });
-                let c1 = b.refl(bi, b.app1(bin_pos_ctor, b.c0(pos_one)));
-                let step = |b: &Builder<'_>, odd: bool| {
-                    let int_op = if odd { c.int_odd } else { c.int_double };
+                let c1 = builder.refl(bi, builder.app1(bin_pos_ctor, builder.c0(pos_one)));
+                let step = |builder: &Builder<'_>, odd: bool| {
+                    let int_op = if odd { core.int_odd } else { core.int_double };
                     let bin_op = if odd { bin_odd } else { bin_double };
                     let step_lem = if odd {
                         int_to_bin_odd
@@ -945,34 +1104,44 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
                         int_to_bin_double
                     };
                     let ctor = if odd { pos_x1 } else { pos_x0 };
-                    b.lam("x", p, |b| {
-                        let x = b.var("x");
-                        let ih_ty = b.id(
+                    builder.lam("x", bin_pos_type, |builder| {
+                        let value_term = builder.var("x");
+                        let ih_ty = builder.id(
                             bi,
-                            b.app1(int_to_bin, b.app1(pos_to_int, x)),
-                            b.app1(bin_pos_ctor, x),
+                            builder.app1(int_to_bin, builder.app1(pos_to_int, value_term)),
+                            builder.app1(bin_pos_ctor, value_term),
                         );
-                        b.lam("ih", ih_ty, |b| {
-                            let x = b.var("x");
-                            let px = b.app1(pos_to_int, x);
-                            let t0 = b.app1(int_to_bin, b.app1(int_op, px));
-                            let t1 = b.app1(bin_op, b.app1(int_to_bin, px));
-                            let t2 = b.app1(bin_pos_ctor, b.app1(ctor, x));
-                            let s1 = b.app1(step_lem, px);
-                            let f = b.lam("_z", bi, |b| b.app1(bin_op, b.var("_z")));
-                            let s2 = b.cong(
+                        builder.lam("ih", ih_ty, |builder| {
+                            let value_term = builder.var("x");
+                            let px = builder.app1(pos_to_int, value_term);
+                            let t0 = builder.app1(int_to_bin, builder.app1(int_op, px));
+                            let t1 = builder.app1(bin_op, builder.app1(int_to_bin, px));
+                            let t2 = builder.app1(bin_pos_ctor, builder.app1(ctor, value_term));
+                            let s1 = builder.app1(step_lem, px);
+                            let branch_fn = builder
+                                .lam("_z", bi, |builder| builder.app1(bin_op, builder.var("_z")));
+                            let s2 = builder.cong(
                                 bi,
                                 bi,
-                                f,
-                                b.app1(int_to_bin, px),
-                                b.app1(bin_pos_ctor, x),
-                                b.var("ih"),
+                                branch_fn,
+                                builder.app1(int_to_bin, px),
+                                builder.app1(bin_pos_ctor, value_term),
+                                builder.var("ih"),
                             );
-                            b.trans(bi, t0, t1, t2, s1, s2)
+                            builder.trans(bi, t0, t1, t2, s1, s2)
                         })
                     })
                 };
-                b.apps(rec, &[m, c1, step(b, false), step(b, true), b.var("a")])
+                builder.apps(
+                    rec,
+                    &[
+                        motive,
+                        c1,
+                        step(builder, false),
+                        step(builder, true),
+                        builder.var("a"),
+                    ],
+                )
             })
         },
     )?;
@@ -980,43 +1149,54 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
     let int_to_bin_bin_to_int = push_def(
         arena,
         declarations,
-        |b| {
-            let bi = b.c0(bin_int);
-            b.pi("z", bi, |b| {
-                let z = b.var("z");
-                b.id(bi, b.app1(int_to_bin, b.app1(bin_to_int, z)), z)
+        |builder| {
+            let bi = builder.c0(bin_int);
+            builder.pi("z", bi, |builder| {
+                let bin_int_term = builder.var("z");
+                builder.id(
+                    bi,
+                    builder.app1(int_to_bin, builder.app1(bin_to_int, bin_int_term)),
+                    bin_int_term,
+                )
             })
         },
-        |b| {
-            let bi = b.c0(bin_int);
-            let p = b.c0(bin_pos);
-            let rec = b.c_level(bin_int_rec, 0);
-            b.lam("z", bi, |b| {
-                let m = b.lam("z_", bi, |b| {
-                    let z = b.var("z_");
-                    b.id(bi, b.app1(int_to_bin, b.app1(bin_to_int, z)), z)
+        |builder| {
+            let bi = builder.c0(bin_int);
+            let bin_pos_type = builder.c0(bin_pos);
+            let rec = builder.c_level(bin_int_rec, 0);
+            builder.lam("z", bi, |builder| {
+                let motive = builder.lam("z_", bi, |builder| {
+                    let bin_int_term = builder.var("z_");
+                    builder.id(
+                        bi,
+                        builder.app1(int_to_bin, builder.app1(bin_to_int, bin_int_term)),
+                        bin_int_term,
+                    )
                 });
-                let cz = b.refl(bi, b.c0(bin_zero));
-                let cp = b.lam("a", p, |b| b.app1(int_to_bin_pos_to_int, b.var("a")));
-                let cn = b.lam("a", p, |b| {
-                    let a = b.var("a");
-                    let pa = b.app1(pos_to_int, a);
-                    let t0 = b.app1(int_to_bin, b.app1(c.int_neg, pa));
-                    let t1 = b.app1(bin_neg, b.app1(int_to_bin, pa));
-                    let t2 = b.app1(bin_neg_ctor, a);
-                    let s1 = b.app1(int_to_bin_neg, pa);
-                    let f = b.lam("_z", bi, |b| b.app1(bin_neg, b.var("_z")));
-                    let s2 = b.cong(
+                let cz = builder.refl(bi, builder.c0(bin_zero));
+                let cp = builder.lam("a", bin_pos_type, |builder| {
+                    builder.app1(int_to_bin_pos_to_int, builder.var("a"))
+                });
+                let cn = builder.lam("a", bin_pos_type, |builder| {
+                    let left_term = builder.var("a");
+                    let pa = builder.app1(pos_to_int, left_term);
+                    let t0 = builder.app1(int_to_bin, builder.app1(core.int_neg, pa));
+                    let t1 = builder.app1(bin_neg, builder.app1(int_to_bin, pa));
+                    let t2 = builder.app1(bin_neg_ctor, left_term);
+                    let s1 = builder.app1(int_to_bin_neg, pa);
+                    let branch_fn =
+                        builder.lam("_z", bi, |builder| builder.app1(bin_neg, builder.var("_z")));
+                    let s2 = builder.cong(
                         bi,
                         bi,
-                        f,
-                        b.app1(int_to_bin, pa),
-                        b.app1(bin_pos_ctor, a),
-                        b.app1(int_to_bin_pos_to_int, a),
+                        branch_fn,
+                        builder.app1(int_to_bin, pa),
+                        builder.app1(bin_pos_ctor, left_term),
+                        builder.app1(int_to_bin_pos_to_int, left_term),
                     );
-                    b.trans(bi, t0, t1, t2, s1, s2)
+                    builder.trans(bi, t0, t1, t2, s1, s2)
                 });
-                b.apps(rec, &[m, cz, cp, cn, b.var("z")])
+                builder.apps(rec, &[motive, cz, cp, cn, builder.var("z")])
             })
         },
     )?;

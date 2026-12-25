@@ -64,9 +64,9 @@ impl<'a> Prover<'a> {
         else {
             return None;
         };
-        let atomic = |t: &IntegerMathTerm| {
+        let atomic = |term: &IntegerMathTerm| {
             matches!(
-                t,
+                term,
                 IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_)
             )
         };
@@ -1094,8 +1094,8 @@ impl<'a> Prover<'a> {
                     }
                     let end_fact = self.facts[end].proposition();
                     let wanted = sorted(&middle, &second);
-                    for pos in selected.drain(..) {
-                        used[pos] = false;
+                    for value_index in selected.drain(..) {
+                        used[value_index] = false;
                     }
                     pending.clear();
                     for proposition in [end_fact, &wanted] {
@@ -1103,16 +1103,18 @@ impl<'a> Prover<'a> {
                             if matches!(
                                 term,
                                 ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
-                            ) && let Some(&pos) = subject_index.get(term)
-                                && !std::mem::replace(&mut used[pos], true)
+                            ) && let Some(&value_index) = subject_index.get(term)
+                                && !std::mem::replace(&mut used[value_index], true)
                             {
-                                selected.push(pos);
-                                pending.push(pos);
+                                selected.push(value_index);
+                                pending.push(value_index);
                             }
                         });
                     }
-                    while let Some(pos) = pending.pop() {
-                        if let Proposition::Equal(_, rhs) = self.facts[values[pos]].proposition() {
+                    while let Some(value_index) = pending.pop() {
+                        if let Proposition::Equal(_, rhs) =
+                            self.facts[values[value_index]].proposition()
+                        {
                             rhs.visit_terms(|sub| {
                                 if matches!(
                                     sub,
@@ -1136,7 +1138,7 @@ impl<'a> Prover<'a> {
                     let equalities = || {
                         selected
                             .iter()
-                            .map(|&pos| self.facts[values[pos]].proposition())
+                            .map(|&value_index| self.facts[values[value_index]].proposition())
                     };
                     let Ok(checked) = CheckedValueEquations::check(self.context, equalities())
                     else {
@@ -1153,7 +1155,7 @@ impl<'a> Prover<'a> {
                     let premise = self.compound_order_fact_arc(end);
                     let equalities = selected
                         .iter()
-                        .map(|&pos| self.compound_order_fact_arc(values[pos]))
+                        .map(|&value_index| self.compound_order_fact_arc(values[value_index]))
                         .collect();
                     node(
                         wanted,
@@ -1265,8 +1267,8 @@ impl<'a> Prover<'a> {
             _ => return None,
         };
         let math_eq_count = self.bound_facts().math_equalities().len();
-        for pos in 0..math_eq_count {
-            let index = self.bound_facts().math_equalities()[pos];
+        for equation_index in 0..math_eq_count {
+            let index = self.bound_facts().math_equalities()[equation_index];
             let Proposition::IntegerMathEqual(first, second) = self.facts[index].proposition()
             else {
                 continue;

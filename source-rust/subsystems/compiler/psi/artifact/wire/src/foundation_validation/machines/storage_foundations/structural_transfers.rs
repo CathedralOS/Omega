@@ -28,7 +28,9 @@ pub(crate) fn validate_move_structural_value(
         return malformed("owned value transfer requires owned custody and cannot issue authority");
     }
     let source_parameter = machine.structural_parameter(source.place);
-    if source_parameter.is_some_and(|p| p.access != terminal_psi::StructuralAccess::Owned) {
+    if source_parameter
+        .is_some_and(|parameter| parameter.access != terminal_psi::StructuralAccess::Owned)
+    {
         return malformed("owned value transfer requires owned custody and cannot issue authority");
     }
     let whole_multiplicity = source_parameter

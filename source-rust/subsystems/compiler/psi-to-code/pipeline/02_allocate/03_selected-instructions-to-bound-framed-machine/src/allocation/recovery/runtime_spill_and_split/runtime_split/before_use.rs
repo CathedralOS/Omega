@@ -80,7 +80,8 @@ impl ValidatedRuntimeSplit {
                                 return None;
                             }
                             let mut indices = Vec::new();
-                            for (idx, operand) in instruction.operands.iter().enumerate() {
+                            for (operand_index, operand) in instruction.operands.iter().enumerate()
+                            {
                                 if operand.virtual_register != register
                                     || operand.fixed_view != chosen.fixed_view
                                 {
@@ -98,7 +99,7 @@ impl ValidatedRuntimeSplit {
                                 {
                                     return None;
                                 }
-                                indices.push(idx);
+                                indices.push(operand_index);
                             }
                             (!indices.is_empty()).then_some((
                                 block_index,

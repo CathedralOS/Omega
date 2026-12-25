@@ -80,14 +80,14 @@ pub fn select_boundary_applications(
             .iter()
             .enumerate()
             .filter_map(
-                |(pos, (_, _, _, _, trait_name, trait_package, row_requirement))| {
+                |(row_position, (_, _, _, _, trait_name, trait_package, row_requirement))| {
                     (*trait_name == *row_requirement)
-                        .then_some(((*trait_name, *trait_package), pos))
+                        .then_some(((*trait_name, *trait_package), row_position))
                 },
             )
             .collect::<Vec<_>>();
-        if index.len() > 1 && !index.is_sorted_by_key(|&(key, pos)| (key, pos)) {
-            index.sort_unstable_by_key(|&(key, pos)| (key, pos));
+        if index.len() > 1 && !index.is_sorted_by_key(|&(key, row_position)| (key, row_position)) {
+            index.sort_unstable_by_key(|&(key, row_position)| (key, row_position));
         }
         index
     });
@@ -101,12 +101,16 @@ pub fn select_boundary_applications(
         let package = requirement.package();
         let (first, second) = if let Some(index) = &row_index {
             let key = (overload, package);
-            let start = index.partition_point(|&(k, _)| k < key);
-            let len = index[start..].partition_point(|&(k, _)| k == key);
+            let start = index.partition_point(|&(entry_key, _)| entry_key < key);
+            let len = index[start..].partition_point(|&(entry_key, _)| entry_key == key);
             let matched = &index[start..start + len];
             (
-                matched.first().map(|&(_, pos)| &selected_rows[pos]),
-                matched.get(1).map(|&(_, pos)| &selected_rows[pos]),
+                matched
+                    .first()
+                    .map(|&(_, row_position)| &selected_rows[row_position]),
+                matched
+                    .get(1)
+                    .map(|&(_, row_position)| &selected_rows[row_position]),
             )
         } else {
             let mut matching = selected_rows.iter().filter(

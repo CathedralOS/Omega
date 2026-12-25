@@ -20,32 +20,35 @@ pub(crate) fn append_operator_occurrence_identity(
     let ordinal: [u8; 8] = u64::try_from(operation_ordinal)
         .expect("counted row fits u64")
         .to_le_bytes();
-    let mut buf = [0u8; 24];
-    buf[0..8].copy_from_slice(&machine_bytes);
-    buf[8..16].copy_from_slice(&operation_bytes);
-    buf[16..24].copy_from_slice(&ordinal);
-    canonical.extend_from_slice(&buf);
+    let mut buffer = [0u8; 24];
+    buffer[0..8].copy_from_slice(&machine_bytes);
+    buffer[8..16].copy_from_slice(&operation_bytes);
+    buffer[16..24].copy_from_slice(&ordinal);
+    canonical.extend_from_slice(&buffer);
 }
 
 #[inline]
-fn encode_invocation_site(site: semantic_vocabulary::InvocationSite, dst: &mut [u8]) -> usize {
+fn encode_invocation_site(
+    site: semantic_vocabulary::InvocationSite,
+    destination: &mut [u8],
+) -> usize {
     match site {
         semantic_vocabulary::InvocationSite::Operation(operation) => {
             let bytes: [u8; 8] = operation.get().to_le_bytes();
-            dst[0] = 0;
-            dst[1..9].copy_from_slice(&bytes);
+            destination[0] = 0;
+            destination[1..9].copy_from_slice(&bytes);
             9
         }
         semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
             let bytes: [u8; 8] = edge.get().to_le_bytes();
-            dst[0] = 1;
-            dst[1..9].copy_from_slice(&bytes);
+            destination[0] = 1;
+            destination[1..9].copy_from_slice(&bytes);
             9
         }
         semantic_vocabulary::InvocationSite::InvokeNoNormal(edge) => {
             let bytes: [u8; 8] = edge.get().to_le_bytes();
-            dst[0] = 2;
-            dst[1..9].copy_from_slice(&bytes);
+            destination[0] = 2;
+            destination[1..9].copy_from_slice(&bytes);
             9
         }
         semantic_vocabulary::InvocationSite::Cleanup {
@@ -54,9 +57,9 @@ fn encode_invocation_site(site: semantic_vocabulary::InvocationSite, dst: &mut [
         } => {
             let edge_bytes: [u8; 8] = edge.get().to_le_bytes();
             let action_bytes: [u8; 4] = action_ordinal.to_le_bytes();
-            dst[0] = 3;
-            dst[1..9].copy_from_slice(&edge_bytes);
-            dst[9..13].copy_from_slice(&action_bytes);
+            destination[0] = 3;
+            destination[1..9].copy_from_slice(&edge_bytes);
+            destination[9..13].copy_from_slice(&action_bytes);
             13
         }
     }
@@ -77,11 +80,11 @@ pub(crate) fn append_boundary_occurrence_identity(
     // `Cleanup` is the widest invocation site at 13 bytes (1-byte tag + 8-byte
     // edge + 4-byte action ordinal), so 8 + 13 + 8 + 8 = 37 bytes fits every
     // boundary occurrence on the stack without heap scratch.
-    let mut buf = [0u8; 37];
-    buf[0..8].copy_from_slice(&machine_bytes);
-    let site_len = encode_invocation_site(site.into(), &mut buf[8..]);
-    let pos = 8 + site_len;
-    buf[pos..pos + 8].copy_from_slice(&boundary_bytes);
-    buf[pos + 8..pos + 16].copy_from_slice(&ordinal);
-    canonical.extend_from_slice(&buf[..pos + 16]);
+    let mut buffer = [0u8; 37];
+    buffer[0..8].copy_from_slice(&machine_bytes);
+    let site_len = encode_invocation_site(site.into(), &mut buffer[8..]);
+    let position = 8 + site_len;
+    buffer[position..position + 8].copy_from_slice(&boundary_bytes);
+    buffer[position + 8..position + 16].copy_from_slice(&ordinal);
+    canonical.extend_from_slice(&buffer[..position + 16]);
 }

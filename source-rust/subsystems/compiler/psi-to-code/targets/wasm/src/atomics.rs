@@ -225,8 +225,8 @@ pub fn build_shared_memory_init_body(
         Instruction::If(BlockType::Empty),
     ]);
 
-    for (idx, &(dest_offset, byte_len)) in passive_segments.iter().enumerate() {
-        let seg_idx = idx as u32;
+    for (segment_index, &(dest_offset, byte_len)) in passive_segments.iter().enumerate() {
+        let seg_idx = segment_index as u32;
         if byte_len > 0 {
             if is_memory64 {
                 out.push(Instruction::I64Const(dest_offset as i64));

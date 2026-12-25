@@ -668,22 +668,22 @@ pub(crate) mod normalized_identities {
     // Fixed 32-byte stack buffer fits the widest `FieldAccess` encoding (`Region` = 31 bytes),
     // avoiding per-field heap allocations during plan fingerprinting.
     struct StackPolicyEncoder<'a> {
-        buf: &'a mut [u8; 32],
+        buffer: &'a mut [u8; 32],
         len: usize,
     }
 
     impl<'a> StackPolicyEncoder<'a> {
-        fn new(buf: &'a mut [u8; 32]) -> Self {
-            Self { buf, len: 0 }
+        fn new(buffer: &'a mut [u8; 32]) -> Self {
+            Self { buffer, len: 0 }
         }
 
         fn byte(&mut self, value: u8) {
-            self.buf[self.len] = value;
+            self.buffer[self.len] = value;
             self.len += 1;
         }
 
         fn u64(&mut self, value: u64) {
-            self.buf[self.len..self.len + 8].copy_from_slice(&value.to_le_bytes());
+            self.buffer[self.len..self.len + 8].copy_from_slice(&value.to_le_bytes());
             self.len += 8;
         }
 
@@ -701,8 +701,8 @@ pub(crate) mod normalized_identities {
         }
     }
 
-    fn encode_field_access_bytes<'a>(access: &FieldAccess, buf: &'a mut [u8; 32]) -> &'a [u8] {
-        let mut encoder = StackPolicyEncoder::new(buf);
+    fn encode_field_access_bytes<'a>(access: &FieldAccess, buffer: &'a mut [u8; 32]) -> &'a [u8] {
+        let mut encoder = StackPolicyEncoder::new(buffer);
         match access {
             FieldAccess::Inaccessible => encoder.byte(0),
             FieldAccess::Region {
@@ -759,7 +759,7 @@ pub(crate) mod normalized_identities {
             }
         }
         let len = encoder.len;
-        &buf[..len]
+        &buffer[..len]
     }
 
     pub(crate) fn non_authoritative_access_compatibility_fingerprint(
@@ -795,10 +795,10 @@ pub(crate) mod normalized_identities {
         );
         hash_canonical_layout(&mut digest, &plan.layout);
         hash_u64_sha(&mut digest, plan.access.plan.entries.len() as u64);
-        let mut buf = [0u8; 32];
+        let mut buffer = [0u8; 32];
         for entry in &plan.access.plan.entries {
             hash_u64_sha(&mut digest, u64::from(entry.key.slot));
-            digest.raw(encode_field_access_bytes(&entry.access, &mut buf));
+            digest.raw(encode_field_access_bytes(&entry.access, &mut buffer));
         }
         hash_u64_sha(&mut digest, plan.reach.services().len() as u64);
         for service in plan.reach.services() {
@@ -986,10 +986,10 @@ pub(crate) mod normalized_identities {
         hash.bytes(b"omega.access-plan.v6");
         hash.u64(layout_report_fingerprint);
         hash.u64(plan.entries.len() as u64);
-        let mut buf = [0u8; 32];
+        let mut buffer = [0u8; 32];
         for entry in &plan.entries {
             hash.u64(u64::from(entry.key.slot));
-            hash.bytes(encode_field_access_bytes(&entry.access, &mut buf));
+            hash.bytes(encode_field_access_bytes(&entry.access, &mut buffer));
         }
         AccessFieldsId(hash.finish().max(1))
     }

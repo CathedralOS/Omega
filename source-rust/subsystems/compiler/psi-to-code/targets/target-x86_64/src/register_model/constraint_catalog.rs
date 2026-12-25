@@ -1322,7 +1322,7 @@ pub fn x86_64_register_constraint_catalog(
         ),
     ] {
         let mut operands: Vec<_> = (0..inputs)
-            .map(|i| allocatable(i, Access::Use, VECTOR128))
+            .map(|operand_index| allocatable(operand_index, Access::Use, VECTOR128))
             .collect();
         operands.push(allocatable(inputs, Access::Def, dst_class));
         constraints.push(RegisterInstructionConstraint {

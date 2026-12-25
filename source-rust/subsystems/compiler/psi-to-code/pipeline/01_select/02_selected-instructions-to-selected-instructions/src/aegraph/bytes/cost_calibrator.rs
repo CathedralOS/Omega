@@ -112,17 +112,17 @@ impl HostCalibrationReport {
             (self.simd_fp_alu, self.baseline_table.simd.f32_alu),
             (self.simd_fp_fma, self.baseline_table.simd.fp_fma),
         ];
-        for (m, base) in pairs {
+        for (measurement, base) in pairs {
             let _ = writeln!(
                 out,
                 "{:<16} {:>9.3} {:>9.3} {:>9.2} {:>9.2} {:>4}/{:<4}q4 {:>4}/{:<4}q4",
-                m.name,
-                m.min_ns_per_op,
-                m.avg_ns_per_op,
-                m.latency_cycles,
-                m.cycles_per_issue,
-                m.quantized.latency,
-                m.quantized.cycles_per_issue_quarter_cycles,
+                measurement.name,
+                measurement.min_ns_per_op,
+                measurement.avg_ns_per_op,
+                measurement.latency_cycles,
+                measurement.cycles_per_issue,
+                measurement.quantized.latency,
+                measurement.quantized.cycles_per_issue_quarter_cycles,
                 base.latency,
                 base.cycles_per_issue_quarter_cycles,
             );
@@ -133,7 +133,7 @@ impl HostCalibrationReport {
     /// Emits a ready-to-paste Rust `IsaCostTable` `const` definition calibrated
     /// from the measured host CPU.
     pub(crate) fn format_rust_const(&self, const_name: &str) -> String {
-        let t = &self.calibrated_table;
+        let table = &self.calibrated_table;
         let mut out = String::new();
         let _ = writeln!(
             out,
@@ -159,19 +159,23 @@ impl HostCalibrationReport {
             target.pointer_size, target.pointer_alignment
         );
         let _ = writeln!(out, "    }});");
-        let _ = writeln!(out, "    table.simd.registers = {:?};", t.simd.registers);
+        let _ = writeln!(
+            out,
+            "    table.simd.registers = {:?};",
+            table.simd.registers
+        );
         for (field, cost) in [
-            ("alu", t.alu),
-            ("shift_bitwise", t.shift_bitwise),
-            ("mul", t.mul),
-            ("madd", t.madd),
-            ("msub", t.msub),
-            ("select", t.select),
-            ("simd.int_alu", t.simd.int_alu),
-            ("simd.mul_i16", t.simd.mul_i16),
-            ("simd.mla_i16", t.simd.mla_i16),
-            ("simd.f32_alu", t.simd.f32_alu),
-            ("simd.fp_fma", t.simd.fp_fma),
+            ("alu", table.alu),
+            ("shift_bitwise", table.shift_bitwise),
+            ("mul", table.mul),
+            ("madd", table.madd),
+            ("msub", table.msub),
+            ("select", table.select),
+            ("simd.int_alu", table.simd.int_alu),
+            ("simd.mul_i16", table.simd.mul_i16),
+            ("simd.mla_i16", table.simd.mla_i16),
+            ("simd.f32_alu", table.simd.f32_alu),
+            ("simd.fp_fma", table.simd.fp_fma),
         ] {
             let _ = writeln!(
                 out,
@@ -401,22 +405,22 @@ fn run_trials(
 
 #[inline(never)]
 fn bench_alu_dep(iters: usize) -> u64 {
-    let mut x = black_box(0x1234_5678_9abc_def1u64);
-    let mut y = black_box(0x0fed_cba9_8765_4321u64);
+    let mut left = black_box(0x1234_5678_9abc_def1u64);
+    let mut right = black_box(0x0fed_cba9_8765_4321u64);
     for _ in 0..iters {
         // 16 strictly dependent Fibonacci-pair adds (1 cycle/op critical path).
         for _ in 0..8 {
-            x = x.wrapping_add(y);
-            y = y.wrapping_add(x);
+            left = left.wrapping_add(right);
+            right = right.wrapping_add(left);
         }
     }
-    x ^ y
+    left ^ right
 }
 
 #[inline(never)]
 fn bench_alu_tput(iters: usize) -> u64 {
-    let s = black_box(0x9e37_79b9_7f4a_7c15u64);
-    let mut a = [
+    let step = black_box(0x9e37_79b9_7f4a_7c15u64);
+    let mut lanes = [
         black_box(1u64),
         black_box(2u64),
         black_box(3u64),
@@ -428,30 +432,32 @@ fn bench_alu_tput(iters: usize) -> u64 {
     ];
     for _ in 0..iters {
         for _ in 0..4 {
-            for slot in &mut a {
-                *slot = slot.wrapping_add(s);
+            for slot in &mut lanes {
+                *slot = slot.wrapping_add(step);
             }
         }
     }
-    a.iter().fold(0u64, |acc, &v| acc ^ v)
+    lanes
+        .iter()
+        .fold(0u64, |accumulator, &value| accumulator ^ value)
 }
 
 #[inline(never)]
 fn bench_shift_dep(iters: usize) -> u64 {
-    let mut x = black_box(0x1234_5678_9abc_def1u64);
-    let r = black_box(7u32);
+    let mut value = black_box(0x1234_5678_9abc_def1u64);
+    let rotation = black_box(7u32);
     for _ in 0..iters {
         for _ in 0..16 {
-            x = x.rotate_right(r);
+            value = value.rotate_right(rotation);
         }
     }
-    x
+    value
 }
 
 #[inline(never)]
 fn bench_shift_tput(iters: usize) -> u64 {
-    let r = black_box(7u32);
-    let mut a = [
+    let rotation = black_box(7u32);
+    let mut lanes = [
         black_box(0x11u64),
         black_box(0x22u64),
         black_box(0x33u64),
@@ -463,120 +469,126 @@ fn bench_shift_tput(iters: usize) -> u64 {
     ];
     for _ in 0..iters {
         for _ in 0..4 {
-            for slot in &mut a {
-                *slot = slot.rotate_right(r);
+            for slot in &mut lanes {
+                *slot = slot.rotate_right(rotation);
             }
         }
     }
-    a.iter().fold(0u64, |acc, &v| acc ^ v)
+    lanes
+        .iter()
+        .fold(0u64, |accumulator, &value| accumulator ^ value)
 }
 
 #[inline(never)]
 fn bench_mul_dep(iters: usize) -> u64 {
-    let mut x = black_box(0x9e37_79b9_7f4a_7c15u64);
-    let mut y = black_box(0xbf58_476d_1ce4_e5b9u64);
+    let mut left = black_box(0x9e37_79b9_7f4a_7c15u64);
+    let mut right = black_box(0xbf58_476d_1ce4_e5b9u64);
     for _ in 0..iters {
         for _ in 0..8 {
-            x = x.wrapping_mul(y);
-            y = y.wrapping_mul(x);
+            left = left.wrapping_mul(right);
+            right = right.wrapping_mul(left);
         }
     }
-    x ^ y
+    left ^ right
 }
 
 #[inline(never)]
 fn bench_mul_tput(iters: usize) -> u64 {
-    let mut a0 = black_box(3u64);
-    let mut a1 = black_box(5u64);
-    let mut a2 = black_box(7u64);
-    let mut a3 = black_box(9u64);
-    let mut a4 = black_box(11u64);
-    let mut a5 = black_box(13u64);
-    let mut a6 = black_box(15u64);
-    let mut a7 = black_box(17u64);
-    let mut m = black_box(0x9e37_79b9_7f4a_7c15u64);
+    let mut lane0 = black_box(3u64);
+    let mut lane1 = black_box(5u64);
+    let mut lane2 = black_box(7u64);
+    let mut lane3 = black_box(9u64);
+    let mut lane4 = black_box(11u64);
+    let mut lane5 = black_box(13u64);
+    let mut lane6 = black_box(15u64);
+    let mut lane7 = black_box(17u64);
+    let mut multiplier = black_box(0x9e37_79b9_7f4a_7c15u64);
     for _ in 0..iters {
-        // Vary `m` per unroll step so LLVM cannot fold `m^4`.
+        // Vary `multiplier` per unroll step so LLVM cannot fold `multiplier^4`.
         for _ in 0..4 {
-            m = m.wrapping_add(2);
-            a0 = a0.wrapping_mul(m);
-            a1 = a1.wrapping_mul(m);
-            a2 = a2.wrapping_mul(m);
-            a3 = a3.wrapping_mul(m);
-            a4 = a4.wrapping_mul(m);
-            a5 = a5.wrapping_mul(m);
-            a6 = a6.wrapping_mul(m);
-            a7 = a7.wrapping_mul(m);
+            multiplier = multiplier.wrapping_add(2);
+            lane0 = lane0.wrapping_mul(multiplier);
+            lane1 = lane1.wrapping_mul(multiplier);
+            lane2 = lane2.wrapping_mul(multiplier);
+            lane3 = lane3.wrapping_mul(multiplier);
+            lane4 = lane4.wrapping_mul(multiplier);
+            lane5 = lane5.wrapping_mul(multiplier);
+            lane6 = lane6.wrapping_mul(multiplier);
+            lane7 = lane7.wrapping_mul(multiplier);
         }
     }
-    a0 ^ a1 ^ a2 ^ a3 ^ a4 ^ a5 ^ a6 ^ a7
+    lane0 ^ lane1 ^ lane2 ^ lane3 ^ lane4 ^ lane5 ^ lane6 ^ lane7
 }
 
 #[inline(never)]
 fn bench_madd_dep(iters: usize) -> u64 {
-    let mut x = black_box(0x9e37_79b9_7f4a_7c15u64);
-    let mut y = black_box(0xbf58_476d_1ce4_e5b9u64);
-    let k1 = black_box(1u64);
-    let k2 = black_box(3u64);
+    let mut left = black_box(0x9e37_79b9_7f4a_7c15u64);
+    let mut right = black_box(0xbf58_476d_1ce4_e5b9u64);
+    let addend_left = black_box(1u64);
+    let addend_right = black_box(3u64);
     for _ in 0..iters {
         for _ in 0..8 {
-            x = x.wrapping_mul(y).wrapping_add(k1);
-            y = y.wrapping_mul(x).wrapping_add(k2);
+            left = left.wrapping_mul(right).wrapping_add(addend_left);
+            right = right.wrapping_mul(left).wrapping_add(addend_right);
         }
     }
-    x ^ y
+    left ^ right
 }
 
 #[inline(never)]
 fn bench_madd_tput(iters: usize) -> u64 {
-    let mut m = black_box(0x9e37_79b9_7f4a_7c15u64);
-    let k = black_box(0x1234_5678u64);
-    let mut a0 = black_box(3u64);
-    let mut a1 = black_box(5u64);
-    let mut a2 = black_box(7u64);
-    let mut a3 = black_box(9u64);
-    let mut a4 = black_box(11u64);
-    let mut a5 = black_box(13u64);
-    let mut a6 = black_box(15u64);
-    let mut a7 = black_box(17u64);
+    let mut multiplier = black_box(0x9e37_79b9_7f4a_7c15u64);
+    let addend = black_box(0x1234_5678u64);
+    let mut lane0 = black_box(3u64);
+    let mut lane1 = black_box(5u64);
+    let mut lane2 = black_box(7u64);
+    let mut lane3 = black_box(9u64);
+    let mut lane4 = black_box(11u64);
+    let mut lane5 = black_box(13u64);
+    let mut lane6 = black_box(15u64);
+    let mut lane7 = black_box(17u64);
     for _ in 0..iters {
         for _ in 0..4 {
-            m = m.wrapping_add(2);
-            a0 = a0.wrapping_mul(m).wrapping_add(k);
-            a1 = a1.wrapping_mul(m).wrapping_add(k);
-            a2 = a2.wrapping_mul(m).wrapping_add(k);
-            a3 = a3.wrapping_mul(m).wrapping_add(k);
-            a4 = a4.wrapping_mul(m).wrapping_add(k);
-            a5 = a5.wrapping_mul(m).wrapping_add(k);
-            a6 = a6.wrapping_mul(m).wrapping_add(k);
-            a7 = a7.wrapping_mul(m).wrapping_add(k);
+            multiplier = multiplier.wrapping_add(2);
+            lane0 = lane0.wrapping_mul(multiplier).wrapping_add(addend);
+            lane1 = lane1.wrapping_mul(multiplier).wrapping_add(addend);
+            lane2 = lane2.wrapping_mul(multiplier).wrapping_add(addend);
+            lane3 = lane3.wrapping_mul(multiplier).wrapping_add(addend);
+            lane4 = lane4.wrapping_mul(multiplier).wrapping_add(addend);
+            lane5 = lane5.wrapping_mul(multiplier).wrapping_add(addend);
+            lane6 = lane6.wrapping_mul(multiplier).wrapping_add(addend);
+            lane7 = lane7.wrapping_mul(multiplier).wrapping_add(addend);
         }
     }
-    a0 ^ a1 ^ a2 ^ a3 ^ a4 ^ a5 ^ a6 ^ a7
+    lane0 ^ lane1 ^ lane2 ^ lane3 ^ lane4 ^ lane5 ^ lane6 ^ lane7
 }
 
 #[inline(never)]
 fn bench_select_dep(iters: usize) -> u64 {
-    let mut x = black_box(0x1234_5678_9abc_def1u64);
+    let mut value = black_box(0x1234_5678_9abc_def1u64);
     let thresh = black_box(0x8000_0000_0000_0000u64);
-    let a = black_box(0x9e37_79b9_7f4a_7c15u64);
-    let b = black_box(0xbf58_476d_1ce4_e5b9u64);
+    let true_step = black_box(0x9e37_79b9_7f4a_7c15u64);
+    let false_step = black_box(0xbf58_476d_1ce4_e5b9u64);
     for _ in 0..iters {
         for _ in 0..16 {
-            let t = x.wrapping_add(a);
-            let f = x.wrapping_add(b);
-            x = if x < thresh { t } else { f };
+            let when_true = value.wrapping_add(true_step);
+            let when_false = value.wrapping_add(false_step);
+            value = if value < thresh {
+                when_true
+            } else {
+                when_false
+            };
         }
     }
-    x
+    value
 }
 
 #[inline(never)]
 fn bench_select_tput(iters: usize) -> u64 {
     let thresh = black_box(0x8000_0000_0000_0000u64);
-    let k1 = black_box(0x9e37_79b9u64);
-    let k2 = black_box(0xbf58_476du64);
-    let mut a = [
+    let true_step = black_box(0x9e37_79b9u64);
+    let false_step = black_box(0xbf58_476du64);
+    let mut lanes = [
         black_box(1u64),
         black_box(2u64),
         black_box(3u64),
@@ -588,74 +600,80 @@ fn bench_select_tput(iters: usize) -> u64 {
     ];
     for _ in 0..iters {
         for _ in 0..4 {
-            for slot in &mut a {
-                let t = slot.wrapping_add(k1);
-                let f = slot.wrapping_add(k2);
-                *slot = if *slot < thresh { t } else { f };
+            for slot in &mut lanes {
+                let when_true = slot.wrapping_add(true_step);
+                let when_false = slot.wrapping_add(false_step);
+                *slot = if *slot < thresh {
+                    when_true
+                } else {
+                    when_false
+                };
             }
         }
     }
-    a.iter().fold(0u64, |acc, &v| acc ^ v)
+    lanes
+        .iter()
+        .fold(0u64, |accumulator, &value| accumulator ^ value)
 }
 
 #[inline(always)]
-fn v8_add(a: [i16; 8], b: [i16; 8]) -> [i16; 8] {
+fn v8_add(left: [i16; 8], right: [i16; 8]) -> [i16; 8] {
     [
-        a[0].wrapping_add(b[0]),
-        a[1].wrapping_add(b[1]),
-        a[2].wrapping_add(b[2]),
-        a[3].wrapping_add(b[3]),
-        a[4].wrapping_add(b[4]),
-        a[5].wrapping_add(b[5]),
-        a[6].wrapping_add(b[6]),
-        a[7].wrapping_add(b[7]),
+        left[0].wrapping_add(right[0]),
+        left[1].wrapping_add(right[1]),
+        left[2].wrapping_add(right[2]),
+        left[3].wrapping_add(right[3]),
+        left[4].wrapping_add(right[4]),
+        left[5].wrapping_add(right[5]),
+        left[6].wrapping_add(right[6]),
+        left[7].wrapping_add(right[7]),
     ]
 }
 
 #[inline(always)]
-fn v8_mul(a: [i16; 8], b: [i16; 8]) -> [i16; 8] {
+fn v8_mul(left: [i16; 8], right: [i16; 8]) -> [i16; 8] {
     [
-        a[0].wrapping_mul(b[0]),
-        a[1].wrapping_mul(b[1]),
-        a[2].wrapping_mul(b[2]),
-        a[3].wrapping_mul(b[3]),
-        a[4].wrapping_mul(b[4]),
-        a[5].wrapping_mul(b[5]),
-        a[6].wrapping_mul(b[6]),
-        a[7].wrapping_mul(b[7]),
+        left[0].wrapping_mul(right[0]),
+        left[1].wrapping_mul(right[1]),
+        left[2].wrapping_mul(right[2]),
+        left[3].wrapping_mul(right[3]),
+        left[4].wrapping_mul(right[4]),
+        left[5].wrapping_mul(right[5]),
+        left[6].wrapping_mul(right[6]),
+        left[7].wrapping_mul(right[7]),
     ]
 }
 
 #[inline(always)]
-fn v8_mla(a: [i16; 8], b: [i16; 8], c: [i16; 8]) -> [i16; 8] {
+fn v8_mla(left: [i16; 8], right: [i16; 8], addend: [i16; 8]) -> [i16; 8] {
     [
-        a[0].wrapping_mul(b[0]).wrapping_add(c[0]),
-        a[1].wrapping_mul(b[1]).wrapping_add(c[1]),
-        a[2].wrapping_mul(b[2]).wrapping_add(c[2]),
-        a[3].wrapping_mul(b[3]).wrapping_add(c[3]),
-        a[4].wrapping_mul(b[4]).wrapping_add(c[4]),
-        a[5].wrapping_mul(b[5]).wrapping_add(c[5]),
-        a[6].wrapping_mul(b[6]).wrapping_add(c[6]),
-        a[7].wrapping_mul(b[7]).wrapping_add(c[7]),
+        left[0].wrapping_mul(right[0]).wrapping_add(addend[0]),
+        left[1].wrapping_mul(right[1]).wrapping_add(addend[1]),
+        left[2].wrapping_mul(right[2]).wrapping_add(addend[2]),
+        left[3].wrapping_mul(right[3]).wrapping_add(addend[3]),
+        left[4].wrapping_mul(right[4]).wrapping_add(addend[4]),
+        left[5].wrapping_mul(right[5]).wrapping_add(addend[5]),
+        left[6].wrapping_mul(right[6]).wrapping_add(addend[6]),
+        left[7].wrapping_mul(right[7]).wrapping_add(addend[7]),
     ]
 }
 
 #[inline(never)]
 fn bench_simd_i16x8_add_dep(iters: usize) -> u64 {
-    let mut a = black_box([1i16, 2, 3, 4, 5, 6, 7, 8]);
-    let mut b = black_box([9i16, 10, 11, 12, 13, 14, 15, 16]);
+    let mut left = black_box([1i16, 2, 3, 4, 5, 6, 7, 8]);
+    let mut right = black_box([9i16, 10, 11, 12, 13, 14, 15, 16]);
     for _ in 0..iters {
         for _ in 0..8 {
-            a = v8_add(a, b);
-            b = v8_add(b, a);
+            left = v8_add(left, right);
+            right = v8_add(right, left);
         }
     }
-    (a[0] as u64) ^ (b[7] as u64)
+    (left[0] as u64) ^ (right[7] as u64)
 }
 
 #[inline(never)]
 fn bench_simd_i16x8_add_tput(iters: usize) -> u64 {
-    let mut k = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
+    let mut addend = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
     let inc = black_box([1i16; 8]);
     let mut v0 = black_box([1i16; 8]);
     let mut v1 = black_box([2i16; 8]);
@@ -667,15 +685,15 @@ fn bench_simd_i16x8_add_tput(iters: usize) -> u64 {
     let mut v7 = black_box([8i16; 8]);
     for _ in 0..iters {
         for _ in 0..4 {
-            k = v8_add(k, inc);
-            v0 = v8_add(v0, k);
-            v1 = v8_add(v1, k);
-            v2 = v8_add(v2, k);
-            v3 = v8_add(v3, k);
-            v4 = v8_add(v4, k);
-            v5 = v8_add(v5, k);
-            v6 = v8_add(v6, k);
-            v7 = v8_add(v7, k);
+            addend = v8_add(addend, inc);
+            v0 = v8_add(v0, addend);
+            v1 = v8_add(v1, addend);
+            v2 = v8_add(v2, addend);
+            v3 = v8_add(v3, addend);
+            v4 = v8_add(v4, addend);
+            v5 = v8_add(v5, addend);
+            v6 = v8_add(v6, addend);
+            v7 = v8_add(v7, addend);
         }
     }
     (v0[0] ^ v1[0] ^ v2[0] ^ v3[0] ^ v4[0] ^ v5[0] ^ v6[0] ^ v7[0]) as u64
@@ -683,20 +701,20 @@ fn bench_simd_i16x8_add_tput(iters: usize) -> u64 {
 
 #[inline(never)]
 fn bench_simd_i16x8_mul_dep(iters: usize) -> u64 {
-    let mut a = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
-    let mut b = black_box([19i16, 21, 23, 25, 27, 29, 31, 33]);
+    let mut left = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
+    let mut right = black_box([19i16, 21, 23, 25, 27, 29, 31, 33]);
     for _ in 0..iters {
         for _ in 0..8 {
-            a = v8_mul(a, b);
-            b = v8_mul(b, a);
+            left = v8_mul(left, right);
+            right = v8_mul(right, left);
         }
     }
-    (a[0] as u64) ^ (b[7] as u64)
+    (left[0] as u64) ^ (right[7] as u64)
 }
 
 #[inline(never)]
 fn bench_simd_i16x8_mul_tput(iters: usize) -> u64 {
-    let mut k = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
+    let mut factor = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
     let inc = black_box([2i16; 8]);
     let mut v0 = black_box([3i16; 8]);
     let mut v1 = black_box([5i16; 8]);
@@ -708,15 +726,15 @@ fn bench_simd_i16x8_mul_tput(iters: usize) -> u64 {
     let mut v7 = black_box([17i16; 8]);
     for _ in 0..iters {
         for _ in 0..4 {
-            k = v8_add(k, inc);
-            v0 = v8_mul(v0, k);
-            v1 = v8_mul(v1, k);
-            v2 = v8_mul(v2, k);
-            v3 = v8_mul(v3, k);
-            v4 = v8_mul(v4, k);
-            v5 = v8_mul(v5, k);
-            v6 = v8_mul(v6, k);
-            v7 = v8_mul(v7, k);
+            factor = v8_add(factor, inc);
+            v0 = v8_mul(v0, factor);
+            v1 = v8_mul(v1, factor);
+            v2 = v8_mul(v2, factor);
+            v3 = v8_mul(v3, factor);
+            v4 = v8_mul(v4, factor);
+            v5 = v8_mul(v5, factor);
+            v6 = v8_mul(v6, factor);
+            v7 = v8_mul(v7, factor);
         }
     }
     (v0[0] ^ v1[0] ^ v2[0] ^ v3[0] ^ v4[0] ^ v5[0] ^ v6[0] ^ v7[0]) as u64
@@ -724,23 +742,23 @@ fn bench_simd_i16x8_mul_tput(iters: usize) -> u64 {
 
 #[inline(never)]
 fn bench_simd_i16x8_mla_dep(iters: usize) -> u64 {
-    let mut a = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
-    let mut b = black_box([19i16, 21, 23, 25, 27, 29, 31, 33]);
-    let k = black_box([1i16, 3, 5, 7, 9, 11, 13, 15]);
+    let mut left = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
+    let mut right = black_box([19i16, 21, 23, 25, 27, 29, 31, 33]);
+    let addend = black_box([1i16, 3, 5, 7, 9, 11, 13, 15]);
     for _ in 0..iters {
         for _ in 0..8 {
-            a = v8_mla(a, b, k);
-            b = v8_mla(b, a, k);
+            left = v8_mla(left, right, addend);
+            right = v8_mla(right, left, addend);
         }
     }
-    (a[0] as u64) ^ (b[7] as u64)
+    (left[0] as u64) ^ (right[7] as u64)
 }
 
 #[inline(never)]
 fn bench_simd_i16x8_mla_tput(iters: usize) -> u64 {
-    let mut m = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
+    let mut multiplier = black_box([3i16, 5, 7, 9, 11, 13, 15, 17]);
     let inc = black_box([2i16; 8]);
-    let k = black_box([1i16, 2, 3, 4, 5, 6, 7, 8]);
+    let addend = black_box([1i16, 2, 3, 4, 5, 6, 7, 8]);
     let mut v0 = black_box([3i16; 8]);
     let mut v1 = black_box([5i16; 8]);
     let mut v2 = black_box([7i16; 8]);
@@ -751,15 +769,15 @@ fn bench_simd_i16x8_mla_tput(iters: usize) -> u64 {
     let mut v7 = black_box([17i16; 8]);
     for _ in 0..iters {
         for _ in 0..4 {
-            m = v8_add(m, inc);
-            v0 = v8_mla(v0, m, k);
-            v1 = v8_mla(v1, m, k);
-            v2 = v8_mla(v2, m, k);
-            v3 = v8_mla(v3, m, k);
-            v4 = v8_mla(v4, m, k);
-            v5 = v8_mla(v5, m, k);
-            v6 = v8_mla(v6, m, k);
-            v7 = v8_mla(v7, m, k);
+            multiplier = v8_add(multiplier, inc);
+            v0 = v8_mla(v0, multiplier, addend);
+            v1 = v8_mla(v1, multiplier, addend);
+            v2 = v8_mla(v2, multiplier, addend);
+            v3 = v8_mla(v3, multiplier, addend);
+            v4 = v8_mla(v4, multiplier, addend);
+            v5 = v8_mla(v5, multiplier, addend);
+            v6 = v8_mla(v6, multiplier, addend);
+            v7 = v8_mla(v7, multiplier, addend);
         }
     }
     (v0[0] ^ v1[0] ^ v2[0] ^ v3[0] ^ v4[0] ^ v5[0] ^ v6[0] ^ v7[0]) as u64
@@ -768,74 +786,77 @@ fn bench_simd_i16x8_mla_tput(iters: usize) -> u64 {
 #[inline(never)]
 fn bench_simd_f32x4_add_dep(iters: usize) -> u64 {
     // Period-6 bounded recurrence: `(a, b) -> (a + b, b - (a + b))` stays finite.
-    let mut a = black_box([1.0f32, 2.0, 3.0, 4.0]);
-    let mut b = black_box([0.5f32, 1.5, 2.5, 3.5]);
+    let mut left = black_box([1.0f32, 2.0, 3.0, 4.0]);
+    let mut right = black_box([0.5f32, 1.5, 2.5, 3.5]);
     for _ in 0..iters {
         for _ in 0..8 {
-            for i in 0..4 {
-                a[i] += b[i];
+            for lane_index in 0..4 {
+                left[lane_index] += right[lane_index];
             }
-            for i in 0..4 {
-                b[i] -= a[i];
+            for lane_index in 0..4 {
+                right[lane_index] -= left[lane_index];
             }
         }
     }
-    u64::from(a[0].to_bits()) ^ u64::from(b[3].to_bits())
+    u64::from(left[0].to_bits()) ^ u64::from(right[3].to_bits())
 }
 
 #[inline(never)]
 fn bench_simd_f32x4_add_tput(iters: usize) -> u64 {
-    let k = black_box([0.25f32, 0.5, 0.75, 1.0]);
+    let addend = black_box([0.25f32, 0.5, 0.75, 1.0]);
     let mut lanes = [black_box([1.0f32; 4]); 8];
     for _ in 0..iters {
         for _ in 0..4 {
-            for v in &mut lanes {
-                for i in 0..4 {
-                    v[i] += k[i];
+            for vector in &mut lanes {
+                for lane_index in 0..4 {
+                    vector[lane_index] += addend[lane_index];
                 }
             }
         }
     }
-    lanes
-        .iter()
-        .fold(0u64, |acc, v| acc ^ u64::from(v[0].to_bits()))
+    lanes.iter().fold(0u64, |accumulator, vector| {
+        accumulator ^ u64::from(vector[0].to_bits())
+    })
 }
 
 #[inline(never)]
 fn bench_simd_f32x4_fma_dep(iters: usize) -> u64 {
-    let mut a = black_box([1.0f32, 2.0, 3.0, 4.0]);
-    let mut b = black_box([0.5f32, 1.5, 2.5, 3.5]);
-    let m = black_box([0.5f32; 4]);
+    let mut left = black_box([1.0f32, 2.0, 3.0, 4.0]);
+    let mut right = black_box([0.5f32, 1.5, 2.5, 3.5]);
+    let multiplier = black_box([0.5f32; 4]);
     for _ in 0..iters {
         for _ in 0..8 {
-            for i in 0..4 {
-                a[i] = a[i].mul_add(m[i], b[i]);
+            for lane_index in 0..4 {
+                left[lane_index] =
+                    left[lane_index].mul_add(multiplier[lane_index], right[lane_index]);
             }
-            for i in 0..4 {
-                b[i] = b[i].mul_add(m[i], -a[i]);
+            for lane_index in 0..4 {
+                right[lane_index] =
+                    right[lane_index].mul_add(multiplier[lane_index], -left[lane_index]);
             }
         }
     }
-    u64::from(a[0].to_bits()) ^ u64::from(b[3].to_bits())
+    u64::from(left[0].to_bits()) ^ u64::from(right[3].to_bits())
 }
 
 #[inline(never)]
 fn bench_simd_f32x4_fma_tput(iters: usize) -> u64 {
-    let m = black_box([0.5f32; 4]);
-    let k = black_box([0.25f32, 0.5, 0.75, 1.0]);
+    let multiplier = black_box([0.5f32; 4]);
+    let addend = black_box([0.25f32, 0.5, 0.75, 1.0]);
     let mut lanes = [black_box([1.0f32; 4]); 8];
     for _ in 0..iters {
         for _ in 0..4 {
-            for v in &mut lanes {
-                for i in 0..4 {
-                    v[i] = v[i].mul_add(m[i], k[i]);
+            for vector in &mut lanes {
+                for lane_index in 0..4 {
+                    vector[lane_index] =
+                        vector[lane_index].mul_add(multiplier[lane_index], addend[lane_index]);
                 }
             }
         }
     }
-    lanes
-        .iter()
-        .fold(0u64, |acc, v| acc ^ u64::from(v[0].to_bits()))
+    lanes.iter().fold(0u64, |accumulator, vector| {
+        accumulator ^ u64::from(vector[0].to_bits())
+    })
 }
 
 #[inline(never)]
@@ -844,8 +865,8 @@ fn bench_spill_roundtrip(iters: usize) -> u64 {
     let step = black_box(1u64);
     for _ in 0..iters {
         for _ in 0..16 {
-            let p = black_box(&mut slot);
-            *p = p.wrapping_add(step);
+            let slot_reference = black_box(&mut slot);
+            *slot_reference = slot_reference.wrapping_add(step);
         }
     }
     slot
@@ -868,18 +889,19 @@ mod tests {
             "spill_roundtrip_cycles must be >= 1.0, got {}",
             report.spill_roundtrip_cycles
         );
-        for m in report.measurements() {
+        for measurement in report.measurements() {
             assert!(
-                m.min_ns_per_op > 0.0 && m.min_ns_per_op.is_finite(),
+                measurement.min_ns_per_op > 0.0 && measurement.min_ns_per_op.is_finite(),
                 "{} min_ns_per_op invalid: {}",
-                m.name,
-                m.min_ns_per_op
+                measurement.name,
+                measurement.min_ns_per_op
             );
             assert!(
-                m.quantized.latency >= 1 && m.quantized.cycles_per_issue_quarter_cycles >= 1,
+                measurement.quantized.latency >= 1
+                    && measurement.quantized.cycles_per_issue_quarter_cycles >= 1,
                 "{} quantized cost must be non-zero: {:?}",
-                m.name,
-                m.quantized
+                measurement.name,
+                measurement.quantized
             );
         }
         let rust_const = report.format_rust_const("CALIBRATED_HOST");

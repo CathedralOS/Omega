@@ -458,10 +458,10 @@ impl DeadTailCutoff {
         place: semantic_vocabulary::PlaceId,
         at: DescriptorPosition,
     ) -> bool {
-        let Some(idx) = usize::try_from(place.get() - 1).ok() else {
+        let Some(place_index) = usize::try_from(place.get() - 1).ok() else {
             return false;
         };
-        let Some(Some((block, stop_ordinal))) = self.stops.get(idx).copied() else {
+        let Some(Some((block, stop_ordinal))) = self.stops.get(place_index).copied() else {
             return false;
         };
         at.0 == block && at.1 >= stop_ordinal
@@ -568,9 +568,9 @@ pub(super) fn location_live_positions_compact_indexed(
     LIVE_POSITIONS_SCRATCH
         .try_with(|cell| match cell.try_borrow_mut() {
             Ok(mut scratch) => {
-                let res = run(&mut scratch);
+                let compact_result = run(&mut scratch);
                 scratch.release_oversized();
-                Some(res)
+                Some(compact_result)
             }
             Err(_) => None,
         })
@@ -642,8 +642,10 @@ fn demanded_names(
     positions: &[DescriptorPosition],
 ) -> LocationsByPosition {
     debug_assert!(scratch.pending.is_empty());
-    for (id, &pos) in scratch.occ_pos.iter().enumerate() {
-        if scratch.observed[id] || scratch.escaped_pos_stamp[pos as usize] == scratch.stamp {
+    for (id, &position_index) in scratch.occ_pos.iter().enumerate() {
+        if scratch.observed[id]
+            || scratch.escaped_pos_stamp[position_index as usize] == scratch.stamp
+        {
             scratch.pending.push(id as u32);
         }
     }
@@ -652,10 +654,10 @@ fn demanded_names(
         .sort_unstable_by_key(|&id| scratch.occ_pos[id as usize]);
     let mut names = LocationsByPosition::new();
     for id in scratch.pending.drain(..) {
-        let pos = scratch.occ_pos[id as usize];
+        let position_index = scratch.occ_pos[id as usize];
         let loc = scratch.occ_loc[id as usize];
         names
-            .entry_or_default(positions[pos as usize])
+            .entry_or_default(positions[position_index as usize])
             .insert(scratch.locs[loc as usize].clone());
     }
     names
@@ -759,8 +761,8 @@ fn run_live_positions_with_scratch(
             if edge.is_plain_fallthrough() {
                 for out_i in 0..out_count {
                     let out_loc = scratch.outputs[out_i];
-                    if cutoff.is_some_and(|c| {
-                        c.stops_after(scratch.locs[out_loc as usize].root, position)
+                    if cutoff.is_some_and(|dead_tail_cutoff| {
+                        dead_tail_cutoff.stops_after(scratch.locs[out_loc as usize].root, position)
                     }) {
                         continue;
                     }
@@ -774,9 +776,9 @@ fn run_live_positions_with_scratch(
             }
             for out_i in 0..out_count {
                 let out_loc = scratch.outputs[out_i];
-                if cutoff
-                    .is_some_and(|c| c.stops_after(scratch.locs[out_loc as usize].root, position))
-                {
+                if cutoff.is_some_and(|dead_tail_cutoff| {
+                    dead_tail_cutoff.stops_after(scratch.locs[out_loc as usize].root, position)
+                }) {
                     continue;
                 }
                 let destinations: Vec<DescriptorLocation> = {
@@ -816,9 +818,9 @@ fn run_live_positions_with_scratch(
         scratch.mark_live(pos_idx);
         let mut edge_idx = scratch.pred_head[occ_id as usize];
         while edge_idx != u32::MAX {
-            let src = scratch.pred_src[edge_idx as usize];
-            if !scratch.observed[src as usize] {
-                scratch.observations.push(src);
+            let source_occurrence = scratch.pred_src[edge_idx as usize];
+            if !scratch.observed[source_occurrence as usize] {
+                scratch.observations.push(source_occurrence);
             }
             edge_idx = scratch.pred_next[edge_idx as usize];
         }

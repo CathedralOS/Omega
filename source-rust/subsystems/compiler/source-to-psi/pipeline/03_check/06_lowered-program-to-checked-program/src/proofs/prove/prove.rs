@@ -1453,12 +1453,14 @@ fn shift_integer_value(
     delta: i128,
 ) -> Option<IntegerValue> {
     let shifted = match value {
-        IntegerValue::Signed(v) => IntegerValue::Signed(v.checked_sub(delta)?),
-        IntegerValue::Unsigned(v) => {
+        IntegerValue::Signed(signed_value) => {
+            IntegerValue::Signed(signed_value.checked_sub(delta)?)
+        }
+        IntegerValue::Unsigned(unsigned_value) => {
             let result = if delta >= 0 {
-                v.checked_sub(delta.unsigned_abs())?
+                unsigned_value.checked_sub(delta.unsigned_abs())?
             } else {
-                v.checked_add(delta.unsigned_abs())?
+                unsigned_value.checked_add(delta.unsigned_abs())?
             };
             IntegerValue::Unsigned(result)
         }
@@ -2098,7 +2100,8 @@ impl<'a> Prover<'a> {
         }
         candidates.truncate(INTERVAL_CANDIDATES);
         if candidates.len() > 1 {
-            candidates.sort_by(|a, b| integer.compare(*a, *b).unwrap_or(Ordering::Equal));
+            candidates
+                .sort_by(|left, right| integer.compare(*left, *right).unwrap_or(Ordering::Equal));
         }
         let effective_low = lower.unwrap_or(minimum);
         let effective_high = upper.unwrap_or(maximum);
@@ -2147,10 +2150,9 @@ impl<'a> Prover<'a> {
                         && !lower.is_some_and(|current| {
                             integer.compare(candidate, current) != Some(Ordering::Greater)
                         })
-                        && !models
-                            .iter()
-                            .flatten()
-                            .any(|v| integer.compare(*v, candidate) == Some(Ordering::Less))
+                        && !models.iter().flatten().any(|model_value| {
+                            integer.compare(*model_value, candidate) == Some(Ordering::Less)
+                        })
                 })
                 .collect();
             let mut prove_lower = |candidate: IntegerValue| -> bool {
@@ -2164,17 +2166,17 @@ impl<'a> Prover<'a> {
             if let Some(&weakest) = lower_candidates.first()
                 && prove_lower(weakest)
             {
-                let mut lo = 0usize;
-                let mut hi = lower_candidates.len();
-                while lo + 1 < hi {
-                    let mid = lo + (hi - lo) / 2;
+                let mut low_index = 0usize;
+                let mut high_index = lower_candidates.len();
+                while low_index + 1 < high_index {
+                    let mid = low_index + (high_index - low_index) / 2;
                     if prove_lower(lower_candidates[mid]) {
-                        lo = mid;
+                        low_index = mid;
                     } else {
-                        hi = mid;
+                        high_index = mid;
                     }
                 }
-                lower = Some(lower_candidates[lo]);
+                lower = Some(lower_candidates[low_index]);
             }
         }
 
@@ -2189,10 +2191,9 @@ impl<'a> Prover<'a> {
                         && !upper.is_some_and(|current| {
                             integer.compare(candidate, current) != Some(Ordering::Less)
                         })
-                        && !models
-                            .iter()
-                            .flatten()
-                            .any(|v| integer.compare(*v, candidate) == Some(Ordering::Greater))
+                        && !models.iter().flatten().any(|model_value| {
+                            integer.compare(*model_value, candidate) == Some(Ordering::Greater)
+                        })
                 })
                 .collect();
             let mut prove_upper = |candidate: IntegerValue| -> bool {
@@ -2206,17 +2207,17 @@ impl<'a> Prover<'a> {
             if let Some(&weakest) = upper_candidates.last()
                 && prove_upper(weakest)
             {
-                let mut lo = 0usize;
-                let mut hi = upper_candidates.len() - 1;
-                while lo < hi {
-                    let mid = lo + (hi - lo) / 2;
+                let mut low_index = 0usize;
+                let mut high_index = upper_candidates.len() - 1;
+                while low_index < high_index {
+                    let mid = low_index + (high_index - low_index) / 2;
                     if prove_upper(upper_candidates[mid]) {
-                        hi = mid;
+                        high_index = mid;
                     } else {
-                        lo = mid + 1;
+                        low_index = mid + 1;
                     }
                 }
-                upper = Some(upper_candidates[hi]);
+                upper = Some(upper_candidates[high_index]);
             }
         }
         (lower, upper)
@@ -2269,23 +2270,23 @@ impl<'a> Prover<'a> {
         };
         let lower = narrower(self.bound_literal(value, Direction::Lower), minimum);
         let upper = narrower(self.bound_literal(value, Direction::Upper), maximum);
-        let lo = lower.unwrap_or(minimum);
-        let hi = upper.unwrap_or(maximum);
+        let effective_low = lower.unwrap_or(minimum);
+        let effective_high = upper.unwrap_or(maximum);
         let to_bounded_u64 = |literal: IntegerValue| -> Option<u64> {
             let as_u64 = match literal {
-                IntegerValue::Unsigned(n) => u64::try_from(n).ok(),
-                IntegerValue::Signed(n) => u64::try_from(n).ok(),
+                IntegerValue::Unsigned(unsigned_value) => u64::try_from(unsigned_value).ok(),
+                IntegerValue::Signed(signed_value) => u64::try_from(signed_value).ok(),
             };
-            as_u64.filter(|&k| k < extent)
+            as_u64.filter(|&constant_value| constant_value < extent)
         };
-        if integer.compare(lo, hi) == Some(Ordering::Equal)
-            && let Some(k) = to_bounded_u64(lo)
+        if integer.compare(effective_low, effective_high) == Some(Ordering::Equal)
+            && let Some(constant_value) = to_bounded_u64(effective_low)
         {
-            return Some(k);
+            return Some(constant_value);
         }
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
-        if let Some(k) = self.linear_constant_u64(&subject, extent) {
-            return Some(k);
+        if let Some(constant_value) = self.linear_constant_u64(&subject, extent) {
+            return Some(constant_value);
         }
         if self.bound_facts().all_disjunctions().is_empty() {
             return None;

@@ -409,11 +409,11 @@ impl<'input> SideTableTyper<'input> {
                 return arg;
             };
             if arg_row.kind == TypeKind::GenericParam {
-                if let Some(pos) = identity
+                if let Some(param_position) = identity
                     .type_param_symbols
                     .iter()
                     .position(|&sym| sym != 0 && sym == arg_row.data_first)
-                    && let Some(&raw) = raw_args.get(pos)
+                    && let Some(&raw) = raw_args.get(param_position)
                     && let Some(ty) = TypeId::new(raw)
                 {
                     return ty;
@@ -469,13 +469,13 @@ impl<'input> SideTableTyper<'input> {
                     ));
                 }
                 if let Some(sym) = self.resolved.expression_symbol(self.dense_index, expr)
-                    && let Some(val) = self
+                    && let Some(const_value) = self
                         .const_values_by_symbol
                         .get(sym.raw().saturating_sub(1) as usize)
                         .copied()
                         .flatten()
                 {
-                    return Some(super::AffineLinearExpr::from_const(val as i128));
+                    return Some(super::AffineLinearExpr::from_const(const_value as i128));
                 }
                 None
             }
@@ -543,8 +543,8 @@ impl<'input> SideTableTyper<'input> {
         let row = self.typed.type_pool.row(ty)?;
         match row.kind {
             TypeKind::ConstInteger => {
-                let val = self.typed.type_pool.const_u64_value(ty)?;
-                Some(super::AffineLinearExpr::from_const(val as i128))
+                let const_value = self.typed.type_pool.const_u64_value(ty)?;
+                Some(super::AffineLinearExpr::from_const(const_value as i128))
             }
             TypeKind::GenericParam => {
                 let param_sym = row.data_first;
@@ -649,8 +649,9 @@ impl<'input> SideTableTyper<'input> {
         let message = if actual_row.data_second == REFERENCE_ACCESS_SHARED
             && self
                 .type_multiplicity(expected, 0)
-                .is_some_and(|m| m != language_core::Multiplicity::Unrestricted)
-        {
+                .is_some_and(|multiplicity| {
+                    multiplicity != language_core::Multiplicity::Unrestricted
+                }) {
             "cannot move a non-copyable value out of non-mutable borrowed storage".into()
         } else {
             "this value is a reference. Omega never inserts a dereference. Use `$` to read the referenced value (TypeMismatch)".into()
@@ -742,7 +743,7 @@ impl<'input> SideTableTyper<'input> {
         };
         let exponent: i64 = match exponent_text {
             Some(exp) => {
-                let cleaned: String = exp.chars().filter(|ch| *ch != '_').collect();
+                let cleaned: String = exp.chars().filter(|character| *character != '_').collect();
                 let Ok(value) = cleaned.parse::<i64>() else {
                     return false;
                 };
@@ -1113,27 +1114,35 @@ impl<'input> SideTableTyper<'input> {
                             .arguments_slice(act_peeled_row.data_second, act_peeled_row.data_third);
                         let owner_sym = exp_peeled_row.data_first;
                         exp_args.iter().zip(act_args.iter()).enumerate().all(
-                            |(idx, (&e_raw, &a_raw))| match (TypeId::new(e_raw), TypeId::new(a_raw))
-                            {
-                                (Some(e), Some(a)) => {
-                                    let is_const_param =
-                                        self.generic_params.is_const_param(owner_sym, idx as u32);
+                            |(arg_index, (&e_raw, &a_raw))| match (
+                                TypeId::new(e_raw),
+                                TypeId::new(a_raw),
+                            ) {
+                                (Some(expected_arg), Some(actual_arg)) => {
+                                    let is_const_param = self
+                                        .generic_params
+                                        .is_const_param(owner_sym, arg_index as u32);
                                     if is_const_param {
-                                        return self.const_arguments_compatible(e, a);
+                                        return self
+                                            .const_arguments_compatible(expected_arg, actual_arg);
                                     }
                                     let const_int_compat = matches!(
                                         (
-                                            self.typed.type_pool.kind(e),
-                                            self.typed.type_pool.kind(a),
+                                            self.typed.type_pool.kind(expected_arg),
+                                            self.typed.type_pool.kind(actual_arg),
                                         ),
                                         (Some(TypeKind::ConstInteger), Some(TypeKind::Int))
                                             | (Some(TypeKind::Int), Some(TypeKind::ConstInteger))
                                     );
-                                    e == a
+                                    expected_arg == actual_arg
                                         || const_int_compat
-                                        || self.is_generic_parameter_type(e)
-                                        || self.is_generic_parameter_type(a)
-                                        || self.types_compatible_for_conformance(e, a, 0)
+                                        || self.is_generic_parameter_type(expected_arg)
+                                        || self.is_generic_parameter_type(actual_arg)
+                                        || self.types_compatible_for_conformance(
+                                            expected_arg,
+                                            actual_arg,
+                                            0,
+                                        )
                                 }
                                 (None, _) | (_, None) => false,
                             },
@@ -1226,41 +1235,43 @@ impl<'input> SideTableTyper<'input> {
             && let Some(carrier_ty) = TypeId::new(carrier_raw)
             && self.overload_argument_compatible(carrier_ty, actual, 0)
         {
-            let const_args_match = if let (Some(cr), Some(ar)) = (
-                self.typed.type_pool.row(carrier_ty),
-                self.typed.type_pool.row(actual),
-            ) && cr.kind == TypeKind::GenericInstance
-                && ar.kind == TypeKind::GenericInstance
-                && cr.data_first == ar.data_first
-                && cr.data_third == ar.data_third
-            {
-                let owner_sym = cr.data_first;
-                let exp_args = self
-                    .typed
-                    .type_pool
-                    .arguments_slice(cr.data_second, cr.data_third);
-                let act_args = self
-                    .typed
-                    .type_pool
-                    .arguments_slice(ar.data_second, ar.data_third);
-                exp_args
-                    .iter()
-                    .zip(act_args)
-                    .enumerate()
-                    .all(|(idx, (&e_raw, &a_raw))| {
-                        let is_const_param =
-                            self.generic_params.is_const_param(owner_sym, idx as u32);
-                        if !is_const_param {
-                            return true;
-                        }
-                        match (TypeId::new(e_raw), TypeId::new(a_raw)) {
-                            (Some(e), Some(a)) => self.const_arguments_compatible(e, a),
-                            (None, _) | (_, None) => false,
-                        }
-                    })
-            } else {
-                true
-            };
+            let const_args_match =
+                if let (Some(cr), Some(ar)) = (
+                    self.typed.type_pool.row(carrier_ty),
+                    self.typed.type_pool.row(actual),
+                ) && cr.kind == TypeKind::GenericInstance
+                    && ar.kind == TypeKind::GenericInstance
+                    && cr.data_first == ar.data_first
+                    && cr.data_third == ar.data_third
+                {
+                    let owner_sym = cr.data_first;
+                    let exp_args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(cr.data_second, cr.data_third);
+                    let act_args = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(ar.data_second, ar.data_third);
+                    exp_args.iter().zip(act_args).enumerate().all(
+                        |(arg_index, (&e_raw, &a_raw))| {
+                            let is_const_param = self
+                                .generic_params
+                                .is_const_param(owner_sym, arg_index as u32);
+                            if !is_const_param {
+                                return true;
+                            }
+                            match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                                (Some(expected_arg), Some(actual_arg)) => {
+                                    self.const_arguments_compatible(expected_arg, actual_arg)
+                                }
+                                (None, _) | (_, None) => false,
+                            }
+                        },
+                    )
+                } else {
+                    true
+                };
             if const_args_match {
                 return Some(expected);
             }
@@ -1288,9 +1299,9 @@ impl<'input> SideTableTyper<'input> {
                 .typed
                 .type_pool
                 .arguments_slice(act_row.data_first, act_row.data_second);
-            let params_match = exp_params.iter().zip(act_params.iter()).all(|(&e, &a)| {
+            let params_match = exp_params.iter().zip(act_params.iter()).all(|(&expected_raw, &actual_raw)| {
                 matches!(
-                    (TypeId::new(e), TypeId::new(a)),
+                    (TypeId::new(expected_raw), TypeId::new(actual_raw)),
                     (Some(et), Some(at)) if self.callable_access_matches(et, at) && self.overload_argument_compatible(et, at, 0)
                 )
             });
@@ -2062,8 +2073,11 @@ impl<'input> SideTableTyper<'input> {
                     && cast.target_type.is_valid()
                     && let Some(domains) = self
                         .known_supplied_domains(cast.value)
-                        .filter(|d| !d.is_empty())
-                        .or_else(|| self.known_policy_domain(cast.value).map(|s| vec![s]))
+                        .filter(|domains| !domains.is_empty())
+                        .or_else(|| {
+                            self.known_policy_domain(cast.value)
+                                .map(|symbol| vec![symbol])
+                        })
                 {
                     let names: Vec<&str> = domains
                         .iter()
@@ -2747,10 +2761,10 @@ impl<'input> SideTableTyper<'input> {
                     range.end,
                     expected_type
                         .or(start_type)
-                        .filter(|&t| t != TypeId::UNTYPED_INT),
+                        .filter(|&ty| ty != TypeId::UNTYPED_INT),
                 );
                 start_type
-                    .filter(|&t| t != TypeId::UNTYPED_INT)
+                    .filter(|&ty| ty != TypeId::UNTYPED_INT)
                     .or(end_type)
                     .or(expected_type)
                     .or(Some(TypeId::U64))
@@ -3014,7 +3028,7 @@ impl<'input> SideTableTyper<'input> {
                     .type_references
                     .type_reference_handles(clause.signature.service_reaches)
                     .iter()
-                    .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                    .filter_map(|&reach_ref| self.resolved.type_symbol(self.dense_index, reach_ref))
             })
             .collect();
 
@@ -3062,7 +3076,7 @@ impl<'input> SideTableTyper<'input> {
                 .type_references
                 .type_reference_handles(sig.service_reaches)
                 .iter()
-                .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                .filter_map(|&reach_ref| self.resolved.type_symbol(self.dense_index, reach_ref))
                 .collect();
             if wildcard_reach_closed {
                 allowed_reaches = wildcard_allowed_reaches.clone();
@@ -3078,7 +3092,7 @@ impl<'input> SideTableTyper<'input> {
                     .type_references
                     .type_reference_handles(clause.signature.service_reaches)
                     .iter()
-                    .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                    .filter_map(|&reach_ref| self.resolved.type_symbol(self.dense_index, reach_ref))
                     .collect();
             }
             for field in self.ast.expressions.struct_fields(struct_literal.fields) {
@@ -3115,7 +3129,7 @@ impl<'input> SideTableTyper<'input> {
                 .type_references
                 .type_reference_handles(machine.service_reaches)
                 .iter()
-                .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                .filter_map(|&reach_ref| self.resolved.type_symbol(self.dense_index, reach_ref))
                 .collect();
         }
         if let Some(owner) = self.resolved.conformance_member_owner(symbol)
@@ -3139,7 +3153,9 @@ impl<'input> SideTableTyper<'input> {
                         .type_references
                         .type_reference_handles(machine.service_reaches)
                         .iter()
-                        .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                        .filter_map(|&reach_ref| {
+                            self.resolved.type_symbol(self.dense_index, reach_ref)
+                        })
                         .collect();
                 }
             }

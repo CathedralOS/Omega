@@ -143,11 +143,11 @@ impl<'a> Analysis<'a> {
                         .operations
                         .iter()
                         .enumerate()
-                        .find_map(|(at, op)| match &op.kind {
+                        .find_map(|(at, candidate)| match &candidate.kind {
                             terminal_psi::OperationKind::EstablishAccessReference {
                                 source,
                                 resident: None,
-                            } if origin_machine == machine && op.id == operation => {
+                            } if origin_machine == machine && candidate.id == operation => {
                                 Some((block.id, at, source))
                             }
                             _ => None,
@@ -263,8 +263,10 @@ impl<'a> Analysis<'a> {
             if left == right {
                 return IndexRelation::Equal;
             }
-            if let (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) = (left, right) {
-                return if a == b {
+            if let (IndexSelector::Fixed(left_index), IndexSelector::Fixed(right_index)) =
+                (left, right)
+            {
+                return if left_index == right_index {
                     IndexRelation::Equal
                 } else {
                     IndexRelation::NotEqual

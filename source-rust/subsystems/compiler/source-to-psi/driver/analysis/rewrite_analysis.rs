@@ -115,7 +115,7 @@ pub fn analyze_source_rewrites(
                 continue;
             }
             let origin = match call.site {
-                InvocationSite::Operation(op) => sources.operations.get(op),
+                InvocationSite::Operation(operation) => sources.operations.get(operation),
                 InvocationSite::ExternalCompletion(edge) | InvocationSite::InvokeNoNormal(edge) => {
                     sources.edges.get(edge)
                 }
@@ -288,7 +288,12 @@ pub fn recheck_staged_source_rewrites(
 
     let text_overrides: Vec<(SourceId, Arc<str>)> = overrides
         .iter()
-        .map(|o| (o.source_id, Arc::clone(&o.updated_source)))
+        .map(|override_entry| {
+            (
+                override_entry.source_id,
+                Arc::clone(&override_entry.updated_source),
+            )
+        })
         .collect();
     let updated_files = source
         .parsed
@@ -298,13 +303,21 @@ pub fn recheck_staged_source_rewrites(
 
     let mut deltas_by_source: Vec<(usize, &[(usize, usize, usize)])> = overrides
         .iter()
-        .map(|o| (o.source_id.0, o.edit_deltas.as_slice()))
+        .map(|override_entry| {
+            (
+                override_entry.source_id.0,
+                override_entry.edit_deltas.as_slice(),
+            )
+        })
         .collect();
     if deltas_by_source.len() > 1 {
         if !deltas_by_source.is_sorted_by_key(|&(id, _)| id) {
             deltas_by_source.sort_by_key(|&(id, _)| id);
         }
-        if deltas_by_source.windows(2).any(|w| w[0].0 == w[1].0) {
+        if deltas_by_source
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0)
+        {
             let mut write = 0;
             for read in 1..deltas_by_source.len() {
                 if deltas_by_source[write].0 == deltas_by_source[read].0 {
@@ -319,11 +332,11 @@ pub fn recheck_staged_source_rewrites(
     }
     let updated_by_identity: Vec<(&SourceFile, &[(usize, usize, usize)])> = overrides
         .iter()
-        .filter_map(|o| {
+        .filter_map(|override_entry| {
             updated_files
                 .selected_files()
-                .find(|f| f.source_id == o.source_id)
-                .map(|f| (f, o.edit_deltas.as_slice()))
+                .find(|file| file.source_id == override_entry.source_id)
+                .map(|file| (file, override_entry.edit_deltas.as_slice()))
         })
         .collect();
 
@@ -332,12 +345,14 @@ pub fn recheck_staged_source_rewrites(
     };
 
     let remap_source_span = |ss: SourceSpan| -> Result<SourceSpan, String> {
-        let Ok(pos) = deltas_by_source.binary_search_by_key(&ss.source_id.0, |&(id, _)| id) else {
+        let Ok(source_index) =
+            deltas_by_source.binary_search_by_key(&ss.source_id.0, |&(id, _)| id)
+        else {
             return Ok(ss);
         };
         Ok(SourceSpan::new(
             ss.source_id,
-            remap_span(ss.span, deltas_by_source[pos].1)?,
+            remap_span(ss.span, deltas_by_source[source_index].1)?,
         ))
     };
 
@@ -363,18 +378,18 @@ pub fn recheck_staged_source_rewrites(
     let remap_request =
         |req: &Arc<ProductDeclarationRequest>| -> Result<Arc<ProductDeclarationRequest>, String> {
             let mut cloned = (**req).clone();
-            let mut err: Option<String> = None;
+            let mut first_error: Option<String> = None;
             cloned.remap_source_spans(|ss| match remap_source_span(ss) {
                 Ok(mapped) => mapped,
-                Err(e) => {
-                    if err.is_none() {
-                        err = Some(e);
+                Err(remap_error) => {
+                    if first_error.is_none() {
+                        first_error = Some(remap_error);
                     }
                     ss
                 }
             });
-            if let Some(e) = err {
-                return Err(e);
+            if let Some(remap_error) = first_error {
+                return Err(remap_error);
             }
             Ok(Arc::new(cloned))
         };

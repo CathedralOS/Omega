@@ -1079,9 +1079,15 @@ fn match_rank_values(
     required: &mut Vec<DescriptorInterval>,
 ) -> Result<bool, &'static str> {
     let matched = match (expected, actual) {
-        (RankValue::Scalar(a), RankValue::Scalar(b)) => a == b,
-        (RankValue::Integer(a), RankValue::Integer(b)) => a == b,
-        (RankValue::Application(a), RankValue::Application(b)) => a == b,
+        (RankValue::Scalar(expected_value), RankValue::Scalar(actual_value)) => {
+            expected_value == actual_value
+        }
+        (RankValue::Integer(expected_value), RankValue::Integer(actual_value)) => {
+            expected_value == actual_value
+        }
+        (RankValue::Application(expected_value), RankValue::Application(actual_value)) => {
+            expected_value == actual_value
+        }
         (
             RankValue::Cast {
                 to: to_a,
@@ -1112,7 +1118,9 @@ fn match_rank_values(
                 operand: op_b,
             },
         ) => to_a == to_b && match_rank_values(op_a, op_b, required)?,
-        (RankValue::BitwiseNot(a), RankValue::BitwiseNot(b)) => match_rank_values(a, b, required)?,
+        (RankValue::BitwiseNot(expected_value), RankValue::BitwiseNot(actual_value)) => {
+            match_rank_values(expected_value, actual_value, required)?
+        }
         (
             RankValue::Binary {
                 op: op_a,
@@ -1199,8 +1207,8 @@ fn match_rank_values(
             if p_a != p_b || seg_a != seg_b || idx_a.len() != idx_b.len() {
                 return Ok(false);
             }
-            for (a, b) in idx_a.iter().zip(idx_b) {
-                if !match_rank_values(a, b, required)? {
+            for (expected_index, actual_index) in idx_a.iter().zip(idx_b) {
+                if !match_rank_values(expected_index, actual_index, required)? {
                     return Ok(false);
                 }
             }
@@ -1220,8 +1228,8 @@ fn match_rank_values(
             if c_a != c_b || args_a.len() != args_b.len() {
                 return Ok(false);
             }
-            for (a, b) in args_a.iter().zip(args_b) {
-                if !match_rank_values(a, b, required)? {
+            for (expected_argument, actual_argument) in args_a.iter().zip(args_b) {
+                if !match_rank_values(expected_argument, actual_argument, required)? {
                     return Ok(false);
                 }
             }
@@ -1441,7 +1449,7 @@ impl Normalize<'_> {
                     | OperationKind::IntegerBitwiseAnd { left, right }
                     | OperationKind::IntegerBitwiseOr { left, right }
                     | OperationKind::IntegerBitwiseXor { left, right } => {
-                        let op = match operation.kind {
+                        let binary_operator = match operation.kind {
                             OperationKind::ExactIntegerAdd { .. } => RankBinaryOp::ExactAdd,
                             OperationKind::SaturatingIntegerAdd { .. } => {
                                 RankBinaryOp::SaturatingAdd
@@ -1590,7 +1598,7 @@ impl Normalize<'_> {
                             | OperationKind::AtomicFence { .. } => unreachable!(),
                         };
                         Ok(RankValue::Binary {
-                            op,
+                            op: binary_operator,
                             left: Box::new(self.value(
                                 *left,
                                 substitution,
@@ -1623,7 +1631,7 @@ impl Normalize<'_> {
                         value: left,
                         count: right,
                     } => {
-                        let op = match operation.kind {
+                        let binary_operator = match operation.kind {
                             OperationKind::ExactIntegerShiftLeft { .. } => {
                                 RankBinaryOp::ExactShiftLeft
                             }
@@ -1756,7 +1764,7 @@ impl Normalize<'_> {
                             | OperationKind::AtomicFence { .. } => unreachable!(),
                         };
                         Ok(RankValue::Binary {
-                            op,
+                            op: binary_operator,
                             left: Box::new(self.value(
                                 *left,
                                 substitution,
@@ -1800,7 +1808,7 @@ impl Normalize<'_> {
                             | Trapping::Multiply { left, right }
                             | Trapping::Divide { left, right }
                             | Trapping::Remainder { left, right } => {
-                                let op = match *trapping {
+                                let binary_operator = match *trapping {
                                     Trapping::Add { .. } => RankBinaryOp::TrappingAdd,
                                     Trapping::Subtract { .. } => RankBinaryOp::TrappingSubtract,
                                     Trapping::Multiply { .. } => RankBinaryOp::TrappingMultiply,
@@ -1811,7 +1819,7 @@ impl Normalize<'_> {
                                     | Trapping::Convert { .. } => unreachable!(),
                                 };
                                 Ok(RankValue::Binary {
-                                    op,
+                                    op: binary_operator,
                                     left: Box::new(self.value(
                                         left,
                                         substitution,
@@ -1834,7 +1842,7 @@ impl Normalize<'_> {
                                 value: left,
                                 count: right,
                             } => {
-                                let op = match *trapping {
+                                let binary_operator = match *trapping {
                                     Trapping::ShiftLeft { .. } => RankBinaryOp::TrappingShiftLeft,
                                     Trapping::ShiftRight { .. } => RankBinaryOp::TrappingShiftRight,
                                     Trapping::Add { .. }
@@ -1845,7 +1853,7 @@ impl Normalize<'_> {
                                     | Trapping::Convert { .. } => unreachable!(),
                                 };
                                 Ok(RankValue::Binary {
-                                    op,
+                                    op: binary_operator,
                                     left: Box::new(self.value(
                                         left,
                                         substitution,

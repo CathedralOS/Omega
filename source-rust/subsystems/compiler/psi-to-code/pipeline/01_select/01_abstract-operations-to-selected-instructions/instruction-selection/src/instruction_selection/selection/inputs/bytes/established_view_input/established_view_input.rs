@@ -97,9 +97,9 @@ pub(crate) fn requires_descriptor(
                 | LegalizedScalarInstructionKind::PackedFloatBinary { left, right, .. } => {
                     left.place == place || right.place == place
                 }
-                LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
-                | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
-                    a.place == place || b.place == place || c.place == place
+                LegalizedScalarInstructionKind::PackedIntegerTernary { a: first_operand, b: second_operand, c: third_operand, .. }
+                | LegalizedScalarInstructionKind::PackedFloatTernary { a: first_operand, b: second_operand, c: third_operand, .. } => {
+                    first_operand.place == place || second_operand.place == place || third_operand.place == place
                 }
                 LegalizedScalarInstructionKind::StoreStructuralField { value, .. } => *value == place,
                 _ => false,

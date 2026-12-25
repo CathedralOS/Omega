@@ -105,9 +105,15 @@ fn package_field_paths(
                     input.field_type.as_structural(),
                     output.field_type.as_structural(),
                 ) {
-                    (Some(a), Some(b)) => {
-                        package_field_paths(types, a, b, ancestors, prefix_a, prefix_b, paths)?
-                    }
+                    (Some(input_type), Some(output_type)) => package_field_paths(
+                        types,
+                        input_type,
+                        output_type,
+                        ancestors,
+                        prefix_a,
+                        prefix_b,
+                        paths,
+                    )?,
                     (None, None) => paths.push((prefix_a.clone(), prefix_b.clone())),
                     _ => return None,
                 }
@@ -116,23 +122,29 @@ fn package_field_paths(
             }
         }
         (
-            StructuralTypeShape::FixedArray { element: a, length },
             StructuralTypeShape::FixedArray {
-                element: b,
+                element: input_element,
+                length,
+            },
+            StructuralTypeShape::FixedArray {
+                element: output_element,
                 length: size,
             },
         ) if length == size => {
             let mut elements = Vec::new();
             package_field_paths(
                 types,
-                *a,
-                *b,
+                *input_element,
+                *output_element,
                 ancestors,
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut elements,
             )?;
-            if elements.iter().all(|(a, b)| a == b) {
+            if elements
+                .iter()
+                .all(|(input_path, output_path)| input_path == output_path)
+            {
                 paths.push((prefix_a.clone(), prefix_b.clone()));
             } else {
                 // Use the same finite expansion admitted by descriptor dataflow.

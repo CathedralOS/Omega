@@ -507,7 +507,11 @@ impl FlowAdapter<'_> {
                     .is_ok()
             });
         let declaration = self.module.boundary_machine(boundary)?;
-        let preparation = match declaration.declaration.as_ref().map(|d| &d.execution) {
+        let preparation = match declaration
+            .declaration
+            .as_ref()
+            .map(|checked_declaration| &checked_declaration.execution)
+        {
             Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::Prepare
                 | language_core::sealed_intrinsics::ActivationOperation::StepFixed
@@ -594,8 +598,11 @@ impl FlowAdapter<'_> {
                     self.slot_kind,
                     DescriptorSlotKind::BorrowedStorage | DescriptorSlotKind::AccessOrigins
                 )
-                && !result.is_some_and(|r| {
-                    !plain_owned_shape_indexed(self.zeroed_cases.types(), r.structural_type)
+                && !result.is_some_and(|result_value| {
+                    !plain_owned_shape_indexed(
+                        self.zeroed_cases.types(),
+                        result_value.structural_type,
+                    )
                 })
             {
                 // The sealed park reads the stored reference, not the

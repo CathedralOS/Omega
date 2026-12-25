@@ -781,12 +781,12 @@ fn spec(
             let &[dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let d = resolve_ymm(physical, dst_id)?;
+            let destination = resolve_ymm(physical, dst_id)?;
             Ok(Vector256Spec {
                 instructions: vec![Insn::VpxorYmm {
-                    destination_ymm: d,
-                    left_ymm: d,
-                    right_ymm: d,
+                    destination_ymm: destination,
+                    left_ymm: destination,
+                    right_ymm: destination,
                 }],
                 reads: Vec::new(),
                 writes: vec![dst_id],
@@ -802,32 +802,32 @@ fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let src = resolve_gpr(physical, src_id)?;
-            let dst = resolve_ymm(physical, dst_id)?;
+            let source = resolve_gpr(physical, src_id)?;
+            let destination = resolve_ymm(physical, dst_id)?;
             let broadcast = match lane_bytes {
                 1 => Insn::VpbroadcastbYmmXmm {
-                    destination_ymm: dst,
-                    source_xmm: dst,
+                    destination_ymm: destination,
+                    source_xmm: destination,
                 },
                 2 => Insn::VpbroadcastwYmmXmm {
-                    destination_ymm: dst,
-                    source_xmm: dst,
+                    destination_ymm: destination,
+                    source_xmm: destination,
                 },
                 4 => Insn::VpbroadcastdYmmXmm {
-                    destination_ymm: dst,
-                    source_xmm: dst,
+                    destination_ymm: destination,
+                    source_xmm: destination,
                 },
                 8 => Insn::VpbroadcastqYmmXmm {
-                    destination_ymm: dst,
-                    source_xmm: dst,
+                    destination_ymm: destination,
+                    source_xmm: destination,
                 },
                 _ => return Err(Error::EncodedFormMismatch),
             };
             Ok(Vector256Spec {
                 instructions: vec![
                     Insn::VmovqFromGpr {
-                        destination_xmm: dst,
-                        source_gpr: src,
+                        destination_xmm: destination,
+                        source_gpr: source,
                     },
                     broadcast,
                 ],
@@ -2017,41 +2017,41 @@ fn spec(
             let &[acc_id, a_id, b_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let acc = resolve_ymm(physical, acc_id)?;
-            let a = resolve_ymm(physical, a_id)?;
-            let b = resolve_ymm(physical, b_id)?;
-            let d = resolve_ymm(physical, dst_id)?;
+            let accumulator = resolve_ymm(physical, acc_id)?;
+            let first = resolve_ymm(physical, a_id)?;
+            let second = resolve_ymm(physical, b_id)?;
+            let destination = resolve_ymm(physical, dst_id)?;
             // Select the FMA operand permutation (`231` vs `132`) that writes
             // directly into an aliased input so we only emit a move when `d` is
             // distinct from all three sources.
-            let insns = if d == acc {
+            let insns = if destination == accumulator {
                 vec![Insn::Vfmadd231psYmm {
-                    destination_ymm: d,
-                    a_ymm: a,
-                    b_ymm: b,
+                    destination_ymm: destination,
+                    a_ymm: first,
+                    b_ymm: second,
                 }]
-            } else if d == a {
+            } else if destination == first {
                 vec![Insn::Vfmadd132psYmm {
-                    destination_ymm: d,
-                    c_ymm: acc,
-                    b_ymm: b,
+                    destination_ymm: destination,
+                    c_ymm: accumulator,
+                    b_ymm: second,
                 }]
-            } else if d == b {
+            } else if destination == second {
                 vec![Insn::Vfmadd132psYmm {
-                    destination_ymm: d,
-                    c_ymm: acc,
-                    b_ymm: a,
+                    destination_ymm: destination,
+                    c_ymm: accumulator,
+                    b_ymm: first,
                 }]
             } else {
                 vec![
                     Insn::VmovapsYmmReg {
-                        destination_ymm: d,
-                        source_ymm: acc,
+                        destination_ymm: destination,
+                        source_ymm: accumulator,
                     },
                     Insn::Vfmadd231psYmm {
-                        destination_ymm: d,
-                        a_ymm: a,
-                        b_ymm: b,
+                        destination_ymm: destination,
+                        a_ymm: first,
+                        b_ymm: second,
                     },
                 ]
             };
@@ -2090,13 +2090,13 @@ fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let s = resolve_ymm(physical, src_id)?;
-            let d = resolve_ymm(physical, dst_id)?;
-            let mut insns = Vec::with_capacity(if s != 0 { 7 } else { 6 });
-            if s != 0 {
+            let source = resolve_ymm(physical, src_id)?;
+            let destination = resolve_ymm(physical, dst_id)?;
+            let mut insns = Vec::with_capacity(if source != 0 { 7 } else { 6 });
+            if source != 0 {
                 insns.push(Insn::VmovapsYmmReg {
                     destination_ymm: 0,
-                    source_ymm: s,
+                    source_ymm: source,
                 });
             }
             insns.extend([
@@ -2129,7 +2129,7 @@ fn spec(
                     count: 31,
                 },
                 Insn::VpxorYmm {
-                    destination_ymm: d,
+                    destination_ymm: destination,
                     left_ymm: 1,
                     right_ymm: 2,
                 },
@@ -2157,18 +2157,18 @@ fn spec(
             let &[lhs_id, rhs_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let l = resolve_ymm(physical, lhs_id)?;
-            let r = resolve_ymm(physical, rhs_id)?;
-            let d = resolve_ymm(physical, dst_id)?;
-            let prefix_len = if l == 1 && r == 0 {
+            let left = resolve_ymm(physical, lhs_id)?;
+            let right = resolve_ymm(physical, rhs_id)?;
+            let destination = resolve_ymm(physical, dst_id)?;
+            let prefix_len = if left == 1 && right == 0 {
                 3
-            } else if r == 0 {
-                1 + usize::from(l != 0)
+            } else if right == 0 {
+                1 + usize::from(left != 0)
             } else {
-                usize::from(l != 0) + usize::from(r != 1)
+                usize::from(left != 0) + usize::from(right != 1)
             };
             let mut insns = Vec::with_capacity(prefix_len + MINMAX_LEN);
-            if l == 1 && r == 0 {
+            if left == 1 && right == 0 {
                 insns.push(Insn::VmovapsYmmReg {
                     destination_ymm: 2,
                     source_ymm: 0,
@@ -2181,32 +2181,36 @@ fn spec(
                     destination_ymm: 1,
                     source_ymm: 2,
                 });
-            } else if r == 0 {
+            } else if right == 0 {
                 insns.push(Insn::VmovapsYmmReg {
                     destination_ymm: 1,
                     source_ymm: 0,
                 });
-                if l != 0 {
+                if left != 0 {
                     insns.push(Insn::VmovapsYmmReg {
                         destination_ymm: 0,
-                        source_ymm: l,
+                        source_ymm: left,
                     });
                 }
             } else {
-                if l != 0 {
+                if left != 0 {
                     insns.push(Insn::VmovapsYmmReg {
                         destination_ymm: 0,
-                        source_ymm: l,
+                        source_ymm: left,
                     });
                 }
-                if r != 1 {
+                if right != 1 {
                     insns.push(Insn::VmovapsYmmReg {
                         destination_ymm: 1,
-                        source_ymm: r,
+                        source_ymm: right,
                     });
                 }
             }
-            insns.extend(float_minmax_num_insns(is_max, FloatLanes::F32x8, d));
+            insns.extend(float_minmax_num_insns(
+                is_max,
+                FloatLanes::F32x8,
+                destination,
+            ));
             Ok(Vector256Spec {
                 instructions: insns,
                 reads: vec![lhs_id, rhs_id],
@@ -2223,28 +2227,32 @@ fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let src = resolve_ymm(physical, src_id)?;
-            let dst = resolve_xmm(physical, dst_id)?;
-            let hi = if dst != src { dst } else { u8::from(src == 0) };
+            let source = resolve_ymm(physical, src_id)?;
+            let destination = resolve_xmm(physical, dst_id)?;
+            let high_half = if destination != source {
+                destination
+            } else {
+                u8::from(source == 0)
+            };
             let insns = vec![
                 Insn::Vextractf128Hi {
-                    destination_xmm: hi,
-                    source_ymm: src,
+                    destination_xmm: high_half,
+                    source_ymm: source,
                 },
                 Insn::Vaddps {
-                    destination_xmm: dst,
-                    left_xmm: src,
-                    right_xmm: hi,
+                    destination_xmm: destination,
+                    left_xmm: source,
+                    right_xmm: high_half,
                 },
                 Insn::Vhaddps {
-                    destination_xmm: dst,
-                    left_xmm: dst,
-                    right_xmm: dst,
+                    destination_xmm: destination,
+                    left_xmm: destination,
+                    right_xmm: destination,
                 },
                 Insn::Vhaddps {
-                    destination_xmm: dst,
-                    left_xmm: dst,
-                    right_xmm: dst,
+                    destination_xmm: destination,
+                    left_xmm: destination,
+                    right_xmm: destination,
                 },
             ];
             Ok(Vector256Spec {

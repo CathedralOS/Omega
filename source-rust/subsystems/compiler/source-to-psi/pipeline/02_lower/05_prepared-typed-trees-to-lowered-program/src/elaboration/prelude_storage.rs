@@ -183,7 +183,7 @@ impl FinishedPreludeStorageLedger {
                     .sources
                     .iter()
                     .zip(rows.iter().map(|(_, row)| row))
-                    .all(|(a, b)| a == b)
+                    .all(|(stored_source, live_source)| stored_source == live_source)
                 || !identity_prefix_compatible(
                     pre_identities,
                     stored.pre_identities_len,
@@ -236,11 +236,12 @@ impl FinishedPreludeStorageLedger {
                 && stored.structural_types == structural_types
                 && stored.services == services
                 && stored.domain_sources.len() == domain_sources_vec.len()
-                && stored
-                    .domain_sources
-                    .iter()
-                    .zip(&domain_sources_vec)
-                    .all(|(a, b)| a.application == b.application && a.label == b.label)
+                && stored.domain_sources.iter().zip(&domain_sources_vec).all(
+                    |(stored_source, live_source)| {
+                        stored_source.application == live_source.application
+                            && stored_source.label == live_source.label
+                    },
+                )
         }) {
             return;
         }
@@ -334,13 +335,13 @@ fn boundary_prefix_identities_match(
         return false;
     }
     if let Some(checked) = &decl.declaration {
-        let src = &checked.source;
-        if !check_prefix_id(src.machine.identity(), stored_len, stored, live)
-            || !check_prefix_id(src.state.identity(), stored_len, stored, live)
-            || !check_prefix_id(src.semantic_declaration, stored_len, stored, live)
-            || !check_prefix_id(src.callable, stored_len, stored, live)
-            || !check_prefix_id(src.result_type, stored_len, stored, live)
-            || !src
+        let source_ref = &checked.source;
+        if !check_prefix_id(source_ref.machine.identity(), stored_len, stored, live)
+            || !check_prefix_id(source_ref.state.identity(), stored_len, stored, live)
+            || !check_prefix_id(source_ref.semantic_declaration, stored_len, stored, live)
+            || !check_prefix_id(source_ref.callable, stored_len, stored, live)
+            || !check_prefix_id(source_ref.result_type, stored_len, stored, live)
+            || !source_ref
                 .parameter_types
                 .iter()
                 .all(|&id| check_prefix_id(id, stored_len, stored, live))
@@ -362,7 +363,10 @@ fn domain_sources_eq(
         && stored
             .iter()
             .zip(live.iter().map(|(_, row)| row))
-            .all(|(a, b)| a.application == b.application && a.label == b.label)
+            .all(|(stored_source, live_source)| {
+                stored_source.application == live_source.application
+                    && stored_source.label == live_source.label
+            })
 }
 
 #[derive(Debug)]
@@ -488,7 +492,7 @@ impl FinishedPreludeSession {
                 && machine.callable_invocations().next().is_none()
                 && !machine
                     .operations()
-                    .any(|op| op.static_reach_binding.is_some())
+                    .any(|operation| operation.static_reach_binding.is_some())
                 && !machine.blocks.iter().any(|block| {
                     matches!(
                         block.terminator,
@@ -717,9 +721,10 @@ impl FinishedPreludeSession {
                 || machine.blocks.is_empty()
                 || machine.contract.closed_reach_application.is_some()
                 || machine.callable_invocations().next().is_some()
-                || machine
-                    .operations()
-                    .any(|op| op.static_reach_binding.is_some() || op.suspension_crossing.is_some())
+                || machine.operations().any(|operation| {
+                    operation.static_reach_binding.is_some()
+                        || operation.suspension_crossing.is_some()
+                })
                 || machine.blocks.iter().any(|block| {
                     matches!(
                         block.terminator,
@@ -812,7 +817,7 @@ impl FinishedPreludeSession {
             }
             if machine
                 .operations()
-                .any(|op| op.suspension_crossing.is_some())
+                .any(|operation| operation.suspension_crossing.is_some())
             {
                 continue;
             }
@@ -1181,22 +1186,22 @@ impl MachineSourcesSnapshot {
                 .blocks
                 .iter()
                 .zip(blocks.iter().map(|(_, row)| row))
-                .all(|(a, b)| a == b)
+                .all(|(stored_block, live_block)| stored_block == live_block)
             && self
                 .operations
                 .iter()
                 .zip(operations.iter().map(|(_, row)| row))
-                .all(|(a, b)| a == b)
+                .all(|(stored_operation, live_operation)| stored_operation == live_operation)
             && self
                 .edges
                 .iter()
                 .zip(edges.iter().map(|(_, row)| row))
-                .all(|(a, b)| a == b)
+                .all(|(stored_edge, live_edge)| stored_edge == live_edge)
             && self
                 .obligations
                 .iter()
                 .zip(obligations.iter().map(|(_, row)| row))
-                .all(|(a, b)| a == b)
+                .all(|(stored_obligation, live_obligation)| stored_obligation == live_obligation)
     }
 }
 
@@ -1902,138 +1907,166 @@ impl NormalizedStructuralType {
             (None, None) => {}
             _ => return false,
         }
-        let shape_ok = match (s_shape, l_shape) {
-            (
-                StructuralTypeShape::Record {
-                    fields: sf,
-                    storage: ss,
-                },
-                StructuralTypeShape::Record {
-                    fields: lf,
-                    storage: ls,
-                },
-            ) => {
-                ss == ls
-                    && sf.len() == lf.len()
-                    && sf.iter().zip(lf).all(|(a, b)| {
-                        field_decl_matches(identities, a, b, &self.identity_texts, &mut cursor)
-                    })
-            }
-            (StructuralTypeShape::Sum { cases: sc }, StructuralTypeShape::Sum { cases: lc }) => {
-                sc.len() == lc.len()
-                    && sc.iter().zip(lc).all(|(a, b)| {
-                        a.id == b.id
-                            && a.fields.len() == b.fields.len()
-                            && check_identity(
+        let shape_ok =
+            match (s_shape, l_shape) {
+                (
+                    StructuralTypeShape::Record {
+                        fields: sf,
+                        storage: ss,
+                    },
+                    StructuralTypeShape::Record {
+                        fields: lf,
+                        storage: ls,
+                    },
+                ) => {
+                    ss == ls
+                        && sf.len() == lf.len()
+                        && sf.iter().zip(lf).all(|(stored_field, live_field)| {
+                            field_decl_matches(
                                 identities,
-                                b.declaration_identity,
+                                stored_field,
+                                live_field,
                                 &self.identity_texts,
                                 &mut cursor,
                             )
-                            && check_identity(
-                                identities,
-                                b.identity,
-                                &self.identity_texts,
-                                &mut cursor,
-                            )
-                            && a.fields.iter().zip(&b.fields).all(|(fa, fb)| {
-                                field_decl_matches(
+                        })
+                }
+                (
+                    StructuralTypeShape::Sum { cases: sc },
+                    StructuralTypeShape::Sum { cases: lc },
+                ) => {
+                    sc.len() == lc.len()
+                        && sc.iter().zip(lc).all(|(stored_case, live_case)| {
+                            stored_case.id == live_case.id
+                                && stored_case.fields.len() == live_case.fields.len()
+                                && check_identity(
                                     identities,
-                                    fa,
-                                    fb,
+                                    live_case.declaration_identity,
                                     &self.identity_texts,
                                     &mut cursor,
                                 )
-                            })
-                    })
-            }
-            (
-                StructuralTypeShape::Mixed {
-                    fields: sf,
-                    cases: sc,
-                },
-                StructuralTypeShape::Mixed {
-                    fields: lf,
-                    cases: lc,
-                },
-            ) => {
-                sf.len() == lf.len()
-                    && sc.len() == lc.len()
-                    && sf.iter().zip(lf).all(|(a, b)| {
-                        field_decl_matches(identities, a, b, &self.identity_texts, &mut cursor)
-                    })
-                    && sc.iter().zip(lc).all(|(a, b)| {
-                        a.id == b.id
-                            && a.fields.len() == b.fields.len()
-                            && check_identity(
-                                identities,
-                                b.declaration_identity,
-                                &self.identity_texts,
-                                &mut cursor,
-                            )
-                            && check_identity(
-                                identities,
-                                b.identity,
-                                &self.identity_texts,
-                                &mut cursor,
-                            )
-                            && a.fields.iter().zip(&b.fields).all(|(fa, fb)| {
-                                field_decl_matches(
+                                && check_identity(
                                     identities,
-                                    fa,
-                                    fb,
+                                    live_case.identity,
                                     &self.identity_texts,
                                     &mut cursor,
                                 )
-                            })
-                    })
-            }
-            (
-                StructuralTypeShape::TargetSum {
-                    storage: ss,
-                    fields: sf,
-                    cases: sc,
-                },
-                StructuralTypeShape::TargetSum {
-                    storage: ls,
-                    fields: lf,
-                    cases: lc,
-                },
-            ) => {
-                ss == ls
-                    && sf.len() == lf.len()
-                    && sc.len() == lc.len()
-                    && sf.iter().zip(lf).all(|(a, b)| {
-                        field_decl_matches(identities, a, b, &self.identity_texts, &mut cursor)
-                    })
-                    && sc.iter().zip(lc).all(|(a, b)| {
-                        a.id == b.id
-                            && a.fields.len() == b.fields.len()
-                            && check_identity(
+                                && stored_case.fields.iter().zip(&live_case.fields).all(
+                                    |(fa, fb)| {
+                                        field_decl_matches(
+                                            identities,
+                                            fa,
+                                            fb,
+                                            &self.identity_texts,
+                                            &mut cursor,
+                                        )
+                                    },
+                                )
+                        })
+                }
+                (
+                    StructuralTypeShape::Mixed {
+                        fields: sf,
+                        cases: sc,
+                    },
+                    StructuralTypeShape::Mixed {
+                        fields: lf,
+                        cases: lc,
+                    },
+                ) => {
+                    sf.len() == lf.len()
+                        && sc.len() == lc.len()
+                        && sf.iter().zip(lf).all(|(stored_field, live_field)| {
+                            field_decl_matches(
                                 identities,
-                                b.declaration_identity,
+                                stored_field,
+                                live_field,
                                 &self.identity_texts,
                                 &mut cursor,
                             )
-                            && check_identity(
-                                identities,
-                                b.identity,
-                                &self.identity_texts,
-                                &mut cursor,
-                            )
-                            && a.fields.iter().zip(&b.fields).all(|(fa, fb)| {
-                                field_decl_matches(
+                        })
+                        && sc.iter().zip(lc).all(|(stored_case, live_case)| {
+                            stored_case.id == live_case.id
+                                && stored_case.fields.len() == live_case.fields.len()
+                                && check_identity(
                                     identities,
-                                    fa,
-                                    fb,
+                                    live_case.declaration_identity,
                                     &self.identity_texts,
                                     &mut cursor,
                                 )
-                            })
-                    })
-            }
-            _ => s_shape == l_shape,
-        };
+                                && check_identity(
+                                    identities,
+                                    live_case.identity,
+                                    &self.identity_texts,
+                                    &mut cursor,
+                                )
+                                && stored_case.fields.iter().zip(&live_case.fields).all(
+                                    |(fa, fb)| {
+                                        field_decl_matches(
+                                            identities,
+                                            fa,
+                                            fb,
+                                            &self.identity_texts,
+                                            &mut cursor,
+                                        )
+                                    },
+                                )
+                        })
+                }
+                (
+                    StructuralTypeShape::TargetSum {
+                        storage: ss,
+                        fields: sf,
+                        cases: sc,
+                    },
+                    StructuralTypeShape::TargetSum {
+                        storage: ls,
+                        fields: lf,
+                        cases: lc,
+                    },
+                ) => {
+                    ss == ls
+                        && sf.len() == lf.len()
+                        && sc.len() == lc.len()
+                        && sf.iter().zip(lf).all(|(stored_field, live_field)| {
+                            field_decl_matches(
+                                identities,
+                                stored_field,
+                                live_field,
+                                &self.identity_texts,
+                                &mut cursor,
+                            )
+                        })
+                        && sc.iter().zip(lc).all(|(stored_case, live_case)| {
+                            stored_case.id == live_case.id
+                                && stored_case.fields.len() == live_case.fields.len()
+                                && check_identity(
+                                    identities,
+                                    live_case.declaration_identity,
+                                    &self.identity_texts,
+                                    &mut cursor,
+                                )
+                                && check_identity(
+                                    identities,
+                                    live_case.identity,
+                                    &self.identity_texts,
+                                    &mut cursor,
+                                )
+                                && stored_case.fields.iter().zip(&live_case.fields).all(
+                                    |(fa, fb)| {
+                                        field_decl_matches(
+                                            identities,
+                                            fa,
+                                            fb,
+                                            &self.identity_texts,
+                                            &mut cursor,
+                                        )
+                                    },
+                                )
+                        })
+                }
+                _ => s_shape == l_shape,
+            };
         shape_ok && cursor == self.identity_texts.len()
     }
 }

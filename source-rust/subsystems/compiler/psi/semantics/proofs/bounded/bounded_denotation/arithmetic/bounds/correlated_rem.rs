@@ -10,10 +10,16 @@ use super::*;
 
 fn integer_values_equal(lhs: IntegerValue, rhs: IntegerValue) -> bool {
     match (lhs, rhs) {
-        (IntegerValue::Signed(a), IntegerValue::Signed(b)) => a == b,
-        (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => a == b,
-        (IntegerValue::Signed(a), IntegerValue::Unsigned(b))
-        | (IntegerValue::Unsigned(b), IntegerValue::Signed(a)) => a >= 0 && (a as u128) == b,
+        (IntegerValue::Signed(left_value), IntegerValue::Signed(right_value)) => {
+            left_value == right_value
+        }
+        (IntegerValue::Unsigned(left_value), IntegerValue::Unsigned(right_value)) => {
+            left_value == right_value
+        }
+        (IntegerValue::Signed(left_value), IntegerValue::Unsigned(right_value))
+        | (IntegerValue::Unsigned(right_value), IntegerValue::Signed(left_value)) => {
+            left_value >= 0 && (left_value as u128) == right_value
+        }
     }
 }
 
@@ -57,7 +63,7 @@ impl Denotation {
         concl: &Proposition,
         defs: &[(Proposition, TermHandle)],
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let Some((ty, l, r)) = (if is_add {
+        let Some((ty, left_term, right_term)) = (if is_add {
             exact_integer_add(&w.target)
         } else {
             exact_integer_subtract(&w.target)
@@ -110,11 +116,11 @@ impl Denotation {
                     else {
                         return Ok(None);
                     };
-                    let Some(s) = self.big_lt_numeral(&prv, &plv)? else {
+                    let Some(strict_order) = self.big_lt_numeral(&prv, &plv)? else {
                         return Ok(None);
                     };
                     let (plt, prt) = (self.fixed_scalar_term(pl)?, self.fixed_scalar_term(pr)?);
-                    let loop_ev = self.ord_trans(true, false, prt, plt, prt, s, ev)?;
+                    let loop_ev = self.ord_trans(true, false, prt, plt, prt, strict_order, ev)?;
                     let absurd = self.irreflexive(prt, loop_ev)?;
                     let ty = self.denote(concl)?;
                     Ok(Some(self.empty_elim(ty, absurd)))
@@ -134,7 +140,7 @@ impl Denotation {
         }) else {
             return Ok(None);
         };
-        if ity != ty || sib != r || prem != &affine_root_premise(w, lower, l) {
+        if ity != ty || sib != right_term || prem != &affine_root_premise(w, lower, left_term) {
             return Ok(None);
         }
         let (epeq, eplit): (_, Cow<'_, ScalarTerm>) = if is_add {
@@ -155,8 +161,8 @@ impl Denotation {
             (epeq, Cow::Owned(eplit))
         };
         let (lt, rt, ept, rext, roott) = (
-            self.fixed_scalar_term(l)?,
-            self.fixed_scalar_term(r)?,
+            self.fixed_scalar_term(left_term)?,
+            self.fixed_scalar_term(right_term)?,
             self.fixed_scalar_term(ep)?,
             self.fixed_scalar_term(rexpr)?,
             self.fixed_scalar_term(&w.root)?,
@@ -180,12 +186,12 @@ impl Denotation {
                 let (Some((_, rv)), Some((_, evv))) = (sib.integer_big(), ep.integer_big()) else {
                     return Ok(None);
                 };
-                let Some(e) =
+                let Some(add_eq) =
                     self.numeral_binary_equation_big(BinaryOp::Add, dv, rv, evv, rext, rt, ept)?
                 else {
                     return Ok(None);
                 };
-                e
+                add_eq
             } else {
                 self.law(CoreLaw::AddCancelSub, &[ept, rt])?
             };
@@ -193,9 +199,11 @@ impl Denotation {
         } else {
             let sum = self.binary_terms(BinaryOp::Add, ept, rt)?;
             if !self.arena.structurally_equal(rext, sum) {
-                let (Some((_, evv)), Some((_, av)), Some((_, tv))) =
-                    (ep.integer_big(), r.integer_big(), rexpr.integer_big())
-                else {
+                let (Some((_, evv)), Some((_, av)), Some((_, tv))) = (
+                    ep.integer_big(),
+                    right_term.integer_big(),
+                    rexpr.integer_big(),
+                ) else {
                     return Ok(None);
                 };
                 let Some(eq) =
@@ -222,14 +230,17 @@ impl Denotation {
         if !self.arena.structurally_equal(litt, expected_bd) {
             return Ok(None);
         }
-        let Some(mut res) = self.substitute_endpoint_order(lower, epeq, ept, litt, swapped, ord)?
+        let Some(mut result_proof) =
+            self.substitute_endpoint_order(lower, epeq, ept, litt, swapped, ord)?
         else {
             return Ok(None);
         };
         if let Some(em_v) = &ev_v {
             let em_t = self.math_term(em)?;
             if !self.arena.structurally_equal(swapped, em_t) {
-                let (Some((_, lv)), Some((_, rv))) = (l.integer_big(), r.integer_big()) else {
+                let (Some((_, lv)), Some((_, rv))) =
+                    (left_term.integer_big(), right_term.integer_big())
+                else {
                     return Ok(None);
                 };
                 let Some(eq) = self.numeral_binary_equation_big(
@@ -244,10 +255,11 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                res = self.ord_subst(false, !lower, swapped, em_t, litt, eq, res)?;
+                result_proof =
+                    self.ord_subst(false, !lower, swapped, em_t, litt, eq, result_proof)?;
             }
         }
-        Ok(Some(res))
+        Ok(Some(result_proof))
     }
 
     pub(in crate::bounded_denotation) fn correlated_multiply_bound_evidence(
@@ -260,8 +272,8 @@ impl Denotation {
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let ScalarTerm::ExactIntegerMultiply {
             scalar_type: ty,
-            left: l,
-            right: r,
+            left: left_term,
+            right: right_term,
         } = &w.target
         else {
             return Ok(None);
@@ -282,7 +294,7 @@ impl Denotation {
         }) else {
             return Ok(None);
         };
-        if !math_literal_value(*blit).is_some_and(|v| integer_values_equal(v, epv)) {
+        if !math_literal_value(*blit).is_some_and(|lit_val| integer_values_equal(lit_val, epv)) {
             return Ok(None);
         }
         let Proposition::Conjunction(parts) = prem else {
@@ -292,10 +304,10 @@ impl Denotation {
             return Ok(None);
         };
         let (positive, negative) = match sign_p {
-            Proposition::LessOrEqual(lhs, rhs) if rhs == r.as_ref() => {
+            Proposition::LessOrEqual(lhs, rhs) if rhs == right_term.as_ref() => {
                 (lhs.integer_value() == Some((*ty, ty.one())), false)
             }
-            Proposition::LessOrEqual(lhs, rhs) if lhs == r.as_ref() => (
+            Proposition::LessOrEqual(lhs, rhs) if lhs == right_term.as_ref() => (
                 false,
                 ty.sign() == IntegerSign::Signed
                     && rhs.integer_value() == Some((*ty, IntegerValue::Signed(-2))),
@@ -328,7 +340,8 @@ impl Denotation {
             | Proposition::PortWritten { .. }
             | Proposition::ModelSpecificWritten { .. } => (false, false),
         };
-        if (!positive && !negative) || bd_p != &affine_root_premise(w, lower == positive, l) {
+        if (!positive && !negative) || bd_p != &affine_root_premise(w, lower == positive, left_term)
+        {
             return Ok(None);
         }
         let Some((expr, deq)) = affine_witness_root_expression(w, defs) else {
@@ -342,15 +355,15 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        if dty != ty || div != r {
+        if dty != ty || div != right_term {
             return Ok(None);
         }
         let Some((epeq, eplit)) = affine_carrier_endpoint_equality(*ty, lower, ep, defs) else {
             return Ok(None);
         };
         let (lt, rt, ept, et, bt, litt, roott) = (
-            self.fixed_scalar_term(l)?,
-            self.fixed_scalar_term(r)?,
+            self.fixed_scalar_term(left_term)?,
+            self.fixed_scalar_term(right_term)?,
             self.fixed_scalar_term(ep)?,
             self.fixed_scalar_term(expr)?,
             self.math_term(bd)?,
@@ -374,12 +387,12 @@ impl Denotation {
         let sign_t = if positive {
             sign
         } else {
-            let (m1, m2, s) = (
+            let (m1, m2, step_order) = (
                 self.binary_term(true, 1)?,
                 self.binary_term(true, 2)?,
                 self.literal_order(IntegerValue::Signed(-2), IntegerValue::Signed(-1))?,
             );
-            let step = self.le_of_lt(m2, m1, s)?;
+            let step = self.le_of_lt(m2, m1, step_order)?;
             self.ord_trans(false, false, rt, m2, m1, sign, step)?
         };
         let Some(num) = (if lower {
@@ -399,8 +412,8 @@ impl Denotation {
         } else {
             div_laws.int_div_bound_nonneg
         });
-        let res = self.arena.apply_arguments(res_head, &[ept, rt, eside]);
-        let (a, b) = if lower == positive {
+        let result_proof = self.arena.apply_arguments(res_head, &[ept, rt, eside]);
+        let (first_side, second_side) = if lower == positive {
             (et, lt)
         } else {
             (lt, et)
@@ -411,13 +424,13 @@ impl Denotation {
             } else {
                 CoreLaw::MulAntitoneNeg
             },
-            &[a, b, rt, bev, sign_t],
+            &[first_side, second_side, rt, bev, sign_t],
         )?;
         let eprod = self.binary_terms(BinaryOp::Mul, et, rt)?;
         let comb = if lower {
-            self.ord_trans(false, false, ept, eprod, op_prod, res, mono)?
+            self.ord_trans(false, false, ept, eprod, op_prod, result_proof, mono)?
         } else {
-            self.ord_trans(false, false, op_prod, eprod, ept, mono, res)?
+            self.ord_trans(false, false, op_prod, eprod, ept, mono, result_proof)?
         };
         self.substitute_endpoint_order(lower, epeq, ept, litt, op_prod, comb)
     }
@@ -465,31 +478,41 @@ impl Denotation {
                 if lower != zero_term && lower_value.is_negative() {
                     return Ok(None);
                 }
-                let (int, a, b, res, quot) = (
+                let (int, dividend_term, divisor_term, result_term, quot) = (
                     self.integer_constant()?,
                     self.fixed_scalar_term(dividend)?,
                     self.fixed_scalar_term(divisor)?,
                     self.fixed_scalar_term(result)?,
                     self.fixed_scalar_term(expr)?,
                 );
-                let sym_def = self.symmetry(int, res, quot, *def_eq);
+                let sym_def = self.symmetry(int, result_term, quot, *def_eq);
                 let (ev1, ev2) = (self.fst(root_ev), self.snd(root_ev));
                 let (_, _, _, _, div_laws) = self.integer_div_laws()?;
                 let h_0_le_a = if lower == zero_term {
                     ev1
                 } else {
-                    let z = self.fixed_scalar_term(zero_term)?;
+                    let zero_term_val = self.fixed_scalar_term(zero_term)?;
                     let lt_term = self.fixed_scalar_term(lower)?;
                     let zero_val = BigInt::zero();
                     let Some(z_le_l) = self.big_le_numeral(&zero_val, &lower_value)? else {
                         return Ok(None);
                     };
-                    self.ord_trans(false, false, z, lt_term, a, z_le_l, ev1)?
+                    self.ord_trans(
+                        false,
+                        false,
+                        zero_term_val,
+                        lt_term,
+                        dividend_term,
+                        z_le_l,
+                        ev1,
+                    )?
                 };
                 let head = self.constant(div_laws.int_quot_le_dividend);
-                let raw = self.arena.apply_arguments(head, &[a, b, h_0_le_a, ev2]);
+                let raw = self
+                    .arena
+                    .apply_arguments(head, &[dividend_term, divisor_term, h_0_le_a, ev2]);
                 let _ = ty;
-                Some(self.ord_subst(false, true, quot, res, a, sym_def, raw)?)
+                Some(self.ord_subst(false, true, quot, result_term, dividend_term, sym_def, raw)?)
             }
             (
                 Proposition::LessThan(_, num),
@@ -500,19 +523,21 @@ impl Denotation {
                 && goal_result == result
                 && goal_dividend == dividend.as_ref() =>
             {
-                let (int, a, b, res, quot) = (
+                let (int, dividend_term, divisor_term, result_term, quot) = (
                     self.integer_constant()?,
                     self.fixed_scalar_term(dividend)?,
                     self.fixed_scalar_term(divisor)?,
                     self.fixed_scalar_term(result)?,
                     self.fixed_scalar_term(expr)?,
                 );
-                let sym_def = self.symmetry(int, res, quot, *def_eq);
+                let sym_def = self.symmetry(int, result_term, quot, *def_eq);
                 let (ev1, ev2) = (self.fst(root_ev), self.snd(root_ev));
                 let (_, _, _, _, div_laws) = self.integer_div_laws()?;
                 let head = self.constant(div_laws.int_quot_lt_dividend);
-                let raw = self.arena.apply_arguments(head, &[a, b, ev1, ev2]);
-                Some(self.ord_subst(true, true, quot, res, a, sym_def, raw)?)
+                let raw = self
+                    .arena
+                    .apply_arguments(head, &[dividend_term, divisor_term, ev1, ev2]);
+                Some(self.ord_subst(true, true, quot, result_term, dividend_term, sym_def, raw)?)
             }
             _ => None,
         })
@@ -566,14 +591,14 @@ impl Denotation {
             if gv.is_negative() || (br != gr && uv > gv) {
                 return Ok(None);
             }
-            let (int, a, b, res, rem) = (
+            let (int, dividend_term, divisor_term, result_term, remainder_term) = (
                 self.integer_constant()?,
                 self.fixed_scalar_term(dividend)?,
                 self.fixed_scalar_term(divisor)?,
                 self.fixed_scalar_term(result)?,
                 self.fixed_scalar_term(expr)?,
             );
-            let sym_def = self.symmetry(int, res, rem, *def_eq);
+            let sym_def = self.symmetry(int, result_term, remainder_term, *def_eq);
             let ev_div = self.fst(root_ev);
             let (_, _, _, _, div_laws) = self.integer_div_laws()?;
             let g_term = self.fixed_scalar_term(gr)?;
@@ -584,7 +609,7 @@ impl Denotation {
                 let Some(u_le_g) = self.big_le_numeral(&uv, &gv)? else {
                     return Ok(None);
                 };
-                self.ord_trans(false, false, a, u_term, g_term, ev_div, u_le_g)?
+                self.ord_trans(false, false, dividend_term, u_term, g_term, ev_div, u_le_g)?
             };
             let zero_val = BigInt::zero();
             let Some(h_0_g) = self.big_le_numeral(&zero_val, &gv)? else {
@@ -593,10 +618,16 @@ impl Denotation {
             let head = self.constant(div_laws.int_rem_le_upper);
             let raw = self
                 .arena
-                .apply_arguments(head, &[a, b, g_term, h_a_g, h_0_g]);
-            return Ok(Some(
-                self.ord_subst(false, true, rem, res, g_term, sym_def, raw)?,
-            ));
+                .apply_arguments(head, &[dividend_term, divisor_term, g_term, h_a_g, h_0_g]);
+            return Ok(Some(self.ord_subst(
+                false,
+                true,
+                remainder_term,
+                result_term,
+                g_term,
+                sym_def,
+                raw,
+            )?));
         }
         if br == dividend.as_ref() && gr == result {
             // Lower bound: L <= dividend  ==>  L' <= result where L' = min(L, 0).
@@ -606,14 +637,14 @@ impl Denotation {
             if (!gv.is_negative() && !gv.is_zero()) || (bl != gl && gv > lv) {
                 return Ok(None);
             }
-            let (int, a, b, res, rem) = (
+            let (int, dividend_term, divisor_term, result_term, remainder_term) = (
                 self.integer_constant()?,
                 self.fixed_scalar_term(dividend)?,
                 self.fixed_scalar_term(divisor)?,
                 self.fixed_scalar_term(result)?,
                 self.fixed_scalar_term(expr)?,
             );
-            let sym_def = self.symmetry(int, res, rem, *def_eq);
+            let sym_def = self.symmetry(int, result_term, remainder_term, *def_eq);
             let ev_div = self.fst(root_ev);
             let (_, _, _, _, div_laws) = self.integer_div_laws()?;
             let g_term = self.fixed_scalar_term(gl)?;
@@ -624,7 +655,7 @@ impl Denotation {
                 let Some(g_le_l) = self.big_le_numeral(&gv, &lv)? else {
                     return Ok(None);
                 };
-                self.ord_trans(false, false, g_term, l_term, a, g_le_l, ev_div)?
+                self.ord_trans(false, false, g_term, l_term, dividend_term, g_le_l, ev_div)?
             };
             let zero_val = BigInt::zero();
             let Some(h_g_0) = self.big_le_numeral(&gv, &zero_val)? else {
@@ -633,10 +664,16 @@ impl Denotation {
             let head = self.constant(div_laws.int_rem_ge_lower);
             let raw = self
                 .arena
-                .apply_arguments(head, &[a, b, g_term, h_g_a, h_g_0]);
-            return Ok(Some(
-                self.ord_subst(false, false, rem, res, g_term, sym_def, raw)?,
-            ));
+                .apply_arguments(head, &[dividend_term, divisor_term, g_term, h_g_a, h_g_0]);
+            return Ok(Some(self.ord_subst(
+                false,
+                false,
+                remainder_term,
+                result_term,
+                g_term,
+                sym_def,
+                raw,
+            )?));
         }
         Ok(None)
     }
@@ -788,8 +825,8 @@ impl Denotation {
         let (m_app, k_app, eq_m1) = if let Some((false, k_u128)) = fixed_magnitude(k) {
             self.rem_succ_applied_u128_inner(k_u128 - 1)?
         } else {
-            let m = k.sub(&BigInt::from_u64(1));
-            self.rem_succ_applied_big_inner(&m)?
+            let predecessor = k.sub(&BigInt::from_u64(1));
+            self.rem_succ_applied_big_inner(&predecessor)?
         };
         let m_plus_1 = self.binary_terms(BinaryOp::Add, m_app, one)?;
         let sym_m1 = self.symmetry(int, m_plus_1, k_app, eq_m1);
@@ -844,9 +881,9 @@ impl Denotation {
         let c34 = self.app(add_z_r, neg_m_app);
         let t1 = self.transitivity(int, s0, s1, s2, c01, c12);
         let t2 = self.transitivity(int, s0, s2, s3, t1, c23);
-        let res = self.transitivity(int, s0, s3, neg_m_app, t2, c34);
+        let result_proof = self.transitivity(int, s0, s3, neg_m_app, t2, c34);
         let _ = (neg_k_t, target);
-        Ok(res)
+        Ok(result_proof)
     }
 
     /// Derive `rem < divisor` for `BoundRoute::Remainder` (`CorrelatedUnsignedRemainder`
@@ -938,7 +975,7 @@ impl Denotation {
             return Ok(None);
         };
         let (divisor_strict, lower, lv) = match divisor_prop {
-            Proposition::LessThan(lower, d) if d == divisor => {
+            Proposition::LessThan(lower, divisor_term) if divisor_term == divisor => {
                 let Some((ty, lv)) = lower.integer_big() else {
                     return Ok(None);
                 };
@@ -947,7 +984,7 @@ impl Denotation {
                 }
                 (true, lower, lv)
             }
-            Proposition::LessOrEqual(lower, d) if d == divisor => {
+            Proposition::LessOrEqual(lower, divisor_term) if divisor_term == divisor => {
                 let Some((ty, lv)) = lower.integer_big() else {
                     return Ok(None);
                 };
@@ -1039,31 +1076,35 @@ impl Denotation {
         lower: bool,
         ity: &IntegerType,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
-        if let Some((ty, val)) = operand.integer_big() {
+        if let Some((ty, literal_value)) = operand.integer_big() {
             if ty != *ity || prop != &Proposition::Truth {
                 return Ok(None);
             }
-            let t = self.fixed_scalar_term(operand)?;
-            return Ok(Some((val, t, self.le_refl(t)?)));
+            let operand_term = self.fixed_scalar_term(operand)?;
+            return Ok(Some((
+                literal_value,
+                operand_term,
+                self.le_refl(operand_term)?,
+            )));
         }
         match prop {
             Proposition::Truth if operand.scalar_type() == ScalarType::Integer(*ity) => {
                 let (ep, ord) = self.carrier_bound(operand, lower, ity)?;
-                let Some((_, val)) = ep.integer_big() else {
+                let Some((_, literal_value)) = ep.integer_big() else {
                     return Ok(None);
                 };
-                let t = self.fixed_scalar_term(&ep)?;
-                Ok(Some((val, t, ord)))
+                let operand_term = self.fixed_scalar_term(&ep)?;
+                Ok(Some((literal_value, operand_term, ord)))
             }
-            Proposition::Equal(a, b) => {
-                let lit = if a == operand {
-                    b
-                } else if b == operand {
-                    a
+            Proposition::Equal(left_term, right_term) => {
+                let lit = if left_term == operand {
+                    right_term
+                } else if right_term == operand {
+                    left_term
                 } else {
                     return Ok(None);
                 };
-                let Some((ty, val)) = lit.integer_big() else {
+                let Some((ty, literal_value)) = lit.integer_big() else {
                     return Ok(None);
                 };
                 if ty != *ity {
@@ -1077,24 +1118,24 @@ impl Denotation {
                 let Some(eq) = self.directed_prop_eq(prop, ev, wf, wt)? else {
                     return Ok(None);
                 };
-                Ok(Some((val, lt, self.le_of_eq(wf, wt, eq)?)))
+                Ok(Some((literal_value, lt, self.le_of_eq(wf, wt, eq)?)))
             }
-            Proposition::LessOrEqual(a, b) if a != b => {
-                let bd = if b == operand && lower {
-                    a
-                } else if a == operand && !lower {
-                    b
+            Proposition::LessOrEqual(left_term, right_term) if left_term != right_term => {
+                let bd = if right_term == operand && lower {
+                    left_term
+                } else if left_term == operand && !lower {
+                    right_term
                 } else {
                     return Ok(None);
                 };
-                let Some((ty, val)) = bd.integer_big() else {
+                let Some((ty, literal_value)) = bd.integer_big() else {
                     return Ok(None);
                 };
                 if ty != *ity {
                     return Ok(None);
                 }
-                let t = self.fixed_scalar_term(bd)?;
-                Ok(Some((val, t, ev)))
+                let operand_term = self.fixed_scalar_term(bd)?;
+                Ok(Some((literal_value, operand_term, ev)))
             }
             Proposition::Truth
             | Proposition::Falsehood
@@ -1238,9 +1279,9 @@ impl Denotation {
         let zero = self.constant(core.int_zero);
         let one = self.constant(core.int_one);
         let neg_fn = self.constant(core.int_neg);
-        let a = self.fixed_scalar_term(left)?;
-        let b = self.fixed_scalar_term(right)?;
-        let rem = self.fixed_scalar_term(&witness.target)?;
+        let dividend_term = self.fixed_scalar_term(left)?;
+        let divisor_term = self.fixed_scalar_term(right)?;
+        let remainder_term = self.fixed_scalar_term(&witness.target)?;
         let g_t = self.fixed_scalar_term(g_lit)?;
 
         if lower {
@@ -1252,10 +1293,21 @@ impl Denotation {
                     let Some(z_le_lo) = self.big_le_numeral(&zero_big, &left_lo)? else {
                         return Ok(None);
                     };
-                    self.ord_trans(false, false, zero, left_lo_t, a, z_le_lo, left_lo_ev)?
+                    self.ord_trans(
+                        false,
+                        false,
+                        zero,
+                        left_lo_t,
+                        dividend_term,
+                        z_le_lo,
+                        left_lo_ev,
+                    )?
                 };
                 let head = self.constant(div_laws.int_rem_nonneg);
-                return Ok(Some(self.arena.apply_arguments(head, &[a, b, zero_le_a])));
+                return Ok(Some(
+                    self.arena
+                        .apply_arguments(head, &[dividend_term, divisor_term, zero_le_a]),
+                ));
             }
             // Subcase L2: negative dividend tighter than divisor bound => `left_lo <= a % b`.
             if left_lo.is_negative() && g_val == left_lo {
@@ -1263,29 +1315,39 @@ impl Denotation {
                     return Ok(None);
                 };
                 let head = self.constant(div_laws.int_rem_ge_lower);
-                return Ok(Some(
-                    self.arena
-                        .apply_arguments(head, &[a, b, left_lo_t, left_lo_ev, lo_le_z]),
-                ));
+                return Ok(Some(self.arena.apply_arguments(
+                    head,
+                    &[dividend_term, divisor_term, left_lo_t, left_lo_ev, lo_le_z],
+                )));
             }
             // Subcase L3: divisor-capped lower bound `-(max(|right_lo|, |right_hi|) - 1) <= a % b`.
             let (bound_lt_rem, bound_t, bound_mag_u128) = if right_pos {
                 let Some(z_lt_rlo) = self.big_lt_numeral(&zero_big, &right_lo)? else {
                     return Ok(None);
                 };
-                let z_lt_b =
-                    self.ord_trans(true, false, zero, right_lo_t, b, z_lt_rlo, right_lo_ev)?;
+                let z_lt_b = self.ord_trans(
+                    true,
+                    false,
+                    zero,
+                    right_lo_t,
+                    divisor_term,
+                    z_lt_rlo,
+                    right_lo_ev,
+                )?;
                 let gt_fn = self.constant(div_laws.int_rem_gt_neg_pos);
-                let neg_b_lt_rem = self.arena.apply_arguments(gt_fn, &[a, b, z_lt_b]);
-                let neg_rhi_le_neg_b = self.int_neg_le_antitone(b, right_hi_t, right_hi_ev)?;
-                let neg_b = self.app(neg_fn, b);
+                let neg_b_lt_rem = self
+                    .arena
+                    .apply_arguments(gt_fn, &[dividend_term, divisor_term, z_lt_b]);
+                let neg_rhi_le_neg_b =
+                    self.int_neg_le_antitone(divisor_term, right_hi_t, right_hi_ev)?;
+                let neg_b = self.app(neg_fn, divisor_term);
                 let neg_rhi = self.app(neg_fn, right_hi_t);
                 let lt_rem = self.ord_trans(
                     false,
                     true,
                     neg_rhi,
                     neg_b,
-                    rem,
+                    remainder_term,
                     neg_rhi_le_neg_b,
                     neg_b_lt_rem,
                 )?;
@@ -1294,33 +1356,62 @@ impl Denotation {
                 let Some(rhi_lt_z) = self.big_lt_numeral(&right_hi, &zero_big)? else {
                     return Ok(None);
                 };
-                let b_lt_z =
-                    self.ord_trans(false, true, b, right_hi_t, zero, right_hi_ev, rhi_lt_z)?;
+                let b_lt_z = self.ord_trans(
+                    false,
+                    true,
+                    divisor_term,
+                    right_hi_t,
+                    zero,
+                    right_hi_ev,
+                    rhi_lt_z,
+                )?;
                 let neg_ord = self.constant(order.int_negate_order);
-                let neg_z_lt_neg_b = self.arena.apply_arguments(neg_ord, &[b, zero, b_lt_z]);
+                let neg_z_lt_neg_b = self
+                    .arena
+                    .apply_arguments(neg_ord, &[divisor_term, zero, b_lt_z]);
                 let neg_z = self.app(neg_fn, zero);
-                let neg_b = self.app(neg_fn, b);
+                let neg_b = self.app(neg_fn, divisor_term);
                 let neg_zero_eq = self.constant(order.int_negate_zero);
                 let z_lt_neg_b =
                     self.ord_subst(true, true, neg_z, zero, neg_b, neg_zero_eq, neg_z_lt_neg_b)?;
                 let gt_fn = self.constant(div_laws.int_rem_gt_neg_pos);
-                let raw = self.arena.apply_arguments(gt_fn, &[a, neg_b, z_lt_neg_b]);
+                let raw = self
+                    .arena
+                    .apply_arguments(gt_fn, &[dividend_term, neg_b, z_lt_neg_b]);
                 let neg_neg_b = self.app(neg_fn, neg_b);
-                let rem_neg_b = self.int_rem_terms(a, neg_b)?;
+                let rem_neg_b = self.int_rem_terms(dividend_term, neg_b)?;
                 let neg_neg_fn = self.constant(order.int_neg_neg);
-                let nn_eq = self.app(neg_neg_fn, b);
-                let s1 = self.ord_subst(true, true, neg_neg_b, b, rem_neg_b, nn_eq, raw)?;
+                let nn_eq = self.app(neg_neg_fn, divisor_term);
+                let s1 =
+                    self.ord_subst(true, true, neg_neg_b, divisor_term, rem_neg_b, nn_eq, raw)?;
                 let rem_neg_div_fn = self.constant(div_laws.int_rem_neg_divisor);
-                let rem_eq = self.arena.apply_binary(rem_neg_div_fn, a, b);
-                let b_lt_rem = self.ord_subst(true, false, rem_neg_b, rem, b, rem_eq, s1)?;
-                let lt_rem =
-                    self.ord_trans(false, true, right_lo_t, b, rem, right_lo_ev, b_lt_rem)?;
+                let rem_eq = self
+                    .arena
+                    .apply_binary(rem_neg_div_fn, dividend_term, divisor_term);
+                let b_lt_rem = self.ord_subst(
+                    true,
+                    false,
+                    rem_neg_b,
+                    remainder_term,
+                    divisor_term,
+                    rem_eq,
+                    s1,
+                )?;
+                let lt_rem = self.ord_trans(
+                    false,
+                    true,
+                    right_lo_t,
+                    divisor_term,
+                    remainder_term,
+                    right_lo_ev,
+                    b_lt_rem,
+                )?;
                 (lt_rem, right_lo_t, right_lo.abs())
             };
             let to_add1 = self.constant(order.int_lt_to_add_one_le);
             let add1_le_rem = self
                 .arena
-                .apply_arguments(to_add1, &[bound_t, rem, bound_lt_rem]);
+                .apply_arguments(to_add1, &[bound_t, remainder_term, bound_lt_rem]);
             let bound_plus_1 = self.binary_terms(BinaryOp::Add, bound_t, one)?;
             let eq_g = self.rem_neg_plus_one_eq(&bound_mag_u128, bound_t, g_t)?;
             Ok(Some(self.ord_subst(
@@ -1328,7 +1419,7 @@ impl Denotation {
                 true,
                 bound_plus_1,
                 g_t,
-                rem,
+                remainder_term,
                 eq_g,
                 add1_le_rem,
             )?))
@@ -1341,10 +1432,21 @@ impl Denotation {
                     let Some(hi_le_z) = self.big_le_numeral(&left_hi, &zero_big)? else {
                         return Ok(None);
                     };
-                    self.ord_trans(false, false, a, left_hi_t, zero, left_hi_ev, hi_le_z)?
+                    self.ord_trans(
+                        false,
+                        false,
+                        dividend_term,
+                        left_hi_t,
+                        zero,
+                        left_hi_ev,
+                        hi_le_z,
+                    )?
                 };
                 let head = self.constant(div_laws.int_rem_nonpos);
-                return Ok(Some(self.arena.apply_arguments(head, &[a, b, a_le_zero])));
+                return Ok(Some(
+                    self.arena
+                        .apply_arguments(head, &[dividend_term, divisor_term, a_le_zero]),
+                ));
             }
             // Subcase U2: positive dividend tighter than divisor bound => `a % b <= left_hi`.
             if left_hi > zero_big && g_val == left_hi {
@@ -1352,10 +1454,10 @@ impl Denotation {
                     return Ok(None);
                 };
                 let head = self.constant(div_laws.int_rem_le_upper);
-                return Ok(Some(
-                    self.arena
-                        .apply_arguments(head, &[a, b, left_hi_t, left_hi_ev, z_le_hi]),
-                ));
+                return Ok(Some(self.arena.apply_arguments(
+                    head,
+                    &[dividend_term, divisor_term, left_hi_t, left_hi_ev, z_le_hi],
+                )));
             }
             // Subcase U3: divisor-capped upper bound `a % b <= max(|right_lo|, |right_hi|) - 1`.
             if g_val.is_negative() {
@@ -1365,39 +1467,69 @@ impl Denotation {
                 let Some(z_lt_rlo) = self.big_lt_numeral(&zero_big, &right_lo)? else {
                     return Ok(None);
                 };
-                let z_lt_b =
-                    self.ord_trans(true, false, zero, right_lo_t, b, z_lt_rlo, right_lo_ev)?;
+                let z_lt_b = self.ord_trans(
+                    true,
+                    false,
+                    zero,
+                    right_lo_t,
+                    divisor_term,
+                    z_lt_rlo,
+                    right_lo_ev,
+                )?;
                 let lt_fn = self.constant(div_laws.int_rem_lt_pos);
-                let rem_lt_b = self.arena.apply_arguments(lt_fn, &[a, b, z_lt_b]);
-                let rem_lt_rhi =
-                    self.ord_trans(true, false, rem, b, right_hi_t, rem_lt_b, right_hi_ev)?;
+                let rem_lt_b = self
+                    .arena
+                    .apply_arguments(lt_fn, &[dividend_term, divisor_term, z_lt_b]);
+                let rem_lt_rhi = self.ord_trans(
+                    true,
+                    false,
+                    remainder_term,
+                    divisor_term,
+                    right_hi_t,
+                    rem_lt_b,
+                    right_hi_ev,
+                )?;
                 (rem_lt_rhi, right_hi_t)
             } else {
                 let Some(rhi_lt_z) = self.big_lt_numeral(&right_hi, &zero_big)? else {
                     return Ok(None);
                 };
-                let b_lt_z =
-                    self.ord_trans(false, true, b, right_hi_t, zero, right_hi_ev, rhi_lt_z)?;
+                let b_lt_z = self.ord_trans(
+                    false,
+                    true,
+                    divisor_term,
+                    right_hi_t,
+                    zero,
+                    right_hi_ev,
+                    rhi_lt_z,
+                )?;
                 let neg_ord = self.constant(order.int_negate_order);
-                let neg_z_lt_neg_b = self.arena.apply_arguments(neg_ord, &[b, zero, b_lt_z]);
+                let neg_z_lt_neg_b = self
+                    .arena
+                    .apply_arguments(neg_ord, &[divisor_term, zero, b_lt_z]);
                 let neg_z = self.app(neg_fn, zero);
-                let neg_b = self.app(neg_fn, b);
+                let neg_b = self.app(neg_fn, divisor_term);
                 let neg_zero_eq = self.constant(order.int_negate_zero);
                 let z_lt_neg_b =
                     self.ord_subst(true, true, neg_z, zero, neg_b, neg_zero_eq, neg_z_lt_neg_b)?;
                 let lt_fn = self.constant(div_laws.int_rem_lt_pos);
-                let raw = self.arena.apply_arguments(lt_fn, &[a, neg_b, z_lt_neg_b]);
-                let rem_neg_b = self.int_rem_terms(a, neg_b)?;
+                let raw = self
+                    .arena
+                    .apply_arguments(lt_fn, &[dividend_term, neg_b, z_lt_neg_b]);
+                let rem_neg_b = self.int_rem_terms(dividend_term, neg_b)?;
                 let rem_neg_div_fn = self.constant(div_laws.int_rem_neg_divisor);
-                let rem_eq = self.arena.apply_binary(rem_neg_div_fn, a, b);
+                let rem_eq = self
+                    .arena
+                    .apply_binary(rem_neg_div_fn, dividend_term, divisor_term);
                 let rem_lt_neg_b =
-                    self.ord_subst(true, true, rem_neg_b, rem, neg_b, rem_eq, raw)?;
-                let neg_b_le_neg_rlo = self.int_neg_le_antitone(right_lo_t, b, right_lo_ev)?;
+                    self.ord_subst(true, true, rem_neg_b, remainder_term, neg_b, rem_eq, raw)?;
+                let neg_b_le_neg_rlo =
+                    self.int_neg_le_antitone(right_lo_t, divisor_term, right_lo_ev)?;
                 let neg_rlo = self.app(neg_fn, right_lo_t);
                 let rem_lt_neg_rlo = self.ord_trans(
                     true,
                     false,
-                    rem,
+                    remainder_term,
                     neg_b,
                     neg_rlo,
                     rem_lt_neg_b,
@@ -1407,16 +1539,23 @@ impl Denotation {
                 let abs_rlo = self.math_literal(right_lo.abs())?;
                 let neg_neg_fn = self.constant(order.int_neg_neg);
                 let nn_eq = self.app(neg_neg_fn, abs_rlo);
-                let rem_lt_abs =
-                    self.ord_subst(true, false, neg_rlo, abs_rlo, rem, nn_eq, rem_lt_neg_rlo)?;
+                let rem_lt_abs = self.ord_subst(
+                    true,
+                    false,
+                    neg_rlo,
+                    abs_rlo,
+                    remainder_term,
+                    nn_eq,
+                    rem_lt_neg_rlo,
+                )?;
                 (rem_lt_abs, abs_rlo)
             };
             let (_, _, bw_laws) = self.integer_binary_add_laws()?;
             let to_add1 = self.constant(order.int_lt_to_add_one_le);
             let rem1_le_cap = self
                 .arena
-                .apply_arguments(to_add1, &[rem, cap_t, rem_lt_cap]);
-            let rem1 = self.binary_terms(BinaryOp::Add, rem, one)?;
+                .apply_arguments(to_add1, &[remainder_term, cap_t, rem_lt_cap]);
+            let rem1 = self.binary_terms(BinaryOp::Add, remainder_term, one)?;
             let (g_app, cap_app, g1_eq_cap) = self.rem_succ_applied_big_inner(&g_val)?;
             let g_plus_1 = self.binary_terms(BinaryOp::Add, g_app, one)?;
             let cap_eq_g1 = self.symmetry(int, g_plus_1, cap_app, g1_eq_cap);
@@ -1428,12 +1567,12 @@ impl Denotation {
                 .apply_arguments(cancel_r, &[g_app, rem1, one, rem1_le_g1]);
             let rem1_sub1 = self.binary_terms(BinaryOp::Sub, rem1, one)?;
             let sub_cancel = self.constant(bw_laws.int_sub_add_cancel_right);
-            let eq_rem = self.arena.apply_binary(sub_cancel, rem, one);
+            let eq_rem = self.arena.apply_binary(sub_cancel, remainder_term, one);
             Ok(Some(self.ord_subst(
                 false,
                 true,
                 rem1_sub1,
-                rem,
+                remainder_term,
                 g_t,
                 eq_rem,
                 rem1_sub1_le_g,
@@ -1444,14 +1583,14 @@ impl Denotation {
     /// Build `int_double`/`int_odd` applications directly for any `u128`.
     fn rem_applied_u128(&mut self, mag: u128) -> Result<TermHandle, BoundedDenotationError> {
         let (core, _) = self.integer_bitwise_ops()?;
-        let mut cur = self.binary_term(false, 0)?;
+        let mut current = self.binary_term(false, 0)?;
         let dbl = self.constant(core.int_double);
         let odd = self.constant(core.int_odd);
         let bits = u128::BITS - mag.leading_zeros();
         for bit in (0..bits).rev() {
-            cur = self.app(if (mag >> bit) & 1 != 0 { odd } else { dbl }, cur);
+            current = self.app(if (mag >> bit) & 1 != 0 { odd } else { dbl }, current);
         }
-        Ok(cur)
+        Ok(current)
     }
 
     /// Build `int_double`/`int_odd` applications directly for any nonnegative `BigInt`.
@@ -1459,17 +1598,17 @@ impl Denotation {
         &mut self,
         mag: &BigInt,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        if let Some((false, val)) = fixed_magnitude(mag) {
-            return self.rem_applied_u128(val);
+        if let Some((false, literal_value)) = fixed_magnitude(mag) {
+            return self.rem_applied_u128(literal_value);
         }
         let (core, _) = self.integer_bitwise_ops()?;
-        let mut cur = self.binary_term(false, 0)?;
+        let mut current = self.binary_term(false, 0)?;
         let dbl = self.constant(core.int_double);
         let odd = self.constant(core.int_odd);
         for bit in magnitude_bits(mag) {
-            cur = self.app(if bit { odd } else { dbl }, cur);
+            current = self.app(if bit { odd } else { dbl }, current);
         }
-        Ok(cur)
+        Ok(current)
     }
 
     /// Congruence for a binary integer operation on one operand:
@@ -1524,9 +1663,9 @@ impl Denotation {
                 .apply_arguments(head, &[zero, zero, one_t, eq_dx, eq_ox]);
             return Ok((zero, one_t, proof));
         }
-        let h = n >> 1;
+        let half = n >> 1;
         if n & 1 == 0 {
-            let h_t = self.rem_applied_u128(h)?;
+            let h_t = self.rem_applied_u128(half)?;
             let n_t = self.app(dbl, h_t);
             let next_t = self.app(odd, h_t);
             let eq_dx = self.refl(int, n_t);
@@ -1537,7 +1676,7 @@ impl Denotation {
                 .apply_arguments(head, &[h_t, n_t, next_t, eq_dx, eq_ox]);
             Ok((n_t, next_t, proof))
         } else {
-            let (h_t, h1_t, eq_h1) = self.rem_succ_applied_u128_inner(h)?;
+            let (h_t, h1_t, eq_h1) = self.rem_succ_applied_u128_inner(half)?;
             let n_t = self.app(odd, h_t);
             let next_t = self.app(dbl, h1_t);
             let eq_ox = self.refl(int, n_t);
@@ -1556,8 +1695,8 @@ impl Denotation {
         &mut self,
         n: &BigInt,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
-        if let Some((false, val)) = fixed_magnitude(n) {
-            return self.rem_succ_applied_u128_inner(val);
+        if let Some((false, literal_value)) = fixed_magnitude(n) {
+            return self.rem_succ_applied_u128_inner(literal_value);
         }
         let (core, order, bw_laws) = self.integer_binary_add_laws()?;
         let int = self.constant(core.int);
@@ -1575,9 +1714,9 @@ impl Denotation {
             return Ok((zero, one_t, proof));
         }
         let two = BigInt::from_u64(2);
-        let (h, r) = n.div_rem(&two).expect("divide by 2");
-        if r.is_zero() {
-            let h_t = self.rem_applied_big(&h)?;
+        let (half, remainder) = n.div_rem(&two).expect("divide by 2");
+        if remainder.is_zero() {
+            let h_t = self.rem_applied_big(&half)?;
             let n_t = self.app(dbl, h_t);
             let next_t = self.app(odd, h_t);
             let eq_dx = self.refl(int, n_t);
@@ -1588,7 +1727,7 @@ impl Denotation {
                 .apply_arguments(head, &[h_t, n_t, next_t, eq_dx, eq_ox]);
             Ok((n_t, next_t, proof))
         } else {
-            let (h_t, h1_t, eq_h1) = self.rem_succ_applied_big_inner(&h)?;
+            let (h_t, h1_t, eq_h1) = self.rem_succ_applied_big_inner(&half)?;
             let n_t = self.app(odd, h_t);
             let next_t = self.app(dbl, h1_t);
             let eq_ox = self.refl(int, n_t);
@@ -1842,8 +1981,8 @@ impl Denotation {
             let (a_t, a1_t, eq_succ) = self.rem_succ_applied_u128_inner(a)?;
             let a1 = a + 1;
             let (_, r1_t, eq_a1b) = self.rem_eval_mul_applied_u128_inner(a1, b, b_t, false)?;
-            let r = a * b;
-            let (r_t, _, _, eq_rb) = self.rem_eval_add_applied_u128_inner(r, b)?;
+            let product = a * b;
+            let (r_t, _, _, eq_rb) = self.rem_eval_add_applied_u128_inner(product, b)?;
             let one = self.constant(core.int_one);
             let ab_t = self.binary_terms(BinaryOp::Mul, a_t, b_t)?;
             let one_b_t = self.binary_terms(BinaryOp::Mul, one, b_t)?;
@@ -1983,8 +2122,8 @@ impl Denotation {
             let (a_t, a1_t, eq_succ) = self.rem_succ_applied_big_inner(a)?;
             let a1 = a.add(&BigInt::from_u64(1));
             let (_, r1_t, eq_a1b) = self.rem_eval_mul_applied_big_inner(&a1, b, b_t, false)?;
-            let r = a.mul(b);
-            let (r_t, _, _, eq_rb) = self.rem_eval_add_applied_big_inner(&r, b)?;
+            let product = a.mul(b);
+            let (r_t, _, _, eq_rb) = self.rem_eval_add_applied_big_inner(&product, b)?;
             let one = self.constant(core.int_one);
             let ab_t = self.binary_terms(BinaryOp::Mul, a_t, b_t)?;
             let one_b_t = self.binary_terms(BinaryOp::Mul, one, b_t)?;
@@ -2161,8 +2300,8 @@ impl Denotation {
         let (k_app, k1_app, succ_eq) = if let Some((_, k_u128)) = fixed_magnitude(c) {
             self.rem_succ_applied_u128_inner(k_u128)?
         } else {
-            let k = c.abs();
-            self.rem_succ_applied_big_inner(&k)?
+            let magnitude = c.abs();
+            self.rem_succ_applied_big_inner(&magnitude)?
         };
         let neg_k = self.app(neg_fn, k_app);
         let k_plus_1 = self.binary_terms(BinaryOp::Add, k_app, one)?;

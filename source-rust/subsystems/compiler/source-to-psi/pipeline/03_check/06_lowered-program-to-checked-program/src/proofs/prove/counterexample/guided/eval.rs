@@ -25,14 +25,16 @@ fn eval_integer_math_i128<V: ScalarLookup>(
         }
         IntegerMathTerm::MathValue { source_type, value } => {
             match values.get_atomic(*value, ScalarType::Integer(*source_type))? {
-                AtomicScalar::Int(_, IntegerValue::Unsigned(v)) => i128::try_from(v).ok(),
-                AtomicScalar::Int(_, IntegerValue::Signed(v)) => Some(v),
+                AtomicScalar::Int(_, IntegerValue::Unsigned(unsigned)) => {
+                    i128::try_from(unsigned).ok()
+                }
+                AtomicScalar::Int(_, IntegerValue::Signed(signed)) => Some(signed),
                 AtomicScalar::Bool(_) => None,
             }
         }
         IntegerMathTerm::Embed(scalar) => match eval_atomic_fast(scalar, values, depth - 1)? {
-            AtomicScalar::Int(_, IntegerValue::Unsigned(v)) => i128::try_from(v).ok(),
-            AtomicScalar::Int(_, IntegerValue::Signed(v)) => Some(v),
+            AtomicScalar::Int(_, IntegerValue::Unsigned(unsigned)) => i128::try_from(unsigned).ok(),
+            AtomicScalar::Int(_, IntegerValue::Signed(signed)) => Some(signed),
             AtomicScalar::Bool(_) => None,
         },
         IntegerMathTerm::Add(left, right) => eval_integer_math_i128(left, values, depth - 1)?
@@ -56,7 +58,7 @@ pub(in super::super) enum AtomicScalar {
 #[inline]
 fn atomic_from_term(term: &ScalarTerm) -> Option<AtomicScalar> {
     match term {
-        ScalarTerm::Boolean(b) => Some(AtomicScalar::Bool(*b)),
+        ScalarTerm::Boolean(flag) => Some(AtomicScalar::Bool(*flag)),
         ScalarTerm::Integer { scalar_type, value } if scalar_type.bits().is_some() => {
             Some(AtomicScalar::Int(*scalar_type, *value))
         }
@@ -218,7 +220,7 @@ where
 #[inline]
 fn eval_atomic_scalar<V: ScalarLookup>(term: &ScalarTerm, values: &V) -> Option<AtomicScalar> {
     match term {
-        ScalarTerm::Boolean(b) => Some(AtomicScalar::Bool(*b)),
+        ScalarTerm::Boolean(flag) => Some(AtomicScalar::Bool(*flag)),
         ScalarTerm::Integer { scalar_type, value } if scalar_type.bits().is_some() => {
             Some(AtomicScalar::Int(*scalar_type, *value))
         }
@@ -281,19 +283,19 @@ fn eval_atomic_fast<V: ScalarLookup>(
     }
     match term {
         ScalarTerm::BooleanNot { operand } => {
-            let AtomicScalar::Bool(b) = eval_atomic_fast(operand, values, depth - 1)? else {
+            let AtomicScalar::Bool(flag) = eval_atomic_fast(operand, values, depth - 1)? else {
                 return None;
             };
-            Some(AtomicScalar::Bool(!b))
+            Some(AtomicScalar::Bool(!flag))
         }
         ScalarTerm::BooleanEqual { left, right } => {
-            let (AtomicScalar::Bool(a), AtomicScalar::Bool(b)) = (
+            let (AtomicScalar::Bool(left_bool), AtomicScalar::Bool(right_bool)) = (
                 eval_atomic_fast(left, values, depth - 1)?,
                 eval_atomic_fast(right, values, depth - 1)?,
             ) else {
                 return None;
             };
-            Some(AtomicScalar::Bool(a == b))
+            Some(AtomicScalar::Bool(left_bool == right_bool))
         }
         ScalarTerm::IntegerEqual {
             scalar_type,
@@ -385,11 +387,11 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 return None;
             }
             let sum = match (vl, vr) {
-                (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
-                    IntegerValue::Unsigned(a.checked_add(b)?)
+                (IntegerValue::Unsigned(left_value), IntegerValue::Unsigned(right_value)) => {
+                    IntegerValue::Unsigned(left_value.checked_add(right_value)?)
                 }
-                (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
-                    IntegerValue::Signed(a.checked_add(b)?)
+                (IntegerValue::Signed(left_value), IntegerValue::Signed(right_value)) => {
+                    IntegerValue::Signed(left_value.checked_add(right_value)?)
                 }
                 _ => return None,
             };
@@ -413,11 +415,11 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 return None;
             }
             let diff = match (vl, vr) {
-                (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
-                    IntegerValue::Unsigned(a.checked_sub(b)?)
+                (IntegerValue::Unsigned(left_value), IntegerValue::Unsigned(right_value)) => {
+                    IntegerValue::Unsigned(left_value.checked_sub(right_value)?)
                 }
-                (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
-                    IntegerValue::Signed(a.checked_sub(b)?)
+                (IntegerValue::Signed(left_value), IntegerValue::Signed(right_value)) => {
+                    IntegerValue::Signed(left_value.checked_sub(right_value)?)
                 }
                 _ => return None,
             };
@@ -450,42 +452,42 @@ fn eval_atomic_fast<V: ScalarLookup>(
             if tl != *scalar_type || tr != *scalar_type {
                 return None;
             }
-            let res = match (term, vl, vr) {
+            let result = match (term, vl, vr) {
                 (
                     ScalarTerm::IntegerBitwiseAnd { .. },
-                    IntegerValue::Unsigned(a),
-                    IntegerValue::Unsigned(b),
-                ) => IntegerValue::Unsigned(a & b),
+                    IntegerValue::Unsigned(left_value),
+                    IntegerValue::Unsigned(right_value),
+                ) => IntegerValue::Unsigned(left_value & right_value),
                 (
                     ScalarTerm::IntegerBitwiseAnd { .. },
-                    IntegerValue::Signed(a),
-                    IntegerValue::Signed(b),
-                ) => IntegerValue::Signed(a & b),
+                    IntegerValue::Signed(left_value),
+                    IntegerValue::Signed(right_value),
+                ) => IntegerValue::Signed(left_value & right_value),
                 (
                     ScalarTerm::IntegerBitwiseOr { .. },
-                    IntegerValue::Unsigned(a),
-                    IntegerValue::Unsigned(b),
-                ) => IntegerValue::Unsigned(a | b),
+                    IntegerValue::Unsigned(left_value),
+                    IntegerValue::Unsigned(right_value),
+                ) => IntegerValue::Unsigned(left_value | right_value),
                 (
                     ScalarTerm::IntegerBitwiseOr { .. },
-                    IntegerValue::Signed(a),
-                    IntegerValue::Signed(b),
-                ) => IntegerValue::Signed(a | b),
+                    IntegerValue::Signed(left_value),
+                    IntegerValue::Signed(right_value),
+                ) => IntegerValue::Signed(left_value | right_value),
                 (
                     ScalarTerm::IntegerBitwiseXor { .. },
-                    IntegerValue::Unsigned(a),
-                    IntegerValue::Unsigned(b),
-                ) => IntegerValue::Unsigned(a ^ b),
+                    IntegerValue::Unsigned(left_value),
+                    IntegerValue::Unsigned(right_value),
+                ) => IntegerValue::Unsigned(left_value ^ right_value),
                 (
                     ScalarTerm::IntegerBitwiseXor { .. },
-                    IntegerValue::Signed(a),
-                    IntegerValue::Signed(b),
-                ) => IntegerValue::Signed(a ^ b),
+                    IntegerValue::Signed(left_value),
+                    IntegerValue::Signed(right_value),
+                ) => IntegerValue::Signed(left_value ^ right_value),
                 _ => return None,
             };
             scalar_type
-                .admits(res)
-                .then_some(AtomicScalar::Int(*scalar_type, res))
+                .admits(result)
+                .then_some(AtomicScalar::Int(*scalar_type, result))
         }
         ScalarTerm::IntegerBitwiseNot {
             scalar_type,
@@ -502,15 +504,15 @@ fn eval_atomic_fast<V: ScalarLookup>(
             if op_ty != *scalar_type {
                 return None;
             }
-            let res = match op_val {
+            let result = match op_val {
                 IntegerValue::Unsigned(value) => {
                     IntegerValue::Unsigned((!value) & width_mask_u128(width))
                 }
                 IntegerValue::Signed(value) => IntegerValue::Signed(!value),
             };
             scalar_type
-                .admits(res)
-                .then_some(AtomicScalar::Int(*scalar_type, res))
+                .admits(result)
+                .then_some(AtomicScalar::Int(*scalar_type, result))
         }
         ScalarTerm::IntegerWiden {
             target_type,
@@ -527,10 +529,14 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 return None;
             };
             let converted = match (is_signed_integer(*target_type), op_val) {
-                (false, IntegerValue::Unsigned(v)) => IntegerValue::Unsigned(v),
-                (false, IntegerValue::Signed(v)) => IntegerValue::Unsigned(u128::try_from(v).ok()?),
-                (true, IntegerValue::Signed(v)) => IntegerValue::Signed(v),
-                (true, IntegerValue::Unsigned(v)) => IntegerValue::Signed(i128::try_from(v).ok()?),
+                (false, IntegerValue::Unsigned(unsigned)) => IntegerValue::Unsigned(unsigned),
+                (false, IntegerValue::Signed(signed)) => {
+                    IntegerValue::Unsigned(u128::try_from(signed).ok()?)
+                }
+                (true, IntegerValue::Signed(signed)) => IntegerValue::Signed(signed),
+                (true, IntegerValue::Unsigned(unsigned)) => {
+                    IntegerValue::Signed(i128::try_from(unsigned).ok()?)
+                }
             };
             target_type
                 .admits(converted)
@@ -556,8 +562,8 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 return None;
             }
             let shift = match cv {
-                IntegerValue::Unsigned(c) => u32::try_from(c).ok()?,
-                IntegerValue::Signed(c) => u32::try_from(c).ok()?,
+                IntegerValue::Unsigned(count) => u32::try_from(count).ok()?,
+                IntegerValue::Signed(count) => u32::try_from(count).ok()?,
             };
             if shift >= width {
                 return None;
@@ -565,10 +571,10 @@ fn eval_atomic_fast<V: ScalarLookup>(
             let IntegerValue::Unsigned(raw) = vv else {
                 return None;
             };
-            let res = IntegerValue::Unsigned(raw >> shift);
+            let result = IntegerValue::Unsigned(raw >> shift);
             value_type
-                .admits(res)
-                .then_some(AtomicScalar::Int(*value_type, res))
+                .admits(result)
+                .then_some(AtomicScalar::Int(*value_type, result))
         }
         ScalarTerm::ExactIntegerShiftLeft {
             value_type,
@@ -590,8 +596,8 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 return None;
             }
             let shift = match cv {
-                IntegerValue::Unsigned(c) => u32::try_from(c).ok()?,
-                IntegerValue::Signed(c) => u32::try_from(c).ok()?,
+                IntegerValue::Unsigned(count) => u32::try_from(count).ok()?,
+                IntegerValue::Signed(count) => u32::try_from(count).ok()?,
             };
             if shift >= width {
                 return None;
@@ -604,10 +610,10 @@ fn eval_atomic_fast<V: ScalarLookup>(
             if (shifted >> shift) != raw {
                 return None;
             }
-            let res = IntegerValue::Unsigned(shifted);
+            let result = IntegerValue::Unsigned(shifted);
             value_type
-                .admits(res)
-                .then_some(AtomicScalar::Int(*value_type, res))
+                .admits(result)
+                .then_some(AtomicScalar::Int(*value_type, result))
         }
         ScalarTerm::ExactIntegerMultiply {
             scalar_type,
@@ -625,11 +631,11 @@ fn eval_atomic_fast<V: ScalarLookup>(
                 return None;
             }
             let prod = match (vl, vr) {
-                (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
-                    IntegerValue::Unsigned(a.checked_mul(b)?)
+                (IntegerValue::Unsigned(left_value), IntegerValue::Unsigned(right_value)) => {
+                    IntegerValue::Unsigned(left_value.checked_mul(right_value)?)
                 }
-                (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
-                    IntegerValue::Signed(a.checked_mul(b)?)
+                (IntegerValue::Signed(left_value), IntegerValue::Signed(right_value)) => {
+                    IntegerValue::Signed(left_value.checked_mul(right_value)?)
                 }
                 _ => return None,
             };
@@ -674,8 +680,8 @@ pub(in super::super) fn eval_scalar_fast<V: ScalarLookup>(
 ) -> Option<ScalarTerm> {
     if let Some(atom) = eval_atomic_fast(term, values, 8) {
         return match atom {
-            AtomicScalar::Bool(b) => Some(ScalarTerm::Boolean(b)),
-            AtomicScalar::Int(ty, v) => ScalarTerm::integer(ty, v).ok(),
+            AtomicScalar::Bool(flag) => Some(ScalarTerm::Boolean(flag)),
+            AtomicScalar::Int(ty, int_value) => ScalarTerm::integer(ty, int_value).ok(),
         };
     }
     // Avoid cloning and validating `term` in `known_scalar_literal_with` when
@@ -749,37 +755,39 @@ pub(super) fn eval_prop_fast<V: ScalarLookup>(
             premise,
             conclusion,
         } => {
-            let p = eval_prop_fast(
+            let premise_value = eval_prop_fast(
                 premise,
                 values,
                 reads,
                 default_read_upper,
                 has_structural_reads,
             );
-            if p == Some(false) {
+            if premise_value == Some(false) {
                 return Some(true);
             }
-            let c = eval_prop_fast(
+            let conclusion_value = eval_prop_fast(
                 conclusion,
                 values,
                 reads,
                 default_read_upper,
                 has_structural_reads,
             );
-            if c == Some(true) {
+            if conclusion_value == Some(true) {
                 return Some(true);
             }
-            if p == Some(true) && c == Some(false) {
+            if premise_value == Some(true) && conclusion_value == Some(false) {
                 return Some(false);
             }
             None
         }
         Proposition::Equal(left, right) => {
-            if let Some(l) = eval_atomic_fast(left, values, 8)
-                && let Some(r) = eval_atomic_fast(right, values, 8)
+            if let Some(left_atom) = eval_atomic_fast(left, values, 8)
+                && let Some(right_atom) = eval_atomic_fast(right, values, 8)
             {
-                return match (l, r) {
-                    (AtomicScalar::Bool(a), AtomicScalar::Bool(b)) => Some(a == b),
+                return match (left_atom, right_atom) {
+                    (AtomicScalar::Bool(left_bool), AtomicScalar::Bool(right_bool)) => {
+                        Some(left_bool == right_bool)
+                    }
                     (AtomicScalar::Int(ta, va), AtomicScalar::Int(tb, vb)) if ta == tb => {
                         Some(ta.compare(va, vb)? == Ordering::Equal)
                     }
@@ -801,13 +809,13 @@ pub(super) fn eval_prop_fast<V: ScalarLookup>(
                     ) = (val_side, read_side)
                     {
                         let resolved_path = resolve_read_path(path, &lookup_owned)?;
-                        let val = values.get_owned(*id)?;
+                        let value = values.get_owned(*id)?;
                         let read_val = find_read_value(reads, *root, &resolved_path, *scalar_type)
                             .or_else(|| {
                                 default_read_upper
                                     .and_then(|upper| scalar_type_extremal(*scalar_type, upper))
                             })?;
-                        return Some(val == read_val);
+                        return Some(value == read_val);
                     }
                 }
                 if term_has_structural_read(left) || term_has_structural_read(right) {
@@ -859,14 +867,14 @@ pub(super) fn eval_prop_fast<V: ScalarLookup>(
         Proposition::IntegerMathEqual(left, right)
         | Proposition::IntegerMathLessThan(left, right)
         | Proposition::IntegerMathLessOrEqual(left, right) => {
-            if let (Some(a), Some(b)) = (
+            if let (Some(left_value), Some(right_value)) = (
                 eval_integer_math_i128(left, values, 8),
                 eval_integer_math_i128(right, values, 8),
             ) {
                 return Some(match prop {
-                    Proposition::IntegerMathEqual(..) => a == b,
-                    Proposition::IntegerMathLessThan(..) => a < b,
-                    Proposition::IntegerMathLessOrEqual(..) => a <= b,
+                    Proposition::IntegerMathEqual(..) => left_value == right_value,
+                    Proposition::IntegerMathLessThan(..) => left_value < right_value,
+                    Proposition::IntegerMathLessOrEqual(..) => left_value <= right_value,
                     Proposition::Truth
                     | Proposition::Falsehood
                     | Proposition::Atom(_)

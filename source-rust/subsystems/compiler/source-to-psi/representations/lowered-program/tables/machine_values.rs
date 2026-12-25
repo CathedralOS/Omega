@@ -67,7 +67,7 @@ impl MachineValues {
     pub fn get(&self, id: ValueId) -> Option<&ValueRow> {
         let offset = usize::try_from(id.get() - 1).ok()?;
         match offset.checked_sub(self.produced.len()) {
-            Some(i) => self.observation_tail.get(i),
+            Some(tail_index) => self.observation_tail.get(tail_index),
             None => self.produced.get(offset),
         }
     }
@@ -83,12 +83,14 @@ impl MachineValues {
 
     pub fn get_mut(&mut self, id: ValueId) -> Option<&mut ValueRow> {
         let offset = usize::try_from(id.get() - 1).ok()?;
-        let (section, i) = match offset.checked_sub(self.produced.len()) {
-            Some(i) if i < self.observation_tail.len() => (&mut self.observation_tail, i),
+        let (section, slot_index) = match offset.checked_sub(self.produced.len()) {
+            Some(slot_index) if slot_index < self.observation_tail.len() => {
+                (&mut self.observation_tail, slot_index)
+            }
             Some(_) => return None,
             None => (&mut self.produced, offset),
         };
-        Arc::make_mut(section).get_mut(i)
+        Arc::make_mut(section).get_mut(slot_index)
     }
 
     pub fn identity_at(&self, index: usize) -> Option<ValueId> {
@@ -96,7 +98,8 @@ impl MachineValues {
     }
 
     pub fn keys(&self) -> impl ExactSizeIterator<Item = ValueId> + DoubleEndedIterator {
-        (0..self.len()).map(|i| ValueId::new(i as u64 + 1).expect("nonzero value ID"))
+        (0..self.len())
+            .map(|row_index| ValueId::new(row_index as u64 + 1).expect("nonzero value ID"))
     }
 
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &ValueRow> {

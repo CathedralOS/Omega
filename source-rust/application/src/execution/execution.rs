@@ -54,8 +54,8 @@ impl RunScratchDirectory {
                     let path = cwd.join(format!("omega-{purpose}-{}-{seq}", std::process::id()));
                     match builder.create(&path) {
                         Ok(()) => return Ok(Self::Local { path, keep }),
-                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-                        Err(err) => return Err(err),
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(error) => return Err(error),
                     }
                 }
             }

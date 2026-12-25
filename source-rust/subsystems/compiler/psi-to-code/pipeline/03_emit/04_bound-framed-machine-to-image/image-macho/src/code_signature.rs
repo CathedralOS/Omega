@@ -82,7 +82,7 @@ impl CodeSignatureLayout {
         let page_count = code_limit.div_ceil(page_size);
         let identifier_end = CODE_DIRECTORY_HEADER_SIZE
             .checked_add(identifier.len())
-            .and_then(|v| v.checked_add(1))
+            .and_then(|length| length.checked_add(1))
             .ok_or_else(|| code_signature_error("identifier length overflows"))?;
         let special_hash_offset = checked_align_to(identifier_end, 4)
             .ok_or_else(|| code_signature_error("special hash offset overflows"))?;

@@ -922,7 +922,7 @@ mod tests {
 
         let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let op = OperationId::new(1).unwrap();
+        let operation = OperationId::new(1).unwrap();
         let left_id = ValueId::new(1).unwrap();
         let right_id = ValueId::new(2).unwrap();
         let result_id = ValueId::new(3).unwrap();
@@ -953,7 +953,7 @@ mod tests {
 
         let cases = [
             AbstractOperation::IntegerArithmetic {
-                psi_operation: op,
+                psi_operation: operation,
                 result: result_id,
                 scalar_type: u32_type,
                 arithmetic: IntegerArithmetic::new(
@@ -966,34 +966,34 @@ mod tests {
                 right: right_id,
             },
             AbstractOperation::IntegerBitwiseAnd {
-                psi_operation: op,
+                psi_operation: operation,
                 result: result_id,
                 scalar_type: u32_type,
                 left: left_id,
                 right: right_id,
             },
             AbstractOperation::IntegerBitwiseNot {
-                psi_operation: op,
+                psi_operation: operation,
                 result: result_id,
                 scalar_type: u32_type,
                 operand: left_id,
             },
             AbstractOperation::IntegerBitOp {
-                psi_operation: op,
+                psi_operation: operation,
                 result: result_id,
                 scalar_type: u32_type,
                 operation: ScalarBitOperation::TrailingZeros,
                 operand: left_id,
             },
             AbstractOperation::IntegerWiden {
-                psi_operation: op,
+                psi_operation: operation,
                 result: result_id,
                 source_type: u32_type,
                 target_type: u64_type,
                 operand: left_id,
             },
             AbstractOperation::IntegerShift {
-                psi_operation: op,
+                psi_operation: operation,
                 result: result_id,
                 value_type: u32_type,
                 count_type: u32_type,

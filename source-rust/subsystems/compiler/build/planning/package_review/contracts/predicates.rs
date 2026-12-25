@@ -412,7 +412,7 @@ impl<'a> Scope<'a> {
             };
             let data_file = files
                 .file_at(data.name.source_span())
-                .filter(|f| files.source_is_selected(f.source_id))
+                .filter(|file| files.source_is_selected(file.source_id))
                 .ok_or_else(incomplete)?;
             if let Some(owner_name) = public_owner
                 && !data.is_public
@@ -542,7 +542,7 @@ impl<'a> Scope<'a> {
                                 };
                                 let data_file = files
                                     .file_at(data.name.source_span())
-                                    .filter(|f| files.source_is_selected(f.source_id))
+                                    .filter(|file| files.source_is_selected(file.source_id))
                                     .ok_or_else(incomplete)?;
                                 if let Some(owner_name) = public_owner
                                     && !data.is_public
@@ -590,7 +590,7 @@ impl<'a> Scope<'a> {
                                     let field_name = match_field.member.as_str(ast);
                                     let _payload_field = payload_fields
                                         .iter()
-                                        .find(|f| f.name.as_str(ast) == field_name)
+                                        .find(|field| field.name.as_str(ast) == field_name)
                                         .ok_or_else(incomplete)?;
                                     let mut field_identity = case_identity.clone();
                                     field_identity.path.push_str("::");

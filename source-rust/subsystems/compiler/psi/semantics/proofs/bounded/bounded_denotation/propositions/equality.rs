@@ -44,8 +44,8 @@ impl IdentityGraph {
             terms.push(edge.from);
             terms.push(edge.to);
         }
-        if terms.len() > 1 && !terms.is_sorted_by_key(|t| t.arena_index()) {
-            terms.sort_unstable_by_key(|t| t.arena_index());
+        if terms.len() > 1 && !terms.is_sorted_by_key(|term| term.arena_index()) {
+            terms.sort_unstable_by_key(|term| term.arena_index());
         }
         terms.dedup();
         let term_count = terms.len();
@@ -62,7 +62,7 @@ impl IdentityGraph {
                 return last_slot;
             }
             1 + terms[1..last_slot]
-                .binary_search_by_key(&key, |t| t.arena_index())
+                .binary_search_by_key(&key, |term| term.arena_index())
                 .expect("edge endpoint was collected into terms")
         };
         for &edge in edges {
@@ -114,7 +114,7 @@ impl IdentityGraph {
             return None;
         }
         self.terms[1..last_slot]
-            .binary_search_by_key(&key, |t| t.arena_index())
+            .binary_search_by_key(&key, |term| term.arena_index())
             .ok()
             .map(|offset| 1 + offset)
     }
@@ -156,11 +156,12 @@ impl Denotation {
         if self.arena.structurally_equal(prem, goal) {
             return Some(ev);
         }
-        let ((c, l, r), (gc, gl, gr)) = (self.identity_parts(prem)?, self.identity_parts(goal)?);
-        (self.arena.structurally_equal(c, gc)
-            && self.arena.structurally_equal(gl, r)
-            && self.arena.structurally_equal(gr, l))
-        .then(|| self.symmetry(c, l, r, ev))
+        let ((carrier, left_term, right_term), (gc, gl, gr)) =
+            (self.identity_parts(prem)?, self.identity_parts(goal)?);
+        (self.arena.structurally_equal(carrier, gc)
+            && self.arena.structurally_equal(gl, right_term)
+            && self.arena.structurally_equal(gr, left_term))
+        .then(|| self.symmetry(carrier, left_term, right_term, ev))
     }
 
     fn equality_starting_at(&mut self, equality: Equation, start: TermHandle) -> Option<Equation> {
@@ -197,8 +198,8 @@ impl Denotation {
         let mut has_start = false;
         let mut has_end = false;
         for &(ty, evidence) in identities {
-            if let Some((c, from, to)) = self.identity_parts(ty)
-                && c == carrier
+            if let Some((entry_carrier, from, to)) = self.identity_parts(ty)
+                && entry_carrier == carrier
                 && from != to
             {
                 if from == start && to == end {
@@ -328,14 +329,20 @@ impl Denotation {
             return Ok(None);
         };
         Ok(match self.integer_relation(pt) {
-            Some(IntegerRelation::LessThan { left: a, right: b })
-                if self.arena.structurally_equal(a, left)
-                    && self.arena.structurally_equal(b, right) =>
+            Some(IntegerRelation::LessThan {
+                left: left_term,
+                right: right_term,
+            }) if self.arena.structurally_equal(left_term, left)
+                && self.arena.structurally_equal(right_term, right) =>
             {
-                Some(self.le_of_lt(a, b, ev)?)
+                Some(self.le_of_lt(left_term, right_term, ev)?)
             }
-            Some(IntegerRelation::Equality { left: a, right: b }) => {
-                let Some(eq) = self.directed_equality(a, b, left, right, ev) else {
+            Some(IntegerRelation::Equality {
+                left: left_term,
+                right: right_term,
+            }) => {
+                let Some(eq) = self.directed_equality(left_term, right_term, left, right, ev)
+                else {
                     return Ok(None);
                 };
                 Some(self.le_of_eq(left, right, eq)?)
@@ -352,12 +359,12 @@ impl Denotation {
         s: TermHandle,
         gt: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let unpack = |r| match r {
+        let unpack = |relation| match relation {
             IntegerRelation::LessThan { left, right } => Some((true, left, right)),
             IntegerRelation::LessOrEqual { left, right } => Some((false, left, right)),
             IntegerRelation::Equality { .. } => None,
         };
-        let (Some((s1, a, b)), Some((s2, mid, c)), Some((sg, gl, gr))) = (
+        let (Some((s1, first_left, first_right)), Some((s2, mid, third_term)), Some((sg, gl, gr))) = (
             self.integer_relation(ft).and_then(unpack),
             self.integer_relation(st).and_then(unpack),
             self.integer_relation(gt).and_then(unpack),
@@ -365,13 +372,14 @@ impl Denotation {
             return Ok(None);
         };
         if sg != (s1 || s2)
-            || !self.arena.structurally_equal(b, mid)
-            || !self.arena.structurally_equal(a, gl)
-            || !self.arena.structurally_equal(c, gr)
+            || !self.arena.structurally_equal(first_right, mid)
+            || !self.arena.structurally_equal(first_left, gl)
+            || !self.arena.structurally_equal(third_term, gr)
         {
             return Ok(None);
         }
-        self.ord_trans(s1, s2, a, b, c, f, s).map(Some)
+        self.ord_trans(s1, s2, first_left, first_right, third_term, f, s)
+            .map(Some)
     }
 
     pub(super) fn order_substitution_evidence(
@@ -397,7 +405,10 @@ impl Denotation {
         }) else {
             return Ok(None);
         };
-        let Some(IntegerRelation::Equality { left: s, right: t }) = self.integer_relation(et)
+        let Some(IntegerRelation::Equality {
+            left: source_term,
+            right: target_term,
+        }) = self.integer_relation(et)
         else {
             return Ok(None);
         };
@@ -408,34 +419,54 @@ impl Denotation {
         }) else {
             return Ok(None);
         };
-        let eq = if let Some(eq) = self.directed_equality(s, t, old, new, eev) {
+        let eq = if let Some(eq) = self.directed_equality(source_term, target_term, old, new, eev) {
             eq
         } else {
-            let (Some((op, a, b)), Some((next_op, c, d))) =
-                (self.source_binary(old)?, self.source_binary(new)?)
+            let (
+                Some((first_op, first_left, first_right)),
+                Some((next_op, second_left, second_right)),
+            ) = (self.source_binary(old)?, self.source_binary(new)?)
             else {
                 return Ok(None);
             };
-            if op != next_op || op != self.binary_op_position(BinaryOp::Mul)? {
+            if first_op != next_op || first_op != self.binary_op_position(BinaryOp::Mul)? {
                 return Ok(None);
             }
             let int = self.integer_constant()?;
-            let head = self.constant(op);
-            let (left, right) = if self.arena.structurally_equal(a, c) {
-                let Some(right) = self.directed_equality(s, t, b, d, eev) else {
+            let head = self.constant(first_op);
+            let (left, right) = if self.arena.structurally_equal(first_left, second_left) {
+                let Some(right) = self.directed_equality(
+                    source_term,
+                    target_term,
+                    first_right,
+                    second_right,
+                    eev,
+                ) else {
                     return Ok(None);
                 };
-                (self.refl(int, a), right)
-            } else if self.arena.structurally_equal(b, d) {
-                let Some(left) = self.directed_equality(s, t, a, c, eev) else {
+                (self.refl(int, first_left), right)
+            } else if self.arena.structurally_equal(first_right, second_right) {
+                let Some(left) =
+                    self.directed_equality(source_term, target_term, first_left, second_left, eev)
+                else {
                     return Ok(None);
                 };
-                (left, self.refl(int, b))
+                (left, self.refl(int, first_right))
             } else {
                 return Ok(None);
             };
-            self.source_binary_congruence(int, head, old, a, b, c, left, d, right)?
-                .1
+            self.source_binary_congruence(
+                int,
+                head,
+                old,
+                first_left,
+                first_right,
+                second_left,
+                left,
+                second_right,
+                right,
+            )?
+            .1
         };
         self.ord_subst(strict, left_side, old, new, other, eq, rev)
             .map(Some)
@@ -460,9 +491,9 @@ impl Denotation {
                 },
                 _,
             ) => {
-                let op = IntegerOperation::Unary(UnaryOp::Widen(*target_type), *source_type);
+                let operation = IntegerOperation::Unary(UnaryOp::Widen(*target_type), *source_type);
                 let s_op = self.fixed_scalar_term(operand)?;
-                let cast_eq = self.law(CoreLaw::CastId(op), &[s_op])?;
+                let cast_eq = self.law(CoreLaw::CastId(operation), &[s_op])?;
                 let Some(inner_eq) = self.exact_scalar_correspondence(operand, math)? else {
                     return Ok(None);
                 };
@@ -476,9 +507,10 @@ impl Denotation {
                 },
                 _,
             ) => {
-                let op = IntegerOperation::Unary(UnaryOp::ExactCast(*target_type), *source_type);
+                let operation =
+                    IntegerOperation::Unary(UnaryOp::ExactCast(*target_type), *source_type);
                 let s_op = self.fixed_scalar_term(operand)?;
-                let cast_eq = self.law(CoreLaw::CastId(op), &[s_op])?;
+                let cast_eq = self.law(CoreLaw::CastId(operation), &[s_op])?;
                 let Some(inner_eq) = self.exact_scalar_correspondence(operand, math)? else {
                     return Ok(None);
                 };
@@ -556,8 +588,10 @@ impl Denotation {
                 let (mid, cong) =
                     self.source_binary_congruence(int, head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
                 if self.arena.structurally_equal(mid, mt)
-                    || eval_closed_math(math)?.is_some_and(|v| {
-                        closed_predicates::PredicateBudget::admits_literal_bits(v.bit_length())
+                    || eval_closed_math(math)?.is_some_and(|closed_val| {
+                        closed_predicates::PredicateBudget::admits_literal_bits(
+                            closed_val.bit_length(),
+                        )
                     })
                 {
                     return Ok(Some(cong));
@@ -637,7 +671,7 @@ impl Denotation {
                 | ScalarTerm::SaturatingIntegerDivide { left, right, .. },
                 IntegerMathTerm::Quotient(ml, mr),
             ) => {
-                let Some((op, _, _)) = IntegerOperation::from_scalar_term(scalar) else {
+                let Some((operation, _, _)) = IntegerOperation::from_scalar_term(scalar) else {
                     return Ok(None);
                 };
                 let (s_l, s_r, m_l, m_r) = (
@@ -652,11 +686,11 @@ impl Denotation {
                 ) else {
                     return Ok(None);
                 };
-                let op_pos = self.integer_operation(op)?;
+                let op_pos = self.integer_operation(operation)?;
                 let op_head = self.constant(op_pos);
                 let (op_m, cong) = self
                     .source_binary_congruence(int, op_head, st, s_l, s_r, m_l, eq_l, m_r, eq_r)?;
-                let law_eq = self.law(CoreLaw::ExactOperationId(op), &[m_l, m_r])?;
+                let law_eq = self.law(CoreLaw::ExactOperationId(operation), &[m_l, m_r])?;
                 let math_app = if matches!(math, IntegerMathTerm::Quotient(..)) {
                     self.int_quot_terms(m_l, m_r)?
                 } else {
@@ -708,7 +742,8 @@ impl Denotation {
                     return Ok(Some(eq));
                 }
                 if self.arena.structurally_equal(pow, mt)
-                    && eval_closed_math(mv)?.is_some_and(|v| v.to_u64() == Some(1))
+                    && eval_closed_math(mv)?
+                        .is_some_and(|closed_val| closed_val.to_u64() == Some(1))
                 {
                     let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
                     let one_left_head = self.constant(mul_laws.int_mul_one_left);
@@ -780,8 +815,12 @@ impl Denotation {
         goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let (strict, ml, mr) = match lifted {
-            Proposition::IntegerMathLessThan(l, r) => (true, l, r),
-            Proposition::IntegerMathLessOrEqual(l, r) => (false, l, r),
+            Proposition::IntegerMathLessThan(left_term, right_term) => {
+                (true, left_term, right_term)
+            }
+            Proposition::IntegerMathLessOrEqual(left_term, right_term) => {
+                (false, left_term, right_term)
+            }
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
@@ -809,8 +848,8 @@ impl Denotation {
             | Proposition::ModelSpecificWritten { .. } => return Ok(None),
         };
         let (sl, sr) = match goal {
-            Proposition::LessThan(l, r) if strict => (l, r),
-            Proposition::LessOrEqual(l, r) if !strict => (l, r),
+            Proposition::LessThan(left_term, right_term) if strict => (left_term, right_term),
+            Proposition::LessOrEqual(left_term, right_term) if !strict => (left_term, right_term),
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
@@ -846,22 +885,22 @@ impl Denotation {
             self.fixed_scalar_term(sl)?,
             self.fixed_scalar_term(sr)?,
         );
-        let mut cur = evidence;
+        let mut current_ev = evidence;
         if !self.arena.structurally_equal(ml_t, sl_t) {
             let Some(eq_l) = self.exact_scalar_correspondence(sl, ml)? else {
                 return Ok(None);
             };
             let eq_l_rev = self.symmetry(int, sl_t, ml_t, eq_l);
-            cur = self.ord_subst(strict, true, ml_t, sl_t, mr_t, eq_l_rev, cur)?;
+            current_ev = self.ord_subst(strict, true, ml_t, sl_t, mr_t, eq_l_rev, current_ev)?;
         }
         if !self.arena.structurally_equal(mr_t, sr_t) {
             let Some(eq_r) = self.exact_scalar_correspondence(sr, mr)? else {
                 return Ok(None);
             };
             let eq_r_rev = self.symmetry(int, sr_t, mr_t, eq_r);
-            cur = self.ord_subst(strict, false, mr_t, sr_t, sl_t, eq_r_rev, cur)?;
+            current_ev = self.ord_subst(strict, false, mr_t, sr_t, sl_t, eq_r_rev, current_ev)?;
         }
-        Ok(Some(cur))
+        Ok(Some(current_ev))
     }
 
     pub(super) fn tagged_sum_parts(
@@ -886,7 +925,7 @@ impl Denotation {
         if !matches!(self.arena.get(scrutinee), Term::Variable(0))
             || [motive, zero_branch, one_branch]
                 .into_iter()
-                .any(|p| self.occurs_free(p, 0))
+                .any(|part| self.occurs_free(part, 0))
         {
             return None;
         }
@@ -897,24 +936,26 @@ impl Denotation {
         &mut self,
         cur: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        if let Some((ty, l, r)) = self.identity_parts(cur) {
+        if let Some((ty, left_term, right_term)) = self.identity_parts(cur) {
             return Ok(self
                 .arena
-                .structurally_equal(l, r)
-                .then(|| self.refl(ty, l)));
+                .structurally_equal(left_term, right_term)
+                .then(|| self.refl(ty, left_term)));
         }
         let Some(rel) = self.integer_relation(cur) else {
             return Ok(None);
         };
-        let (strict, l, r) = match rel {
+        let (strict, left_term, right_term) = match rel {
             IntegerRelation::LessThan { left, right } => (true, left, right),
             IntegerRelation::LessOrEqual { left, right } => (false, left, right),
             IntegerRelation::Equality { .. } => return Ok(None),
         };
-        if let (Some(lv), Some(rv)) = (self.closed_math_value_ref(l), self.closed_math_value_ref(r))
-        {
+        if let (Some(lv), Some(rv)) = (
+            self.closed_math_value_ref(left_term),
+            self.closed_math_value_ref(right_term),
+        ) {
             if !strict && lv == rv {
-                return self.le_refl(l).map(Some);
+                return self.le_refl(left_term).map(Some);
             }
             if lv < rv {
                 let (lv, rv) = (lv.clone(), rv.clone());
@@ -922,13 +963,13 @@ impl Denotation {
                     return Ok(Some(if strict {
                         strict_order
                     } else {
-                        self.le_of_lt(l, r, strict_order)?
+                        self.le_of_lt(left_term, right_term, strict_order)?
                     }));
                 }
             }
             return Ok(None);
         }
-        self.bitwise_and_closed_bound_inhabitant(strict, l, r)
+        self.bitwise_and_closed_bound_inhabitant(strict, left_term, right_term)
     }
 
     pub(super) fn closed_inhabitant(
@@ -951,20 +992,22 @@ impl Denotation {
             Body(TermHandle),
         }
         let mut pending = Vec::new();
-        let mut cur = goal;
+        let mut current_goal = goal;
         let mut hit_budget = false;
         'descend: loop {
-            let mut inhabitant = if self.no_inhabitant.contains(cur.arena_index()) {
+            let mut inhabitant = if self.no_inhabitant.contains(current_goal.arena_index()) {
                 None
-            } else if let Some(inh) = self.closed_atomic_inhabitant(cur)? {
+            } else if let Some(inh) = self.closed_atomic_inhabitant(current_goal)? {
                 Some(inh)
-            } else if self.identity_parts(cur).is_some() || self.integer_relation(cur).is_some() {
+            } else if self.identity_parts(current_goal).is_some()
+                || self.integer_relation(current_goal).is_some()
+            {
                 if self.transport_no_redex_version == current_version
-                    && self.transport_no_redex.contains(cur.arena_index())
+                    && self.transport_no_redex.contains(current_goal.arena_index())
                 {
                     None
                 } else {
-                    let mut rem = MAX_ELABORATION_NODES;
+                    let mut remaining = MAX_ELABORATION_NODES;
                     let mut scratch_seen = std::mem::take(&mut self.transport_seen);
                     let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
                     let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
@@ -976,8 +1019,8 @@ impl Denotation {
                         no_redex_version = current_version;
                     }
                     let normalized = self.normalize_transport_term_with_scratch(
-                        cur,
-                        &mut rem,
+                        current_goal,
+                        &mut remaining,
                         &mut scratch_seen,
                         &mut scratch_no_redex,
                         &mut no_redex_version,
@@ -1007,31 +1050,31 @@ impl Denotation {
                     }
                 }
             } else {
-                match self.arena.get(cur) {
+                match self.arena.get(current_goal) {
                     Term::Sigma { domain, codomain } if !self.occurs_free(codomain, 0) => {
                         pending.push(P::First(codomain));
-                        cur = domain;
+                        current_goal = domain;
                         continue 'descend;
                     }
                     Term::Sigma { domain, codomain }
                         if self.arena.structurally_equal(domain, self.two) =>
                     {
                         if let Term::CaseTwo {
-                            zero_branch: z,
-                            one_branch: o,
-                            scrutinee: s,
+                            zero_branch: zero_arm,
+                            one_branch: one_arm,
+                            scrutinee: scrutinee_term,
                             ..
                         } = self.arena.get(codomain)
-                            && matches!(self.arena.get(s), Term::Variable(0))
+                            && matches!(self.arena.get(scrutinee_term), Term::Variable(0))
                         {
-                            if !self.occurs_free(z, 0) {
-                                pending.push(P::Zero(o));
-                                cur = z;
+                            if !self.occurs_free(zero_arm, 0) {
+                                pending.push(P::Zero(one_arm));
+                                current_goal = zero_arm;
                                 continue 'descend;
                             }
-                            if !self.occurs_free(o, 0) {
+                            if !self.occurs_free(one_arm, 0) {
                                 pending.push(P::One);
-                                cur = o;
+                                current_goal = one_arm;
                                 continue 'descend;
                             }
                         }
@@ -1048,7 +1091,7 @@ impl Denotation {
                             Some(self.lam(domain, refuted))
                         } else {
                             pending.push(P::Body(domain));
-                            cur = codomain;
+                            current_goal = codomain;
                             continue 'descend;
                         }
                     }
@@ -1082,20 +1125,23 @@ impl Denotation {
             };
             loop {
                 match pending.pop() {
-                    Some(P::First(s)) => {
-                        if let Some(f) = inhabitant {
-                            pending.push(P::Second(f));
-                            cur = s;
+                    Some(P::First(scrutinee_term)) => {
+                        if let Some(first_proof) = inhabitant {
+                            pending.push(P::Second(first_proof));
+                            current_goal = scrutinee_term;
                             continue 'descend;
                         }
                     }
-                    Some(P::Second(f)) => inhabitant = inhabitant.map(|s| self.pair(f, s)),
-                    Some(P::Zero(o)) => {
-                        if let Some(p) = inhabitant {
-                            inhabitant = Some(self.pair(self.two_zero, p));
-                        } else if !self.occurs_free(o, 0) {
+                    Some(P::Second(first_proof)) => {
+                        inhabitant =
+                            inhabitant.map(|scrutinee_term| self.pair(first_proof, scrutinee_term))
+                    }
+                    Some(P::Zero(one_arm)) => {
+                        if let Some(pair_proof) = inhabitant {
+                            inhabitant = Some(self.pair(self.two_zero, pair_proof));
+                        } else if !self.occurs_free(one_arm, 0) {
                             pending.push(P::One);
-                            cur = o;
+                            current_goal = one_arm;
                             continue 'descend;
                         }
                     }
@@ -1103,7 +1149,9 @@ impl Denotation {
                         inhabitant = inhabitant
                             .map(|payload_evidence| self.pair(self.two_one, payload_evidence))
                     }
-                    Some(P::Body(d)) => inhabitant = inhabitant.map(|b| self.lam(d, b)),
+                    Some(P::Body(domain_ty)) => {
+                        inhabitant = inhabitant.map(|body_proof| self.lam(domain_ty, body_proof))
+                    }
                     None => {
                         if inhabitant.is_none()
                             && !hit_budget
@@ -1172,17 +1220,17 @@ impl Denotation {
             let absurd = self.app(ev, inh);
             return Ok(Some(self.empty_elim(goal, absurd)));
         }
-        if let Some((ty, l, r)) = self.identity_parts(prem) {
+        if let Some((ty, left_term, right_term)) = self.identity_parts(prem) {
             if self.arena.structurally_equal(ty, self.two) {
-                let left_lit = if self.arena.structurally_equal(l, self.two_one) {
+                let left_lit = if self.arena.structurally_equal(left_term, self.two_one) {
                     true
-                } else if self.arena.structurally_equal(l, self.two_zero) {
+                } else if self.arena.structurally_equal(left_term, self.two_zero) {
                     false
                 } else {
                     return Ok(None);
                 };
                 if !self.arena.structurally_equal(
-                    r,
+                    right_term,
                     if left_lit {
                         self.two_zero
                     } else {
@@ -1191,54 +1239,65 @@ impl Denotation {
                 ) {
                     return Ok(None);
                 }
-                return Ok(Some(
-                    self.two_identity_discriminant(l, r, goal, left_lit, ev),
-                ));
+                return Ok(Some(self.two_identity_discriminant(
+                    left_term, right_term, goal, left_lit, ev,
+                )));
             }
-            let (Some(lv), Some(rv)) =
-                (self.closed_math_value_ref(l), self.closed_math_value_ref(r))
-            else {
+            let (Some(lv), Some(rv)) = (
+                self.closed_math_value_ref(left_term),
+                self.closed_math_value_ref(right_term),
+            ) else {
                 return Ok(None);
             };
             if lv == rv {
                 return Ok(None);
             }
             let (lv, rv) = (lv.clone(), rv.clone());
-            let (lo, hi, lov, hiv, eq) = if lv < rv {
-                (l, r, lv, rv, ev)
+            let (low_val, high_val, lov, hiv, eq) = if lv < rv {
+                (left_term, right_term, lv, rv, ev)
             } else {
-                (r, l, rv, lv, self.symmetry(ty, l, r, ev))
+                (
+                    right_term,
+                    left_term,
+                    rv,
+                    lv,
+                    self.symmetry(ty, left_term, right_term, ev),
+                )
             };
             let Some(strict) = self.big_lt_numeral(&lov, &hiv)? else {
                 return Ok(None);
             };
-            let looped = self.ord_subst(true, true, lo, hi, hi, eq, strict)?;
-            let absurd = self.irreflexive(hi, looped)?;
+            let looped = self.ord_subst(true, true, low_val, high_val, high_val, eq, strict)?;
+            let absurd = self.irreflexive(high_val, looped)?;
             return Ok(Some(self.empty_elim(goal, absurd)));
         }
-        let Some((strict, l, r)) = (match self.integer_relation(prem) {
+        let Some((strict, left_term, right_term)) = (match self.integer_relation(prem) {
             Some(IntegerRelation::LessThan { left, right }) => Some((true, left, right)),
             Some(IntegerRelation::LessOrEqual { left, right }) => Some((false, left, right)),
             _ => None,
         }) else {
             return Ok(None);
         };
-        if strict && self.arena.structurally_equal(l, r) {
-            let absurd = self.irreflexive(l, ev)?;
+        if strict && self.arena.structurally_equal(left_term, right_term) {
+            let absurd = self.irreflexive(left_term, ev)?;
             return Ok(Some(self.empty_elim(goal, absurd)));
         }
-        let (Some(lv), Some(rv)) = (self.closed_math_value_ref(l), self.closed_math_value_ref(r))
-        else {
+        let (Some(lv), Some(rv)) = (
+            self.closed_math_value_ref(left_term),
+            self.closed_math_value_ref(right_term),
+        ) else {
             return Ok(None);
         };
         if (strict && lv < rv) || (!strict && lv <= rv) {
             return Ok(None);
         }
         let absurd = if strict && lv == rv {
-            self.irreflexive(l, ev)?
+            self.irreflexive(left_term, ev)?
         } else {
             let (lv, rv) = (lv.clone(), rv.clone());
-            let Some(absurd) = self.order_contradiction_big(strict, l, r, &lv, &rv, ev)? else {
+            let Some(absurd) =
+                self.order_contradiction_big(strict, left_term, right_term, &lv, &rv, ev)?
+            else {
                 return Ok(None);
             };
             absurd
@@ -1255,9 +1314,9 @@ impl Denotation {
         if self.arena.structurally_equal(prem, goal) {
             return Ok(Some(ev));
         }
-        let mut rem = MAX_ELABORATION_NODES;
-        if let Some(res) = self.oriented_coercion(prem, goal, ev, &mut rem)? {
-            return Ok(Some(res));
+        let mut remaining = MAX_ELABORATION_NODES;
+        if let Some(result_proof) = self.oriented_coercion(prem, goal, ev, &mut remaining)? {
+            return Ok(Some(result_proof));
         }
         let mut ctx_rem = MAX_ELABORATION_NODES;
         self.prove_in_context(&[(prem, ev)], goal, 3, &mut ctx_rem)
@@ -1311,45 +1370,49 @@ impl Denotation {
             TagZero(R, TermHandle),
             TagOne,
         }
-        let r = |p, g, e| R { p, g, e };
+        let make_req = |prem_term, goal_term, ev_term| R {
+            p: prem_term,
+            g: goal_term,
+            e: ev_term,
+        };
         let mut failed_pairs = crate::bounded_denotation::FlatU64Set::new();
-        let (mut pending, mut work) = (Vec::new(), W::Coerce(r(prem, goal, ev)));
+        let (mut pending, mut work) = (Vec::new(), W::Coerce(make_req(prem, goal, ev)));
         'drive: loop {
             let mut coerced_evidence = match work {
-                W::Coerce(x) => {
-                    let key = (x.p.arena_index(), x.g.arena_index());
+                W::Coerce(req) => {
+                    let key = (req.p.arena_index(), req.g.arena_index());
                     let packed_key = (key.0 as u64) | ((key.1 as u64) << 32);
                     if failed_pairs.contains(packed_key) {
                         None
-                    } else if let Some(n) = rem.checked_sub(1) {
-                        *rem = n;
+                    } else if let Some(next_remaining) = rem.checked_sub(1) {
+                        *rem = next_remaining;
                         pending.push(P::MemoFail(key));
-                        pending.push(P::Fallback(x));
-                        if self.arena.structurally_equal(x.p, x.g) {
-                            Some(x.e)
-                        } else if let Some(inh) = self.closed_inhabitant(x.g)? {
+                        pending.push(P::Fallback(req));
+                        if self.arena.structurally_equal(req.p, req.g) {
+                            Some(req.e)
+                        } else if let Some(inh) = self.closed_inhabitant(req.g)? {
                             Some(inh)
                         } else {
-                            pending.push(P::Refutation(x));
-                            work = W::Refute(x);
+                            pending.push(P::Refutation(req));
+                            work = W::Refute(req);
                             continue 'drive;
                         }
                     } else {
                         None
                     }
                 }
-                W::Refute(x) => {
-                    if let Term::Sigma { domain, codomain } = self.arena.get(x.p)
+                W::Refute(req) => {
+                    if let Term::Sigma { domain, codomain } = self.arena.get(req.p)
                         && !self.occurs_free(codomain, 0)
                     {
-                        let f = self.fst(x.e);
-                        pending.push(P::RefuteFirst(x, codomain));
-                        work = W::Refute(r(domain, x.g, f));
+                        let first_proof = self.fst(req.e);
+                        pending.push(P::RefuteFirst(req, codomain));
+                        work = W::Refute(make_req(domain, req.g, first_proof));
                         continue 'drive;
                     }
-                    self.closed_relation_refutation(x.p, x.e, x.g)?
+                    self.closed_relation_refutation(req.p, req.e, req.g)?
                 }
-                W::Shape(x) => match (self.arena.get(x.p), self.arena.get(x.g)) {
+                W::Shape(req) => match (self.arena.get(req.p), self.arena.get(req.g)) {
                     (
                         Term::Id { ty, left, right },
                         Term::Id {
@@ -1362,22 +1425,24 @@ impl Denotation {
                             && self.arena.structurally_equal(gl, right)
                             && self.arena.structurally_equal(gr, left)
                         {
-                            Some(self.symmetry(ty, left, right, x.e))
-                        } else if let Some(ev) = self.boolean_goal_transport(x.p, x.g, x.e, true)? {
+                            Some(self.symmetry(ty, left, right, req.e))
+                        } else if let Some(ev) =
+                            self.boolean_goal_transport(req.p, req.g, req.e, true)?
+                        {
                             Some(ev)
                         } else if self.arena.structurally_equal(ty, self.two) {
-                            self.integer_comparison_from_two(x.p, x.g, x.e)?
+                            self.integer_comparison_from_two(req.p, req.g, req.e)?
                         } else if self.arena.structurally_equal(gty, self.two) {
-                            self.integer_comparison_to_two(x.p, x.g, x.e)?
+                            self.integer_comparison_to_two(req.p, req.g, req.e)?
                         } else {
                             None
                         }
                     }
                     (Term::Id { ty, .. }, _) if self.arena.structurally_equal(ty, self.two) => {
-                        if let Some(ev) = self.boolean_goal_transport(x.p, x.g, x.e, false)? {
+                        if let Some(ev) = self.boolean_goal_transport(req.p, req.g, req.e, false)? {
                             Some(ev)
                         } else {
-                            self.integer_comparison_from_two(x.p, x.g, x.e)?
+                            self.integer_comparison_from_two(req.p, req.g, req.e)?
                         }
                     }
                     (
@@ -1387,9 +1452,9 @@ impl Denotation {
                             codomain: gc,
                         },
                     ) if !self.occurs_free(codomain, 0) && !self.occurs_free(gc, 0) => {
-                        let h = self.var(0);
-                        pending.push(P::FnArg(x.e, codomain, gd, gc));
-                        work = W::Coerce(r(gd, domain, h));
+                        let hyp_var = self.var(0);
+                        pending.push(P::FnArg(req.e, codomain, gd, gc));
+                        work = W::Coerce(make_req(gd, domain, hyp_var));
                         continue 'drive;
                     }
                     (
@@ -1399,83 +1464,83 @@ impl Denotation {
                             codomain: gc,
                         },
                     ) => {
-                        let f = self.fst(x.e);
-                        pending.push(P::ProdFirst(x, domain, codomain, gd, gc));
-                        work = W::Coerce(r(domain, gd, f));
+                        let first_proof = self.fst(req.e);
+                        pending.push(P::ProdFirst(req, domain, codomain, gd, gc));
+                        work = W::Coerce(make_req(domain, gd, first_proof));
                         continue 'drive;
                     }
                     (Term::Pi { .. }, Term::Id { ty, .. })
                         if self.arena.structurally_equal(ty, self.two) =>
                     {
-                        if let Some(ev) = self.boolean_negation_to_complement(x.p, x.g, x.e) {
+                        if let Some(ev) = self.boolean_negation_to_complement(req.p, req.g, req.e) {
                             Some(ev)
                         } else {
-                            self.negated_proposition_to_two(x.p, x.g, x.e)?
+                            self.negated_proposition_to_two(req.p, req.g, req.e)?
                         }
                     }
                     (_, Term::Id { ty, .. }) if self.arena.structurally_equal(ty, self.two) => {
-                        if let Some(ev) = self.integer_comparison_to_two(x.p, x.g, x.e)? {
+                        if let Some(ev) = self.integer_comparison_to_two(req.p, req.g, req.e)? {
                             Some(ev)
                         } else {
-                            self.conjunction_to_two(x.p, x.g, x.e)?
+                            self.conjunction_to_two(req.p, req.g, req.e)?
                         }
                     }
                     _ => None,
                 },
-                W::Shuffle(x) => {
-                    if let Term::Sigma { domain, codomain } = self.arena.get(x.p)
+                W::Shuffle(req) => {
+                    if let Term::Sigma { domain, codomain } = self.arena.get(req.p)
                         && !self.occurs_free(codomain, 0)
                     {
-                        let proj = self.fst(x.e);
-                        pending.push(P::ShuffleFirst(x, codomain));
-                        work = W::Coerce(r(domain, x.g, proj));
+                        let proj = self.fst(req.e);
+                        pending.push(P::ShuffleFirst(req, codomain));
+                        work = W::Coerce(make_req(domain, req.g, proj));
                     } else {
-                        work = W::ShuffleRest(x);
+                        work = W::ShuffleRest(req);
                     }
                     continue 'drive;
                 }
-                W::ShuffleRest(x) => {
-                    if let Some((m, z, o)) = self.tagged_sum_parts(x.p) {
-                        let (tag, sg, g) = (
+                W::ShuffleRest(req) => {
+                    if let Some((motive_term, zero_arm, one_arm)) = self.tagged_sum_parts(req.p) {
+                        let (tag, sg, goal_term) = (
                             self.var(0),
-                            shift(&mut self.arena, x.g, 0, 2),
-                            shift(&mut self.arena, x.g, 0, 1),
+                            shift(&mut self.arena, req.g, 0, 2),
+                            shift(&mut self.arena, req.g, 0, 1),
                         );
-                        let pf = self.case_two(m, z, o, tag);
+                        let pf = self.case_two(motive_term, zero_arm, one_arm, tag);
                         let body = self.pi(pf, sg);
                         let cm = self.lam(self.two, body);
                         work = W::Cases(C {
                             m: cm,
-                            z,
-                            o,
-                            gz: g,
-                            go: g,
-                            e: x.e,
+                            z: zero_arm,
+                            o: one_arm,
+                            gz: goal_term,
+                            go: goal_term,
+                            e: req.e,
                         });
                     } else {
-                        work = W::ShuffleGoal(x);
+                        work = W::ShuffleGoal(req);
                     }
                     continue 'drive;
                 }
-                W::ShuffleGoal(x) => {
-                    if let Term::Sigma { domain, codomain } = self.arena.get(x.g)
+                W::ShuffleGoal(req) => {
+                    if let Term::Sigma { domain, codomain } = self.arena.get(req.g)
                         && !self.occurs_free(codomain, 0)
                     {
-                        pending.push(P::GoalFirst(x, codomain));
-                        work = W::Coerce(r(x.p, domain, x.e));
+                        pending.push(P::GoalFirst(req, codomain));
+                        work = W::Coerce(make_req(req.p, domain, req.e));
                         continue 'drive;
                     }
-                    if let Some((_, z, o)) = self.tagged_sum_parts(x.g) {
-                        pending.push(P::TagZero(x, o));
-                        work = W::Coerce(r(x.p, z, x.e));
+                    if let Some((_, zero_arm, one_arm)) = self.tagged_sum_parts(req.g) {
+                        pending.push(P::TagZero(req, one_arm));
+                        work = W::Coerce(make_req(req.p, zero_arm, req.e));
                         continue 'drive;
                     }
                     None
                 }
-                W::Cases(c) => {
-                    let h = self.var(0);
-                    pending.push(P::CaseZero(c));
-                    work = W::Coerce(r(c.z, c.gz, h));
+                W::Cases(cases_term) => {
+                    let hyp_var = self.var(0);
+                    pending.push(P::CaseZero(cases_term));
+                    work = W::Coerce(make_req(cases_term.z, cases_term.gz, hyp_var));
                     continue 'drive;
                 }
             };
@@ -1489,44 +1554,47 @@ impl Denotation {
                             failed_pairs.insert((key.0 as u64) | ((key.1 as u64) << 32));
                         }
                     }
-                    P::Fallback(x) => {
+                    P::Fallback(req) => {
                         if coerced_evidence.is_none() {
-                            work = W::Shuffle(x);
+                            work = W::Shuffle(req);
                             continue 'drive;
                         }
                     }
-                    P::Refutation(x) => {
+                    P::Refutation(req) => {
                         if coerced_evidence.is_none() {
-                            work = W::Shape(x);
+                            work = W::Shape(req);
                             continue 'drive;
                         }
                     }
-                    P::RefuteFirst(x, cod) => {
+                    P::RefuteFirst(req, cod) => {
                         if coerced_evidence.is_none() {
-                            let s = self.snd(x.e);
-                            work = W::Refute(r(cod, x.g, s));
+                            let second_proof = self.snd(req.e);
+                            work = W::Refute(make_req(cod, req.g, second_proof));
                             continue 'drive;
                         }
                     }
-                    P::FnArg(e, cod, gd, gc) => {
+                    P::FnArg(ev_term, cod, gd, gc) => {
                         if let Some(arg) = coerced_evidence {
-                            let f = shift(&mut self.arena, e, 0, 1);
-                            let app = self.app(f, arg);
+                            let first_proof = shift(&mut self.arena, ev_term, 0, 1);
+                            let app = self.app(first_proof, arg);
                             pending.push(P::FnBody(gd));
-                            work = W::Coerce(r(cod, gc, app));
+                            work = W::Coerce(make_req(cod, gc, app));
                             continue 'drive;
                         }
                     }
-                    P::FnBody(d) => coerced_evidence = coerced_evidence.map(|b| self.lam(d, b)),
-                    P::ProdFirst(x, dom, cod, gd, gc) => {
+                    P::FnBody(domain_ty) => {
+                        coerced_evidence =
+                            coerced_evidence.map(|body_proof| self.lam(domain_ty, body_proof))
+                    }
+                    P::ProdFirst(req, dom, cod, gd, gc) => {
                         if let Some(first) = coerced_evidence {
                             let cases = match (self.arena.get(cod), self.arena.get(gc)) {
                                 (
                                     Term::CaseTwo {
-                                        motive: m,
-                                        zero_branch: z,
-                                        one_branch: o,
-                                        scrutinee: s,
+                                        motive: motive_term,
+                                        zero_branch: zero_arm,
+                                        one_branch: one_arm,
+                                        scrutinee: second_proof,
                                     },
                                     Term::CaseTwo {
                                         motive: gm,
@@ -1534,18 +1602,21 @@ impl Denotation {
                                         one_branch: go,
                                         scrutinee: gs,
                                     },
-                                ) if self.arena.structurally_equal(m, gm)
+                                ) if self.arena.structurally_equal(motive_term, gm)
                                     && self.arena.structurally_equal(dom, gd)
-                                    && matches!(self.arena.get(s), Term::Variable(0))
+                                    && matches!(
+                                        self.arena.get(second_proof),
+                                        Term::Variable(0)
+                                    )
                                     && matches!(self.arena.get(gs), Term::Variable(0))
-                                    && [m, z, o, gz, go]
+                                    && [motive_term, zero_arm, one_arm, gz, go]
                                         .into_iter()
-                                        .all(|p| !self.occurs_free(p, 0)) =>
+                                        .all(|prem_term| !self.occurs_free(prem_term, 0)) =>
                                 {
                                     let (t0, t1) = (self.var(0), self.var(1));
-                                    let pf = self.case_two(m, z, o, t0);
+                                    let pf = self.case_two(motive_term, zero_arm, one_arm, t0);
                                     let (sm, sgz, sgo) = (
-                                        shift(&mut self.arena, m, 0, 1),
+                                        shift(&mut self.arena, motive_term, 0, 1),
                                         shift(&mut self.arena, gz, 0, 1),
                                         shift(&mut self.arena, go, 0, 1),
                                     );
@@ -1554,24 +1625,24 @@ impl Denotation {
                                     let cm = self.lam(self.two, body);
                                     Some(C {
                                         m: cm,
-                                        z,
-                                        o,
+                                        z: zero_arm,
+                                        o: one_arm,
                                         gz,
                                         go,
-                                        e: x.e,
+                                        e: req.e,
                                     })
                                 }
                                 _ => None,
                             };
-                            if let Some(c) = cases {
+                            if let Some(cases_term) = cases {
                                 pending.push(P::PairSecond(first));
-                                work = W::Cases(c);
+                                work = W::Cases(cases_term);
                                 continue 'drive;
                             }
                             if !self.occurs_free(cod, 0) && !self.occurs_free(gc, 0) {
-                                let s = self.snd(x.e);
+                                let second_proof = self.snd(req.e);
                                 pending.push(P::PairSecond(first));
-                                work = W::Coerce(r(cod, gc, s));
+                                work = W::Coerce(make_req(cod, gc, second_proof));
                                 continue 'drive;
                             }
                             coerced_evidence = None;
@@ -1581,55 +1652,56 @@ impl Denotation {
                         coerced_evidence = coerced_evidence
                             .map(|second_evidence| self.pair(first_evidence, second_evidence))
                     }
-                    P::CaseZero(c) => {
+                    P::CaseZero(cases_term) => {
                         if let Some(co) = coerced_evidence {
-                            let zb = self.lam(c.z, co);
-                            let h = self.var(0);
-                            pending.push(P::CaseOne(c, zb));
-                            work = W::Coerce(r(c.o, c.go, h));
+                            let zb = self.lam(cases_term.z, co);
+                            let hyp_var = self.var(0);
+                            pending.push(P::CaseOne(cases_term, zb));
+                            work = W::Coerce(make_req(cases_term.o, cases_term.go, hyp_var));
                             continue 'drive;
                         }
                     }
-                    P::CaseOne(c, zb) => {
+                    P::CaseOne(cases_term, zb) => {
                         if let Some(co) = coerced_evidence {
-                            let ob = self.lam(c.o, co);
-                            let (tag, arg) = (self.fst(c.e), self.snd(c.e));
-                            let elim = self.case_two(c.m, zb, ob, tag);
+                            let ob = self.lam(cases_term.o, co);
+                            let (tag, arg) = (self.fst(cases_term.e), self.snd(cases_term.e));
+                            let elim = self.case_two(cases_term.m, zb, ob, tag);
                             coerced_evidence = Some(self.app(elim, arg));
                         }
                     }
-                    P::ShuffleFirst(x, cod) => {
+                    P::ShuffleFirst(req, cod) => {
                         if coerced_evidence.is_none() {
-                            let second_evidence = self.snd(x.e);
-                            pending.push(P::ShuffleSecond(x));
-                            work = W::Coerce(r(cod, x.g, second_evidence));
+                            let second_evidence = self.snd(req.e);
+                            pending.push(P::ShuffleSecond(req));
+                            work = W::Coerce(make_req(cod, req.g, second_evidence));
                             continue 'drive;
                         }
                     }
-                    P::ShuffleSecond(x) => {
+                    P::ShuffleSecond(req) => {
                         if coerced_evidence.is_none() {
-                            work = W::ShuffleRest(x);
+                            work = W::ShuffleRest(req);
                             continue 'drive;
                         }
                     }
-                    P::GoalFirst(x, cod) => {
-                        if let Some(f) = coerced_evidence {
-                            pending.push(P::PairSecond(f));
-                            work = W::Coerce(r(x.p, cod, x.e));
+                    P::GoalFirst(req, cod) => {
+                        if let Some(first_proof) = coerced_evidence {
+                            pending.push(P::PairSecond(first_proof));
+                            work = W::Coerce(make_req(req.p, cod, req.e));
                             continue 'drive;
                         }
                     }
-                    P::TagZero(x, o) => {
+                    P::TagZero(req, one_arm) => {
                         if let Some(payload_evidence) = coerced_evidence {
                             coerced_evidence = Some(self.pair(self.two_zero, payload_evidence));
                         } else {
                             pending.push(P::TagOne);
-                            work = W::Coerce(r(x.p, o, x.e));
+                            work = W::Coerce(make_req(req.p, one_arm, req.e));
                             continue 'drive;
                         }
                     }
                     P::TagOne => {
-                        coerced_evidence = coerced_evidence.map(|p| self.pair(self.two_one, p))
+                        coerced_evidence =
+                            coerced_evidence.map(|prem_term| self.pair(self.two_one, prem_term))
                     }
                 }
             }

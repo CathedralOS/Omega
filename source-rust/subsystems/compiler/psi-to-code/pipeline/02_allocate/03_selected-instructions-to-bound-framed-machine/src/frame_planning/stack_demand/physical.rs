@@ -52,14 +52,14 @@ pub fn plan_physical_stack_program_for_entry(
             return true;
         }
         if functions_sorted_by_machine {
-            let mut lo = 0usize;
-            let mut hi = program.functions.len();
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
+            let mut low = 0usize;
+            let mut high = program.functions.len();
+            while low < high {
+                let mid = low + (high - low) / 2;
                 match program.functions[mid].machine.cmp(&target) {
                     std::cmp::Ordering::Equal => return true,
-                    std::cmp::Ordering::Less => lo = mid + 1,
-                    std::cmp::Ordering::Greater => hi = mid,
+                    std::cmp::Ordering::Less => low = mid + 1,
+                    std::cmp::Ordering::Greater => high = mid,
                 }
             }
             false

@@ -684,7 +684,7 @@ impl SyntaxCopy<'_> {
                     .filter(|argument| {
                         !parameter_slice
                             .iter()
-                            .any(|p| p.name.as_str(other) == argument.binder)
+                            .any(|param| param.name.as_str(other) == argument.binder)
                     })
                     .cloned(),
             );

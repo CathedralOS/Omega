@@ -35,9 +35,9 @@ impl<'a> super::super::Storage<'a> {
                 descriptor,
                 active_loans
                     .at(loan.at)
-                    .filter(|&idx| formed[idx].obligation != loan.obligation)
-                    .filter_map(|idx| {
-                        let other = &formed[idx];
+                    .filter(|&loan_index| formed[loan_index].obligation != loan.obligation)
+                    .filter_map(|loan_index| {
+                        let other = &formed[loan_index];
                         other.lifetime.as_ref().map(|life| (other.obligation, life))
                     }),
             )
@@ -800,11 +800,11 @@ impl<'a> super::super::Storage<'a> {
                         };
                         let mut inputs = vec![canonical_src.clone(), canonical_dest.clone()];
                         for raw in [&raw_dest, &raw_src] {
-                            for (idx, seg) in raw.path.iter().enumerate() {
+                            for (segment_index, seg) in raw.path.iter().enumerate() {
                                 if *seg == DescriptorPathSegment::Referent {
                                     inputs.push(DescriptorLocation {
                                         root: raw.root,
-                                        path: raw.path[..idx].to_vec(),
+                                        path: raw.path[..segment_index].to_vec(),
                                     });
                                 }
                             }

@@ -68,8 +68,8 @@ impl BundledPackages {
                     .cmp(path.as_str())
             })
             .ok()
-            .map(|pos| {
-                self.directories[self.directories_by_path[pos] as usize]
+            .map(|position| {
+                self.directories[self.directories_by_path[position] as usize]
                     .0
                     .clone()
             })
@@ -122,7 +122,7 @@ impl BuildSourceAcquisitions<'_> {
             .expect("opened the installed package catalog");
         let directory = lookup_catalog_name(&catalog.directories, name)
             .ok()
-            .map(|pos| &catalog.directories[pos].1)
+            .map(|position| &catalog.directories[position].1)
             .ok_or_else(|| {
                 format!(
                     "the installed library does not supply bundled package named {}",
@@ -272,8 +272,8 @@ fn parse_bundled_catalog(text: &str) -> Result<Vec<(PackageName, SourceRelativeP
                     row_index + 1
                 ));
             }
-            Err(pos) if pos == seen_paths.len() => seen_paths.push(path_key),
-            Err(pos) => seen_paths.insert(pos, path_key),
+            Err(position) if position == seen_paths.len() => seen_paths.push(path_key),
+            Err(position) => seen_paths.insert(position, path_key),
         }
         match lookup_catalog_name(&directories, &name) {
             Ok(_) => {
@@ -282,8 +282,8 @@ fn parse_bundled_catalog(text: &str) -> Result<Vec<(PackageName, SourceRelativeP
                     row_index + 1
                 ));
             }
-            Err(pos) if pos == directories.len() => directories.push((name, directory)),
-            Err(pos) => directories.insert(pos, (name, directory)),
+            Err(position) if position == directories.len() => directories.push((name, directory)),
+            Err(position) => directories.insert(position, (name, directory)),
         }
     }
     Ok(directories)

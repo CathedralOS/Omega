@@ -926,7 +926,7 @@ fn machine_call_sites(
         Some(cache) => cache[body_idx]
             .get_or_init(compute_indices)
             .as_ref()
-            .map_err(|e| *e)?,
+            .map_err(|error| *error)?,
         None => {
             owned_indices = compute_indices()?;
             &owned_indices
@@ -1157,13 +1157,13 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         .bodies
         .iter()
         .enumerate()
-        .filter_map(|(idx, (id, _))| solver.reached_mask[idx].then_some(*id))
+        .filter_map(|(entry_index, (id, _))| solver.reached_mask[entry_index].then_some(*id))
         .collect();
     let roots = program
         .bodies
         .iter()
         .enumerate()
-        .filter_map(|(idx, (id, _))| solver.roots_mask[idx].then_some(*id))
+        .filter_map(|(entry_index, (id, _))| solver.roots_mask[entry_index].then_some(*id))
         .collect();
     Ok(ReachableCallableInvocations {
         roots,

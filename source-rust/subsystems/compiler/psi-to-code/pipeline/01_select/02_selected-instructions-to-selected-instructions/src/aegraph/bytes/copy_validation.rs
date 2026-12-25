@@ -204,13 +204,13 @@ pub(super) fn check(
     let mut storage = DestinationBuf::with_capacity(before.len());
     let mut strictly_sorted = true;
     let mut prev_register = 0u32;
-    for (i, instruction) in before.iter().enumerate() {
+    for (instruction_index, instruction) in before.iter().enumerate() {
         let register = instruction.operands.last()?.virtual_register.0;
         let external_uses = *total_uses.get(register as usize)?;
         if external_uses == u32::MAX {
             return None;
         }
-        if i > 0 && register <= prev_register {
+        if instruction_index > 0 && register <= prev_register {
             strictly_sorted = false;
         }
         prev_register = register;

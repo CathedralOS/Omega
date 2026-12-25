@@ -23,14 +23,18 @@ pub(super) fn tail_duplicate_empty_returns(
     {
         return false;
     }
-    let has_non_leaf_control = function.blocks.iter().enumerate().any(|(pos, block)| {
-        !removed[pos]
-            && matches!(
-                block.terminator,
-                SelectedTerminator::OperationInvokeNoNormal { .. }
-                    | SelectedTerminator::TailCall { .. }
-            )
-    });
+    let has_non_leaf_control = function
+        .blocks
+        .iter()
+        .enumerate()
+        .any(|(block_pos, block)| {
+            !removed[block_pos]
+                && matches!(
+                    block.terminator,
+                    SelectedTerminator::OperationInvokeNoNormal { .. }
+                        | SelectedTerminator::TailCall { .. }
+                )
+        });
     if has_non_leaf_control {
         return false;
     }
@@ -42,8 +46,8 @@ pub(super) fn tail_duplicate_empty_returns(
     let mut has_return_block_candidate = false;
     let mut has_return_scalar_candidate = false;
     let mut has_plain_jump = false;
-    for (pos, block) in function.blocks.iter().enumerate() {
-        if removed[pos] {
+    for (block_pos, block) in function.blocks.iter().enumerate() {
+        if removed[block_pos] {
             continue;
         }
         match &block.terminator {
@@ -100,13 +104,13 @@ pub(super) fn tail_duplicate_empty_returns(
     let max_block_id = function
         .blocks
         .iter()
-        .map(|b| b.id.0 as usize)
+        .map(|block| block.id.0 as usize)
         .max()
         .unwrap_or(0);
     let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
-    for (pos, block) in function.blocks.iter().enumerate() {
-        if !removed[pos] {
-            id_to_pos[block.id.0 as usize] = pos;
+    for (block_pos, block) in function.blocks.iter().enumerate() {
+        if !removed[block_pos] {
+            id_to_pos[block.id.0 as usize] = block_pos;
         }
     }
 
@@ -137,26 +141,26 @@ pub(super) fn tail_duplicate_empty_returns(
         let mut defs = vec![0u32; vreg_count];
         let mut fixed_views = vec![FixedViewState::None; vreg_count];
         for vreg in &function.virtual_registers {
-            let idx = vreg.id.0 as usize;
+            let reg_index = vreg.id.0 as usize;
             if let Some(view) = vreg.entry_fixed_view {
                 record_fixed_view(&mut fixed_views, vreg.id, view);
             }
             if (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some())
-                && idx < vreg_count
+                && reg_index < vreg_count
             {
-                defs[idx] = defs[idx].saturating_add(1);
+                defs[reg_index] = defs[reg_index].saturating_add(1);
             }
             if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
                 if let Some(slot) = uses.get_mut(register.0 as usize) {
                     *slot = slot.saturating_add(2);
                 }
-                if let Some(slot) = uses.get_mut(idx) {
+                if let Some(slot) = uses.get_mut(reg_index) {
                     *slot = slot.saturating_add(2);
                 }
             }
         }
-        for (pos, block) in function.blocks.iter().enumerate() {
-            if removed[pos] {
+        for (block_pos, block) in function.blocks.iter().enumerate() {
+            if removed[block_pos] {
                 continue;
             }
             for inst in block
@@ -164,21 +168,21 @@ pub(super) fn tail_duplicate_empty_returns(
                 .iter()
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
             {
-                for op in &inst.operands {
-                    if let Some(view) = op.fixed_view {
-                        record_fixed_view(&mut fixed_views, op.virtual_register, view);
+                for operand in &inst.operands {
+                    if let Some(view) = operand.fixed_view {
+                        record_fixed_view(&mut fixed_views, operand.virtual_register, view);
                     }
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) && let Some(slot) = defs.get_mut(op.virtual_register.0 as usize)
+                    ) && let Some(slot) = defs.get_mut(operand.virtual_register.0 as usize)
                     {
                         *slot = slot.saturating_add(1);
                     }
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                    ) && let Some(slot) = uses.get_mut(op.virtual_register.0 as usize)
+                    ) && let Some(slot) = uses.get_mut(operand.virtual_register.0 as usize)
                     {
                         *slot = slot.saturating_add(1);
                     }
@@ -275,8 +279,8 @@ pub(super) fn tail_duplicate_empty_returns(
         let Some(ret_view) = ret_view else {
             return true;
         };
-        let idx = reg.0 as usize;
-        let Some(meta) = function.virtual_registers.get(idx) else {
+        let reg_index = reg.0 as usize;
+        let Some(meta) = function.virtual_registers.get(reg_index) else {
             return false;
         };
         if matches!(
@@ -290,7 +294,7 @@ pub(super) fn tail_duplicate_empty_returns(
             return false;
         }
         let state = vreg_fixed_view
-            .get(idx)
+            .get(reg_index)
             .copied()
             .unwrap_or(FixedViewState::None);
         if state == FixedViewState::Conflict {
@@ -320,8 +324,8 @@ pub(super) fn tail_duplicate_empty_returns(
         psi_return_edge: semantic_vocabulary::EdgeId,
     }
     let mut candidates: Vec<ReturnCandidate> = Vec::new();
-    for (pos, block) in function.blocks.iter().enumerate() {
-        if removed[pos] || block.id == function.entry_block {
+    for (block_pos, block) in function.blocks.iter().enumerate() {
+        if removed[block_pos] || block.id == function.entry_block {
             continue;
         }
         let SelectedTerminator::Return {
@@ -342,7 +346,7 @@ pub(super) fn tail_duplicate_empty_returns(
         match (instruction.kind, block.instructions.as_slice()) {
             (SelectedInstructionKind::ReturnUnit, []) if instruction.operands.is_empty() => {
                 candidates.push(ReturnCandidate {
-                    pos,
+                    pos: block_pos,
                     ret_inst: instruction.clone(),
                     source_vreg: None,
                     copy_prov: None,
@@ -351,7 +355,7 @@ pub(super) fn tail_duplicate_empty_returns(
             }
             (SelectedInstructionKind::ReturnScalar, []) if instruction.operands.len() == 1 => {
                 candidates.push(ReturnCandidate {
-                    pos,
+                    pos: block_pos,
                     ret_inst: instruction.clone(),
                     source_vreg: Some(instruction.operands[0].virtual_register),
                     copy_prov: None,
@@ -404,7 +408,7 @@ pub(super) fn tail_duplicate_empty_returns(
                     && dst_meta.entry_fixed_view.is_none() =>
             {
                 candidates.push(ReturnCandidate {
-                    pos,
+                    pos: block_pos,
                     ret_inst: instruction.clone(),
                     source_vreg: Some(copy.operands[0].virtual_register),
                     copy_prov: Some(copy.provenance.clone()),
@@ -443,7 +447,9 @@ pub(super) fn tail_duplicate_empty_returns(
         if r_pos == usize::MAX || r_pos == a_pos {
             continue;
         }
-        let Ok(candidate_index) = candidates.binary_search_by_key(&r_pos, |c| c.pos) else {
+        let Ok(candidate_index) =
+            candidates.binary_search_by_key(&r_pos, |candidate| candidate.pos)
+        else {
             continue;
         };
         let candidate = &candidates[candidate_index];
@@ -466,13 +472,17 @@ pub(super) fn tail_duplicate_empty_returns(
                     VirtualRegisterOrigin::BlockParameter { block, .. } if block == r_id
                 );
                 if is_r_param {
-                    let mut live = a_succ.bindings.iter().filter_map(|b| match b.transport {
-                        SelectedValueTransport::Registers {
-                            argument,
-                            parameter,
-                        } => Some((argument, parameter)),
-                        SelectedValueTransport::Unused => None,
-                    });
+                    let mut live =
+                        a_succ
+                            .bindings
+                            .iter()
+                            .filter_map(|binding| match binding.transport {
+                                SelectedValueTransport::Registers {
+                                    argument,
+                                    parameter,
+                                } => Some((argument, parameter)),
+                                SelectedValueTransport::Unused => None,
+                            });
                     let Some((argument, parameter)) = live.next() else {
                         continue;
                     };
@@ -597,17 +607,17 @@ pub(super) fn tail_duplicate_empty_returns(
 
     // Remove any candidate return block whose incoming edges all vanished.
     let mut still_referenced = vec![false; function.blocks.len()];
-    for (pos, block) in function.blocks.iter().enumerate() {
-        if removed[pos] {
+    for (block_pos, block) in function.blocks.iter().enumerate() {
+        if removed[block_pos] {
             continue;
         }
         for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
-            let dst = id_to_pos
+            let dest_pos = id_to_pos
                 .get(succ.block.0 as usize)
                 .copied()
                 .unwrap_or(usize::MAX);
-            if dst != usize::MAX {
-                still_referenced[dst] = true;
+            if dest_pos != usize::MAX {
+                still_referenced[dest_pos] = true;
             }
         }
     }
@@ -659,12 +669,12 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
         .max()
         .unwrap_or(0);
     let mut id_to_pos = vec![NONE_POS; max_block_id + 1];
-    for (pos, block) in function.blocks.iter().enumerate() {
+    for (block_pos, block) in function.blocks.iter().enumerate() {
         let slot = &mut id_to_pos[block.id.0 as usize];
         if *slot != NONE_POS {
             return false;
         }
-        *slot = pos as u32;
+        *slot = block_pos as u32;
     }
     let entry_pos_u32 = id_to_pos
         .get(function.entry_block.0 as usize)
@@ -677,7 +687,7 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
 
     let mut ft_next = vec![NONE_POS; count];
     let mut ft_prev = vec![NONE_POS; count];
-    for (pos, block) in function.blocks.iter().enumerate() {
+    for (block_pos, block) in function.blocks.iter().enumerate() {
         if !is_conditional_branch(&block.terminator) {
             continue;
         }
@@ -690,14 +700,14 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
             .copied()
             .unwrap_or(NONE_POS);
         if dst_u32 == NONE_POS
-            || dst_u32 as usize == pos
+            || dst_u32 as usize == block_pos
             || dst_u32 == entry_pos_u32
             || ft_prev[dst_u32 as usize] != NONE_POS
         {
             return false;
         }
-        ft_next[pos] = dst_u32;
-        ft_prev[dst_u32 as usize] = pos as u32;
+        ft_next[block_pos] = dst_u32;
+        ft_prev[dst_u32 as usize] = block_pos as u32;
     }
     if ft_prev[entry_pos] != NONE_POS {
         return false;
@@ -712,18 +722,18 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
         if ft_prev[root] != NONE_POS {
             continue;
         }
-        let mut cur = root;
+        let mut current = root;
         loop {
-            if visited[cur] {
+            if visited[current] {
                 return false;
             }
-            visited[cur] = true;
+            visited[current] = true;
             visited_count += 1;
-            let next = ft_next[cur];
+            let next = ft_next[current];
             if next != NONE_POS {
-                cur = next as usize;
+                current = next as usize;
             } else {
-                chain_tail[root] = cur as u32;
+                chain_tail[root] = current as u32;
                 break;
             }
         }
@@ -774,9 +784,9 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
             root_placed[cur_root] = true;
             let mut cursor = cur_root as u32;
             while cursor != NONE_POS {
-                let pos = cursor as usize;
-                order.push(pos);
-                cursor = ft_next[pos];
+                let block_pos = cursor as usize;
+                order.push(block_pos);
+                cursor = ft_next[block_pos];
             }
             let next_root_u32 = jump_next_root[cur_root];
             if next_root_u32 != NONE_POS {
@@ -800,16 +810,18 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
     while order.len() < count {
         // Prefer an unplaced root with no unplaced predecessor chain jumping
         // to it (so an `EdgeTransfer` block stays paired after its source).
-        let next_root = if let Some(ready) = (min_ready_root_hint..count)
-            .find(|&r| ft_prev[r] == NONE_POS && !root_placed[r] && remaining_jump_preds[r] == 0)
-        {
+        let next_root = if let Some(ready) = (min_ready_root_hint..count).find(|&root_index| {
+            ft_prev[root_index] == NONE_POS
+                && !root_placed[root_index]
+                && remaining_jump_preds[root_index] == 0
+        }) {
             min_ready_root_hint = ready + 1;
             Some(ready)
         } else {
             let fallback = (min_unplaced_root_hint..count)
-                .find(|&r| ft_prev[r] == NONE_POS && !root_placed[r]);
-            if let Some(r) = fallback {
-                min_unplaced_root_hint = r + 1;
+                .find(|&root_index| ft_prev[root_index] == NONE_POS && !root_placed[root_index]);
+            if let Some(root_index) = fallback {
+                min_unplaced_root_hint = root_index + 1;
             }
             fallback
         };
@@ -841,18 +853,22 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
             done[start] = true;
             continue;
         }
-        let mut cur = start;
-        done[cur] = true;
+        let mut current = start;
+        done[current] = true;
         loop {
-            let next = order[cur];
+            let next = order[current];
             if next == start {
                 break;
             }
-            let (lo, hi) = if cur < next { (cur, next) } else { (next, cur) };
-            let (left, right) = rows.split_at_mut(hi);
-            std::mem::swap(&mut *left[lo], &mut *right[0]);
+            let (low_pos, high_pos) = if current < next {
+                (current, next)
+            } else {
+                (next, current)
+            };
+            let (left, right) = rows.split_at_mut(high_pos);
+            std::mem::swap(&mut *left[low_pos], &mut *right[0]);
             done[next] = true;
-            cur = next;
+            current = next;
         }
     }
     true

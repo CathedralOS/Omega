@@ -76,8 +76,8 @@ impl CompactIdSet {
     }
 
     fn union_with(&mut self, other: &Self) {
-        for (dst, src) in self.words.iter_mut().zip(&other.words) {
-            *dst |= *src;
+        for (destination, source) in self.words.iter_mut().zip(&other.words) {
+            *destination |= *source;
         }
         for &id in &other.overflow {
             if !self.overflow.contains(&id) {
@@ -562,7 +562,7 @@ fn collect(
     let function_count = source.functions.len();
     let mut measured: Vec<Option<(Vec<MachineId>, Result<FunctionCpuSummary, Error>)>> = (0
         ..function_count)
-        .map(|idx| Some(measure_function(idx)))
+        .map(|function_index| Some(measure_function(function_index)))
         .collect();
 
     // Merge per-function summaries in exact deterministic DFS order.

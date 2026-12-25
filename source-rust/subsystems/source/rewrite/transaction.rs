@@ -704,7 +704,7 @@ fn write_and_sync_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         #[allow(clippy::permissions_set_readonly_false)]
         if let Ok(mut permissions) = parent_dir
             .symlink_metadata(&temp_name)
-            .map(|m| m.permissions())
+            .map(|metadata| metadata.permissions())
             && permissions.readonly()
         {
             permissions.set_readonly(false);

@@ -18,14 +18,14 @@ const BIT_MASK: [u8; 16] = [
 #[inline(always)]
 pub(super) unsafe fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
     unsafe {
-        let ptr = bytes.as_ptr();
+        let bytes_ptr = bytes.as_ptr();
         let zero = vdupq_n_u8(b'0');
         let case = vdupq_n_u8(0x20);
         let binary = vdupq_n_u8(b'b');
         let octal = vdupq_n_u8(b'o');
         let pair = |offset| {
-            let first = vld1q_u8(ptr.add(offset));
-            let next = vorrq_u8(vld1q_u8(ptr.add(offset + 1)), case);
+            let first = vld1q_u8(bytes_ptr.add(offset));
+            let next = vorrq_u8(vld1q_u8(bytes_ptr.add(offset + 1)), case);
             vandq_u8(
                 vceqq_u8(first, zero),
                 vorrq_u8(vceqq_u8(next, binary), vceqq_u8(next, octal)),
@@ -65,10 +65,10 @@ unsafe fn movemask_bulk(
 
 /// Pack one 16-byte comparison mask (each lane `0xFF` or `0x00`) into a `u16`.
 #[inline(always)]
-unsafe fn movemask16(p: uint8x16_t, bit_mask: uint8x16_t) -> u16 {
+unsafe fn movemask16(mask_vec: uint8x16_t, bit_mask: uint8x16_t) -> u16 {
     unsafe {
-        let t = vandq_u8(p, bit_mask);
-        let sum = vpaddq_u8(t, t);
+        let masked_bits = vandq_u8(mask_vec, bit_mask);
+        let sum = vpaddq_u8(masked_bits, masked_bits);
         let sum = vpaddq_u8(sum, sum);
         let sum = vpaddq_u8(sum, sum);
         vgetq_lane_u64::<0>(vreinterpretq_u64_u8(sum)) as u16
@@ -108,11 +108,11 @@ unsafe fn movemask_pair(
 #[inline(always)]
 pub(super) unsafe fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
     unsafe {
-        let ptr = chunk.as_ptr();
-        let v0 = vld1q_u8(ptr);
-        let v1 = vld1q_u8(ptr.add(16));
-        let v2 = vld1q_u8(ptr.add(32));
-        let v3 = vld1q_u8(ptr.add(48));
+        let chunk_ptr = chunk.as_ptr();
+        let v0 = vld1q_u8(chunk_ptr);
+        let v1 = vld1q_u8(chunk_ptr.add(16));
+        let v2 = vld1q_u8(chunk_ptr.add(32));
+        let v3 = vld1q_u8(chunk_ptr.add(48));
 
         let nibble_mask = vdupq_n_u8(0x0F);
         let lo0 = vandq_u8(v0, nibble_mask);
@@ -193,11 +193,11 @@ pub(super) unsafe fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
 #[inline(always)]
 pub(super) unsafe fn complex_mask64(chunk: &[u8; 64]) -> u64 {
     unsafe {
-        let ptr = chunk.as_ptr();
-        let v0 = vld1q_u8(ptr);
-        let v1 = vld1q_u8(ptr.add(16));
-        let v2 = vld1q_u8(ptr.add(32));
-        let v3 = vld1q_u8(ptr.add(48));
+        let chunk_ptr = chunk.as_ptr();
+        let v0 = vld1q_u8(chunk_ptr);
+        let v1 = vld1q_u8(chunk_ptr.add(16));
+        let v2 = vld1q_u8(chunk_ptr.add(32));
+        let v3 = vld1q_u8(chunk_ptr.add(48));
 
         let nibble_mask = vdupq_n_u8(0x0F);
         let lo0 = vandq_u8(v0, nibble_mask);
@@ -410,7 +410,7 @@ static ASCII_CLASS_256: [u8; 256] = build_ascii_class_256();
 
 #[inline(always)]
 unsafe fn classify_16_tbx(
-    v: uint8x16_t,
+    input_vec: uint8x16_t,
     t00: uint8x16_t,
     t20: uint8x16x2_t,
     t40: uint8x16x2_t,
@@ -418,21 +418,21 @@ unsafe fn classify_16_tbx(
     v20: uint8x16_t,
 ) -> uint8x16_t {
     unsafe {
-        let c = vqtbl1q_u8(t00, v);
-        let s1 = vsubq_u8(v, v20);
-        let c = vqtbx2q_u8(c, t20, s1);
+        let class_vec = vqtbl1q_u8(t00, input_vec);
+        let s1 = vsubq_u8(input_vec, v20);
+        let class_vec = vqtbx2q_u8(class_vec, t20, s1);
         let s2 = vsubq_u8(s1, v20);
-        let c = vqtbx2q_u8(c, t40, s2);
+        let class_vec = vqtbx2q_u8(class_vec, t40, s2);
         let s3 = vsubq_u8(s2, v20);
-        vqtbx2q_u8(c, t60, s3)
+        vqtbx2q_u8(class_vec, t60, s3)
     }
 }
 
 #[inline(always)]
-unsafe fn or_lanes_u64(v: uint8x16_t) -> u64 {
+unsafe fn or_lanes_u64(input_vec: uint8x16_t) -> u64 {
     unsafe {
-        let u = vreinterpretq_u64_u8(v);
-        vgetq_lane_u64::<0>(u) | vgetq_lane_u64::<1>(u)
+        let lanes_u64 = vreinterpretq_u64_u8(input_vec);
+        vgetq_lane_u64::<0>(lanes_u64) | vgetq_lane_u64::<1>(lanes_u64)
     }
 }
 
@@ -441,14 +441,14 @@ unsafe fn resolve_pairs_greedy_inline(
     bytes_ptr: *const u8,
     source_len: usize,
     chunk_start: usize,
-    mut rem: u64,
+    mut remaining_pairs: u64,
     active: u64,
 ) -> Option<u64> {
     unsafe {
         let mut op_cont = 0u64;
-        while rem != 0 {
-            let pos = rem.trailing_zeros() as usize;
-            let abs_pos = chunk_start + pos;
+        while remaining_pairs != 0 {
+            let bit_pos = remaining_pairs.trailing_zeros() as usize;
+            let abs_pos = chunk_start + bit_pos;
             let pair =
                 std::ptr::read_unaligned(bytes_ptr.add(abs_pos - 1).cast::<u16>()).to_le_bytes();
             let matched = *OP_FIRST_256.get_unchecked(pair[0] as usize)
@@ -456,7 +456,7 @@ unsafe fn resolve_pairs_greedy_inline(
             if matched != 0 {
                 if (matched & (OP_RANGE | OP_SHIFT)) != 0 {
                     let next_abs = abs_pos + 1;
-                    let third_active = pos >= 63 || ((active >> (pos + 1)) & 1) != 0;
+                    let third_active = bit_pos >= 63 || ((active >> (bit_pos + 1)) & 1) != 0;
                     let has_third = if third_active && next_abs < source_len {
                         let third_byte = *bytes_ptr.add(next_abs);
                         let third_cls = *OP_SECOND_256.get_unchecked(third_byte as usize);
@@ -466,18 +466,18 @@ unsafe fn resolve_pairs_greedy_inline(
                         false
                     };
                     if has_third {
-                        if pos == 63 {
+                        if bit_pos == 63 {
                             return None;
                         }
-                        op_cont |= 3u64 << pos;
-                        rem &= !(7u64 << pos);
+                        op_cont |= 3u64 << bit_pos;
+                        remaining_pairs &= !(7u64 << bit_pos);
                         continue;
                     }
                 }
-                op_cont |= 1u64 << pos;
-                rem &= !(3u64 << pos);
+                op_cont |= 1u64 << bit_pos;
+                remaining_pairs &= !(3u64 << bit_pos);
             } else {
-                rem &= rem - 1;
+                remaining_pairs &= remaining_pairs - 1;
             }
         }
         Some(op_cont)
@@ -493,14 +493,15 @@ unsafe fn swar_has_triple_op_64(
     has_shift: bool,
 ) -> bool {
     unsafe {
-        let ptr = bytes_ptr.add(chunk_start);
+        let chunk_ptr = bytes_ptr.add(chunk_start);
         if has_range {
             let mut w_idx = 0usize;
             while w_idx < 8 {
-                let word = std::ptr::read_unaligned(ptr.add(w_idx * 8).cast::<u64>());
-                let x = word ^ 0x3D3D_3D3D_3D3D_3D3Du64;
-                let mut eq =
-                    x.wrapping_sub(0x0101_0101_0101_0101u64) & !x & 0x8080_8080_8080_8080u64;
+                let word = std::ptr::read_unaligned(chunk_ptr.add(w_idx * 8).cast::<u64>());
+                let xor_word = word ^ 0x3D3D_3D3D_3D3D_3D3Du64;
+                let mut eq = xor_word.wrapping_sub(0x0101_0101_0101_0101u64)
+                    & !xor_word
+                    & 0x8080_8080_8080_8080u64;
                 while eq != 0 {
                     let lane = (eq.trailing_zeros() >> 3) as usize;
                     eq &= eq - 1;
@@ -514,8 +515,8 @@ unsafe fn swar_has_triple_op_64(
                 }
                 w_idx += 1;
             }
-            if *ptr.add(63) == b'.'
-                && *ptr.add(62) == b'.'
+            if *chunk_ptr.add(63) == b'.'
+                && *chunk_ptr.add(62) == b'.'
                 && chunk_start + 64 < source_len
                 && *bytes_ptr.add(chunk_start + 64) == b'='
             {
@@ -523,10 +524,10 @@ unsafe fn swar_has_triple_op_64(
             }
         }
         if has_shift {
-            let mut pos = 0usize;
-            while pos < 64 {
-                if *ptr.add(pos) == b'<' {
-                    let abs_pos = chunk_start + pos;
+            let mut byte_pos = 0usize;
+            while byte_pos < 64 {
+                if *chunk_ptr.add(byte_pos) == b'<' {
+                    let abs_pos = chunk_start + byte_pos;
                     if abs_pos > 0 && *bytes_ptr.add(abs_pos - 1) == b'<' {
                         let next_abs = abs_pos + 1;
                         if next_abs < source_len
@@ -536,7 +537,7 @@ unsafe fn swar_has_triple_op_64(
                         }
                     }
                 }
-                pos += 1;
+                byte_pos += 1;
             }
         }
         false
@@ -553,21 +554,21 @@ unsafe fn chunk_has_real_float_boundary_gpr(
     active: u64,
 ) -> bool {
     unsafe {
-        let ptr = bytes_ptr.add(chunk_start);
+        let chunk_ptr = bytes_ptr.add(chunk_start);
         let mut prev_was_dig_us = (prev_c_b & NEON_DIGIT_US) != 0;
         let mut prev_was_exp = (prev_c_b & NEON_EXP) != 0;
         let mut prev_was_dot = (prev_f_b & OP_RANGE) != 0;
-        let mut pos = 0usize;
-        while pos < 64 {
-            if ((active >> pos) & 1) == 0 {
+        let mut byte_pos = 0usize;
+        while byte_pos < 64 {
+            if ((active >> byte_pos) & 1) == 0 {
                 prev_was_dig_us = false;
                 prev_was_exp = false;
                 prev_was_dot = false;
-                pos += 1;
+                byte_pos += 1;
                 continue;
             }
-            let curr = *ptr.add(pos);
-            let abs_pos = chunk_start + pos;
+            let curr = *chunk_ptr.add(byte_pos);
+            let abs_pos = chunk_start + byte_pos;
             if curr == b'.' {
                 if prev_was_dig_us {
                     let next = if abs_pos + 1 < source_len {
@@ -605,7 +606,7 @@ unsafe fn chunk_has_real_float_boundary_gpr(
                 prev_was_exp = (curr | 0x20) == b'e';
                 prev_was_dot = false;
             }
-            pos += 1;
+            byte_pos += 1;
         }
         false
     }
@@ -734,11 +735,11 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
             if (prev_in_string | prev_in_line_comment | prev_slash) == 0 {
                 while chunk_idx < full_chunks {
                     let chunk_start = chunk_idx * 64;
-                    let ptr = bytes_ptr.add(chunk_start);
+                    let chunk_ptr = bytes_ptr.add(chunk_start);
 
                     // Half 0 (bytes 0..32)
-                    let v0 = vld1q_u8(ptr);
-                    let v1 = vld1q_u8(ptr.add(16));
+                    let v0 = vld1q_u8(chunk_ptr);
+                    let v1 = vld1q_u8(chunk_ptr.add(16));
                     let c0 = classify_16_tbx(v0, t00, t20, t40, t60, v20);
                     let c1 = classify_16_tbx(v1, t00, t20, t40, t60, v20);
                     if vminvq_u8(vminq_u8(c0, c1)) == 0 {
@@ -790,8 +791,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     z_acc = vorrq_u8(z_acc, vandq_u8(vshrq_n_u8::<1>(ext_c1), c1));
 
                     // Half 1 (bytes 32..64)
-                    let v2 = vld1q_u8(ptr.add(32));
-                    let v3 = vld1q_u8(ptr.add(48));
+                    let v2 = vld1q_u8(chunk_ptr.add(32));
+                    let v3 = vld1q_u8(chunk_ptr.add(48));
                     let c2 = classify_16_tbx(v2, t00, t20, t40, t60, v20);
                     let c3 = classify_16_tbx(v3, t00, t20, t40, t60, v20);
                     if vminvq_u8(vminq_u8(c2, c3)) == 0 {
@@ -886,21 +887,21 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                                 );
                             if need_full_resolve {
                                 let mut pair_mask = 0u64;
-                                let first_b = *ptr as usize;
+                                let first_b = *chunk_ptr as usize;
                                 if prev_f_b != 0
                                     && (prev_f_b & *OP_SECOND_256.get_unchecked(first_b)) != 0
                                 {
                                     pair_mask |= 1u64;
                                 }
                                 let mut prev_op_f = *OP_FIRST_256.get_unchecked(first_b);
-                                let mut pos = 1usize;
-                                while pos < 64 {
-                                    let byte = *ptr.add(pos) as usize;
+                                let mut byte_pos = 1usize;
+                                while byte_pos < 64 {
+                                    let byte = *chunk_ptr.add(byte_pos) as usize;
                                     if (prev_op_f & *OP_SECOND_256.get_unchecked(byte)) != 0 {
-                                        pair_mask |= 1u64 << pos;
+                                        pair_mask |= 1u64 << byte_pos;
                                     }
                                     prev_op_f = *OP_FIRST_256.get_unchecked(byte);
-                                    pos += 1;
+                                    byte_pos += 1;
                                 }
                                 let Some(resolved_cont) = resolve_pairs_greedy_inline(
                                     bytes_ptr,
@@ -928,7 +929,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             && (prev_c_b & NEON_ZERO) != 0
                             && chunk_idx > 0
                         {
-                            let first_lower = *ptr | 0x20;
+                            let first_lower = *chunk_ptr | 0x20;
                             if first_lower == b'b' || first_lower == b'o' {
                                 let prev_starts = *out_ptr.add(chunk_idx - 1);
                                 if (prev_starts as i64) < 0 {
@@ -959,10 +960,10 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             let mut rem_starts = starts & !(1u64 << 63);
                             let mut has_bo = false;
                             while rem_starts != 0 {
-                                let pos = rem_starts.trailing_zeros() as usize;
+                                let bit_pos = rem_starts.trailing_zeros() as usize;
                                 rem_starts &= rem_starts - 1;
-                                if *ptr.add(pos) == b'0' {
-                                    let second = *ptr.add(pos + 1) | 0x20;
+                                if *chunk_ptr.add(bit_pos) == b'0' {
+                                    let second = *chunk_ptr.add(bit_pos + 1) | 0x20;
                                     if second == b'b' || second == b'o' {
                                         has_bo = true;
                                         break;
@@ -971,7 +972,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             }
                             if has_bo {
                                 let last_class =
-                                    *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                                    *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
                                 let next_previous_byte_class = if (starts as i64) < 0 {
                                     last_class
                                 } else {
@@ -1021,11 +1022,11 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
 
             while chunk_idx < full_chunks {
                 let chunk_start = chunk_idx * 64;
-                let ptr = bytes_ptr.add(chunk_start);
-                let v0 = vld1q_u8(ptr);
-                let v1 = vld1q_u8(ptr.add(16));
-                let v2 = vld1q_u8(ptr.add(32));
-                let v3 = vld1q_u8(ptr.add(48));
+                let chunk_ptr = bytes_ptr.add(chunk_start);
+                let v0 = vld1q_u8(chunk_ptr);
+                let v1 = vld1q_u8(chunk_ptr.add(16));
+                let v2 = vld1q_u8(chunk_ptr.add(32));
+                let v3 = vld1q_u8(chunk_ptr.add(48));
 
                 if prev_in_line_comment != 0 {
                     let nl_any = vorrq_u8(
@@ -1080,7 +1081,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                 let prev_f_b = vgetq_lane_u8::<15>(prev_f);
 
                 if (prev_cls_b & NEON_ZERO) != 0 && chunk_idx > 0 {
-                    let first_lower = *ptr | 0x20;
+                    let first_lower = *chunk_ptr | 0x20;
                     if first_lower == b'b' || first_lower == b'o' {
                         let prev_starts = *out_ptr.add(chunk_idx - 1);
                         if (prev_starts as i64) < 0 {
@@ -1193,7 +1194,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     if (active & 1) != 0 {
                         let first = vgetq_lane_u8::<0>(c0);
                         if ((prev_cls_b & NEON_OP) != 0 && (first & (NEON_OP | CLS_IDENT)) != 0)
-                            || ((prev_cls_b & CLS_IDENT) != 0 && matches!(*ptr, b'.' | b'+' | b'-'))
+                            || ((prev_cls_b & CLS_IDENT) != 0
+                                && matches!(*chunk_ptr, b'.' | b'+' | b'-'))
                         {
                             exit = NeonLeafExit::ColdBridge;
                             break 'outer;
@@ -1279,9 +1281,9 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         let mut z_starts =
                             starts & active & z_raw & (((id_raw & active) >> 1) | (1u64 << 63));
                         while z_starts != 0 {
-                            let pos = z_starts.trailing_zeros() as usize;
+                            let bit_pos = z_starts.trailing_zeros() as usize;
                             z_starts &= z_starts - 1;
-                            let next_abs = chunk_start + pos + 1;
+                            let next_abs = chunk_start + bit_pos + 1;
                             if next_abs < source_len {
                                 let second = *bytes_ptr.add(next_abs) | 0x20;
                                 if second == b'b' || second == b'o' {
@@ -1299,7 +1301,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     };
                     let next_in_str = ((in_string as i64) >> 63) as u64;
                     if has_bo {
-                        let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                        let last_class =
+                            *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
                         let next_previous_byte_class = if (active as i64) >= 0 {
                             0
                         } else if (starts as i64) < 0 {
@@ -1329,7 +1332,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         prev_f = zero;
                     } else if (starts as i64) < 0 {
                         prev_c = c3;
-                        prev_f = vdupq_n_u8(*OP_FIRST_256.get_unchecked(*ptr.add(63) as usize));
+                        prev_f =
+                            vdupq_n_u8(*OP_FIRST_256.get_unchecked(*chunk_ptr.add(63) as usize));
                     } else {
                         prev_c = vandq_u8(c3, veb);
                         prev_f = zero;
@@ -1502,7 +1506,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     if (active & 1) != 0 {
                         let first = vgetq_lane_u8::<0>(c0);
                         if ((prev_cls_b & NEON_OP) != 0 && (first & (NEON_OP | CLS_IDENT)) != 0)
-                            || ((prev_cls_b & CLS_IDENT) != 0 && matches!(*ptr, b'.' | b'+' | b'-'))
+                            || ((prev_cls_b & CLS_IDENT) != 0
+                                && matches!(*chunk_ptr, b'.' | b'+' | b'-'))
                         {
                             exit = NeonLeafExit::ColdBridge;
                             break 'outer;
@@ -1588,9 +1593,9 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         let mut z_starts =
                             starts & active & z_raw & (((id_raw & active) >> 1) | (1u64 << 63));
                         while z_starts != 0 {
-                            let pos = z_starts.trailing_zeros() as usize;
+                            let bit_pos = z_starts.trailing_zeros() as usize;
                             z_starts &= z_starts - 1;
-                            let next_abs = chunk_start + pos + 1;
+                            let next_abs = chunk_start + bit_pos + 1;
                             if next_abs < source_len {
                                 let second = *bytes_ptr.add(next_abs) | 0x20;
                                 if second == b'b' || second == b'o' {
@@ -1601,7 +1606,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         }
                     }
                     if has_bo {
-                        let last_class = *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize);
+                        let last_class =
+                            *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
                         let next_previous_byte_class = if (active as i64) >= 0 {
                             0
                         } else if (starts as i64) < 0 {
@@ -1634,7 +1640,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         prev_f = zero;
                     } else if (starts as i64) < 0 {
                         prev_c = c3;
-                        prev_f = vdupq_n_u8(*OP_FIRST_256.get_unchecked(*ptr.add(63) as usize));
+                        prev_f =
+                            vdupq_n_u8(*OP_FIRST_256.get_unchecked(*chunk_ptr.add(63) as usize));
                     } else {
                         prev_c = vandq_u8(c3, veb);
                         prev_f = zero;
@@ -1798,15 +1805,15 @@ pub(super) unsafe fn scan_special_run_aarch64(
 pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
     unsafe {
         let len = bytes.len();
-        let ptr = bytes.as_ptr();
+        let bytes_ptr = bytes.as_ptr();
         let vn = vdupq_n_u8(needle);
         let mut offset = 0usize;
 
         while offset + 64 <= len {
-            let m0 = vceqq_u8(vld1q_u8(ptr.add(offset)), vn);
-            let m1 = vceqq_u8(vld1q_u8(ptr.add(offset + 16)), vn);
-            let m2 = vceqq_u8(vld1q_u8(ptr.add(offset + 32)), vn);
-            let m3 = vceqq_u8(vld1q_u8(ptr.add(offset + 48)), vn);
+            let m0 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset)), vn);
+            let m1 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset + 16)), vn);
+            let m2 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset + 32)), vn);
+            let m3 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset + 48)), vn);
             let any = vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3));
             if vmaxvq_u8(any) != 0 {
                 let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
@@ -1817,10 +1824,10 @@ pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
         }
 
         while offset + 16 <= len {
-            let m = vceqq_u8(vld1q_u8(ptr.add(offset)), vn);
-            if vmaxvq_u8(m) != 0 {
+            let matched = vceqq_u8(vld1q_u8(bytes_ptr.add(offset)), vn);
+            if vmaxvq_u8(matched) != 0 {
                 let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
-                let mask = movemask16(m, bit_mask);
+                let mask = movemask16(matched, bit_mask);
                 return Some(offset + mask.trailing_zeros() as usize);
             }
             offset += 16;
@@ -1837,19 +1844,19 @@ pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
 }
 
 #[inline]
-pub(super) unsafe fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
+pub(super) unsafe fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -> Option<usize> {
     unsafe {
         let len = bytes.len();
-        let ptr = bytes.as_ptr();
-        let va = vdupq_n_u8(a);
-        let vb = vdupq_n_u8(b);
+        let bytes_ptr = bytes.as_ptr();
+        let va = vdupq_n_u8(first_byte);
+        let vb = vdupq_n_u8(second_byte);
         let mut offset = 0usize;
 
         while offset + 64 <= len {
-            let v0 = vld1q_u8(ptr.add(offset));
-            let v1 = vld1q_u8(ptr.add(offset + 16));
-            let v2 = vld1q_u8(ptr.add(offset + 32));
-            let v3 = vld1q_u8(ptr.add(offset + 48));
+            let v0 = vld1q_u8(bytes_ptr.add(offset));
+            let v1 = vld1q_u8(bytes_ptr.add(offset + 16));
+            let v2 = vld1q_u8(bytes_ptr.add(offset + 32));
+            let v3 = vld1q_u8(bytes_ptr.add(offset + 48));
             let m0 = vorrq_u8(vceqq_u8(v0, va), vceqq_u8(v0, vb));
             let m1 = vorrq_u8(vceqq_u8(v1, va), vceqq_u8(v1, vb));
             let m2 = vorrq_u8(vceqq_u8(v2, va), vceqq_u8(v2, vb));
@@ -1864,11 +1871,11 @@ pub(super) unsafe fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
         }
 
         while offset + 16 <= len {
-            let v = vld1q_u8(ptr.add(offset));
-            let m = vorrq_u8(vceqq_u8(v, va), vceqq_u8(v, vb));
-            if vmaxvq_u8(m) != 0 {
+            let lanes = vld1q_u8(bytes_ptr.add(offset));
+            let matched = vorrq_u8(vceqq_u8(lanes, va), vceqq_u8(lanes, vb));
+            if vmaxvq_u8(matched) != 0 {
                 let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
-                let mask = movemask16(m, bit_mask);
+                let mask = movemask16(matched, bit_mask);
                 return Some(offset + mask.trailing_zeros() as usize);
             }
             offset += 16;
@@ -1876,7 +1883,7 @@ pub(super) unsafe fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
 
         while offset < len {
             let byte = *bytes.get_unchecked(offset);
-            if byte == a || byte == b {
+            if byte == first_byte || byte == second_byte {
                 return Some(offset);
             }
             offset += 1;
@@ -1886,25 +1893,31 @@ pub(super) unsafe fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
 }
 
 #[inline]
-pub(super) unsafe fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usize> {
+pub(super) unsafe fn find_byte4(
+    first_byte: u8,
+    second_byte: u8,
+    third_byte: u8,
+    fourth_byte: u8,
+    bytes: &[u8],
+) -> Option<usize> {
     unsafe {
         let len = bytes.len();
-        let ptr = bytes.as_ptr();
-        let va = vdupq_n_u8(a);
-        let vb = vdupq_n_u8(b);
-        let vc = vdupq_n_u8(c);
-        let vd = vdupq_n_u8(d);
+        let bytes_ptr = bytes.as_ptr();
+        let va = vdupq_n_u8(first_byte);
+        let vb = vdupq_n_u8(second_byte);
+        let vc = vdupq_n_u8(third_byte);
+        let vd = vdupq_n_u8(fourth_byte);
         let mut offset = 0usize;
 
         while offset + 16 <= len {
-            let v = vld1q_u8(ptr.add(offset));
-            let m = vorrq_u8(
-                vorrq_u8(vceqq_u8(v, va), vceqq_u8(v, vb)),
-                vorrq_u8(vceqq_u8(v, vc), vceqq_u8(v, vd)),
+            let lanes = vld1q_u8(bytes_ptr.add(offset));
+            let matched = vorrq_u8(
+                vorrq_u8(vceqq_u8(lanes, va), vceqq_u8(lanes, vb)),
+                vorrq_u8(vceqq_u8(lanes, vc), vceqq_u8(lanes, vd)),
             );
-            if vmaxvq_u8(m) != 0 {
+            if vmaxvq_u8(matched) != 0 {
                 let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
-                let mask = movemask16(m, bit_mask);
+                let mask = movemask16(matched, bit_mask);
                 return Some(offset + mask.trailing_zeros() as usize);
             }
             offset += 16;
@@ -1912,7 +1925,11 @@ pub(super) unsafe fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Opt
 
         while offset < len {
             let byte = *bytes.get_unchecked(offset);
-            if byte == a || byte == b || byte == c || byte == d {
+            if byte == first_byte
+                || byte == second_byte
+                || byte == third_byte
+                || byte == fourth_byte
+            {
                 return Some(offset);
             }
             offset += 1;

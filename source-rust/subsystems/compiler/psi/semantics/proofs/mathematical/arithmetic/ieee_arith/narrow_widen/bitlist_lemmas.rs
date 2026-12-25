@@ -63,19 +63,28 @@ pub(super) fn emit_bitlist_lemmas(
     let bitlist_len = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(bit_list), b.c0(count)),
-        |b| {
-            let bl = b.c0(bit_list);
-            let ct = b.c0(count);
-            let rec = b.c_level(bit_list_rec, 0);
-            b.lam("l", bl, |b| {
-                let m = b.lam("_", bl, |_| ct);
-                let step = |b: &Builder<'_>| {
-                    b.lam("_t", bl, |b| {
-                        b.lam("ih", ct, |b| b.app1(count_s, b.var("ih")))
+        |builder| builder.arrow(builder.c0(bit_list), builder.c0(count)),
+        |builder| {
+            let bl = builder.c0(bit_list);
+            let ct = builder.c0(count);
+            let rec = builder.c_level(bit_list_rec, 0);
+            builder.lam("l", bl, |builder| {
+                let motive = builder.lam("_", bl, |_| ct);
+                let step = |builder: &Builder<'_>| {
+                    builder.lam("_t", bl, |builder| {
+                        builder.lam("ih", ct, |builder| builder.app1(count_s, builder.var("ih")))
                     })
                 };
-                b.apps(rec, &[m, b.c0(count_z), step(b), step(b), b.var("l")])
+                builder.apps(
+                    rec,
+                    &[
+                        motive,
+                        builder.c0(count_z),
+                        step(builder),
+                        step(builder),
+                        builder.var("l"),
+                    ],
+                )
             })
         },
     )?;
@@ -84,20 +93,25 @@ pub(super) fn emit_bitlist_lemmas(
     let bitlist_append = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(bit_list), b.arrow(b.c0(bit_list), b.c0(bit_list))),
-        |b| {
-            let bl = b.c0(bit_list);
-            let rec = b.c_level(bit_list_rec, 0);
-            b.lam("a", bl, |b| {
-                b.lam("y", bl, |b| {
-                    let m = b.lam("_", bl, |_| bl);
-                    let c0 = b.lam("_t", bl, |b| {
-                        b.lam("ih", bl, |b| b.app1(bit_0, b.var("ih")))
+        |builder| {
+            builder.arrow(
+                builder.c0(bit_list),
+                builder.arrow(builder.c0(bit_list), builder.c0(bit_list)),
+            )
+        },
+        |builder| {
+            let bl = builder.c0(bit_list);
+            let rec = builder.c_level(bit_list_rec, 0);
+            builder.lam("a", bl, |builder| {
+                builder.lam("y", bl, |builder| {
+                    let motive = builder.lam("_", bl, |_| bl);
+                    let c0 = builder.lam("_t", bl, |builder| {
+                        builder.lam("ih", bl, |builder| builder.app1(bit_0, builder.var("ih")))
                     });
-                    let c1 = b.lam("_t", bl, |b| {
-                        b.lam("ih", bl, |b| b.app1(bit_1, b.var("ih")))
+                    let c1 = builder.lam("_t", bl, |builder| {
+                        builder.lam("ih", bl, |builder| builder.app1(bit_1, builder.var("ih")))
                     });
-                    b.apps(rec, &[m, b.var("y"), c0, c1, b.var("a")])
+                    builder.apps(rec, &[motive, builder.var("y"), c0, c1, builder.var("a")])
                 })
             })
         },
@@ -105,115 +119,116 @@ pub(super) fn emit_bitlist_lemmas(
 
     // (c) `split_bits_prepend_exact` :
     //     Π(lo : BitList) (hi : BinPos). Id SplitBits (split_bits (bitlist_len lo) (prepend_bits lo hi)) (SFull hi lo)
+    #[rustfmt::skip]
     let split_bits_prepend_exact = push_def(
         arena,
         declarations,
-        |b| {
-            let bl = b.c0(bit_list);
-            let p = b.c0(bin.bin_pos);
-            let sb = b.c0(split_bits_ty);
-            b.pi("lo", bl, |b| {
-                b.pi("hi", p, |b| {
-                    let lo = b.var("lo");
-                    let hi = b.var("hi");
-                    b.id(
+        |builder| {
+            let bl = builder.c0(bit_list);
+            let pos_type = builder.c0(bin.bin_pos);
+            let sb = builder.c0(split_bits_ty);
+            builder.pi("lo", bl, |builder| {
+                builder.pi("hi", pos_type, |builder| {
+                    let low_term = builder.var("lo");
+                    let high_term = builder.var("hi");
+                    builder.id(
                         sb,
-                        b.app2(
+                        builder.app2(
                             split_bits,
-                            b.app1(bitlist_len, lo),
-                            b.app2(prepend_bits, lo, hi),
+                            builder.app1(bitlist_len, low_term),
+                            builder.app2(prepend_bits, low_term, high_term),
                         ),
-                        b.app2(split_full, hi, lo),
+                        builder.app2(split_full, high_term, low_term),
                     )
                 })
             })
         },
-        |b| {
-            let bl = b.c0(bit_list);
-            let p = b.c0(bin.bin_pos);
-            let sb = b.c0(split_bits_ty);
-            let brec = b.c_level(bit_list_rec, 0);
-            let srec = b.c_level(split_bits_rec, 0);
-            b.lam("lo", bl, |b| {
-                let m = b.lam("lo_", bl, |b| {
-                    b.pi("hi", p, |b| {
-                        let lo = b.var("lo_");
-                        let hi = b.var("hi");
-                        b.id(
+        |builder| {
+            let bl = builder.c0(bit_list);
+            let pos_type = builder.c0(bin.bin_pos);
+            let sb = builder.c0(split_bits_ty);
+            let brec = builder.c_level(bit_list_rec, 0);
+            let srec = builder.c_level(split_bits_rec, 0);
+            builder.lam("lo", bl, |builder| {
+                let motive = builder.lam("lo_", bl, |builder| {
+                    builder.pi("hi", pos_type, |builder| {
+                        let low_term = builder.var("lo_");
+                        let high_term = builder.var("hi");
+                        builder.id(
                             sb,
-                            b.app2(
+                            builder.app2(
                                 split_bits,
-                                b.app1(bitlist_len, lo),
-                                b.app2(prepend_bits, lo, hi),
+                                builder.app1(bitlist_len, low_term),
+                                builder.app2(prepend_bits, low_term, high_term),
                             ),
-                            b.app2(split_full, hi, lo),
+                            builder.app2(split_full, high_term, low_term),
                         )
                     })
                 });
-                let cnil = b.lam("hi", p, |b| {
-                    b.refl(sb, b.app2(split_full, b.var("hi"), b.c0(bit_nil)))
+                let cnil = builder.lam("hi", pos_type, |builder| {
+                    builder.refl(sb, builder.app2(split_full, builder.var("hi"), builder.c0(bit_nil)))
                 });
-                let step = |b: &Builder<'_>, bit1: bool| {
+                let step = |builder: &Builder<'_>, bit1: bool| {
                     let pctor = if bit1 { bin.pos_x1 } else { bin.pos_x0 };
                     let bctor = if bit1 { bit_1 } else { bit_0 };
-                    b.lam("t", bl, |b| {
-                        let ih_ty = b.pi("hi", p, |b| {
-                            let t = b.var("t");
-                            let hi = b.var("hi");
-                            b.id(
+                    builder.lam("t", bl, |builder| {
+                        let ih_ty = builder.pi("hi", pos_type, |builder| {
+                            let tail_term = builder.var("t");
+                            let high_term = builder.var("hi");
+                            builder.id(
                                 sb,
-                                b.app2(
+                                builder.app2(
                                     split_bits,
-                                    b.app1(bitlist_len, t),
-                                    b.app2(prepend_bits, t, hi),
+                                    builder.app1(bitlist_len, tail_term),
+                                    builder.app2(prepend_bits, tail_term, high_term),
                                 ),
-                                b.app2(split_full, hi, t),
+                                builder.app2(split_full, high_term, tail_term),
                             )
                         });
-                        b.lam("ih", ih_ty, |b| {
-                            b.lam("hi", p, |b| {
-                                let t = b.var("t");
-                                let hi = b.var("hi");
-                                let inner = b.app2(
+                        builder.lam("ih", ih_ty, |builder| {
+                            builder.lam("hi", pos_type, |builder| {
+                                let tail_term = builder.var("t");
+                                let high_term = builder.var("hi");
+                                let inner = builder.app2(
                                     split_bits,
-                                    b.app1(bitlist_len, t),
-                                    b.app2(prepend_bits, t, hi),
+                                    builder.app1(bitlist_len, tail_term),
+                                    builder.app2(prepend_bits, tail_term, high_term),
                                 );
-                                let f = b.lam("s", sb, |b| {
-                                    let ms = b.lam("_", sb, |_| sb);
-                                    b.apps(
+                                let step_fn = builder.lam("s", sb, |builder| {
+                                    let ms = builder.lam("_", sb, |_| sb);
+                                    builder.apps(
                                         srec,
                                         &[
                                             ms,
-                                            b.lam("q", p, |b| {
-                                                b.app1(split_small, b.app1(pctor, b.var("q")))
+                                            builder.lam("q", pos_type, |builder| {
+                                                builder.app1(split_small, builder.app1(pctor, builder.var("q")))
                                             }),
-                                            b.lam("h", p, |b| {
-                                                b.lam("l", bl, |b| {
-                                                    b.app2(
+                                            builder.lam("h", pos_type, |builder| {
+                                                builder.lam("l", bl, |builder| {
+                                                    builder.app2(
                                                         split_full,
-                                                        b.var("h"),
-                                                        b.app1(bctor, b.var("l")),
+                                                        builder.var("h"),
+                                                        builder.app1(bctor, builder.var("l")),
                                                     )
                                                 })
                                             }),
-                                            b.var("s"),
+                                            builder.var("s"),
                                         ],
                                     )
                                 });
-                                b.cong(
+                                builder.cong(
                                     sb,
                                     sb,
-                                    f,
+                                    step_fn,
                                     inner,
-                                    b.app2(split_full, hi, t),
-                                    b.apps(b.var("ih"), &[hi]),
+                                    builder.app2(split_full, high_term, tail_term),
+                                    builder.apps(builder.var("ih"), &[high_term]),
                                 )
                             })
                         })
                     })
                 };
-                b.apps(brec, &[m, cnil, step(b, false), step(b, true), b.var("lo")])
+                builder.apps(brec, &[motive, cnil, step(builder, false), step(builder, true), builder.var("lo")])
             })
         },
     )?;
@@ -231,22 +246,22 @@ pub(super) fn emit_bitlist_lemmas(
     let bitlist_zeros = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(count), b.c0(bit_list)),
-        |b| {
-            let ct = b.c0(count);
-            let bl = b.c0(bit_list);
-            let crec = b.c_level(count_rec, 0);
-            b.lam("n", ct, |b| {
-                let m = b.lam("_", ct, |_| bl);
-                b.apps(
+        |builder| builder.arrow(builder.c0(count), builder.c0(bit_list)),
+        |builder| {
+            let ct = builder.c0(count);
+            let bl = builder.c0(bit_list);
+            let crec = builder.c_level(count_rec, 0);
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("_", ct, |_| bl);
+                builder.apps(
                     crec,
                     &[
-                        m,
-                        b.c0(bit_nil),
-                        b.lam("_k", ct, |b| {
-                            b.lam("ih", bl, |b| b.app1(bit_0, b.var("ih")))
+                        motive,
+                        builder.c0(bit_nil),
+                        builder.lam("_k", ct, |builder| {
+                            builder.lam("ih", bl, |builder| builder.app1(bit_0, builder.var("ih")))
                         }),
-                        b.var("n"),
+                        builder.var("n"),
                     ],
                 )
             })
@@ -256,22 +271,29 @@ pub(super) fn emit_bitlist_lemmas(
     let count_add = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(count), b.arrow(b.c0(count), b.c0(count))),
-        |b| {
-            let ct = b.c0(count);
-            let crec = b.c_level(count_rec, 0);
-            b.lam("a", ct, |b| {
-                b.lam("y", ct, |b| {
-                    let m = b.lam("_", ct, |_| ct);
-                    b.apps(
+        |builder| {
+            builder.arrow(
+                builder.c0(count),
+                builder.arrow(builder.c0(count), builder.c0(count)),
+            )
+        },
+        |builder| {
+            let ct = builder.c0(count);
+            let crec = builder.c_level(count_rec, 0);
+            builder.lam("a", ct, |builder| {
+                builder.lam("y", ct, |builder| {
+                    let motive = builder.lam("_", ct, |_| ct);
+                    builder.apps(
                         crec,
                         &[
-                            m,
-                            b.var("y"),
-                            b.lam("_k", ct, |b| {
-                                b.lam("ih", ct, |b| b.app1(count_s, b.var("ih")))
+                            motive,
+                            builder.var("y"),
+                            builder.lam("_k", ct, |builder| {
+                                builder.lam("ih", ct, |builder| {
+                                    builder.app1(count_s, builder.var("ih"))
+                                })
                             }),
-                            b.var("a"),
+                            builder.var("a"),
                         ],
                     )
                 })
@@ -283,37 +305,38 @@ pub(super) fn emit_bitlist_lemmas(
     //   Π(n k : Count) (x hi : BinPos) (lo : BitList).
     //     Id SplitBits (split_bits k x) (SFull hi lo) ->
     //     Id SplitBits (split_bits (count_add n k) (prepend_zeros n x)) (SFull hi (bitlist_append (bitlist_zeros n) lo))
+    #[rustfmt::skip]
     let split_bits_prepend_zeros_full = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            let bl = b.c0(bit_list);
-            let sb = b.c0(split_bits_ty);
-            b.pi("n", ct, |b| {
-                b.pi("k", ct, |b| {
-                    b.pi("x", p, |b| {
-                        b.pi("hi", p, |b| {
-                            b.pi("lo", bl, |b| {
-                                let n = b.var("n");
-                                let k = b.var("k");
-                                let x = b.var("x");
-                                let hi = b.var("hi");
-                                let lo = b.var("lo");
-                                b.arrow(
-                                    b.id(sb, b.app2(split_bits, k, x), b.app2(split_full, hi, lo)),
-                                    b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bl = builder.c0(bit_list);
+            let sb = builder.c0(split_bits_ty);
+            builder.pi("n", ct, |builder| {
+                builder.pi("k", ct, |builder| {
+                    builder.pi("x", pos_type, |builder| {
+                        builder.pi("hi", pos_type, |builder| {
+                            builder.pi("lo", bl, |builder| {
+                                let count_arg = builder.var("n");
+                                let remaining_count = builder.var("k");
+                                let value_term = builder.var("x");
+                                let high_term = builder.var("hi");
+                                let low_term = builder.var("lo");
+                                builder.arrow(
+                                    builder.id(sb, builder.app2(split_bits, remaining_count, value_term), builder.app2(split_full, high_term, low_term)),
+                                    builder.id(
                                         sb,
-                                        b.app2(
+                                        builder.app2(
                                             split_bits,
-                                            b.app2(count_add, n, k),
-                                            b.app2(prepend_zeros, n, x),
+                                            builder.app2(count_add, count_arg, remaining_count),
+                                            builder.app2(prepend_zeros, count_arg, value_term),
                                         ),
-                                        b.app2(
+                                        builder.app2(
                                             split_full,
-                                            hi,
-                                            b.app2(bitlist_append, b.app1(bitlist_zeros, n), lo),
+                                            high_term,
+                                            builder.app2(bitlist_append, builder.app1(bitlist_zeros, count_arg), low_term),
                                         ),
                                     ),
                                 )
@@ -323,36 +346,36 @@ pub(super) fn emit_bitlist_lemmas(
                 })
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            let bl = b.c0(bit_list);
-            let sb = b.c0(split_bits_ty);
-            let crec = b.c_level(count_rec, 0);
-            let srec = b.c_level(split_bits_rec, 0);
-            let tail = |b: &Builder<'_>, n: TermHandle| {
-                b.pi("k", ct, |b| {
-                    b.pi("x", p, |b| {
-                        b.pi("hi", p, |b| {
-                            b.pi("lo", bl, |b| {
-                                let n = b.shift(n, 0, 4);
-                                let k = b.var("k");
-                                let x = b.var("x");
-                                let hi = b.var("hi");
-                                let lo = b.var("lo");
-                                b.arrow(
-                                    b.id(sb, b.app2(split_bits, k, x), b.app2(split_full, hi, lo)),
-                                    b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bl = builder.c0(bit_list);
+            let sb = builder.c0(split_bits_ty);
+            let crec = builder.c_level(count_rec, 0);
+            let srec = builder.c_level(split_bits_rec, 0);
+            let tail = |builder: &Builder<'_>, count_arg: TermHandle| {
+                builder.pi("k", ct, |builder| {
+                    builder.pi("x", pos_type, |builder| {
+                        builder.pi("hi", pos_type, |builder| {
+                            builder.pi("lo", bl, |builder| {
+                                let count_arg = builder.shift(count_arg, 0, 4);
+                                let remaining_count = builder.var("k");
+                                let value_term = builder.var("x");
+                                let high_term = builder.var("hi");
+                                let low_term = builder.var("lo");
+                                builder.arrow(
+                                    builder.id(sb, builder.app2(split_bits, remaining_count, value_term), builder.app2(split_full, high_term, low_term)),
+                                    builder.id(
                                         sb,
-                                        b.app2(
+                                        builder.app2(
                                             split_bits,
-                                            b.app2(count_add, n, k),
-                                            b.app2(prepend_zeros, n, x),
+                                            builder.app2(count_add, count_arg, remaining_count),
+                                            builder.app2(prepend_zeros, count_arg, value_term),
                                         ),
-                                        b.app2(
+                                        builder.app2(
                                             split_full,
-                                            hi,
-                                            b.app2(bitlist_append, b.app1(bitlist_zeros, n), lo),
+                                            high_term,
+                                            builder.app2(bitlist_append, builder.app1(bitlist_zeros, count_arg), low_term),
                                         ),
                                     ),
                                 )
@@ -361,82 +384,82 @@ pub(super) fn emit_bitlist_lemmas(
                     })
                 })
             };
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| tail(b, b.var("n_")));
-                let cz = b.lam("k", ct, |b| {
-                    b.lam("x", p, |b| {
-                        b.lam("hi", p, |b| {
-                            b.lam("lo", bl, |b| {
-                                let h_ty = b.id(
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| tail(builder, builder.var("n_")));
+                let cz = builder.lam("k", ct, |builder| {
+                    builder.lam("x", pos_type, |builder| {
+                        builder.lam("hi", pos_type, |builder| {
+                            builder.lam("lo", bl, |builder| {
+                                let h_ty = builder.id(
                                     sb,
-                                    b.app2(split_bits, b.var("k"), b.var("x")),
-                                    b.app2(split_full, b.var("hi"), b.var("lo")),
+                                    builder.app2(split_bits, builder.var("k"), builder.var("x")),
+                                    builder.app2(split_full, builder.var("hi"), builder.var("lo")),
                                 );
-                                b.lam("h", h_ty, |b| b.var("h"))
+                                builder.lam("h", h_ty, |builder| builder.var("h"))
                             })
                         })
                     })
                 });
-                let cs = b.lam("j", ct, |b| {
-                    let ih_ty = tail(b, b.var("j"));
-                    b.lam("ih", ih_ty, |b| {
-                        b.lam("k", ct, |b| {
-                            b.lam("x", p, |b| {
-                                b.lam("hi", p, |b| {
-                                    b.lam("lo", bl, |b| {
-                                        let h_ty = b.id(
+                let cs = builder.lam("j", ct, |builder| {
+                    let ih_ty = tail(builder, builder.var("j"));
+                    builder.lam("ih", ih_ty, |builder| {
+                        builder.lam("k", ct, |builder| {
+                            builder.lam("x", pos_type, |builder| {
+                                builder.lam("hi", pos_type, |builder| {
+                                    builder.lam("lo", bl, |builder| {
+                                        let h_ty = builder.id(
                                             sb,
-                                            b.app2(split_bits, b.var("k"), b.var("x")),
-                                            b.app2(split_full, b.var("hi"), b.var("lo")),
+                                            builder.app2(split_bits, builder.var("k"), builder.var("x")),
+                                            builder.app2(split_full, builder.var("hi"), builder.var("lo")),
                                         );
-                                        b.lam("h", h_ty, |b| {
-                                            let j = b.var("j");
-                                            let k = b.var("k");
-                                            let x = b.var("x");
-                                            let hi = b.var("hi");
-                                            let lo = b.var("lo");
+                                        builder.lam("h", h_ty, |builder| {
+                                            let inner_count = builder.var("j");
+                                            let remaining_count = builder.var("k");
+                                            let value_term = builder.var("x");
+                                            let high_term = builder.var("hi");
+                                            let low_term = builder.var("lo");
                                             let inner_eq =
-                                                b.apps(b.var("ih"), &[k, x, hi, lo, b.var("h")]);
-                                            let inner_l = b.app2(
+                                                builder.apps(builder.var("ih"), &[remaining_count, value_term, high_term, low_term, builder.var("h")]);
+                                            let inner_l = builder.app2(
                                                 split_bits,
-                                                b.app2(count_add, j, k),
-                                                b.app2(prepend_zeros, j, x),
+                                                builder.app2(count_add, inner_count, remaining_count),
+                                                builder.app2(prepend_zeros, inner_count, value_term),
                                             );
-                                            let inner_r = b.app2(
+                                            let inner_r = builder.app2(
                                                 split_full,
-                                                hi,
-                                                b.app2(
+                                                high_term,
+                                                builder.app2(
                                                     bitlist_append,
-                                                    b.app1(bitlist_zeros, j),
-                                                    lo,
+                                                    builder.app1(bitlist_zeros, inner_count),
+                                                    low_term,
                                                 ),
                                             );
-                                            let f = b.lam("s", sb, |b| {
-                                                let ms = b.lam("_", sb, |_| sb);
-                                                b.apps(
+                                            let step_fn = builder.lam("s", sb, |builder| {
+                                                let ms = builder.lam("_", sb, |_| sb);
+                                                builder.apps(
                                                     srec,
                                                     &[
                                                         ms,
-                                                        b.lam("q", p, |b| {
-                                                            b.app1(
+                                                        builder.lam("q", pos_type, |builder| {
+                                                            builder.app1(
                                                                 split_small,
-                                                                b.app1(bin.pos_x0, b.var("q")),
+                                                                builder.app1(bin.pos_x0, builder.var("q")),
                                                             )
                                                         }),
-                                                        b.lam("h_", p, |b| {
-                                                            b.lam("l_", bl, |b| {
-                                                                b.app2(
+                                                        builder.lam("h_", pos_type, |builder| {
+                                                            builder.lam("l_", bl, |builder| {
+                                                                builder.app2(
                                                                     split_full,
-                                                                    b.var("h_"),
-                                                                    b.app1(bit_0, b.var("l_")),
+                                                                    builder.var("h_"),
+                                                                    builder.app1(bit_0, builder.var("l_")),
                                                                 )
                                                             })
                                                         }),
-                                                        b.var("s"),
+                                                        builder.var("s"),
                                                     ],
                                                 )
                                             });
-                                            b.cong(sb, sb, f, inner_l, inner_r, inner_eq)
+                                            builder.cong(sb, sb, step_fn, inner_l, inner_r, inner_eq)
                                         })
                                     })
                                 })
@@ -444,7 +467,7 @@ pub(super) fn emit_bitlist_lemmas(
                         })
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
@@ -453,102 +476,103 @@ pub(super) fn emit_bitlist_lemmas(
     //     Π(a b : BitList) (hi : BinPos).
     //       Id BinPos (prepend_bits (bitlist_append a b) hi) (prepend_bits a (prepend_bits b hi))
     //     Wait: for `bitlist_zeros n`: `prepend_bits (bitlist_append (bitlist_zeros n) lo) hi = prepend_zeros n (prepend_bits lo hi)`!
+    #[rustfmt::skip]
     let prepend_bits_zeros_append = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let bl = b.c0(bit_list);
-            let p = b.c0(bin.bin_pos);
-            b.pi("n", ct, |b| {
-                b.pi("lo", bl, |b| {
-                    b.pi("hi", p, |b| {
-                        let n = b.var("n");
-                        let lo = b.var("lo");
-                        let hi = b.var("hi");
-                        b.id(
-                            p,
-                            b.app2(
+        |builder| {
+            let ct = builder.c0(count);
+            let bl = builder.c0(bit_list);
+            let pos_type = builder.c0(bin.bin_pos);
+            builder.pi("n", ct, |builder| {
+                builder.pi("lo", bl, |builder| {
+                    builder.pi("hi", pos_type, |builder| {
+                        let count_arg = builder.var("n");
+                        let low_term = builder.var("lo");
+                        let high_term = builder.var("hi");
+                        builder.id(
+                            pos_type,
+                            builder.app2(
                                 prepend_bits,
-                                b.app2(bitlist_append, b.app1(bitlist_zeros, n), lo),
-                                hi,
+                                builder.app2(bitlist_append, builder.app1(bitlist_zeros, count_arg), low_term),
+                                high_term,
                             ),
-                            b.app2(prepend_zeros, n, b.app2(prepend_bits, lo, hi)),
+                            builder.app2(prepend_zeros, count_arg, builder.app2(prepend_bits, low_term, high_term)),
                         )
                     })
                 })
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let bl = b.c0(bit_list);
-            let p = b.c0(bin.bin_pos);
-            let crec = b.c_level(count_rec, 0);
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| {
-                    b.pi("lo", bl, |b| {
-                        b.pi("hi", p, |b| {
-                            let n = b.var("n_");
-                            let lo = b.var("lo");
-                            let hi = b.var("hi");
-                            b.id(
-                                p,
-                                b.app2(
+        |builder| {
+            let ct = builder.c0(count);
+            let bl = builder.c0(bit_list);
+            let pos_type = builder.c0(bin.bin_pos);
+            let crec = builder.c_level(count_rec, 0);
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| {
+                    builder.pi("lo", bl, |builder| {
+                        builder.pi("hi", pos_type, |builder| {
+                            let count_arg = builder.var("n_");
+                            let low_term = builder.var("lo");
+                            let high_term = builder.var("hi");
+                            builder.id(
+                                pos_type,
+                                builder.app2(
                                     prepend_bits,
-                                    b.app2(bitlist_append, b.app1(bitlist_zeros, n), lo),
-                                    hi,
+                                    builder.app2(bitlist_append, builder.app1(bitlist_zeros, count_arg), low_term),
+                                    high_term,
                                 ),
-                                b.app2(prepend_zeros, n, b.app2(prepend_bits, lo, hi)),
+                                builder.app2(prepend_zeros, count_arg, builder.app2(prepend_bits, low_term, high_term)),
                             )
                         })
                     })
                 });
-                let cz = b.lam("lo", bl, |b| {
-                    b.lam("hi", p, |b| {
-                        b.refl(p, b.app2(prepend_bits, b.var("lo"), b.var("hi")))
+                let cz = builder.lam("lo", bl, |builder| {
+                    builder.lam("hi", pos_type, |builder| {
+                        builder.refl(pos_type, builder.app2(prepend_bits, builder.var("lo"), builder.var("hi")))
                     })
                 });
-                let cs = b.lam("j", ct, |b| {
-                    let ih_ty = b.pi("lo", bl, |b| {
-                        b.pi("hi", p, |b| {
-                            let j = b.var("j");
-                            let lo = b.var("lo");
-                            let hi = b.var("hi");
-                            b.id(
-                                p,
-                                b.app2(
+                let cs = builder.lam("j", ct, |builder| {
+                    let ih_ty = builder.pi("lo", bl, |builder| {
+                        builder.pi("hi", pos_type, |builder| {
+                            let inner_count = builder.var("j");
+                            let low_term = builder.var("lo");
+                            let high_term = builder.var("hi");
+                            builder.id(
+                                pos_type,
+                                builder.app2(
                                     prepend_bits,
-                                    b.app2(bitlist_append, b.app1(bitlist_zeros, j), lo),
-                                    hi,
+                                    builder.app2(bitlist_append, builder.app1(bitlist_zeros, inner_count), low_term),
+                                    high_term,
                                 ),
-                                b.app2(prepend_zeros, j, b.app2(prepend_bits, lo, hi)),
+                                builder.app2(prepend_zeros, inner_count, builder.app2(prepend_bits, low_term, high_term)),
                             )
                         })
                     });
-                    b.lam("ih", ih_ty, |b| {
-                        b.lam("lo", bl, |b| {
-                            b.lam("hi", p, |b| {
-                                let j = b.var("j");
-                                let lo = b.var("lo");
-                                let hi = b.var("hi");
-                                let f = b.lam("_z", p, |b| b.app1(bin.pos_x0, b.var("_z")));
-                                b.cong(
-                                    p,
-                                    p,
-                                    f,
-                                    b.app2(
+                    builder.lam("ih", ih_ty, |builder| {
+                        builder.lam("lo", bl, |builder| {
+                            builder.lam("hi", pos_type, |builder| {
+                                let inner_count = builder.var("j");
+                                let low_term = builder.var("lo");
+                                let high_term = builder.var("hi");
+                                let step_fn = builder.lam("_z", pos_type, |builder| builder.app1(bin.pos_x0, builder.var("_z")));
+                                builder.cong(
+                                    pos_type,
+                                    pos_type,
+                                    step_fn,
+                                    builder.app2(
                                         prepend_bits,
-                                        b.app2(bitlist_append, b.app1(bitlist_zeros, j), lo),
-                                        hi,
+                                        builder.app2(bitlist_append, builder.app1(bitlist_zeros, inner_count), low_term),
+                                        high_term,
                                     ),
-                                    b.app2(prepend_zeros, j, b.app2(prepend_bits, lo, hi)),
-                                    b.apps(b.var("ih"), &[lo, hi]),
+                                    builder.app2(prepend_zeros, inner_count, builder.app2(prepend_bits, low_term, high_term)),
+                                    builder.apps(builder.var("ih"), &[low_term, high_term]),
                                 )
                             })
                         })
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
@@ -556,103 +580,104 @@ pub(super) fn emit_bitlist_lemmas(
     // (f) `split_bitlist_zeros` :
     //     Π(n : Count) (lo : BitList).
     //       Id SplitList (split_bitlist n (bitlist_append (bitlist_zeros n) lo)) (MkSL (bitlist_zeros n) lo)
+    #[rustfmt::skip]
     let split_bitlist_zeros = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let bl = b.c0(bit_list);
-            let sl = b.c0(sl_ty);
-            b.pi("n", ct, |b| {
-                b.pi("lo", bl, |b| {
-                    let n = b.var("n");
-                    let lo = b.var("lo");
-                    b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let bl = builder.c0(bit_list);
+            let sl = builder.c0(sl_ty);
+            builder.pi("n", ct, |builder| {
+                builder.pi("lo", bl, |builder| {
+                    let count_arg = builder.var("n");
+                    let low_term = builder.var("lo");
+                    builder.id(
                         sl,
-                        b.app2(
+                        builder.app2(
                             split_bitlist,
-                            n,
-                            b.app2(bitlist_append, b.app1(bitlist_zeros, n), lo),
+                            count_arg,
+                            builder.app2(bitlist_append, builder.app1(bitlist_zeros, count_arg), low_term),
                         ),
-                        b.app2(sl_mk, b.app1(bitlist_zeros, n), lo),
+                        builder.app2(sl_mk, builder.app1(bitlist_zeros, count_arg), low_term),
                     )
                 })
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let bl = b.c0(bit_list);
-            let sl = b.c0(sl_ty);
-            let crec = b.c_level(count_rec, 0);
-            let srec = b.c_level(sl_rec, 0);
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| {
-                    b.pi("lo", bl, |b| {
-                        let n = b.var("n_");
-                        let lo = b.var("lo");
-                        b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let bl = builder.c0(bit_list);
+            let sl = builder.c0(sl_ty);
+            let crec = builder.c_level(count_rec, 0);
+            let srec = builder.c_level(sl_rec, 0);
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| {
+                    builder.pi("lo", bl, |builder| {
+                        let count_arg = builder.var("n_");
+                        let low_term = builder.var("lo");
+                        builder.id(
                             sl,
-                            b.app2(
+                            builder.app2(
                                 split_bitlist,
-                                n,
-                                b.app2(bitlist_append, b.app1(bitlist_zeros, n), lo),
+                                count_arg,
+                                builder.app2(bitlist_append, builder.app1(bitlist_zeros, count_arg), low_term),
                             ),
-                            b.app2(sl_mk, b.app1(bitlist_zeros, n), lo),
+                            builder.app2(sl_mk, builder.app1(bitlist_zeros, count_arg), low_term),
                         )
                     })
                 });
-                let cz = b.lam("lo", bl, |b| {
-                    b.refl(sl, b.app2(sl_mk, b.c0(bit_nil), b.var("lo")))
+                let cz = builder.lam("lo", bl, |builder| {
+                    builder.refl(sl, builder.app2(sl_mk, builder.c0(bit_nil), builder.var("lo")))
                 });
-                let cs = b.lam("j", ct, |b| {
-                    let ih_ty = b.pi("lo", bl, |b| {
-                        let j = b.var("j");
-                        let lo = b.var("lo");
-                        b.id(
+                let cs = builder.lam("j", ct, |builder| {
+                    let ih_ty = builder.pi("lo", bl, |builder| {
+                        let inner_count = builder.var("j");
+                        let low_term = builder.var("lo");
+                        builder.id(
                             sl,
-                            b.app2(
+                            builder.app2(
                                 split_bitlist,
-                                j,
-                                b.app2(bitlist_append, b.app1(bitlist_zeros, j), lo),
+                                inner_count,
+                                builder.app2(bitlist_append, builder.app1(bitlist_zeros, inner_count), low_term),
                             ),
-                            b.app2(sl_mk, b.app1(bitlist_zeros, j), lo),
+                            builder.app2(sl_mk, builder.app1(bitlist_zeros, inner_count), low_term),
                         )
                     });
-                    b.lam("ih", ih_ty, |b| {
-                        b.lam("lo", bl, |b| {
-                            let j = b.var("j");
-                            let lo = b.var("lo");
-                            let f = b.lam("s", sl, |b| {
-                                let ms = b.lam("_", sl, |_| sl);
-                                b.apps(
+                    builder.lam("ih", ih_ty, |builder| {
+                        builder.lam("lo", bl, |builder| {
+                            let inner_count = builder.var("j");
+                            let low_term = builder.var("lo");
+                            let step_fn = builder.lam("s", sl, |builder| {
+                                let ms = builder.lam("_", sl, |_| sl);
+                                builder.apps(
                                     srec,
                                     &[
                                         ms,
-                                        b.lam("l", bl, |b| {
-                                            b.lam("h", bl, |b| {
-                                                b.app2(sl_mk, b.app1(bit_0, b.var("l")), b.var("h"))
+                                        builder.lam("l", bl, |builder| {
+                                            builder.lam("h", bl, |builder| {
+                                                builder.app2(sl_mk, builder.app1(bit_0, builder.var("l")), builder.var("h"))
                                             })
                                         }),
-                                        b.var("s"),
+                                        builder.var("s"),
                                     ],
                                 )
                             });
-                            b.cong(
+                            builder.cong(
                                 sl,
                                 sl,
-                                f,
-                                b.app2(
+                                step_fn,
+                                builder.app2(
                                     split_bitlist,
-                                    j,
-                                    b.app2(bitlist_append, b.app1(bitlist_zeros, j), lo),
+                                    inner_count,
+                                    builder.app2(bitlist_append, builder.app1(bitlist_zeros, inner_count), low_term),
                                 ),
-                                b.app2(sl_mk, b.app1(bitlist_zeros, j), lo),
-                                b.apps(b.var("ih"), &[lo]),
+                                builder.app2(sl_mk, builder.app1(bitlist_zeros, inner_count), low_term),
+                                builder.apps(builder.var("ih"), &[low_term]),
                             )
                         })
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
@@ -664,213 +689,214 @@ pub(super) fn emit_bitlist_lemmas(
     //       | SFull hi lo => Σ(_ : Id Count (bitlist_len lo) n). Id BinPos (prepend_bits lo hi) x
     //     Plus for `SSmall q`: `strip_msb q` satisfies `len(tail) == lm1`, `lm1 < n`, `prepend_bits tail POne = q`!
     //     Actually even simpler: prove `strip_msb_spec` AND `split_bits_spec` cleanly in 2 tiny lemmas!
+    #[rustfmt::skip]
     let strip_msb_spec = push_def(
         arena,
         declarations,
-        |b| {
-            let p = b.c0(bin.bin_pos);
-            let bl = b.c0(bit_list);
-            let ct = b.c0(count);
-            let st = b.c0(strip_ty);
-            let srec = b.c_level(strip_rec, 1);
-            b.pi("q", p, |b| {
-                let q = b.var("q");
-                let ms = b.lam("_", st, |b| b.type_n(0));
-                let br = b.lam("t", bl, |b| {
-                    b.lam("c", ct, |b| {
-                        let t = b.var("t");
-                        let c = b.var("c");
-                        let q2 = b.shift(q, 0, 2);
-                        b.sigma("_1", b.id(ct, b.app1(bitlist_len, t), c), |b| {
-                            b.id(
-                                p,
-                                b.app2(prepend_bits, b.shift(t, 0, 1), b.c0(bin.pos_one)),
-                                b.shift(q2, 0, 1),
+        |builder| {
+            let pos_type = builder.c0(bin.bin_pos);
+            let bl = builder.c0(bit_list);
+            let ct = builder.c0(count);
+            let st = builder.c0(strip_ty);
+            let srec = builder.c_level(strip_rec, 1);
+            builder.pi("q", pos_type, |builder| {
+                let prefix_term = builder.var("q");
+                let ms = builder.lam("_", st, |builder| builder.type_n(0));
+                let br = builder.lam("t", bl, |builder| {
+                    builder.lam("c", ct, |builder| {
+                        let tail_term = builder.var("t");
+                        let count_term = builder.var("c");
+                        let q2 = builder.shift(prefix_term, 0, 2);
+                        builder.sigma("_1", builder.id(ct, builder.app1(bitlist_len, tail_term), count_term), |builder| {
+                            builder.id(
+                                pos_type,
+                                builder.app2(prepend_bits, builder.shift(tail_term, 0, 1), builder.c0(bin.pos_one)),
+                                builder.shift(q2, 0, 1),
                             )
                         })
                     })
                 });
-                b.apps(srec, &[ms, br, b.app1(strip_msb, q)])
+                builder.apps(srec, &[ms, br, builder.app1(strip_msb, prefix_term)])
             })
         },
-        |b| {
-            let p = b.c0(bin.bin_pos);
-            let bl = b.c0(bit_list);
-            let ct = b.c0(count);
-            let st = b.c0(strip_ty);
-            let prec = b.c_level(bin.pos_rec, 0);
-            let srec0 = b.c_level(strip_rec, 0);
-            let srec1 = b.c_level(strip_rec, 1);
-            let spec_ty = |b: &Builder<'_>, q: TermHandle| {
-                let ms = b.lam("_", st, |b| b.type_n(0));
-                let br = b.lam("t", bl, |b| {
-                    b.lam("c", ct, |b| {
-                        let t = b.var("t");
-                        let c = b.var("c");
-                        let q2 = b.shift(q, 0, 2);
-                        b.sigma("_1", b.id(ct, b.app1(bitlist_len, t), c), |b| {
-                            b.id(
-                                p,
-                                b.app2(prepend_bits, b.shift(t, 0, 1), b.c0(bin.pos_one)),
-                                b.shift(q2, 0, 1),
+        |builder| {
+            let pos_type = builder.c0(bin.bin_pos);
+            let bl = builder.c0(bit_list);
+            let ct = builder.c0(count);
+            let st = builder.c0(strip_ty);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            let srec0 = builder.c_level(strip_rec, 0);
+            let srec1 = builder.c_level(strip_rec, 1);
+            let spec_ty = |builder: &Builder<'_>, prefix_term: TermHandle| {
+                let ms = builder.lam("_", st, |builder| builder.type_n(0));
+                let br = builder.lam("t", bl, |builder| {
+                    builder.lam("c", ct, |builder| {
+                        let tail_term = builder.var("t");
+                        let count_term = builder.var("c");
+                        let q2 = builder.shift(prefix_term, 0, 2);
+                        builder.sigma("_1", builder.id(ct, builder.app1(bitlist_len, tail_term), count_term), |builder| {
+                            builder.id(
+                                pos_type,
+                                builder.app2(prepend_bits, builder.shift(tail_term, 0, 1), builder.c0(bin.pos_one)),
+                                builder.shift(q2, 0, 1),
                             )
                         })
                     })
                 });
-                b.apps(srec1, &[ms, br, b.app1(strip_msb, q)])
+                builder.apps(srec1, &[ms, br, builder.app1(strip_msb, prefix_term)])
             };
-            b.lam("q", p, |b| {
-                let mp = b.lam("q_", p, |b| spec_ty(b, b.var("q_")));
-                let c1 = b.ascribe(
-                    spec_ty(b, b.c0(bin.pos_one)),
-                    b.pair(b.refl(ct, b.c0(count_z)), b.refl(p, b.c0(bin.pos_one))),
+            builder.lam("q", pos_type, |builder| {
+                let mp = builder.lam("q_", pos_type, |builder| spec_ty(builder, builder.var("q_")));
+                let c1 = builder.ascribe(
+                    spec_ty(builder, builder.c0(bin.pos_one)),
+                    builder.pair(builder.refl(ct, builder.c0(count_z)), builder.refl(pos_type, builder.c0(bin.pos_one))),
                 );
-                let step = |b: &Builder<'_>, bit1: bool| {
+                let step = |builder: &Builder<'_>, bit1: bool| {
                     let pctor = if bit1 { bin.pos_x1 } else { bin.pos_x0 };
                     let bctor = if bit1 { bit_1 } else { bit_0 };
-                    b.lam("r", p, |b| {
-                        let ih_ty = spec_ty(b, b.var("r"));
-                        b.lam("ih", ih_ty, |b| {
-                            let r = b.var("r");
+                    builder.lam("r", pos_type, |builder| {
+                        let ih_ty = spec_ty(builder, builder.var("r"));
+                        builder.lam("ih", ih_ty, |builder| {
+                            let rest_term = builder.var("r");
                             // Eliminate `strip_msb r`!
-                            let ms = b.lam("s_", st, |b| {
-                                let r1 = b.shift(r, 0, 1);
-                                let s_ = b.var("s_");
+                            let ms = builder.lam("s_", st, |builder| {
+                                let r1 = builder.shift(rest_term, 0, 1);
+                                let s_ = builder.var("s_");
                                 let in_spec = {
-                                    let m1 = b.lam("_", st, |b| b.type_n(0));
-                                    let br1 = b.lam("t", bl, |b| {
-                                        b.lam("c", ct, |b| {
-                                            let t = b.var("t");
-                                            let c = b.var("c");
-                                            let r3 = b.shift(r1, 0, 2);
-                                            b.sigma(
+                                    let m1 = builder.lam("_", st, |builder| builder.type_n(0));
+                                    let br1 = builder.lam("t", bl, |builder| {
+                                        builder.lam("c", ct, |builder| {
+                                            let tail_term = builder.var("t");
+                                            let count_term = builder.var("c");
+                                            let r3 = builder.shift(r1, 0, 2);
+                                            builder.sigma(
                                                 "_1",
-                                                b.id(ct, b.app1(bitlist_len, t), c),
-                                                |b| {
-                                                    b.id(
-                                                        p,
-                                                        b.app2(
+                                                builder.id(ct, builder.app1(bitlist_len, tail_term), count_term),
+                                                |builder| {
+                                                    builder.id(
+                                                        pos_type,
+                                                        builder.app2(
                                                             prepend_bits,
-                                                            b.shift(t, 0, 1),
-                                                            b.c0(bin.pos_one),
+                                                            builder.shift(tail_term, 0, 1),
+                                                            builder.c0(bin.pos_one),
                                                         ),
-                                                        b.shift(r3, 0, 1),
+                                                        builder.shift(r3, 0, 1),
                                                     )
                                                 },
                                             )
                                         })
                                     });
-                                    b.apps(srec1, &[m1, br1, s_])
+                                    builder.apps(srec1, &[m1, br1, s_])
                                 };
                                 let out_s = {
-                                    let m0 = b.lam("_", st, |_| st);
-                                    let br0 = b.lam("t", bl, |b| {
-                                        b.lam("c", ct, |b| {
-                                            b.app2(
+                                    let m0 = builder.lam("_", st, |_| st);
+                                    let br0 = builder.lam("t", bl, |builder| {
+                                        builder.lam("c", ct, |builder| {
+                                            builder.app2(
                                                 strip_mk,
-                                                b.app1(bctor, b.var("t")),
-                                                b.app1(count_s, b.var("c")),
+                                                builder.app1(bctor, builder.var("t")),
+                                                builder.app1(count_s, builder.var("c")),
                                             )
                                         })
                                     });
-                                    b.apps(srec0, &[m0, br0, s_])
+                                    builder.apps(srec0, &[m0, br0, s_])
                                 };
                                 let out_spec = {
-                                    let m1 = b.lam("_", st, |b| b.type_n(0));
-                                    let br1 = b.lam("t", bl, |b| {
-                                        b.lam("c", ct, |b| {
-                                            let t = b.var("t");
-                                            let c = b.var("c");
-                                            let xr = b.app1(pctor, b.shift(r1, 0, 2));
-                                            b.sigma(
+                                    let m1 = builder.lam("_", st, |builder| builder.type_n(0));
+                                    let br1 = builder.lam("t", bl, |builder| {
+                                        builder.lam("c", ct, |builder| {
+                                            let tail_term = builder.var("t");
+                                            let count_term = builder.var("c");
+                                            let xr = builder.app1(pctor, builder.shift(r1, 0, 2));
+                                            builder.sigma(
                                                 "_1",
-                                                b.id(ct, b.app1(bitlist_len, t), c),
-                                                |b| {
-                                                    b.id(
-                                                        p,
-                                                        b.app2(
+                                                builder.id(ct, builder.app1(bitlist_len, tail_term), count_term),
+                                                |builder| {
+                                                    builder.id(
+                                                        pos_type,
+                                                        builder.app2(
                                                             prepend_bits,
-                                                            b.shift(t, 0, 1),
-                                                            b.c0(bin.pos_one),
+                                                            builder.shift(tail_term, 0, 1),
+                                                            builder.c0(bin.pos_one),
                                                         ),
-                                                        b.shift(xr, 0, 1),
+                                                        builder.shift(xr, 0, 1),
                                                     )
                                                 },
                                             )
                                         })
                                     });
-                                    b.apps(srec1, &[m1, br1, out_s])
+                                    builder.apps(srec1, &[m1, br1, out_s])
                                 };
-                                b.arrow(in_spec, out_spec)
+                                builder.arrow(in_spec, out_spec)
                             });
-                            let br = b.lam("t", bl, |b| {
-                                b.lam("c", ct, |b| {
-                                    let t = b.var("t");
-                                    let c = b.var("c");
-                                    let r = b.var("r");
+                            let br = builder.lam("t", bl, |builder| {
+                                builder.lam("c", ct, |builder| {
+                                    let tail_term = builder.var("t");
+                                    let count_term = builder.var("c");
+                                    let rest_term = builder.var("r");
                                     let in_ty =
-                                        b.sigma("_1", b.id(ct, b.app1(bitlist_len, t), c), |b| {
-                                            b.id(
-                                                p,
-                                                b.app2(
+                                        builder.sigma("_1", builder.id(ct, builder.app1(bitlist_len, tail_term), count_term), |builder| {
+                                            builder.id(
+                                                pos_type,
+                                                builder.app2(
                                                     prepend_bits,
-                                                    b.shift(t, 0, 1),
-                                                    b.c0(bin.pos_one),
+                                                    builder.shift(tail_term, 0, 1),
+                                                    builder.c0(bin.pos_one),
                                                 ),
-                                                b.shift(r, 0, 1),
+                                                builder.shift(rest_term, 0, 1),
                                             )
                                         });
-                                    b.lam("h", in_ty, |b| {
-                                        let t = b.var("t");
-                                        let c = b.var("c");
-                                        let r = b.var("r");
-                                        let h = b.var("h");
-                                        let fc = b.lam("_z", ct, |b| b.app1(count_s, b.var("_z")));
+                                    builder.lam("h", in_ty, |builder| {
+                                        let tail_term = builder.var("t");
+                                        let count_term = builder.var("c");
+                                        let rest_term = builder.var("r");
+                                        let head_term = builder.var("h");
+                                        let fc = builder.lam("_z", ct, |builder| builder.app1(count_s, builder.var("_z")));
                                         let p1 =
-                                            b.cong(ct, ct, fc, b.app1(bitlist_len, t), c, b.fst(h));
-                                        let fp = b.lam("_z", p, |b| b.app1(pctor, b.var("_z")));
-                                        let p2 = b.cong(
-                                            p,
-                                            p,
+                                            builder.cong(ct, ct, fc, builder.app1(bitlist_len, tail_term), count_term, builder.fst(head_term));
+                                        let fp = builder.lam("_z", pos_type, |builder| builder.app1(pctor, builder.var("_z")));
+                                        let p2 = builder.cong(
+                                            pos_type,
+                                            pos_type,
                                             fp,
-                                            b.app2(prepend_bits, t, b.c0(bin.pos_one)),
-                                            r,
-                                            b.snd(h),
+                                            builder.app2(prepend_bits, tail_term, builder.c0(bin.pos_one)),
+                                            rest_term,
+                                            builder.snd(head_term),
                                         );
-                                        let out_ty = b.sigma(
+                                        let out_ty = builder.sigma(
                                             "_1",
-                                            b.id(
+                                            builder.id(
                                                 ct,
-                                                b.app1(count_s, b.app1(bitlist_len, t)),
-                                                b.app1(count_s, c),
+                                                builder.app1(count_s, builder.app1(bitlist_len, tail_term)),
+                                                builder.app1(count_s, count_term),
                                             ),
-                                            |b| {
-                                                b.id(
-                                                    p,
-                                                    b.app1(
+                                            |builder| {
+                                                builder.id(
+                                                    pos_type,
+                                                    builder.app1(
                                                         pctor,
-                                                        b.app2(
+                                                        builder.app2(
                                                             prepend_bits,
-                                                            b.shift(t, 0, 1),
-                                                            b.c0(bin.pos_one),
+                                                            builder.shift(tail_term, 0, 1),
+                                                            builder.c0(bin.pos_one),
                                                         ),
                                                     ),
-                                                    b.app1(pctor, b.shift(r, 0, 1)),
+                                                    builder.app1(pctor, builder.shift(rest_term, 0, 1)),
                                                 )
                                             },
                                         );
-                                        b.ascribe(out_ty, b.pair(p1, p2))
+                                        builder.ascribe(out_ty, builder.pair(p1, p2))
                                     })
                                 })
                             });
-                            b.apps(
-                                b.apps(srec0, &[ms, br, b.app1(strip_msb, r)]),
-                                &[b.var("ih")],
+                            builder.apps(
+                                builder.apps(srec0, &[ms, br, builder.app1(strip_msb, rest_term)]),
+                                &[builder.var("ih")],
                             )
                         })
                     })
                 };
-                b.apps(prec, &[mp, c1, step(b, false), step(b, true), b.var("q")])
+                builder.apps(prec, &[mp, c1, step(builder, false), step(builder, true), builder.var("q")])
             })
         },
     )?;
@@ -879,312 +905,319 @@ pub(super) fn emit_bitlist_lemmas(
     //     For `split_bits n x`:
     //     - `SSmall q` => `(Id BinPos q x) × (count_lt (strip_len q) n = One)`
     //     - `SFull hi lo` => `(Id Count (bitlist_len lo) n) × (Id BinPos (prepend_bits lo hi) x)`
+    #[rustfmt::skip]
     let count_lt = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(count), b.arrow(b.c0(count), b.two())),
-        |b| {
-            let ct = b.c0(count);
-            let two = b.two();
-            let crec = b.c_level(count_rec, 0);
-            let ma = b.lam("_", ct, |_| b.arrow(ct, two));
-            let mb = b.lam("_", ct, |_| two);
-            let cz = b.lam("y", ct, |b| {
-                b.apps(
+        |builder| builder.arrow(builder.c0(count), builder.arrow(builder.c0(count), builder.two())),
+        |builder| {
+            let ct = builder.c0(count);
+            let two = builder.two();
+            let crec = builder.c_level(count_rec, 0);
+            let ma = builder.lam("_", ct, |_| builder.arrow(ct, two));
+            let mb = builder.lam("_", ct, |_| two);
+            let cz = builder.lam("y", ct, |builder| {
+                builder.apps(
                     crec,
                     &[
                         mb,
-                        b.two_zero(),
-                        b.lam("_j", ct, |b| b.lam("_ih", two, |b| b.two_one())),
-                        b.var("y"),
+                        builder.two_zero(),
+                        builder.lam("_j", ct, |builder| builder.lam("_ih", two, |builder| builder.two_one())),
+                        builder.var("y"),
                     ],
                 )
             });
-            let cs = b.lam("_i", ct, |b| {
-                b.lam("ih", b.arrow(ct, two), |b| {
-                    b.lam("y", ct, |b| {
-                        b.apps(
+            let cs = builder.lam("_i", ct, |builder| {
+                builder.lam("ih", builder.arrow(ct, two), |builder| {
+                    builder.lam("y", ct, |builder| {
+                        builder.apps(
                             crec,
                             &[
                                 mb,
-                                b.two_zero(),
-                                b.lam("j", ct, |b| {
-                                    b.lam("_ihy", two, |b| b.apps(b.var("ih"), &[b.var("j")]))
+                                builder.two_zero(),
+                                builder.lam("j", ct, |builder| {
+                                    builder.lam("_ihy", two, |builder| builder.apps(builder.var("ih"), &[builder.var("j")]))
                                 }),
-                                b.var("y"),
+                                builder.var("y"),
                             ],
                         )
                     })
                 })
             });
-            b.lam("x", ct, |b| b.apps(crec, &[ma, cz, cs, b.var("x")]))
+            builder.lam("x", ct, |builder| builder.apps(crec, &[ma, cz, cs, builder.var("x")]))
         },
     )?;
 
     let strip_len = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(bin.bin_pos), b.c0(count)),
-        |b| {
-            let p = b.c0(bin.bin_pos);
-            let ct = b.c0(count);
-            let bl = b.c0(bit_list);
-            let st = b.c0(strip_ty);
-            let srec = b.c_level(strip_rec, 0);
-            b.lam("q", p, |b| {
-                let m = b.lam("_", st, |_| ct);
-                let br = b.lam("_t", bl, |b| b.lam("c", ct, |b| b.var("c")));
-                b.apps(srec, &[m, br, b.app1(strip_msb, b.var("q"))])
+        |builder| builder.arrow(builder.c0(bin.bin_pos), builder.c0(count)),
+        |builder| {
+            let pos_type = builder.c0(bin.bin_pos);
+            let ct = builder.c0(count);
+            let bl = builder.c0(bit_list);
+            let st = builder.c0(strip_ty);
+            let srec = builder.c_level(strip_rec, 0);
+            builder.lam("q", pos_type, |builder| {
+                let motive = builder.lam("_", st, |_| ct);
+                let br = builder.lam("_t", bl, |builder| {
+                    builder.lam("c", ct, |builder| builder.var("c"))
+                });
+                builder.apps(
+                    srec,
+                    &[motive, br, builder.app1(strip_msb, builder.var("q"))],
+                )
             })
         },
     )?;
 
+    #[rustfmt::skip]
     let split_bits_spec = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            let bl = b.c0(bit_list);
-            let sb = b.c0(split_bits_ty);
-            let two = b.two();
-            let srec1 = b.c_level(split_bits_rec, 1);
-            b.pi("n", ct, |b| {
-                b.pi("x", p, |b| {
-                    let n = b.var("n");
-                    let x = b.var("x");
-                    let ms = b.lam("_", sb, |b| b.type_n(0));
-                    let br_s = b.lam("q", p, |b| {
-                        let q = b.var("q");
-                        let n1 = b.shift(n, 0, 1);
-                        let x1 = b.shift(x, 0, 1);
-                        b.sigma("_1", b.id(p, q, x1), |b| {
-                            b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bl = builder.c0(bit_list);
+            let sb = builder.c0(split_bits_ty);
+            let two = builder.two();
+            let srec1 = builder.c_level(split_bits_rec, 1);
+            builder.pi("n", ct, |builder| {
+                builder.pi("x", pos_type, |builder| {
+                    let count_arg = builder.var("n");
+                    let value_term = builder.var("x");
+                    let ms = builder.lam("_", sb, |builder| builder.type_n(0));
+                    let br_s = builder.lam("q", pos_type, |builder| {
+                        let prefix_term = builder.var("q");
+                        let n1 = builder.shift(count_arg, 0, 1);
+                        let x1 = builder.shift(value_term, 0, 1);
+                        builder.sigma("_1", builder.id(pos_type, prefix_term, x1), |builder| {
+                            builder.id(
                                 two,
-                                b.app2(
+                                builder.app2(
                                     count_lt,
-                                    b.app1(strip_len, b.shift(q, 0, 1)),
-                                    b.shift(n1, 0, 1),
+                                    builder.app1(strip_len, builder.shift(prefix_term, 0, 1)),
+                                    builder.shift(n1, 0, 1),
                                 ),
-                                b.two_one(),
+                                builder.two_one(),
                             )
                         })
                     });
-                    let br_f = b.lam("hi", p, |b| {
-                        b.lam("lo", bl, |b| {
-                            let hi = b.var("hi");
-                            let lo = b.var("lo");
-                            let n2 = b.shift(n, 0, 2);
-                            let x2 = b.shift(x, 0, 2);
-                            b.sigma("_1", b.id(ct, b.app1(bitlist_len, lo), n2), |b| {
-                                b.id(
-                                    p,
-                                    b.app2(prepend_bits, b.shift(lo, 0, 1), b.shift(hi, 0, 1)),
-                                    b.shift(x2, 0, 1),
+                    let br_f = builder.lam("hi", pos_type, |builder| {
+                        builder.lam("lo", bl, |builder| {
+                            let high_term = builder.var("hi");
+                            let low_term = builder.var("lo");
+                            let n2 = builder.shift(count_arg, 0, 2);
+                            let x2 = builder.shift(value_term, 0, 2);
+                            builder.sigma("_1", builder.id(ct, builder.app1(bitlist_len, low_term), n2), |builder| {
+                                builder.id(
+                                    pos_type,
+                                    builder.app2(prepend_bits, builder.shift(low_term, 0, 1), builder.shift(high_term, 0, 1)),
+                                    builder.shift(x2, 0, 1),
                                 )
                             })
                         })
                     });
-                    b.apps(srec1, &[ms, br_s, br_f, b.app2(split_bits, n, x)])
+                    builder.apps(srec1, &[ms, br_s, br_f, builder.app2(split_bits, count_arg, value_term)])
                 })
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            let bl = b.c0(bit_list);
-            let sb = b.c0(split_bits_ty);
-            let st = b.c0(strip_ty);
-            let two = b.two();
-            let crec = b.c_level(count_rec, 0);
-            let prec = b.c_level(bin.pos_rec, 0);
-            let srec0 = b.c_level(split_bits_rec, 0);
-            let srec1 = b.c_level(split_bits_rec, 1);
-            let strec0 = b.c_level(strip_rec, 0);
-            let spec_of = |b: &Builder<'_>, n: TermHandle, x: TermHandle, s: TermHandle| {
-                let ms = b.lam("_", sb, |b| b.type_n(0));
-                let br_s = b.lam("q", p, |b| {
-                    let q = b.var("q");
-                    let n1 = b.shift(n, 0, 1);
-                    let x1 = b.shift(x, 0, 1);
-                    b.sigma("_1", b.id(p, q, x1), |b| {
-                        b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bl = builder.c0(bit_list);
+            let sb = builder.c0(split_bits_ty);
+            let st = builder.c0(strip_ty);
+            let two = builder.two();
+            let crec = builder.c_level(count_rec, 0);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            let srec0 = builder.c_level(split_bits_rec, 0);
+            let srec1 = builder.c_level(split_bits_rec, 1);
+            let strec0 = builder.c_level(strip_rec, 0);
+            let spec_of = |builder: &Builder<'_>, count_arg: TermHandle, value_term: TermHandle, s: TermHandle| {
+                let ms = builder.lam("_", sb, |builder| builder.type_n(0));
+                let br_s = builder.lam("q", pos_type, |builder| {
+                    let prefix_term = builder.var("q");
+                    let n1 = builder.shift(count_arg, 0, 1);
+                    let x1 = builder.shift(value_term, 0, 1);
+                    builder.sigma("_1", builder.id(pos_type, prefix_term, x1), |builder| {
+                        builder.id(
                             two,
-                            b.app2(
+                            builder.app2(
                                 count_lt,
-                                b.app1(strip_len, b.shift(q, 0, 1)),
-                                b.shift(n1, 0, 1),
+                                builder.app1(strip_len, builder.shift(prefix_term, 0, 1)),
+                                builder.shift(n1, 0, 1),
                             ),
-                            b.two_one(),
+                            builder.two_one(),
                         )
                     })
                 });
-                let br_f = b.lam("hi", p, |b| {
-                    b.lam("lo", bl, |b| {
-                        let hi = b.var("hi");
-                        let lo = b.var("lo");
-                        let n2 = b.shift(n, 0, 2);
-                        let x2 = b.shift(x, 0, 2);
-                        b.sigma("_1", b.id(ct, b.app1(bitlist_len, lo), n2), |b| {
-                            b.id(
-                                p,
-                                b.app2(prepend_bits, b.shift(lo, 0, 1), b.shift(hi, 0, 1)),
-                                b.shift(x2, 0, 1),
+                let br_f = builder.lam("hi", pos_type, |builder| {
+                    builder.lam("lo", bl, |builder| {
+                        let high_term = builder.var("hi");
+                        let low_term = builder.var("lo");
+                        let n2 = builder.shift(count_arg, 0, 2);
+                        let x2 = builder.shift(value_term, 0, 2);
+                        builder.sigma("_1", builder.id(ct, builder.app1(bitlist_len, low_term), n2), |builder| {
+                            builder.id(
+                                pos_type,
+                                builder.app2(prepend_bits, builder.shift(low_term, 0, 1), builder.shift(high_term, 0, 1)),
+                                builder.shift(x2, 0, 1),
                             )
                         })
                     })
                 });
-                b.apps(srec1, &[ms, br_s, br_f, s])
+                builder.apps(srec1, &[ms, br_s, br_f, s])
             };
-            b.lam("n", ct, |b| {
-                let mc = b.lam("n_", ct, |b| {
-                    b.pi("x", p, |b| {
-                        let n = b.var("n_");
-                        let x = b.var("x");
-                        spec_of(b, n, x, b.app2(split_bits, n, x))
+            builder.lam("n", ct, |builder| {
+                let mc = builder.lam("n_", ct, |builder| {
+                    builder.pi("x", pos_type, |builder| {
+                        let count_arg = builder.var("n_");
+                        let value_term = builder.var("x");
+                        spec_of(builder, count_arg, value_term, builder.app2(split_bits, count_arg, value_term))
                     })
                 });
-                let cz = b.lam("x", p, |b| {
-                    let x = b.var("x");
-                    let ty = b.sigma("_1", b.id(ct, b.c0(count_z), b.c0(count_z)), |b| {
-                        b.id(p, b.shift(x, 0, 1), b.shift(x, 0, 1))
+                let cz = builder.lam("x", pos_type, |builder| {
+                    let value_term = builder.var("x");
+                    let ty = builder.sigma("_1", builder.id(ct, builder.c0(count_z), builder.c0(count_z)), |builder| {
+                        builder.id(pos_type, builder.shift(value_term, 0, 1), builder.shift(value_term, 0, 1))
                     });
-                    b.ascribe(ty, b.pair(b.refl(ct, b.c0(count_z)), b.refl(p, x)))
+                    builder.ascribe(ty, builder.pair(builder.refl(ct, builder.c0(count_z)), builder.refl(pos_type, value_term)))
                 });
-                let cs = b.lam("k", ct, |b| {
-                    let ih_ty = b.pi("x", p, |b| {
-                        let k = b.var("k");
-                        let x = b.var("x");
-                        spec_of(b, k, x, b.app2(split_bits, k, x))
+                let cs = builder.lam("k", ct, |builder| {
+                    let ih_ty = builder.pi("x", pos_type, |builder| {
+                        let remaining_count = builder.var("k");
+                        let value_term = builder.var("x");
+                        spec_of(builder, remaining_count, value_term, builder.app2(split_bits, remaining_count, value_term))
                     });
-                    b.lam("ih", ih_ty, |b| {
-                        b.lam("x", p, |b| {
-                            let mp = b.lam("x_", p, |b| {
-                                let sn = b.app1(count_s, b.var("k"));
-                                let x = b.var("x_");
-                                spec_of(b, sn, x, b.app2(split_bits, sn, x))
+                    builder.lam("ih", ih_ty, |builder| {
+                        builder.lam("x", pos_type, |builder| {
+                            let mp = builder.lam("x_", pos_type, |builder| {
+                                let sn = builder.app1(count_s, builder.var("k"));
+                                let value_term = builder.var("x_");
+                                spec_of(builder, sn, value_term, builder.app2(split_bits, sn, value_term))
                             });
                             // x = POne: SSmall POne -> (Refl, Refl : count_lt CZ (CS k) = One)
                             let p1 = {
-                                let ty = b.sigma(
+                                let ty = builder.sigma(
                                     "_1",
-                                    b.id(p, b.c0(bin.pos_one), b.c0(bin.pos_one)),
-                                    |b| {
-                                        b.id(
+                                    builder.id(pos_type, builder.c0(bin.pos_one), builder.c0(bin.pos_one)),
+                                    |builder| {
+                                        builder.id(
                                             two,
-                                            b.app2(
+                                            builder.app2(
                                                 count_lt,
-                                                b.c0(count_z),
-                                                b.app1(count_s, b.var("k")),
+                                                builder.c0(count_z),
+                                                builder.app1(count_s, builder.var("k")),
                                             ),
-                                            b.two_one(),
+                                            builder.two_one(),
                                         )
                                     },
                                 );
-                                b.ascribe(
+                                builder.ascribe(
                                     ty,
-                                    b.pair(b.refl(p, b.c0(bin.pos_one)), b.refl(two, b.two_one())),
+                                    builder.pair(builder.refl(pos_type, builder.c0(bin.pos_one)), builder.refl(two, builder.two_one())),
                                 )
                             };
-                            let step = |b: &Builder<'_>, bit1: bool| {
+                            let step = |builder: &Builder<'_>, bit1: bool| {
                                 let pctor = if bit1 { bin.pos_x1 } else { bin.pos_x0 };
                                 let bctor = if bit1 { bit_1 } else { bit_0 };
-                                b.lam("r", p, |b| {
+                                builder.lam("r", pos_type, |builder| {
                                     let _ihp_ty = spec_of(
-                                        b,
-                                        b.app1(count_s, b.var("k")),
-                                        b.var("r"),
-                                        b.app2(split_bits, b.app1(count_s, b.var("k")), b.var("r")),
+                                        builder,
+                                        builder.app1(count_s, builder.var("k")),
+                                        builder.var("r"),
+                                        builder.app2(split_bits, builder.app1(count_s, builder.var("k")), builder.var("r")),
                                     );
-                                    b.lam("_ihp", _ihp_ty, |b| {
-                                        let k = b.var("k");
-                                        let r = b.var("r");
-                                        let ms = b.lam("s_", sb, |b| {
-                                            let k = b.var("k");
-                                            let r = b.var("r");
-                                            let s_ = b.var("s_");
-                                            let mapped = b.apps(
+                                    builder.lam("_ihp", _ihp_ty, |builder| {
+                                        let remaining_count = builder.var("k");
+                                        let rest_term = builder.var("r");
+                                        let ms = builder.lam("s_", sb, |builder| {
+                                            let remaining_count = builder.var("k");
+                                            let rest_term = builder.var("r");
+                                            let s_ = builder.var("s_");
+                                            let mapped = builder.apps(
                                                 srec0,
                                                 &[
-                                                    b.lam("_", sb, |_| sb),
-                                                    b.lam("q", p, |b| {
-                                                        b.app1(
+                                                    builder.lam("_", sb, |_| sb),
+                                                    builder.lam("q", pos_type, |builder| {
+                                                        builder.app1(
                                                             split_small,
-                                                            b.app1(pctor, b.var("q")),
+                                                            builder.app1(pctor, builder.var("q")),
                                                         )
                                                     }),
-                                                    b.lam("hi", p, |b| {
-                                                        b.lam("lo", bl, |b| {
-                                                            b.app2(
+                                                    builder.lam("hi", pos_type, |builder| {
+                                                        builder.lam("lo", bl, |builder| {
+                                                            builder.app2(
                                                                 split_full,
-                                                                b.var("hi"),
-                                                                b.app1(bctor, b.var("lo")),
+                                                                builder.var("hi"),
+                                                                builder.app1(bctor, builder.var("lo")),
                                                             )
                                                         })
                                                     }),
                                                     s_,
                                                 ],
                                             );
-                                            b.arrow(
-                                                spec_of(b, k, r, s_),
+                                            builder.arrow(
+                                                spec_of(builder, remaining_count, rest_term, s_),
                                                 spec_of(
-                                                    b,
-                                                    b.app1(count_s, k),
-                                                    b.app1(pctor, r),
+                                                    builder,
+                                                    builder.app1(count_s, remaining_count),
+                                                    builder.app1(pctor, rest_term),
                                                     mapped,
                                                 ),
                                             )
                                         });
-                                        let br_s = b.lam("q", p, |b| {
-                                            let q = b.var("q");
-                                            let k = b.var("k");
-                                            let r = b.var("r");
-                                            let in_ty = b.sigma("_1", b.id(p, q, r), |b| {
-                                                b.id(
+                                        let br_s = builder.lam("q", pos_type, |builder| {
+                                            let prefix_term = builder.var("q");
+                                            let remaining_count = builder.var("k");
+                                            let rest_term = builder.var("r");
+                                            let in_ty = builder.sigma("_1", builder.id(pos_type, prefix_term, rest_term), |builder| {
+                                                builder.id(
                                                     two,
-                                                    b.app2(
+                                                    builder.app2(
                                                         count_lt,
-                                                        b.app1(strip_len, b.shift(q, 0, 1)),
-                                                        b.shift(k, 0, 1),
+                                                        builder.app1(strip_len, builder.shift(prefix_term, 0, 1)),
+                                                        builder.shift(remaining_count, 0, 1),
                                                     ),
-                                                    b.two_one(),
+                                                    builder.two_one(),
                                                 )
                                             });
-                                            b.lam("h", in_ty, |b| {
-                                                let q = b.var("q");
-                                                let k = b.var("k");
-                                                let r = b.var("r");
-                                                let h = b.var("h");
+                                            builder.lam("h", in_ty, |builder| {
+                                                let prefix_term = builder.var("q");
+                                                let remaining_count = builder.var("k");
+                                                let rest_term = builder.var("r");
+                                                let head_term = builder.var("h");
                                                 let fp =
-                                                    b.lam("_z", p, |b| b.app1(pctor, b.var("_z")));
-                                                let p1 = b.cong(p, p, fp, q, r, b.fst(h));
+                                                    builder.lam("_z", pos_type, |builder| builder.app1(pctor, builder.var("_z")));
+                                                let p1 = builder.cong(pos_type, pos_type, fp, prefix_term, rest_term, builder.fst(head_term));
                                                 // Need: strip_len (pctor q) = CS (strip_len q)
                                                 // By case split on `strip_msb q`:
                                                 let sl_eq = {
-                                                    let mst = b.lam("st_", st, |b| {
-                                                        let st_ = b.var("st_");
-                                                        let lhs = b.apps(
+                                                    let mst = builder.lam("st_", st, |builder| {
+                                                        let st_ = builder.var("st_");
+                                                        let lhs = builder.apps(
                                                             strec0,
                                                             &[
-                                                                b.lam("_", st, |_| ct),
-                                                                b.lam("_t", bl, |b| {
-                                                                    b.lam("c", ct, |b| b.var("c"))
+                                                                builder.lam("_", st, |_| ct),
+                                                                builder.lam("_t", bl, |builder| {
+                                                                    builder.lam("c", ct, |builder| builder.var("c"))
                                                                 }),
-                                                                b.apps(
+                                                                builder.apps(
                                                                     strec0,
                                                                     &[
-                                                                        b.lam("_", st, |_| st),
-                                                                        b.lam("t", bl, |b| {
-                                                                            b.lam("c", ct, |b| {
-                                                                                b.app2(
+                                                                        builder.lam("_", st, |_| st),
+                                                                        builder.lam("t", bl, |builder| {
+                                                                            builder.lam("c", ct, |builder| {
+                                                                                builder.app2(
                                                                                     strip_mk,
-                                                                                    b.app1(
+                                                                                    builder.app1(
                                                                                         bctor,
-                                                                                        b.var("t"),
+                                                                                        builder.var("t"),
                                                                                     ),
-                                                                                    b.app1(
+                                                                                    builder.app1(
                                                                                         count_s,
-                                                                                        b.var("c"),
+                                                                                        builder.var("c"),
                                                                                     ),
                                                                                 )
                                                                             })
@@ -1194,176 +1227,176 @@ pub(super) fn emit_bitlist_lemmas(
                                                                 ),
                                                             ],
                                                         );
-                                                        let rhs = b.app1(
+                                                        let rhs = builder.app1(
                                                             count_s,
-                                                            b.apps(
+                                                            builder.apps(
                                                                 strec0,
                                                                 &[
-                                                                    b.lam("_", st, |_| ct),
-                                                                    b.lam("_t", bl, |b| {
-                                                                        b.lam("c", ct, |b| {
-                                                                            b.var("c")
+                                                                    builder.lam("_", st, |_| ct),
+                                                                    builder.lam("_t", bl, |builder| {
+                                                                        builder.lam("c", ct, |builder| {
+                                                                            builder.var("c")
                                                                         })
                                                                     }),
                                                                     st_,
                                                                 ],
                                                             ),
                                                         );
-                                                        b.id(ct, lhs, rhs)
+                                                        builder.id(ct, lhs, rhs)
                                                     });
-                                                    b.apps(
+                                                    builder.apps(
                                                         strec0,
                                                         &[
                                                             mst,
-                                                            b.lam("_t", bl, |b| {
-                                                                b.lam("c", ct, |b| {
-                                                                    b.refl(
+                                                            builder.lam("_t", bl, |builder| {
+                                                                builder.lam("c", ct, |builder| {
+                                                                    builder.refl(
                                                                         ct,
-                                                                        b.app1(count_s, b.var("c")),
+                                                                        builder.app1(count_s, builder.var("c")),
                                                                     )
                                                                 })
                                                             }),
-                                                            b.app1(strip_msb, q),
+                                                            builder.app1(strip_msb, prefix_term),
                                                         ],
                                                     )
                                                 };
-                                                let p2 = b.transport(
+                                                let p2 = builder.transport(
                                                     ct,
-                                                    b.lam("w", ct, |b| {
-                                                        b.id(
+                                                    builder.lam("w", ct, |builder| {
+                                                        builder.id(
                                                             two,
-                                                            b.app2(
+                                                            builder.app2(
                                                                 count_lt,
-                                                                b.var("w"),
-                                                                b.app1(count_s, b.var("k")),
+                                                                builder.var("w"),
+                                                                builder.app1(count_s, builder.var("k")),
                                                             ),
-                                                            b.two_one(),
+                                                            builder.two_one(),
                                                         )
                                                     }),
-                                                    b.app1(count_s, b.app1(strip_len, q)),
-                                                    b.app1(strip_len, b.app1(pctor, q)),
-                                                    b.sym(
+                                                    builder.app1(count_s, builder.app1(strip_len, prefix_term)),
+                                                    builder.app1(strip_len, builder.app1(pctor, prefix_term)),
+                                                    builder.sym(
                                                         ct,
-                                                        b.app1(strip_len, b.app1(pctor, q)),
-                                                        b.app1(count_s, b.app1(strip_len, q)),
+                                                        builder.app1(strip_len, builder.app1(pctor, prefix_term)),
+                                                        builder.app1(count_s, builder.app1(strip_len, prefix_term)),
                                                         sl_eq,
                                                     ),
-                                                    b.snd(h),
+                                                    builder.snd(head_term),
                                                 );
-                                                let out_ty = b.sigma(
+                                                let out_ty = builder.sigma(
                                                     "_1",
-                                                    b.id(p, b.app1(pctor, q), b.app1(pctor, r)),
-                                                    |b| {
-                                                        b.id(
+                                                    builder.id(pos_type, builder.app1(pctor, prefix_term), builder.app1(pctor, rest_term)),
+                                                    |builder| {
+                                                        builder.id(
                                                             two,
-                                                            b.app2(
+                                                            builder.app2(
                                                                 count_lt,
-                                                                b.app1(
+                                                                builder.app1(
                                                                     strip_len,
-                                                                    b.app1(pctor, b.shift(q, 0, 1)),
+                                                                    builder.app1(pctor, builder.shift(prefix_term, 0, 1)),
                                                                 ),
-                                                                b.app1(count_s, b.shift(k, 0, 1)),
+                                                                builder.app1(count_s, builder.shift(remaining_count, 0, 1)),
                                                             ),
-                                                            b.two_one(),
+                                                            builder.two_one(),
                                                         )
                                                     },
                                                 );
-                                                b.ascribe(out_ty, b.pair(p1, p2))
+                                                builder.ascribe(out_ty, builder.pair(p1, p2))
                                             })
                                         });
-                                        let br_f = b.lam("hi", p, |b| {
-                                            b.lam("lo", bl, |b| {
-                                                let hi = b.var("hi");
-                                                let lo = b.var("lo");
-                                                let k = b.var("k");
-                                                let r = b.var("r");
-                                                let in_ty = b.sigma(
+                                        let br_f = builder.lam("hi", pos_type, |builder| {
+                                            builder.lam("lo", bl, |builder| {
+                                                let high_term = builder.var("hi");
+                                                let low_term = builder.var("lo");
+                                                let remaining_count = builder.var("k");
+                                                let rest_term = builder.var("r");
+                                                let in_ty = builder.sigma(
                                                     "_1",
-                                                    b.id(ct, b.app1(bitlist_len, lo), k),
-                                                    |b| {
-                                                        b.id(
-                                                            p,
-                                                            b.app2(
+                                                    builder.id(ct, builder.app1(bitlist_len, low_term), remaining_count),
+                                                    |builder| {
+                                                        builder.id(
+                                                            pos_type,
+                                                            builder.app2(
                                                                 prepend_bits,
-                                                                b.shift(lo, 0, 1),
-                                                                b.shift(hi, 0, 1),
+                                                                builder.shift(low_term, 0, 1),
+                                                                builder.shift(high_term, 0, 1),
                                                             ),
-                                                            b.shift(r, 0, 1),
+                                                            builder.shift(rest_term, 0, 1),
                                                         )
                                                     },
                                                 );
-                                                b.lam("h", in_ty, |b| {
-                                                    let hi = b.var("hi");
-                                                    let lo = b.var("lo");
-                                                    let k = b.var("k");
-                                                    let r = b.var("r");
-                                                    let h = b.var("h");
-                                                    let fc = b.lam("_z", ct, |b| {
-                                                        b.app1(count_s, b.var("_z"))
+                                                builder.lam("h", in_ty, |builder| {
+                                                    let high_term = builder.var("hi");
+                                                    let low_term = builder.var("lo");
+                                                    let remaining_count = builder.var("k");
+                                                    let rest_term = builder.var("r");
+                                                    let head_term = builder.var("h");
+                                                    let fc = builder.lam("_z", ct, |builder| {
+                                                        builder.app1(count_s, builder.var("_z"))
                                                     });
-                                                    let p1 = b.cong(
+                                                    let p1 = builder.cong(
                                                         ct,
                                                         ct,
                                                         fc,
-                                                        b.app1(bitlist_len, lo),
-                                                        k,
-                                                        b.fst(h),
+                                                        builder.app1(bitlist_len, low_term),
+                                                        remaining_count,
+                                                        builder.fst(head_term),
                                                     );
-                                                    let fp = b.lam("_z", p, |b| {
-                                                        b.app1(pctor, b.var("_z"))
+                                                    let fp = builder.lam("_z", pos_type, |builder| {
+                                                        builder.app1(pctor, builder.var("_z"))
                                                     });
-                                                    let p2 = b.cong(
-                                                        p,
-                                                        p,
+                                                    let p2 = builder.cong(
+                                                        pos_type,
+                                                        pos_type,
                                                         fp,
-                                                        b.app2(prepend_bits, lo, hi),
-                                                        r,
-                                                        b.snd(h),
+                                                        builder.app2(prepend_bits, low_term, high_term),
+                                                        rest_term,
+                                                        builder.snd(head_term),
                                                     );
-                                                    let out_ty = b.sigma(
+                                                    let out_ty = builder.sigma(
                                                         "_1",
-                                                        b.id(
+                                                        builder.id(
                                                             ct,
-                                                            b.app1(
+                                                            builder.app1(
                                                                 count_s,
-                                                                b.app1(bitlist_len, lo),
+                                                                builder.app1(bitlist_len, low_term),
                                                             ),
-                                                            b.app1(count_s, k),
+                                                            builder.app1(count_s, remaining_count),
                                                         ),
-                                                        |b| {
-                                                            b.id(
-                                                                p,
-                                                                b.app1(
+                                                        |builder| {
+                                                            builder.id(
+                                                                pos_type,
+                                                                builder.app1(
                                                                     pctor,
-                                                                    b.app2(
+                                                                    builder.app2(
                                                                         prepend_bits,
-                                                                        b.shift(lo, 0, 1),
-                                                                        b.shift(hi, 0, 1),
+                                                                        builder.shift(low_term, 0, 1),
+                                                                        builder.shift(high_term, 0, 1),
                                                                     ),
                                                                 ),
-                                                                b.app1(pctor, b.shift(r, 0, 1)),
+                                                                builder.app1(pctor, builder.shift(rest_term, 0, 1)),
                                                             )
                                                         },
                                                     );
-                                                    b.ascribe(out_ty, b.pair(p1, p2))
+                                                    builder.ascribe(out_ty, builder.pair(p1, p2))
                                                 })
                                             })
                                         });
-                                        b.apps(
-                                            b.apps(
+                                        builder.apps(
+                                            builder.apps(
                                                 srec0,
-                                                &[ms, br_s, br_f, b.app2(split_bits, k, r)],
+                                                &[ms, br_s, br_f, builder.app2(split_bits, remaining_count, rest_term)],
                                             ),
-                                            &[b.apps(b.var("ih"), &[r])],
+                                            &[builder.apps(builder.var("ih"), &[rest_term])],
                                         )
                                     })
                                 })
                             };
-                            b.apps(prec, &[mp, p1, step(b, false), step(b, true), b.var("x")])
+                            builder.apps(prec, &[mp, p1, step(builder, false), step(builder, true), builder.var("x")])
                         })
                     })
                 });
-                b.apps(crec, &[mc, cz, cs, b.var("n")])
+                builder.apps(crec, &[mc, cz, cs, builder.var("n")])
             })
         },
     )?;
@@ -1375,51 +1408,59 @@ pub(super) fn emit_bitlist_lemmas(
     let bitlist_to_bin_zeros = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let bi = b.c0(bin.bin_int);
-            b.pi("n", ct, |b| {
-                b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let bi = builder.c0(bin.bin_int);
+            builder.pi("n", ct, |builder| {
+                builder.id(
                     bi,
-                    b.app1(bitlist_to_bin, b.app1(bitlist_zeros, b.var("n"))),
-                    b.c0(bin.bin_zero),
+                    builder.app1(
+                        bitlist_to_bin,
+                        builder.app1(bitlist_zeros, builder.var("n")),
+                    ),
+                    builder.c0(bin.bin_zero),
                 )
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let bi = b.c0(bin.bin_int);
-            let crec = b.c_level(count_rec, 0);
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| {
-                    b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let bi = builder.c0(bin.bin_int);
+            let crec = builder.c_level(count_rec, 0);
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| {
+                    builder.id(
                         bi,
-                        b.app1(bitlist_to_bin, b.app1(bitlist_zeros, b.var("n_"))),
-                        b.c0(bin.bin_zero),
+                        builder.app1(
+                            bitlist_to_bin,
+                            builder.app1(bitlist_zeros, builder.var("n_")),
+                        ),
+                        builder.c0(bin.bin_zero),
                     )
                 });
-                let cz = b.refl(bi, b.c0(bin.bin_zero));
-                let cs = b.lam("j", ct, |b| {
-                    let j = b.var("j");
-                    let ih_ty = b.id(
+                let cz = builder.refl(bi, builder.c0(bin.bin_zero));
+                let cs = builder.lam("j", ct, |builder| {
+                    let inner_count = builder.var("j");
+                    let ih_ty = builder.id(
                         bi,
-                        b.app1(bitlist_to_bin, b.app1(bitlist_zeros, j)),
-                        b.c0(bin.bin_zero),
+                        builder.app1(bitlist_to_bin, builder.app1(bitlist_zeros, inner_count)),
+                        builder.c0(bin.bin_zero),
                     );
-                    b.lam("ih", ih_ty, |b| {
-                        let j = b.var("j");
-                        let f = b.lam("_z", bi, |b| b.app1(arith.bin_double, b.var("_z")));
-                        b.cong(
+                    builder.lam("ih", ih_ty, |builder| {
+                        let inner_count = builder.var("j");
+                        let step_fn = builder.lam("_z", bi, |builder| {
+                            builder.app1(arith.bin_double, builder.var("_z"))
+                        });
+                        builder.cong(
                             bi,
                             bi,
-                            f,
-                            b.app1(bitlist_to_bin, b.app1(bitlist_zeros, j)),
-                            b.c0(bin.bin_zero),
-                            b.var("ih"),
+                            step_fn,
+                            builder.app1(bitlist_to_bin, builder.app1(bitlist_zeros, inner_count)),
+                            builder.c0(bin.bin_zero),
+                            builder.var("ih"),
                         )
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
@@ -1427,312 +1468,319 @@ pub(super) fn emit_bitlist_lemmas(
     let zeros_len = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            b.pi("n", ct, |b| {
-                b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            builder.pi("n", ct, |builder| {
+                builder.id(
                     ct,
-                    b.app1(bitlist_len, b.app1(bitlist_zeros, b.var("n"))),
-                    b.var("n"),
+                    builder.app1(bitlist_len, builder.app1(bitlist_zeros, builder.var("n"))),
+                    builder.var("n"),
                 )
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let crec = b.c_level(count_rec, 0);
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| {
-                    b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let crec = builder.c_level(count_rec, 0);
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| {
+                    builder.id(
                         ct,
-                        b.app1(bitlist_len, b.app1(bitlist_zeros, b.var("n_"))),
-                        b.var("n_"),
+                        builder.app1(bitlist_len, builder.app1(bitlist_zeros, builder.var("n_"))),
+                        builder.var("n_"),
                     )
                 });
-                let cz = b.refl(ct, b.c0(count_z));
-                let cs = b.lam("j", ct, |b| {
-                    let j = b.var("j");
-                    let ih_ty = b.id(ct, b.app1(bitlist_len, b.app1(bitlist_zeros, j)), j);
-                    b.lam("ih", ih_ty, |b| {
-                        let j = b.var("j");
-                        let f = b.lam("_z", ct, |b| b.app1(count_s, b.var("_z")));
-                        b.cong(
+                let cz = builder.refl(ct, builder.c0(count_z));
+                let cs = builder.lam("j", ct, |builder| {
+                    let inner_count = builder.var("j");
+                    let ih_ty = builder.id(
+                        ct,
+                        builder.app1(bitlist_len, builder.app1(bitlist_zeros, inner_count)),
+                        inner_count,
+                    );
+                    builder.lam("ih", ih_ty, |builder| {
+                        let inner_count = builder.var("j");
+                        let step_fn = builder
+                            .lam("_z", ct, |builder| builder.app1(count_s, builder.var("_z")));
+                        builder.cong(
                             ct,
                             ct,
-                            f,
-                            b.app1(bitlist_len, b.app1(bitlist_zeros, j)),
-                            j,
-                            b.var("ih"),
+                            step_fn,
+                            builder.app1(bitlist_len, builder.app1(bitlist_zeros, inner_count)),
+                            inner_count,
+                            builder.var("ih"),
                         )
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
 
+    #[rustfmt::skip]
     let pad_to_bits_len = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            b.pi("n", ct, |b| {
-                b.pi("q", p, |b| {
-                    b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            builder.pi("n", ct, |builder| {
+                builder.pi("q", pos_type, |builder| {
+                    builder.id(
                         ct,
-                        b.app1(bitlist_len, b.app2(pad_to_bits, b.var("n"), b.var("q"))),
-                        b.var("n"),
+                        builder.app1(bitlist_len, builder.app2(pad_to_bits, builder.var("n"), builder.var("q"))),
+                        builder.var("n"),
                     )
                 })
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            let crec = b.c_level(count_rec, 0);
-            let prec = b.c_level(bin.pos_rec, 0);
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| {
-                    b.pi("q", p, |b| {
-                        b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let crec = builder.c_level(count_rec, 0);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| {
+                    builder.pi("q", pos_type, |builder| {
+                        builder.id(
                             ct,
-                            b.app1(bitlist_len, b.app2(pad_to_bits, b.var("n_"), b.var("q"))),
-                            b.var("n_"),
+                            builder.app1(bitlist_len, builder.app2(pad_to_bits, builder.var("n_"), builder.var("q"))),
+                            builder.var("n_"),
                         )
                     })
                 });
-                let cz = b.lam("_q", p, |b| b.refl(ct, b.c0(count_z)));
-                let cs = b.lam("k", ct, |b| {
-                    let ih_ty = b.pi("q", p, |b| {
-                        b.id(
+                let cz = builder.lam("_q", pos_type, |builder| builder.refl(ct, builder.c0(count_z)));
+                let cs = builder.lam("k", ct, |builder| {
+                    let ih_ty = builder.pi("q", pos_type, |builder| {
+                        builder.id(
                             ct,
-                            b.app1(bitlist_len, b.app2(pad_to_bits, b.var("k"), b.var("q"))),
-                            b.var("k"),
+                            builder.app1(bitlist_len, builder.app2(pad_to_bits, builder.var("k"), builder.var("q"))),
+                            builder.var("k"),
                         )
                     });
-                    b.lam("ih", ih_ty, |b| {
-                        b.lam("q", p, |b| {
-                            let k = b.var("k");
-                            let mp = b.lam("q_", p, |b| {
-                                b.id(
+                    builder.lam("ih", ih_ty, |builder| {
+                        builder.lam("q", pos_type, |builder| {
+                            let remaining_count = builder.var("k");
+                            let mp = builder.lam("q_", pos_type, |builder| {
+                                builder.id(
                                     ct,
-                                    b.app1(
+                                    builder.app1(
                                         bitlist_len,
-                                        b.app2(
+                                        builder.app2(
                                             pad_to_bits,
-                                            b.app1(count_s, b.var("k")),
-                                            b.var("q_"),
+                                            builder.app1(count_s, builder.var("k")),
+                                            builder.var("q_"),
                                         ),
                                     ),
-                                    b.app1(count_s, b.var("k")),
+                                    builder.app1(count_s, builder.var("k")),
                                 )
                             });
-                            let fc = b.lam("_z", ct, |b| b.app1(count_s, b.var("_z")));
-                            let p1 = b.cong(
+                            let fc = builder.lam("_z", ct, |builder| builder.app1(count_s, builder.var("_z")));
+                            let p1 = builder.cong(
                                 ct,
                                 ct,
                                 fc,
-                                b.app1(bitlist_len, b.app1(bitlist_zeros, k)),
-                                k,
-                                b.app1(zeros_len, k),
+                                builder.app1(bitlist_len, builder.app1(bitlist_zeros, remaining_count)),
+                                remaining_count,
+                                builder.app1(zeros_len, remaining_count),
                             );
-                            let step = |b: &Builder<'_>| {
-                                b.lam("r", p, |b| {
-                                    let r = b.var("r");
-                                    let _ihp_ty = b.id(
+                            let step = |builder: &Builder<'_>| {
+                                builder.lam("r", pos_type, |builder| {
+                                    let rest_term = builder.var("r");
+                                    let _ihp_ty = builder.id(
                                         ct,
-                                        b.app1(
+                                        builder.app1(
                                             bitlist_len,
-                                            b.app2(pad_to_bits, b.app1(count_s, b.var("k")), r),
+                                            builder.app2(pad_to_bits, builder.app1(count_s, builder.var("k")), rest_term),
                                         ),
-                                        b.app1(count_s, b.var("k")),
+                                        builder.app1(count_s, builder.var("k")),
                                     );
-                                    b.lam("_ihp", _ihp_ty, |b| {
-                                        let r = b.var("r");
-                                        let k = b.var("k");
-                                        let fc = b.lam("_z", ct, |b| b.app1(count_s, b.var("_z")));
-                                        b.cong(
+                                    builder.lam("_ihp", _ihp_ty, |builder| {
+                                        let rest_term = builder.var("r");
+                                        let remaining_count = builder.var("k");
+                                        let fc = builder.lam("_z", ct, |builder| builder.app1(count_s, builder.var("_z")));
+                                        builder.cong(
                                             ct,
                                             ct,
                                             fc,
-                                            b.app1(bitlist_len, b.app2(pad_to_bits, k, r)),
-                                            k,
-                                            b.apps(b.var("ih"), &[r]),
+                                            builder.app1(bitlist_len, builder.app2(pad_to_bits, remaining_count, rest_term)),
+                                            remaining_count,
+                                            builder.apps(builder.var("ih"), &[rest_term]),
                                         )
                                     })
                                 })
                             };
-                            b.apps(prec, &[mp, p1, step(b), step(b), b.var("q")])
+                            builder.apps(prec, &[mp, p1, step(builder), step(builder), builder.var("q")])
                         })
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
 
+    #[rustfmt::skip]
     let bitlist_to_bin_pad = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let two = b.two();
-            b.pi("n", ct, |b| {
-                b.pi("q", p, |b| {
-                    let n = b.var("n");
-                    let q = b.var("q");
-                    b.arrow(
-                        b.id(two, b.app2(count_lt, b.app1(strip_len, q), n), b.two_one()),
-                        b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let two = builder.two();
+            builder.pi("n", ct, |builder| {
+                builder.pi("q", pos_type, |builder| {
+                    let count_arg = builder.var("n");
+                    let prefix_term = builder.var("q");
+                    builder.arrow(
+                        builder.id(two, builder.app2(count_lt, builder.app1(strip_len, prefix_term), count_arg), builder.two_one()),
+                        builder.id(
                             bi,
-                            b.app1(bitlist_to_bin, b.app2(pad_to_bits, n, q)),
-                            b.app1(bin.bin_pos_ctor, q),
+                            builder.app1(bitlist_to_bin, builder.app2(pad_to_bits, count_arg, prefix_term)),
+                            builder.app1(bin.bin_pos_ctor, prefix_term),
                         ),
                     )
                 })
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let bl = b.c0(bit_list);
-            let st = b.c0(strip_ty);
-            let two = b.two();
-            let crec = b.c_level(count_rec, 0);
-            let prec = b.c_level(bin.pos_rec, 0);
-            let strec0 = b.c_level(strip_rec, 0);
-            let two_disc_local = |b: &Builder<'_>, goal: TermHandle, eq: TermHandle| {
-                let z = b.two_zero();
-                let o = b.two_one();
-                let motive = b.lam("_d_w", two, |b| {
-                    let w = b.var("_d_w");
-                    b.lam("_d_p", b.id(two, z, w), |b| {
-                        let w = b.var("_d_w");
-                        let goal2 = b.shift(goal, 0, 2);
-                        let dm = b.lam("_d_b", two, |b| b.type_n(0));
-                        b.case_two(dm, b.id(two, z, z), goal2, w)
+        |builder| {
+            let ct = builder.c0(count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let bl = builder.c0(bit_list);
+            let st = builder.c0(strip_ty);
+            let two = builder.two();
+            let crec = builder.c_level(count_rec, 0);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            let strec0 = builder.c_level(strip_rec, 0);
+            let two_disc_local = |builder: &Builder<'_>, goal: TermHandle, eq: TermHandle| {
+                let zero_bit = builder.two_zero();
+                let one_bit = builder.two_one();
+                let motive = builder.lam("_d_w", two, |builder| {
+                    let witness_term = builder.var("_d_w");
+                    builder.lam("_d_p", builder.id(two, zero_bit, witness_term), |builder| {
+                        let witness_term = builder.var("_d_w");
+                        let goal2 = builder.shift(goal, 0, 2);
+                        let dm = builder.lam("_d_b", two, |builder| builder.type_n(0));
+                        builder.case_two(dm, builder.id(two, zero_bit, zero_bit), goal2, witness_term)
                     })
                 });
-                b.id_elim(motive, b.refl(two, z), o, eq)
+                builder.id_elim(motive, builder.refl(two, zero_bit), one_bit, eq)
             };
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| {
-                    b.pi("q", p, |b| {
-                        let n = b.var("n_");
-                        let q = b.var("q");
-                        b.arrow(
-                            b.id(two, b.app2(count_lt, b.app1(strip_len, q), n), b.two_one()),
-                            b.id(
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| {
+                    builder.pi("q", pos_type, |builder| {
+                        let count_arg = builder.var("n_");
+                        let prefix_term = builder.var("q");
+                        builder.arrow(
+                            builder.id(two, builder.app2(count_lt, builder.app1(strip_len, prefix_term), count_arg), builder.two_one()),
+                            builder.id(
                                 bi,
-                                b.app1(bitlist_to_bin, b.app2(pad_to_bits, n, q)),
-                                b.app1(bin.bin_pos_ctor, q),
+                                builder.app1(bitlist_to_bin, builder.app2(pad_to_bits, count_arg, prefix_term)),
+                                builder.app1(bin.bin_pos_ctor, prefix_term),
                             ),
                         )
                     })
                 });
-                let cz = b.lam("q", p, |b| {
-                    let q = b.var("q");
+                let cz = builder.lam("q", pos_type, |builder| {
+                    let prefix_term = builder.var("q");
                     // count_lt (strip_len q) CZ = Zero for all q (by case split on strip_len q)
-                    let h_ty = b.id(
+                    let h_ty = builder.id(
                         two,
-                        b.app2(count_lt, b.app1(strip_len, q), b.c0(count_z)),
-                        b.two_one(),
+                        builder.app2(count_lt, builder.app1(strip_len, prefix_term), builder.c0(count_z)),
+                        builder.two_one(),
                     );
-                    b.lam("h", h_ty, |b| {
-                        let q = b.var("q");
-                        let mc = b.lam("c_", ct, |b| {
-                            let c_ = b.var("c_");
-                            let q1 = b.shift(q, 0, 1);
-                            b.arrow(
-                                b.id(two, b.app2(count_lt, c_, b.c0(count_z)), b.two_one()),
-                                b.id(
+                    builder.lam("h", h_ty, |builder| {
+                        let prefix_term = builder.var("q");
+                        let mc = builder.lam("c_", ct, |builder| {
+                            let c_ = builder.var("c_");
+                            let q1 = builder.shift(prefix_term, 0, 1);
+                            builder.arrow(
+                                builder.id(two, builder.app2(count_lt, c_, builder.c0(count_z)), builder.two_one()),
+                                builder.id(
                                     bi,
-                                    b.app1(bitlist_to_bin, b.app2(pad_to_bits, b.c0(count_z), q1)),
-                                    b.app1(bin.bin_pos_ctor, q1),
+                                    builder.app1(bitlist_to_bin, builder.app2(pad_to_bits, builder.c0(count_z), q1)),
+                                    builder.app1(bin.bin_pos_ctor, q1),
                                 ),
                             )
                         });
-                        let br0 = b.lam("h0", b.id(two, b.two_zero(), b.two_one()), |b| {
-                            let q = b.var("q");
+                        let br0 = builder.lam("h0", builder.id(two, builder.two_zero(), builder.two_one()), |builder| {
+                            let prefix_term = builder.var("q");
                             two_disc_local(
-                                b,
-                                b.id(bi, b.c0(bin.bin_zero), b.app1(bin.bin_pos_ctor, q)),
-                                b.var("h0"),
+                                builder,
+                                builder.id(bi, builder.c0(bin.bin_zero), builder.app1(bin.bin_pos_ctor, prefix_term)),
+                                builder.var("h0"),
                             )
                         });
-                        let brs = b.lam("_j", ct, |b| {
-                            let ih_ty = b.arrow(
-                                b.id(
+                        let brs = builder.lam("_j", ct, |builder| {
+                            let ih_ty = builder.arrow(
+                                builder.id(
                                     two,
-                                    b.app2(count_lt, b.var("_j"), b.c0(count_z)),
-                                    b.two_one(),
+                                    builder.app2(count_lt, builder.var("_j"), builder.c0(count_z)),
+                                    builder.two_one(),
                                 ),
-                                b.id(bi, b.c0(bin.bin_zero), b.app1(bin.bin_pos_ctor, b.var("q"))),
+                                builder.id(bi, builder.c0(bin.bin_zero), builder.app1(bin.bin_pos_ctor, builder.var("q"))),
                             );
-                            b.lam("_ihc", ih_ty, |b| {
-                                b.lam("h0", b.id(two, b.two_zero(), b.two_one()), |b| {
-                                    let q = b.var("q");
+                            builder.lam("_ihc", ih_ty, |builder| {
+                                builder.lam("h0", builder.id(two, builder.two_zero(), builder.two_one()), |builder| {
+                                    let prefix_term = builder.var("q");
                                     two_disc_local(
-                                        b,
-                                        b.id(bi, b.c0(bin.bin_zero), b.app1(bin.bin_pos_ctor, q)),
-                                        b.var("h0"),
+                                        builder,
+                                        builder.id(bi, builder.c0(bin.bin_zero), builder.app1(bin.bin_pos_ctor, prefix_term)),
+                                        builder.var("h0"),
                                     )
                                 })
                             })
                         });
-                        b.apps(
-                            b.apps(crec, &[mc, br0, brs, b.app1(strip_len, q)]),
-                            &[b.var("h")],
+                        builder.apps(
+                            builder.apps(crec, &[mc, br0, brs, builder.app1(strip_len, prefix_term)]),
+                            &[builder.var("h")],
                         )
                     })
                 });
-                let cs = b.lam("k", ct, |b| {
-                    let ih_ty = b.pi("q", p, |b| {
-                        let k = b.var("k");
-                        let q = b.var("q");
-                        b.arrow(
-                            b.id(two, b.app2(count_lt, b.app1(strip_len, q), k), b.two_one()),
-                            b.id(
+                let cs = builder.lam("k", ct, |builder| {
+                    let ih_ty = builder.pi("q", pos_type, |builder| {
+                        let remaining_count = builder.var("k");
+                        let prefix_term = builder.var("q");
+                        builder.arrow(
+                            builder.id(two, builder.app2(count_lt, builder.app1(strip_len, prefix_term), remaining_count), builder.two_one()),
+                            builder.id(
                                 bi,
-                                b.app1(bitlist_to_bin, b.app2(pad_to_bits, k, q)),
-                                b.app1(bin.bin_pos_ctor, q),
+                                builder.app1(bitlist_to_bin, builder.app2(pad_to_bits, remaining_count, prefix_term)),
+                                builder.app1(bin.bin_pos_ctor, prefix_term),
                             ),
                         )
                     });
-                    b.lam("ih", ih_ty, |b| {
-                        b.lam("q", p, |b| {
-                            let mp = b.lam("q_", p, |b| {
-                                let sn = b.app1(count_s, b.var("k"));
-                                let q = b.var("q_");
-                                b.arrow(
-                                    b.id(
+                    builder.lam("ih", ih_ty, |builder| {
+                        builder.lam("q", pos_type, |builder| {
+                            let mp = builder.lam("q_", pos_type, |builder| {
+                                let sn = builder.app1(count_s, builder.var("k"));
+                                let prefix_term = builder.var("q_");
+                                builder.arrow(
+                                    builder.id(
                                         two,
-                                        b.app2(count_lt, b.app1(strip_len, q), sn),
-                                        b.two_one(),
+                                        builder.app2(count_lt, builder.app1(strip_len, prefix_term), sn),
+                                        builder.two_one(),
                                     ),
-                                    b.id(
+                                    builder.id(
                                         bi,
-                                        b.app1(bitlist_to_bin, b.app2(pad_to_bits, sn, q)),
-                                        b.app1(bin.bin_pos_ctor, q),
+                                        builder.app1(bitlist_to_bin, builder.app2(pad_to_bits, sn, prefix_term)),
+                                        builder.app1(bin.bin_pos_ctor, prefix_term),
                                     ),
                                 )
                             });
-                            let p1 = b.lam("_h", b.id(two, b.two_one(), b.two_one()), |b| {
-                                let k = b.var("k");
-                                let fo = b.lam("_z", bi, |b| b.app1(arith.bin_odd, b.var("_z")));
-                                b.cong(
+                            let p1 = builder.lam("_h", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                let remaining_count = builder.var("k");
+                                let fo = builder.lam("_z", bi, |builder| builder.app1(arith.bin_odd, builder.var("_z")));
+                                builder.cong(
                                     bi,
                                     bi,
                                     fo,
-                                    b.app1(bitlist_to_bin, b.app1(bitlist_zeros, k)),
-                                    b.c0(bin.bin_zero),
-                                    b.app1(bitlist_to_bin_zeros, k),
+                                    builder.app1(bitlist_to_bin, builder.app1(bitlist_zeros, remaining_count)),
+                                    builder.c0(bin.bin_zero),
+                                    builder.app1(bitlist_to_bin_zeros, remaining_count),
                                 )
                             });
-                            let step = |b: &Builder<'_>, bit1: bool| {
+                            let step = |builder: &Builder<'_>, bit1: bool| {
                                 let pctor = if bit1 { bin.pos_x1 } else { bin.pos_x0 };
                                 let bctor = if bit1 { bit_1 } else { bit_0 };
                                 let bop = if bit1 {
@@ -1740,62 +1788,62 @@ pub(super) fn emit_bitlist_lemmas(
                                 } else {
                                     arith.bin_double
                                 };
-                                b.lam("r", p, |b| {
-                                    let sn = b.app1(count_s, b.var("k"));
-                                    let r = b.var("r");
-                                    let ihp_ty = b.arrow(
-                                        b.id(
+                                builder.lam("r", pos_type, |builder| {
+                                    let sn = builder.app1(count_s, builder.var("k"));
+                                    let rest_term = builder.var("r");
+                                    let ihp_ty = builder.arrow(
+                                        builder.id(
                                             two,
-                                            b.app2(count_lt, b.app1(strip_len, r), sn),
-                                            b.two_one(),
+                                            builder.app2(count_lt, builder.app1(strip_len, rest_term), sn),
+                                            builder.two_one(),
                                         ),
-                                        b.id(
+                                        builder.id(
                                             bi,
-                                            b.app1(bitlist_to_bin, b.app2(pad_to_bits, sn, r)),
-                                            b.app1(bin.bin_pos_ctor, r),
+                                            builder.app1(bitlist_to_bin, builder.app2(pad_to_bits, sn, rest_term)),
+                                            builder.app1(bin.bin_pos_ctor, rest_term),
                                         ),
                                     );
-                                    b.lam("_ihp", ihp_ty, |b| {
-                                        let r = b.var("r");
-                                        let sn = b.app1(count_s, b.var("k"));
-                                        let h_ty = b.id(
+                                    builder.lam("_ihp", ihp_ty, |builder| {
+                                        let rest_term = builder.var("r");
+                                        let sn = builder.app1(count_s, builder.var("k"));
+                                        let h_ty = builder.id(
                                             two,
-                                            b.app2(
+                                            builder.app2(
                                                 count_lt,
-                                                b.app1(strip_len, b.app1(pctor, r)),
+                                                builder.app1(strip_len, builder.app1(pctor, rest_term)),
                                                 sn,
                                             ),
-                                            b.two_one(),
+                                            builder.two_one(),
                                         );
-                                        b.lam("h", h_ty, |b| {
-                                            let r = b.var("r");
-                                            let k = b.var("k");
+                                        builder.lam("h", h_ty, |builder| {
+                                            let rest_term = builder.var("r");
+                                            let remaining_count = builder.var("k");
                                             // Transport h along `strip_len (pctor r) = CS (strip_len r)`
-                                            let mst = b.lam("st_", st, |b| {
-                                                let st_ = b.var("st_");
-                                                let k1 = b.shift(k, 0, 1);
-                                                let lhs_c = b.apps(
+                                            let mst = builder.lam("st_", st, |builder| {
+                                                let st_ = builder.var("st_");
+                                                let k1 = builder.shift(remaining_count, 0, 1);
+                                                let lhs_c = builder.apps(
                                                     strec0,
                                                     &[
-                                                        b.lam("_", st, |_| ct),
-                                                        b.lam("_t", bl, |b| {
-                                                            b.lam("c", ct, |b| b.var("c"))
+                                                        builder.lam("_", st, |_| ct),
+                                                        builder.lam("_t", bl, |builder| {
+                                                            builder.lam("c", ct, |builder| builder.var("c"))
                                                         }),
-                                                        b.apps(
+                                                        builder.apps(
                                                             strec0,
                                                             &[
-                                                                b.lam("_", st, |_| st),
-                                                                b.lam("t", bl, |b| {
-                                                                    b.lam("c", ct, |b| {
-                                                                        b.app2(
+                                                                builder.lam("_", st, |_| st),
+                                                                builder.lam("t", bl, |builder| {
+                                                                    builder.lam("c", ct, |builder| {
+                                                                        builder.app2(
                                                                             strip_mk,
-                                                                            b.app1(
+                                                                            builder.app1(
                                                                                 bctor,
-                                                                                b.var("t"),
+                                                                                builder.var("t"),
                                                                             ),
-                                                                            b.app1(
+                                                                            builder.app1(
                                                                                 count_s,
-                                                                                b.var("c"),
+                                                                                builder.var("c"),
                                                                             ),
                                                                         )
                                                                     })
@@ -1805,77 +1853,77 @@ pub(super) fn emit_bitlist_lemmas(
                                                         ),
                                                     ],
                                                 );
-                                                let rhs_c = b.apps(
+                                                let rhs_c = builder.apps(
                                                     strec0,
                                                     &[
-                                                        b.lam("_", st, |_| ct),
-                                                        b.lam("_t", bl, |b| {
-                                                            b.lam("c", ct, |b| b.var("c"))
+                                                        builder.lam("_", st, |_| ct),
+                                                        builder.lam("_t", bl, |builder| {
+                                                            builder.lam("c", ct, |builder| builder.var("c"))
                                                         }),
                                                         st_,
                                                     ],
                                                 );
-                                                b.arrow(
-                                                    b.id(
+                                                builder.arrow(
+                                                    builder.id(
                                                         two,
-                                                        b.app2(
+                                                        builder.app2(
                                                             count_lt,
                                                             lhs_c,
-                                                            b.app1(count_s, k1),
+                                                            builder.app1(count_s, k1),
                                                         ),
-                                                        b.two_one(),
+                                                        builder.two_one(),
                                                     ),
-                                                    b.id(
+                                                    builder.id(
                                                         two,
-                                                        b.app2(count_lt, rhs_c, k1),
-                                                        b.two_one(),
+                                                        builder.app2(count_lt, rhs_c, k1),
+                                                        builder.two_one(),
                                                     ),
                                                 )
                                             });
-                                            let h_r = b.apps(
-                                                b.apps(
+                                            let h_r = builder.apps(
+                                                builder.apps(
                                                     strec0,
                                                     &[
                                                         mst,
-                                                        b.lam("_t", bl, |b| {
-                                                            b.lam("c", ct, |b| {
-                                                                let k = b.var("k");
-                                                                let c = b.var("c");
-                                                                b.lam(
+                                                        builder.lam("_t", bl, |builder| {
+                                                            builder.lam("c", ct, |builder| {
+                                                                let remaining_count = builder.var("k");
+                                                                let count_term = builder.var("c");
+                                                                builder.lam(
                                                                     "x",
-                                                                    b.id(
+                                                                    builder.id(
                                                                         two,
-                                                                        b.app2(count_lt, c, k),
-                                                                        b.two_one(),
+                                                                        builder.app2(count_lt, count_term, remaining_count),
+                                                                        builder.two_one(),
                                                                     ),
-                                                                    |b| b.var("x"),
+                                                                    |builder| builder.var("x"),
                                                                 )
                                                             })
                                                         }),
-                                                        b.app1(strip_msb, r),
+                                                        builder.app1(strip_msb, rest_term),
                                                     ],
                                                 ),
-                                                &[b.var("h")],
+                                                &[builder.var("h")],
                                             );
-                                            let eq_r = b.apps(b.var("ih"), &[r, h_r]);
-                                            let f = b.lam("_z", bi, |b| b.app1(bop, b.var("_z")));
-                                            b.cong(
+                                            let eq_r = builder.apps(builder.var("ih"), &[rest_term, h_r]);
+                                            let step_fn = builder.lam("_z", bi, |builder| builder.app1(bop, builder.var("_z")));
+                                            builder.cong(
                                                 bi,
                                                 bi,
-                                                f,
-                                                b.app1(bitlist_to_bin, b.app2(pad_to_bits, k, r)),
-                                                b.app1(bin.bin_pos_ctor, r),
+                                                step_fn,
+                                                builder.app1(bitlist_to_bin, builder.app2(pad_to_bits, remaining_count, rest_term)),
+                                                builder.app1(bin.bin_pos_ctor, rest_term),
                                                 eq_r,
                                             )
                                         })
                                     })
                                 })
                             };
-                            b.apps(prec, &[mp, p1, step(b, false), step(b, true), b.var("q")])
+                            builder.apps(prec, &[mp, p1, step(builder, false), step(builder, true), builder.var("q")])
                         })
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
@@ -1883,87 +1931,88 @@ pub(super) fn emit_bitlist_lemmas(
     // (j) `round_up_pos_zeros` :
     //     Π(n : Count) (q : BinPos). Id BinPos (round_up_pos q (bitlist_zeros n)) q
     //     Since `bitlist_rem_info (bitlist_zeros n) = MkRI Zero Zero` for ALL `n`!
+    #[rustfmt::skip]
     let rem_info_zeros = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(count);
-            let ri = b.c0(rem_info_ty);
-            b.pi("n", ct, |b| {
-                b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let ri = builder.c0(rem_info_ty);
+            builder.pi("n", ct, |builder| {
+                builder.id(
                     ri,
-                    b.app1(bitlist_rem_info, b.app1(bitlist_zeros, b.var("n"))),
-                    b.app2(ri_mk, b.two_zero(), b.two_zero()),
+                    builder.app1(bitlist_rem_info, builder.app1(bitlist_zeros, builder.var("n"))),
+                    builder.app2(ri_mk, builder.two_zero(), builder.two_zero()),
                 )
             })
         },
-        |b| {
-            let ct = b.c0(count);
-            let ri = b.c0(rem_info_ty);
-            let crec = b.c_level(count_rec, 0);
-            let zz = b.app2(ri_mk, b.two_zero(), b.two_zero());
-            b.lam("n", ct, |b| {
-                let m = b.lam("n_", ct, |b| {
-                    b.id(
+        |builder| {
+            let ct = builder.c0(count);
+            let ri = builder.c0(rem_info_ty);
+            let crec = builder.c_level(count_rec, 0);
+            let zz = builder.app2(ri_mk, builder.two_zero(), builder.two_zero());
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("n_", ct, |builder| {
+                    builder.id(
                         ri,
-                        b.app1(bitlist_rem_info, b.app1(bitlist_zeros, b.var("n_"))),
+                        builder.app1(bitlist_rem_info, builder.app1(bitlist_zeros, builder.var("n_"))),
                         zz,
                     )
                 });
-                let cz = b.refl(ri, zz);
-                let cs = b.lam("j", ct, |b| {
-                    let ih_ty = b.id(
+                let cz = builder.refl(ri, zz);
+                let cs = builder.lam("j", ct, |builder| {
+                    let ih_ty = builder.id(
                         ri,
-                        b.app1(bitlist_rem_info, b.app1(bitlist_zeros, b.var("j"))),
+                        builder.app1(bitlist_rem_info, builder.app1(bitlist_zeros, builder.var("j"))),
                         zz,
                     );
-                    b.lam("ih", ih_ty, |b| {
+                    builder.lam("ih", ih_ty, |builder| {
                         // Case split on j: CZ => Refl; CS _ => ih!
-                        let mj = b.lam("j_", ct, |b| {
-                            let j_ = b.var("j_");
-                            b.arrow(
-                                b.id(ri, b.app1(bitlist_rem_info, b.app1(bitlist_zeros, j_)), zz),
-                                b.id(
+                        let mj = builder.lam("j_", ct, |builder| {
+                            let j_ = builder.var("j_");
+                            builder.arrow(
+                                builder.id(ri, builder.app1(bitlist_rem_info, builder.app1(bitlist_zeros, j_)), zz),
+                                builder.id(
                                     ri,
-                                    b.app1(
+                                    builder.app1(
                                         bitlist_rem_info,
-                                        b.app1(bit_0, b.app1(bitlist_zeros, j_)),
+                                        builder.app1(bit_0, builder.app1(bitlist_zeros, j_)),
                                     ),
                                     zz,
                                 ),
                             )
                         });
-                        let bz = b.lam("_h", b.id(ri, zz, zz), |_| b.refl(ri, zz));
-                        let bs = b.lam("k", ct, |b| {
-                            let k = b.var("k");
-                            let ih2_ty = b.arrow(
-                                b.id(ri, b.app1(bitlist_rem_info, b.app1(bitlist_zeros, k)), zz),
-                                b.id(
+                        let bz = builder.lam("_h", builder.id(ri, zz, zz), |_| builder.refl(ri, zz));
+                        let bs = builder.lam("k", ct, |builder| {
+                            let remaining_count = builder.var("k");
+                            let ih2_ty = builder.arrow(
+                                builder.id(ri, builder.app1(bitlist_rem_info, builder.app1(bitlist_zeros, remaining_count)), zz),
+                                builder.id(
                                     ri,
-                                    b.app1(
+                                    builder.app1(
                                         bitlist_rem_info,
-                                        b.app1(bit_0, b.app1(bitlist_zeros, k)),
+                                        builder.app1(bit_0, builder.app1(bitlist_zeros, remaining_count)),
                                     ),
                                     zz,
                                 ),
                             );
-                            b.lam("_ih2", ih2_ty, |b| {
-                                let sk = b.app1(count_s, b.var("k"));
-                                b.lam(
+                            builder.lam("_ih2", ih2_ty, |builder| {
+                                let sk = builder.app1(count_s, builder.var("k"));
+                                builder.lam(
                                     "h",
-                                    b.id(
+                                    builder.id(
                                         ri,
-                                        b.app1(bitlist_rem_info, b.app1(bitlist_zeros, sk)),
+                                        builder.app1(bitlist_rem_info, builder.app1(bitlist_zeros, sk)),
                                         zz,
                                     ),
-                                    |b| b.var("h"),
+                                    |builder| builder.var("h"),
                                 )
                             })
                         });
-                        b.apps(b.apps(crec, &[mj, bz, bs, b.var("j")]), &[b.var("ih")])
+                        builder.apps(builder.apps(crec, &[mj, bz, bs, builder.var("j")]), &[builder.var("ih")])
                     })
                 });
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;

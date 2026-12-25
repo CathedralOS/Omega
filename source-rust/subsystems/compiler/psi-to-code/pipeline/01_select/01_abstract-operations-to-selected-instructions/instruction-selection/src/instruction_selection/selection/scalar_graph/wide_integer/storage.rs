@@ -22,64 +22,71 @@ pub(crate) fn load_wide_from_memory(
     mem_ptr: VirtualRegisterId,
     base_byte_offset: u32,
 ) -> Result<(), SelectedInstructionError> {
-    let mut e = WideEmitter::new(
+    let mut emitter = WideEmitter::new(
         builder,
         row,
-        row.result.map(|r| r.value).into_iter().collect(),
+        row.result
+            .map(|result_info| result_info.value)
+            .into_iter()
+            .collect(),
     );
-    let dst_ptr = e.slot_addr(dst_slot)?;
+    let dst_ptr = emitter.slot_addr(dst_slot)?;
     let src_ptr = if base_byte_offset == 0 {
         mem_ptr
     } else {
-        let off = e.const_u64(u64::from(base_byte_offset))?;
-        e.bin(SelectedInstructionKind::WrappingAddI64, mem_ptr, off)?
+        let offset_reg = emitter.const_u64(u64::from(base_byte_offset))?;
+        emitter.bin(SelectedInstructionKind::WrappingAddI64, mem_ptr, offset_reg)?
     };
     let total_bytes = mem_bytes(integer);
     let full_limbs = total_bytes / 8;
     let tail_bytes = total_bytes % 8;
 
     if full_limbs > 0 {
-        e.copy_limbs(src_ptr, dst_ptr, full_limbs)?;
+        emitter.copy_limbs(src_ptr, dst_ptr, full_limbs)?;
     }
     if tail_bytes > 0 {
         let tail_base = full_limbs * 8;
-        let mut acc: Option<VirtualRegisterId> = None;
-        let mut pos = 0u32;
-        while pos < tail_bytes {
-            let rem = tail_bytes - pos;
-            let chunk = if rem >= 4 {
+        let mut accumulator: Option<VirtualRegisterId> = None;
+        let mut byte_position = 0u32;
+        while byte_position < tail_bytes {
+            let remaining_bytes = tail_bytes - byte_position;
+            let chunk = if remaining_bytes >= 4 {
                 4
-            } else if rem >= 2 {
+            } else if remaining_bytes >= 2 {
                 2
             } else {
                 1
             };
-            let loaded = e.reg()?;
-            let prov = e.take_provenance();
-            let (kind, key) = load_transfer(e.builder.constraints, chunk, tail_base + pos)
-                .ok_or_else(SelectedInstructionError::custody)?;
-            e.builder.emit(
+            let loaded = emitter.reg()?;
+            let prov = emitter.take_provenance();
+            let (kind, key) = load_transfer(
+                emitter.builder.constraints,
+                chunk,
+                tail_base + byte_position,
+            )
+            .ok_or_else(SelectedInstructionError::custody)?;
+            emitter.builder.emit(
                 kind,
                 key.ok_or_else(SelectedInstructionError::custody)?,
                 &[src_ptr, loaded],
                 prov,
             )?;
-            let shifted = if pos == 0 {
+            let shifted = if byte_position == 0 {
                 loaded
             } else {
-                let sh = e.const_u64(u64::from(pos * 8))?;
-                e.bin(SelectedInstructionKind::WrappingShiftLeftI64, loaded, sh)?
+                let sh = emitter.const_u64(u64::from(byte_position * 8))?;
+                emitter.bin(SelectedInstructionKind::WrappingShiftLeftI64, loaded, sh)?
             };
-            acc = Some(match acc {
+            accumulator = Some(match accumulator {
                 None => shifted,
-                Some(prev) => e.bin(SelectedInstructionKind::BitwiseOrI64, prev, shifted)?,
+                Some(prev) => emitter.bin(SelectedInstructionKind::BitwiseOrI64, prev, shifted)?,
             });
-            pos += chunk;
+            byte_position += chunk;
         }
-        let val = acc.ok_or_else(SelectedInstructionError::custody)?;
-        e.store_u64(dst_ptr, tail_base, val)?;
+        let value_reg = accumulator.ok_or_else(SelectedInstructionError::custody)?;
+        emitter.store_u64(dst_ptr, tail_base, value_reg)?;
     }
-    e.canonicalize_top_limb(dst_ptr, integer)
+    emitter.canonicalize_top_limb(dst_ptr, integer)
 }
 
 // Store strictly `ceil(W / 8)` bytes from `src_slot` into `mem_ptr + base_byte_offset`
@@ -92,44 +99,45 @@ pub(crate) fn store_wide_to_memory(
     mem_ptr: VirtualRegisterId,
     base_byte_offset: u32,
 ) -> Result<(), SelectedInstructionError> {
-    let mut e = WideEmitter::new(builder, row, Vec::new());
-    let src_ptr = e.slot_addr(src_slot)?;
+    let mut emitter = WideEmitter::new(builder, row, Vec::new());
+    let src_ptr = emitter.slot_addr(src_slot)?;
     let dst_ptr = if base_byte_offset == 0 {
         mem_ptr
     } else {
-        let off = e.const_u64(u64::from(base_byte_offset))?;
-        e.bin(SelectedInstructionKind::WrappingAddI64, mem_ptr, off)?
+        let offset_reg = emitter.const_u64(u64::from(base_byte_offset))?;
+        emitter.bin(SelectedInstructionKind::WrappingAddI64, mem_ptr, offset_reg)?
     };
     let total_bytes = mem_bytes(integer);
     let full_limbs = total_bytes / 8;
     let tail_bytes = total_bytes % 8;
 
     if full_limbs > 0 {
-        e.copy_limbs(src_ptr, dst_ptr, full_limbs)?;
+        emitter.copy_limbs(src_ptr, dst_ptr, full_limbs)?;
     }
     if tail_bytes > 0 {
         let tail_base = full_limbs * 8;
-        let top = e.load_u64(src_ptr, tail_base)?;
-        let mut pos = 0u32;
-        while pos < tail_bytes {
-            let rem = tail_bytes - pos;
-            let chunk = if rem >= 4 {
+        let top = emitter.load_u64(src_ptr, tail_base)?;
+        let mut byte_position = 0u32;
+        while byte_position < tail_bytes {
+            let remaining_bytes = tail_bytes - byte_position;
+            let chunk = if remaining_bytes >= 4 {
                 4u8
-            } else if rem >= 2 {
+            } else if remaining_bytes >= 2 {
                 2u8
             } else {
                 1u8
             };
-            let shifted = if pos == 0 {
+            let shifted = if byte_position == 0 {
                 top
             } else {
-                let sh = e.const_u64(u64::from(pos * 8))?;
-                e.bin(SelectedInstructionKind::WrappingShiftRightU64, top, sh)?
+                let sh = emitter.const_u64(u64::from(byte_position * 8))?;
+                emitter.bin(SelectedInstructionKind::WrappingShiftRightU64, top, sh)?
             };
-            let prov = e.take_provenance();
-            e.builder
-                .emit_store(tail_base + pos, chunk, dst_ptr, shifted, prov)?;
-            pos += u32::from(chunk);
+            let prov = emitter.take_provenance();
+            emitter
+                .builder
+                .emit_store(tail_base + byte_position, chunk, dst_ptr, shifted, prov)?;
+            byte_position += u32::from(chunk);
         }
     }
     Ok(())

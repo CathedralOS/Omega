@@ -67,14 +67,14 @@ fn matches_blob_header(header: &[u8], oid: &[u8], size: u64) -> bool {
     rest == format_decimal_u64(size, &mut digits)
 }
 
-fn format_decimal_u64(mut value: u64, buf: &mut [u8; 20]) -> &[u8] {
-    let mut cursor = buf.len();
+fn format_decimal_u64(mut value: u64, buffer: &mut [u8; 20]) -> &[u8] {
+    let mut cursor = buffer.len();
     loop {
         cursor -= 1;
-        buf[cursor] = b'0' + (value % 10) as u8;
+        buffer[cursor] = b'0' + (value % 10) as u8;
         value /= 10;
         if value == 0 {
-            return &buf[cursor..];
+            return &buffer[cursor..];
         }
     }
 }

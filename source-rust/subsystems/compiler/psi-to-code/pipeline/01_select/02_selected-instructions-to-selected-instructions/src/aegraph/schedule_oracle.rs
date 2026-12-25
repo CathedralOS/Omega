@@ -173,20 +173,20 @@ impl Search<'_> {
         let bucket = state.pending as usize % self.bucket_head.len();
         let len = self.bucket_len[bucket] as usize;
         self.remaining = self.remaining.checked_sub(1 + len).ok_or("work_limit")?;
-        let mut cur = self.bucket_head[bucket];
-        while cur != NONE_FRONTIER {
-            let node = &self.frontier_nodes[cur as usize];
+        let mut current = self.bucket_head[bucket];
+        while current != NONE_FRONTIER {
+            let node = &self.frontier_nodes[current as usize];
             if node.state.dominates(&state) {
                 return Ok(());
             }
-            cur = node.next;
+            current = node.next;
         }
         // Unlink any frontier states dominated by the new state in place.
         let mut prev = NONE_FRONTIER;
-        let mut cur = self.bucket_head[bucket];
-        while cur != NONE_FRONTIER {
-            let next = self.frontier_nodes[cur as usize].next;
-            if state.dominates(&self.frontier_nodes[cur as usize].state) {
+        let mut current = self.bucket_head[bucket];
+        while current != NONE_FRONTIER {
+            let next = self.frontier_nodes[current as usize].next;
+            if state.dominates(&self.frontier_nodes[current as usize].state) {
                 if prev == NONE_FRONTIER {
                     self.bucket_head[bucket] = next;
                 } else {
@@ -194,16 +194,16 @@ impl Search<'_> {
                 }
                 self.bucket_len[bucket] -= 1;
             } else {
-                prev = cur;
+                prev = current;
             }
-            cur = next;
+            current = next;
         }
-        let new_idx = self.frontier_nodes.len() as u32;
+        let new_index = self.frontier_nodes.len() as u32;
         self.frontier_nodes.push(FrontierNode {
             state,
             next: self.bucket_head[bucket],
         });
-        self.bucket_head[bucket] = new_idx;
+        self.bucket_head[bucket] = new_index;
         self.bucket_len[bucket] += 1;
 
         // Inputs have no issue event. Leaving them pending counts them as

@@ -21,19 +21,27 @@ impl ReviewedHostPackages {
         let expected = decode_hex_digest_ignore_case(expected_blake3)
             .ok_or("the host package lock pin must be a 64-digit hexadecimal BLAKE3 digest")?;
         let limits = PackageLockRecoveryLimits::default();
-        let path_metadata = std::fs::metadata(path)
-            .map_err(|e| format!("cannot inspect host package lock {}: {e}", path.display()))?;
+        let path_metadata = std::fs::metadata(path).map_err(|error| {
+            format!(
+                "cannot inspect host package lock {}: {error}",
+                path.display()
+            )
+        })?;
         if !path_metadata.is_file() {
             return Err(format!(
                 "host package lock {} must be a regular file",
                 path.display()
             ));
         }
-        let file = std::fs::File::open(path)
-            .map_err(|e| format!("cannot open host package lock {}: {e}", path.display()))?;
-        let open_metadata = file
-            .metadata()
-            .map_err(|e| format!("cannot inspect host package lock {}: {e}", path.display()))?;
+        let file = std::fs::File::open(path).map_err(|error| {
+            format!("cannot open host package lock {}: {error}", path.display())
+        })?;
+        let open_metadata = file.metadata().map_err(|error| {
+            format!(
+                "cannot inspect host package lock {}: {error}",
+                path.display()
+            )
+        })?;
         if !open_metadata.is_file() {
             return Err(format!(
                 "host package lock {} must be a regular file",
@@ -49,21 +57,23 @@ impl ReviewedHostPackages {
             .map_err(|_| "cannot allocate memory for host package lock".to_owned())?;
         file.take(limits.maximum_bytes as u64 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| format!("cannot read host package lock {}: {e}", path.display()))?;
+            .map_err(|error| {
+                format!("cannot read host package lock {}: {error}", path.display())
+            })?;
         if bytes.len() > limits.maximum_bytes {
             return Err(PackageLockError::ByteLimitExceeded.to_string());
         }
         if crate::digest_encoder::content_identity(&bytes) != expected {
             return Err("host package lock differs from its approved BLAKE3 digest".into());
         }
-        let text =
-            std::str::from_utf8(&bytes).map_err(|e| format!("host package lock text: {e}"))?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|error| format!("host package lock text: {error}"))?;
         PackageLock::recover_text(text, limits)
             .map(|lock| Self {
                 lock,
                 approved_digest: expected,
             })
-            .map_err(|e| e.to_string())
+            .map_err(|error| error.to_string())
     }
 
     /// The host pin checked against the same bytes from which this installation
@@ -171,9 +181,9 @@ fn decode_hex_digest_ignore_case(text: &str) -> Option<[u8; 32]> {
     }
     let mut digest = [0u8; 32];
     let (pairs, _) = bytes.as_chunks::<2>();
-    for (slot, &[hi, lo]) in digest.iter_mut().zip(pairs) {
-        let high = ascii_hex_nibble(hi)?;
-        let low = ascii_hex_nibble(lo)?;
+    for (slot, &[high_nibble, low_nibble]) in digest.iter_mut().zip(pairs) {
+        let high = ascii_hex_nibble(high_nibble)?;
+        let low = ascii_hex_nibble(low_nibble)?;
         *slot = (high << 4) | low;
     }
     Some(digest)

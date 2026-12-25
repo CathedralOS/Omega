@@ -102,22 +102,23 @@ impl PreparedTwoAddressPreferences {
             domain_of.get(id.0 as usize).copied().unwrap_or(NO_DOMAIN)
         };
         let raw_edges = &mut self.raw_edges;
-        let mut push_edge = |a: VirtualRegisterId, b: VirtualRegisterId, weight: i16| {
-            if a == b {
+        let mut push_edge = |first: VirtualRegisterId, second: VirtualRegisterId, weight: i16| {
+            if first == second {
                 return;
             }
-            let da = lookup(a);
-            let db = lookup(b);
-            if da == NO_DOMAIN && db == NO_DOMAIN {
+            let first_domain = lookup(first);
+            let second_domain = lookup(second);
+            if first_domain == NO_DOMAIN && second_domain == NO_DOMAIN {
                 return;
             }
-            if da != NO_DOMAIN
-                && db != NO_DOMAIN
-                && (da == db || conflicts.constrained(da as usize, db as usize))
+            if first_domain != NO_DOMAIN
+                && second_domain != NO_DOMAIN
+                && (first_domain == second_domain
+                    || conflicts.constrained(first_domain as usize, second_domain as usize))
             {
                 return;
             }
-            raw_edges.push((a, da, b, db, weight));
+            raw_edges.push((first, first_domain, second, second_domain, weight));
         };
 
         for block in &function.blocks {
@@ -146,8 +147,12 @@ impl PreparedTwoAddressPreferences {
                             | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
                             | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
                             | SelectedInstructionKind::BitwiseXorI64Immediate { .. } => {
-                                if let [src, dst] = instruction.operands.as_slice() {
-                                    push_edge(src.virtual_register, dst.virtual_register, scale);
+                                if let [source, destination] = instruction.operands.as_slice() {
+                                    push_edge(
+                                        source.virtual_register,
+                                        destination.virtual_register,
+                                        scale,
+                                    );
                                 }
                             }
                             SelectedInstructionKind::BitwiseAndI64
@@ -155,12 +160,16 @@ impl PreparedTwoAddressPreferences {
                             | SelectedInstructionKind::BitwiseXorI64
                             | SelectedInstructionKind::ExactMultiplyI64 { .. }
                             | SelectedInstructionKind::WrappingMultiplyI64 => {
-                                if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                                    push_edge(lhs.virtual_register, dst.virtual_register, scale);
+                                if let [lhs, rhs, destination] = instruction.operands.as_slice() {
+                                    push_edge(
+                                        lhs.virtual_register,
+                                        destination.virtual_register,
+                                        scale,
+                                    );
                                     if rhs.virtual_register != lhs.virtual_register {
                                         push_edge(
                                             rhs.virtual_register,
-                                            dst.virtual_register,
+                                            destination.virtual_register,
                                             scale,
                                         );
                                     }
@@ -168,44 +177,52 @@ impl PreparedTwoAddressPreferences {
                             }
                             SelectedInstructionKind::ExactSubtractI64 { .. }
                             | SelectedInstructionKind::WrappingSubtractI64 => {
-                                if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                                    push_edge(lhs.virtual_register, dst.virtual_register, scale);
+                                if let [lhs, rhs, destination] = instruction.operands.as_slice() {
+                                    push_edge(
+                                        lhs.virtual_register,
+                                        destination.virtual_register,
+                                        scale,
+                                    );
                                     if rhs.virtual_register != lhs.virtual_register {
                                         push_edge(
                                             rhs.virtual_register,
-                                            dst.virtual_register,
+                                            destination.virtual_register,
                                             -scale,
                                         );
                                     }
                                 }
                             }
                             SelectedInstructionKind::SelectI64 { .. } => {
-                                if let [when_true, when_false, dst] =
+                                if let [when_true, when_false, destination] =
                                     instruction.operands.as_slice()
                                 {
                                     push_edge(
                                         when_false.virtual_register,
-                                        dst.virtual_register,
+                                        destination.virtual_register,
                                         2 * scale,
                                     );
                                     if when_true.virtual_register != when_false.virtual_register {
                                         push_edge(
                                             when_true.virtual_register,
-                                            dst.virtual_register,
+                                            destination.virtual_register,
                                             2 * scale,
                                         );
                                     }
                                 }
                             }
                             SelectedInstructionKind::ScalarFloatBinaryReg { .. } => {
-                                if let [lhs, rhs, dst] = instruction.operands.as_slice() {
-                                    push_edge(lhs.virtual_register, dst.virtual_register, scale);
+                                if let [lhs, rhs, destination] = instruction.operands.as_slice() {
+                                    push_edge(
+                                        lhs.virtual_register,
+                                        destination.virtual_register,
+                                        scale,
+                                    );
                                     if rhs.virtual_register != lhs.virtual_register {
                                         // `dst == rhs` emits a 2-`movapd` scratch swap and
                                         // blocks `lhs` from matching `dst`.
                                         push_edge(
                                             rhs.virtual_register,
-                                            dst.virtual_register,
+                                            destination.virtual_register,
                                             -2 * scale,
                                         );
                                     }
@@ -235,21 +252,27 @@ impl PreparedTwoAddressPreferences {
                             | SelectedInstructionKind::PackedMulAddI32x4Reg
                             | SelectedInstructionKind::PackedFmaF32x4Reg
                             | SelectedInstructionKind::PackedFmaF64x2Reg => {
-                                if let [a, b, acc, dst] = instruction.operands.as_slice() {
-                                    push_edge(acc.virtual_register, dst.virtual_register, scale);
-                                    if a.virtual_register != acc.virtual_register {
+                                if let [first, second, accumulator, destination] =
+                                    instruction.operands.as_slice()
+                                {
+                                    push_edge(
+                                        accumulator.virtual_register,
+                                        destination.virtual_register,
+                                        scale,
+                                    );
+                                    if first.virtual_register != accumulator.virtual_register {
                                         push_edge(
-                                            a.virtual_register,
-                                            dst.virtual_register,
+                                            first.virtual_register,
+                                            destination.virtual_register,
                                             -2 * scale,
                                         );
                                     }
-                                    if b.virtual_register != acc.virtual_register
-                                        && b.virtual_register != a.virtual_register
+                                    if second.virtual_register != accumulator.virtual_register
+                                        && second.virtual_register != first.virtual_register
                                     {
                                         push_edge(
-                                            b.virtual_register,
-                                            dst.virtual_register,
+                                            second.virtual_register,
+                                            destination.virtual_register,
                                             -2 * scale,
                                         );
                                     }
@@ -258,21 +281,27 @@ impl PreparedTwoAddressPreferences {
                             // AArch64 NEON `bsl.16b` overwrites its mask operand in place.
                             SelectedInstructionKind::PackedBitSelectF32x4Reg
                             | SelectedInstructionKind::PackedBitSelectI16x8Reg => {
-                                if let [mask, a, b, dst] = instruction.operands.as_slice() {
-                                    push_edge(mask.virtual_register, dst.virtual_register, scale);
-                                    if a.virtual_register != mask.virtual_register {
+                                if let [mask, first, second, destination] =
+                                    instruction.operands.as_slice()
+                                {
+                                    push_edge(
+                                        mask.virtual_register,
+                                        destination.virtual_register,
+                                        scale,
+                                    );
+                                    if first.virtual_register != mask.virtual_register {
                                         push_edge(
-                                            a.virtual_register,
-                                            dst.virtual_register,
+                                            first.virtual_register,
+                                            destination.virtual_register,
                                             -2 * scale,
                                         );
                                     }
-                                    if b.virtual_register != mask.virtual_register
-                                        && b.virtual_register != a.virtual_register
+                                    if second.virtual_register != mask.virtual_register
+                                        && second.virtual_register != first.virtual_register
                                     {
                                         push_edge(
-                                            b.virtual_register,
-                                            dst.virtual_register,
+                                            second.virtual_register,
+                                            destination.virtual_register,
                                             -2 * scale,
                                         );
                                     }
@@ -302,8 +331,8 @@ impl PreparedTwoAddressPreferences {
                 self.offsets[db as usize + 1] += 1;
             }
         }
-        for i in 0..domain_count {
-            self.offsets[i + 1] += self.offsets[i];
+        for domain_index in 0..domain_count {
+            self.offsets[domain_index + 1] += self.offsets[domain_index];
         }
         self.entries.resize(
             self.offsets[domain_count] as usize,
@@ -313,24 +342,24 @@ impl PreparedTwoAddressPreferences {
                 weight: 0,
             },
         );
-        for &(a, da, b, db, weight) in &self.raw_edges {
-            if da != NO_DOMAIN {
-                let c = &mut self.offsets[da as usize];
-                self.entries[*c as usize] = TwoAddressHint {
-                    partner: b,
-                    partner_domain: db,
+        for &(first, first_domain, second, second_domain, weight) in &self.raw_edges {
+            if first_domain != NO_DOMAIN {
+                let cursor = &mut self.offsets[first_domain as usize];
+                self.entries[*cursor as usize] = TwoAddressHint {
+                    partner: second,
+                    partner_domain: second_domain,
                     weight,
                 };
-                *c += 1;
+                *cursor += 1;
             }
-            if db != NO_DOMAIN {
-                let c = &mut self.offsets[db as usize];
-                self.entries[*c as usize] = TwoAddressHint {
-                    partner: a,
-                    partner_domain: da,
+            if second_domain != NO_DOMAIN {
+                let cursor = &mut self.offsets[second_domain as usize];
+                self.entries[*cursor as usize] = TwoAddressHint {
+                    partner: first,
+                    partner_domain: first_domain,
                     weight,
                 };
-                *c += 1;
+                *cursor += 1;
             }
         }
         self.offsets.copy_within(0..domain_count, 1);

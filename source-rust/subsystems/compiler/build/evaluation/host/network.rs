@@ -162,9 +162,9 @@ fn receive_reply(socket: &UdpSocket, destination: &mut [u8], maximum: u16) -> Re
         &mut heap_packet
     };
     match socket.recv(packet) {
-        Ok(n) if n <= limit => {
-            destination[..n].copy_from_slice(&packet[..n]);
-            Reply::Received(n)
+        Ok(byte_count) if byte_count <= limit => {
+            destination[..byte_count].copy_from_slice(&packet[..byte_count]);
+            Reply::Received(byte_count)
         }
         Ok(_) => Reply::TooLarge,
         // Winsock reports WSAEMSGSIZE instead of the truncated byte count.

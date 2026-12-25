@@ -149,15 +149,29 @@ pub fn may_overlap(
         if left == right {
             continue;
         }
-        if let (DescriptorPathSegment::Field(a), DescriptorPathSegment::Field(b)) = (left, right) {
-            return fields.intersects(*a, *b);
+        if let (
+            DescriptorPathSegment::Field(left_field),
+            DescriptorPathSegment::Field(right_field),
+        ) = (left, right)
+        {
+            return fields.intersects(*left_field, *right_field);
         }
         match (*left, *right) {
             // Empty or inverted ranges (`start >= end`) fail closed as overlapping.
             (
-                DescriptorPathSegment::FixedRange { start: a, end: b },
-                DescriptorPathSegment::FixedRange { start: c, end: d },
-            ) => return a >= b || c >= d || a < d && c < b,
+                DescriptorPathSegment::FixedRange {
+                    start: left_start,
+                    end: left_end,
+                },
+                DescriptorPathSegment::FixedRange {
+                    start: right_start,
+                    end: right_end,
+                },
+            ) => {
+                return left_start >= left_end
+                    || right_start >= right_end
+                    || left_start < right_end && right_start < left_end;
+            }
             (
                 DescriptorPathSegment::FixedRange { start, end },
                 DescriptorPathSegment::FixedIndex(index),

@@ -428,7 +428,7 @@ fn plan_with_scratch(
     for (position, row) in function.instructions_and_terminators().enumerate() {
         let pos_u32 = u32::try_from(position)
             .ok()
-            .filter(|&pos| pos != NO_DEFINITION)?;
+            .filter(|&row_position| row_position != NO_DEFINITION)?;
         for value in row.vreg_uses() {
             let slot = uses.get_mut(value.0 as usize)?;
             *slot = slot.checked_add(1)?;

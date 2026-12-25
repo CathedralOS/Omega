@@ -103,12 +103,15 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             let callee = module
                 .machine(callee)
                 .ok_or_else(|| fault(caller.id, site, "nominal call has no exact callee"))?;
-            let result = operation.result.as_structural().map(|r| ResultType {
-                storage: r.structural_type,
-                multiplicity: r.multiplicity,
-                qualifications: &r.qualifications,
-                projected: &r.projected_qualifications,
-            });
+            let result = operation
+                .result
+                .as_structural()
+                .map(|result_type| ResultType {
+                    storage: result_type.structural_type,
+                    multiplicity: result_type.multiplicity,
+                    qualifications: &result_type.qualifications,
+                    projected: &result_type.projected_qualifications,
+                });
             observed += NominalSite {
                 caller,
                 site,
@@ -139,11 +142,11 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 callee,
                 edge,
             )?;
-            let result = caller.result.structural().map(|r| ResultType {
-                storage: r.structural_type,
-                multiplicity: r.multiplicity,
-                qualifications: &r.qualifications,
-                projected: &r.projected_qualifications,
+            let result = caller.result.structural().map(|result_type| ResultType {
+                storage: result_type.structural_type,
+                multiplicity: result_type.multiplicity,
+                qualifications: &result_type.qualifications,
+                projected: &result_type.projected_qualifications,
             });
             observed += NominalSite {
                 caller,
@@ -246,12 +249,12 @@ impl NominalSite<'_> {
             let actual = self.result.as_ref();
             (
                 CallTypePosition::Result,
-                actual.map(|r| r.storage),
+                actual.map(|result_type| result_type.storage),
                 formal.structural_type,
-                actual.is_some_and(|r| {
-                    r.multiplicity == formal.multiplicity
-                        && r.qualifications == formal.qualifications
-                        && r.projected == formal.projected_qualifications
+                actual.is_some_and(|result_type| {
+                    result_type.multiplicity == formal.multiplicity
+                        && result_type.qualifications == formal.qualifications
+                        && result_type.projected == formal.projected_qualifications
                 }),
             )
         });

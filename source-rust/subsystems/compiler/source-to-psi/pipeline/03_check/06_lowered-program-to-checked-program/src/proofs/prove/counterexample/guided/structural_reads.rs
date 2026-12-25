@@ -33,10 +33,10 @@ where
                 resolved.push(ResolvedReadSegment::Referent);
             }
             semantic_vocabulary::ScalarReadProjection::Index(index_term) => {
-                let (ty, val) = index_term
+                let (ty, index_value) = index_term
                     .integer_value()
                     .or_else(|| known_scalar_literal_with(index_term, values)?.integer_value())?;
-                resolved.push(ResolvedReadSegment::Index(ty, val));
+                resolved.push(ResolvedReadSegment::Index(ty, index_value));
             }
             semantic_vocabulary::ScalarReadProjection::Extent
             | semantic_vocabulary::ScalarReadProjection::Alignment => return None,
@@ -58,8 +58,8 @@ pub(super) fn resolve_closed_read_path(
                 resolved.push(ResolvedReadSegment::Referent);
             }
             semantic_vocabulary::ScalarReadProjection::Index(index_term) => {
-                let (ty, val) = index_term.integer_value()?;
-                resolved.push(ResolvedReadSegment::Index(ty, val));
+                let (ty, index_value) = index_term.integer_value()?;
+                resolved.push(ResolvedReadSegment::Index(ty, index_value));
             }
             semantic_vocabulary::ScalarReadProjection::Extent
             | semantic_vocabulary::ScalarReadProjection::Alignment => return None,
@@ -77,7 +77,7 @@ pub(super) fn find_read_value(
     reads
         .iter()
         .find(|(key, _)| key.root == root && key.scalar_type == scalar_type && key.path == path)
-        .map(|(_, val)| val.clone())
+        .map(|(_, value)| value.clone())
 }
 
 pub(super) fn term_has_structural_read(term: &ScalarTerm) -> bool {
@@ -155,8 +155,10 @@ fn proposition_has_structural_read_bounded(prop: &Proposition, depth: u8) -> boo
             proposition_has_structural_read_bounded(premise, depth - 1)
                 || proposition_has_structural_read_bounded(conclusion, depth - 1)
         }
-        Proposition::Equal(a, b) | Proposition::LessThan(a, b) | Proposition::LessOrEqual(a, b) => {
-            term_has_structural_read(a) || term_has_structural_read(b)
+        Proposition::Equal(left, right)
+        | Proposition::LessThan(left, right)
+        | Proposition::LessOrEqual(left, right) => {
+            term_has_structural_read(left) || term_has_structural_read(right)
         }
         Proposition::Truth
         | Proposition::Falsehood

@@ -120,7 +120,7 @@ impl ProgramGrant {
         let (readable, writable) = canonicalize_grant_files(&logical_path, readable, writable)?;
         let timeout_ms = validate_timeout(&logical_path, timeout)?;
         let image = build_program_launch::ReviewedProgram::capture(executable)
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+            .map_err(|error| format!("cannot bind `{logical_path}`: {error}"))?;
         let meaning = build_consent::RestrictedProgramLaunch {
             logical_path: logical_path.into(),
             image_sha256: image.image_sha256(),
@@ -426,16 +426,18 @@ pub struct ForwardedProgramFiles {
 }
 
 impl std::fmt::Debug for ForwardedProgramFiles {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         struct InputPaths<'a>(&'a [(Vec<u8>, Arc<[u8]>)]);
         impl std::fmt::Debug for InputPaths<'_> {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.debug_list()
+            fn fmt(&self, inner_formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                inner_formatter
+                    .debug_list()
                     .entries(self.0.iter().map(|(path, _)| path))
                     .finish()
             }
         }
-        f.debug_struct("ForwardedProgramFiles")
+        formatter
+            .debug_struct("ForwardedProgramFiles")
             .field("inputs", &InputPaths(&self.initial))
             .field("has_output", &self.output.is_some())
             .finish()
@@ -471,7 +473,9 @@ fn canonicalize_grant_files(
     }
     readable.sort();
     writable.sort();
-    if readable.windows(2).any(|p| p[0] == p[1]) || writable.windows(2).any(|p| p[0] == p[1]) {
+    if readable.windows(2).any(|pair| pair[0] == pair[1])
+        || writable.windows(2).any(|pair| pair[0] == pair[1])
+    {
         return Err(format!("duplicate resource for `{logical_path}`"));
     }
     Ok((readable, writable))
@@ -483,7 +487,7 @@ fn validate_timeout(logical_path: &str, timeout: Option<Duration>) -> Result<u64
         .unwrap_or(u128::from(DEFAULT_PROGRAM_TIMEOUT_MS));
     u64::try_from(millis)
         .ok()
-        .filter(|n| (1..=MAX_PROGRAM_TIMEOUT_MS).contains(n))
+        .filter(|millis| (1..=MAX_PROGRAM_TIMEOUT_MS).contains(millis))
         .ok_or_else(|| {
             format!(
                 "program `{logical_path}` timeout is outside the host's 1..{MAX_PROGRAM_TIMEOUT_MS} millisecond budget"

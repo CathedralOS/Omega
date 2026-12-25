@@ -166,7 +166,7 @@ impl MachineOffsetTable {
         self.sparse
             .binary_search_by_key(&machine, |&(id, _)| id)
             .ok()
-            .map(|idx| self.sparse[idx].1)
+            .map(|index| self.sparse[index].1)
     }
 
     #[inline]
@@ -424,10 +424,10 @@ fn direct_tail_call_trampolines(
         let mut hops = 0usize;
         let mut cycled = current == start;
         while !cycled {
-            let Ok(idx) = raw.binary_search_by_key(&current, |&(machine, _)| machine) else {
+            let Ok(index) = raw.binary_search_by_key(&current, |&(machine, _)| machine) else {
                 break;
             };
-            let next = raw[idx].1;
+            let next = raw[index].1;
             hops += 1;
             if next == start || hops > raw.len() {
                 cycled = true;
@@ -448,7 +448,7 @@ fn resolve_trampoline_target(
 ) -> MachineId {
     trampolines
         .binary_search_by_key(&callee, |&(machine, _)| machine)
-        .map_or(callee, |idx| trampolines[idx].1)
+        .map_or(callee, |index| trampolines[index].1)
 }
 
 mod place;

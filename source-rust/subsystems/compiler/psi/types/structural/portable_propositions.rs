@@ -90,7 +90,8 @@ where
         }
         if let Some(identity_idx) = found
             && identity_idx != TerminalIdentityIndex::ABSENT
-            && let Some(identity) = (self.identity_text)(identity_idx).filter(|s| !s.is_empty())
+            && let Some(identity) =
+                (self.identity_text)(identity_idx).filter(|text| !text.is_empty())
         {
             self.byte(1);
             self.string(identity);
@@ -114,7 +115,11 @@ where
                     if count > 1 {
                         break;
                     }
-                    found = Some((owner.identity, case.map(|c| c.identity), field.identity));
+                    found = Some((
+                        owner.identity,
+                        case.map(|case_decl| case_decl.identity),
+                        field.identity,
+                    ));
                 }
             }
             if count > 1 {
@@ -123,8 +128,8 @@ where
         }
         if count == 1
             && let Some((owner_idx, case_idx, field_idx)) = found
-            && let Some(owner_id) = (self.identity_text)(owner_idx).filter(|s| !s.is_empty())
-            && let Some(field_id) = (self.identity_text)(field_idx).filter(|s| !s.is_empty())
+            && let Some(owner_id) = (self.identity_text)(owner_idx).filter(|text| !text.is_empty())
+            && let Some(field_id) = (self.identity_text)(field_idx).filter(|text| !text.is_empty())
         {
             match case_idx {
                 None => {
@@ -134,7 +139,8 @@ where
                     return true;
                 }
                 Some(case_idx) => {
-                    if let Some(case_id) = (self.identity_text)(case_idx).filter(|s| !s.is_empty())
+                    if let Some(case_id) =
+                        (self.identity_text)(case_idx).filter(|text| !text.is_empty())
                     {
                         self.byte(2);
                         self.string(owner_id);
@@ -172,8 +178,8 @@ where
         }
         if count == 1
             && let Some((owner_idx, case_idx)) = found
-            && let Some(owner_id) = (self.identity_text)(owner_idx).filter(|s| !s.is_empty())
-            && let Some(case_id) = (self.identity_text)(case_idx).filter(|s| !s.is_empty())
+            && let Some(owner_id) = (self.identity_text)(owner_idx).filter(|text| !text.is_empty())
+            && let Some(case_id) = (self.identity_text)(case_idx).filter(|text| !text.is_empty())
         {
             self.byte(1);
             self.string(owner_id);

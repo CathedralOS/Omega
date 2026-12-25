@@ -23,13 +23,13 @@ pub(super) fn insert_module_late_vzeroupper(
         .packed_copy_256_reg
         .and_then(|key| environment.constraint(key))
         .and_then(|row| row.operands.first())
-        .map(|op| op.class)
+        .map(|operand| operand.class)
     else {
         return;
     };
 
-    let n = functions.len();
-    if n == 0 {
+    let function_count_local = functions.len();
+    if function_count_local == 0 {
         return;
     }
 
@@ -67,7 +67,7 @@ pub(super) fn insert_module_late_vzeroupper(
             index
                 .binary_search_by_key(&machine, |&(id, _)| id)
                 .ok()
-                .map(|pos| index[pos].1)
+                .map(|position| index[position].1)
         } else {
             machine_ids.binary_search(&machine).ok()
         }
@@ -80,8 +80,8 @@ pub(super) fn insert_module_late_vzeroupper(
         let mut indirect = false;
         for block in &func.blocks {
             for inst in &block.instructions {
-                if let Some(m) = direct_call_target(&inst.kind)
-                    && let Some(callee_idx) = lookup_machine(m)
+                if let Some(machine_id) = direct_call_target(&inst.kind)
+                    && let Some(callee_idx) = lookup_machine(machine_id)
                 {
                     direct.push(callee_idx);
                 } else if is_indirect_callable_call(&inst.kind) {
@@ -89,8 +89,8 @@ pub(super) fn insert_module_late_vzeroupper(
                 }
             }
             let term = terminator_instruction(&block.terminator);
-            if let Some(m) = direct_call_target(&term.kind)
-                && let Some(callee_idx) = lookup_machine(m)
+            if let Some(machine_id) = direct_call_target(&term.kind)
+                && let Some(callee_idx) = lookup_machine(machine_id)
             {
                 direct.push(callee_idx);
                 if matches!(term.kind, SelectedInstructionKind::TailCall { .. }) {
@@ -104,19 +104,25 @@ pub(super) fn insert_module_late_vzeroupper(
     };
     let per_func_edges: Vec<(Vec<usize>, Vec<usize>, bool)> =
         functions.iter().map(extract_edges).collect();
-    let total_direct: usize = per_func_edges.iter().map(|(d, _, _)| d.len()).sum();
-    let total_tail: usize = per_func_edges.iter().map(|(_, t, _)| t.len()).sum();
-    let mut direct_callee_offsets = Vec::with_capacity(n + 1);
+    let total_direct: usize = per_func_edges
+        .iter()
+        .map(|(direct_edges, _, _)| direct_edges.len())
+        .sum();
+    let total_tail: usize = per_func_edges
+        .iter()
+        .map(|(_, tail_edges, _)| tail_edges.len())
+        .sum();
+    let mut direct_callee_offsets = Vec::with_capacity(function_count_local + 1);
     let mut direct_callee_targets: Vec<usize> = Vec::with_capacity(total_direct);
-    let mut tail_callee_offsets = Vec::with_capacity(n + 1);
+    let mut tail_callee_offsets = Vec::with_capacity(function_count_local + 1);
     let mut tail_callee_targets: Vec<usize> = Vec::with_capacity(total_tail);
-    for (i, (direct, tail, indirect)) in per_func_edges.into_iter().enumerate() {
+    for (func_index, (direct, tail, indirect)) in per_func_edges.into_iter().enumerate() {
         direct_callee_offsets.push(direct_callee_targets.len());
         tail_callee_offsets.push(tail_callee_targets.len());
         direct_callee_targets.extend(direct);
         tail_callee_targets.extend(tail);
         if indirect {
-            may_dirty_ymm[i] = true;
+            may_dirty_ymm[func_index] = true;
         }
     }
     direct_callee_offsets.push(direct_callee_targets.len());
@@ -124,7 +130,7 @@ pub(super) fn insert_module_late_vzeroupper(
 
     if !direct_callee_targets.is_empty() {
         propagate_dirty_ymm_backward_bfs(
-            n,
+            function_count_local,
             &direct_callee_offsets,
             &direct_callee_targets,
             &mut may_dirty_ymm,
@@ -137,30 +143,30 @@ pub(super) fn insert_module_late_vzeroupper(
     //    execution roots are absent (standalone unit tests), assume all functions
     //    may return to foreign code.
     debug_assert_eq!(functions.len(), facts.len());
-    let mut returns_to_foreign = vec![false; n];
+    let mut returns_to_foreign = vec![false; function_count_local];
     if let Some(contracts) = contracts
         && let Some(execution) = contracts.execution()
     {
-        let mut has_internal_caller = vec![false; n];
+        let mut has_internal_caller = vec![false; function_count_local];
         for &callee_idx in &direct_callee_targets {
             has_internal_caller[callee_idx] = true;
         }
         let roots = &execution.callable_invocations().roots;
-        for (i, func) in functions.iter().enumerate() {
+        for (func_index, func) in functions.iter().enumerate() {
             let is_root = roots.binary_search(&func.machine).is_ok()
                 || func.machine == execution.roots().entry
-                || !has_internal_caller[i];
+                || !has_internal_caller[func_index];
             let is_asm_entry = contracts.function_abi(func.machine).is_some_and(|abi| {
                 abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
             });
-            let win64_entry = facts[i].external_win64;
+            let win64_entry = facts[func_index].external_win64;
             if is_root || is_asm_entry || win64_entry {
-                returns_to_foreign[i] = true;
+                returns_to_foreign[func_index] = true;
             }
         }
         if !tail_callee_targets.is_empty() {
             propagate_foreign_returns_forward_bfs(
-                n,
+                function_count_local,
                 &tail_callee_offsets,
                 &tail_callee_targets,
                 &mut returns_to_foreign,
@@ -185,8 +191,8 @@ pub(super) fn insert_module_late_vzeroupper(
         contracts,
         Some(vec256_class),
     );
-    let mut all_callers_avx_proven = vec![true; n];
-    for caller_idx in 0..n {
+    let mut all_callers_avx_proven = vec![true; function_count_local];
+    for caller_idx in 0..function_count_local {
         if !entry_avx_proven[caller_idx] {
             let start = direct_callee_offsets[caller_idx];
             let end = direct_callee_offsets[caller_idx + 1];
@@ -195,14 +201,18 @@ pub(super) fn insert_module_late_vzeroupper(
             }
         }
     }
-    let emit_before_return: Vec<bool> = (0..n)
-        .map(|i| returns_to_foreign[i] || !entry_avx_proven[i] || !all_callers_avx_proven[i])
+    let emit_before_return: Vec<bool> = (0..function_count_local)
+        .map(|func_index| {
+            returns_to_foreign[func_index]
+                || !entry_avx_proven[func_index]
+                || !all_callers_avx_proven[func_index]
+        })
         .collect();
 
     let gpr_class = environment
         .constraint(keys.copy_i64)
         .and_then(|row| row.operands.first())
-        .map(|op| op.class);
+        .map(|operand| operand.class);
     // A non-AVX-proven callee requires Clean upper YMM on entry if it touches
     // non-GPR registers (legacy SSE body or Win64 `movups` prologue/epilogue)
     // or if it (transitively) calls foreign/indirect/legacy-SSE code, because a
@@ -210,39 +220,39 @@ pub(super) fn insert_module_late_vzeroupper(
     // An AVX-proven callee never requires Clean entry from its caller: its own
     // prologue/body/epilogue is 100% VEX, and if it may enter Dirty it will
     // clean before any foreign/indirect/legacy-SSE call it makes.
-    let mut callee_requires_clean_entry: Vec<bool> = (0..n)
-        .map(|i| {
+    let mut callee_requires_clean_entry: Vec<bool> = (0..function_count_local)
+        .map(|func_index| {
             // A pure-GPR function never dirties upper YMM itself or via any
             // callee it calls. If entering it Dirty would force it to emit
             // `vzeroupper` (before a return or foreign/indirect call), require
             // Clean entry instead so Clean callers pay zero `vzeroupper`s and
             // pure-GPR helpers stay completely free of `vzeroupper`.
-            if !may_dirty_ymm[i]
-                && (emit_before_return[i]
-                    || functions[i]
+            if !may_dirty_ymm[func_index]
+                && (emit_before_return[func_index]
+                    || functions[func_index]
                         .instructions()
                         .any(|inst| needs_vzeroupper_before_inst(&inst.kind)))
             {
                 return true;
             }
-            if entry_avx_proven[i] {
+            if entry_avx_proven[func_index] {
                 return false;
             }
-            let touches_non_gpr = functions[i]
+            let touches_non_gpr = functions[func_index]
                 .virtual_registers
                 .iter()
                 .any(|vr| gpr_class.is_none_or(|gpr| vr.class != gpr));
             // A Win64 caller of a private machine saves XMM6..15 even
             // when its own body has no vector values. Without an AVX entry
             // proof those prologue stores are legacy SSE instructions.
-            let saves_xmm_for_call = facts[i].external_win64
-                && functions[i].calls.iter().any(|site| {
+            let saves_xmm_for_call = facts[func_index].external_win64
+                && functions[func_index].calls.iter().any(|site| {
                     site.call.call_plan.policy == calling_conventions::CallingPolicy::SystemVAMD64
                 });
             if touches_non_gpr || saves_xmm_for_call {
                 return true;
             }
-            functions[i]
+            functions[func_index]
                 .instructions()
                 .any(|inst| needs_vzeroupper_before_inst(&inst.kind))
         })
@@ -251,7 +261,7 @@ pub(super) fn insert_module_late_vzeroupper(
         let mut changed = true;
         while changed {
             changed = false;
-            for caller_idx in 0..n {
+            for caller_idx in 0..function_count_local {
                 if entry_avx_proven[caller_idx] || callee_requires_clean_entry[caller_idx] {
                     continue;
                 }
@@ -272,12 +282,12 @@ pub(super) fn insert_module_late_vzeroupper(
     // a Dirty caller skipped VZeroUpper before calling them. Such callees run
     // with `UpperYmmState::Dirty` at entry so any foreign/indirect/legacy-SSE
     // call inside them is cleaned before crossing the boundary.
-    let mut may_enter_dirty = vec![false; n];
+    let mut may_enter_dirty = vec![false; function_count_local];
     if !direct_callee_targets.is_empty() {
         let mut changed = true;
         while changed {
             changed = false;
-            for caller_idx in 0..n {
+            for caller_idx in 0..function_count_local {
                 if !may_dirty_ymm[caller_idx] && !may_enter_dirty[caller_idx] {
                     continue;
                 }
@@ -368,11 +378,14 @@ pub(super) fn insert_late_vzeroupper(
     let mut next_inst_id = function
         .blocks
         .iter()
-        .flat_map(|b| {
-            b.instructions
+        .flat_map(|block| {
+            block
+                .instructions
                 .iter()
-                .map(|i| i.id.0)
-                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+                .map(|inst| inst.id.0)
+                .chain(std::iter::once(
+                    terminator_instruction(&block.terminator).id.0,
+                ))
         })
         .max()
         .unwrap_or(0)
@@ -380,7 +393,7 @@ pub(super) fn insert_late_vzeroupper(
     let mut next_block_id = function
         .blocks
         .iter()
-        .map(|b| b.id.0)
+        .map(|block| block.id.0)
         .max()
         .unwrap_or(0)
         .saturating_add(1);
@@ -565,7 +578,7 @@ pub(super) fn insert_late_vzeroupper(
                     .instructions
                     .push(make_vzeroupper(&mut next_inst_id));
                 if has_settlements && settled_blocks.contains(pred_block.id.0) {
-                    let mut pos_map: Vec<u32> = (0..old_len).map(|i| i as u32).collect();
+                    let mut pos_map: Vec<u32> = (0..old_len).map(|index| index as u32).collect();
                     pos_map.push((old_len + 1) as u32);
                     settlement_remaps.push((pred_block.id, pos_map));
                 }
@@ -618,9 +631,9 @@ pub(super) fn insert_late_vzeroupper(
                             out.insert(save_index, make_vzeroupper(&mut next_inst_id));
                             if track_settlement {
                                 let threshold = save_index as u32;
-                                for p in &mut pos_map[..old_idx] {
-                                    if *p >= threshold {
-                                        *p += 1;
+                                for position in &mut pos_map[..old_idx] {
+                                    if *position >= threshold {
+                                        *position += 1;
                                     }
                                 }
                             }

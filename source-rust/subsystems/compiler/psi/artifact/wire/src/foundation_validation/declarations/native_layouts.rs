@@ -29,7 +29,9 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     loop {
         match (expected.next(), observed.next()) {
             (None, None) => break,
-            (Some(exp), Some(obs)) if exp == obs && !prev.is_some_and(|p| p >= obs) => {
+            (Some(exp), Some(obs))
+                if exp == obs && !prev.is_some_and(|previous| previous >= obs) =>
+            {
                 prev = Some(obs);
             }
             _ => {

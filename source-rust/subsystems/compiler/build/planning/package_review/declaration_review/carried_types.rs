@@ -107,16 +107,16 @@ impl ArenaHandleVisitedSet {
 
     /// Returns `true` if `(arena_index, generation)` was newly inserted.
     fn insert(&mut self, arena_index: u32, generation: u32) -> bool {
-        let idx = arena_index as usize;
+        let slot_index = arena_index as usize;
         // Offset by 1 so `generation == 0` is distinct from the unvisited sentinel `0`.
         let stamp = u64::from(generation) + 1;
-        if idx >= self.generations.len() {
-            self.generations.resize(idx + 1, 0);
+        if slot_index >= self.generations.len() {
+            self.generations.resize(slot_index + 1, 0);
         }
-        if self.generations[idx] == stamp {
+        if self.generations[slot_index] == stamp {
             return false;
         }
-        self.generations[idx] = stamp;
+        self.generations[slot_index] = stamp;
         true
     }
 }

@@ -124,10 +124,10 @@ fn compare_root_request(
         ) => l_root.cmp(r_root).then_with(|| l_ctx.cmp(r_ctx)),
         (ExternalLocal { .. }, Git(_)) => std::cmp::Ordering::Less,
         (Git(_), ExternalLocal { .. }) => std::cmp::Ordering::Greater,
-        (Git(l), Git(r)) => l
+        (Git(left), Git(right)) => left
             .requested_locator()
-            .cmp(r.requested_locator())
-            .then_with(|| l.requested_revision().cmp(r.requested_revision())),
+            .cmp(right.requested_locator())
+            .then_with(|| left.requested_revision().cmp(right.requested_revision())),
     }
 }
 
@@ -607,13 +607,13 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                     }
                     let sources = &self.sources;
                     let target_root = &sources[insert_at].root_request;
-                    let pos = self.source_indices_by_root.partition_point(|&slot| {
+                    let position = self.source_indices_by_root.partition_point(|&slot| {
                         compare_root_request(&sources[slot as usize].root_request, target_root)
                             == std::cmp::Ordering::Less
                     });
                     self.source_indices_by_root.push(insert_at as u32);
-                    if pos < prior_len {
-                        self.source_indices_by_root[pos..].rotate_right(1);
+                    if position < prior_len {
+                        self.source_indices_by_root[position..].rotate_right(1);
                     }
                 }
                 Ok(acquired)

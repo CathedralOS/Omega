@@ -42,7 +42,7 @@ impl WorkspaceCatalogs {
         }
         let ordinal = u64::try_from(members.len())
             .ok()
-            .filter(|n| *n < FIRST_SNAPSHOT)
+            .filter(|member_id| *member_id < FIRST_SNAPSHOT)
             .ok_or_else(|| refuse("workspace member space exhausted"))?;
         let bytes =
             u64::try_from(path.len()).map_err(|_| refuse("workspace member path is too large"))?;

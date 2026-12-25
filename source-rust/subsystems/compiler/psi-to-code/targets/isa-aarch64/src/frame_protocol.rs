@@ -137,14 +137,14 @@ fn pairable_registers(first: Register, second: Register) -> bool {
     // `save_fregp`) encode directly within `[sp, #0..=504]`.
     matches!(
         (first, second),
-        (Register::X(a @ 19..=27), Register::X(b)) if b == a + 1
+        (Register::X(first_index @ 19..=27), Register::X(second_index)) if second_index == first_index + 1
     ) || matches!(
         (first, second),
-        (Register::X(a @ 19..=27), Register::X(30)) if (a - 19).is_multiple_of(2)
+        (Register::X(first_index @ 19..=27), Register::X(30)) if (first_index - 19).is_multiple_of(2)
     ) || matches!((first, second), (Register::X(29), Register::X(30)))
         || matches!(
             (first, second),
-            (Register::D(a @ 8..=14), Register::D(b)) if b == a + 1
+            (Register::D(first_index @ 8..=14), Register::D(second_index)) if second_index == first_index + 1
         )
 }
 

@@ -321,24 +321,26 @@ pub(super) fn equivalent_definitions(
         if same_leaf(left, right) {
             return true;
         }
-        let (Some(a), Some(b)) = (lookup(left), lookup(right)) else {
+        let (Some(left_record), Some(right_record)) = (lookup(left), lookup(right)) else {
             return false;
         };
-        if a.scalar_type != b.scalar_type
-            || a.token.operator != b.token.operator
-            || a.token.accepted_fact == b.token.accepted_fact
+        if left_record.scalar_type != right_record.scalar_type
+            || left_record.token.operator != right_record.token.operator
+            || left_record.token.accepted_fact == right_record.token.accepted_fact
         {
             return false;
         }
         match (
-            a.token.left_value,
-            a.token.right_value,
-            b.token.left_value,
-            b.token.right_value,
+            left_record.token.left_value,
+            left_record.token.right_value,
+            right_record.token.left_value,
+            right_record.token.right_value,
         ) {
             (Some(al), Some(ar), Some(bl), Some(br)) => {
                 (same_leaf(al, bl) && same_leaf(ar, br))
-                    || (a.token.operator.is_commutative() && same_leaf(al, br) && same_leaf(ar, bl))
+                    || (left_record.token.operator.is_commutative()
+                        && same_leaf(al, br)
+                        && same_leaf(ar, bl))
             }
             (Some(al), None, Some(bl), None) => same_leaf(al, bl),
             (None, None, None, None) => true,
@@ -351,9 +353,11 @@ pub(super) fn equivalent_definitions(
         actual.left_value,
         actual.right_value,
     ) {
-        (Some(a), Some(b), Some(x), Some(y)) => {
-            (same(a, x) && same(b, y))
-                || (expected.operator.is_commutative() && same(a, y) && same(b, x))
+        (Some(expected_left), Some(expected_right), Some(actual_left), Some(actual_right)) => {
+            (same(expected_left, actual_left) && same(expected_right, actual_right))
+                || (expected.operator.is_commutative()
+                    && same(expected_left, actual_right)
+                    && same(expected_right, actual_left))
         }
         _ => false,
     }

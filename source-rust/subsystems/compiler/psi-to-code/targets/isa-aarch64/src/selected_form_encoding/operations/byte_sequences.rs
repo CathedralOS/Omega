@@ -127,14 +127,18 @@ fn scan_layout(
             (None, Step::CmpReg(byte, count)),
             (None, Step::BCond(enc::HS, L::Fail)),
         ]);
-        for off in 1..=width {
-            let (lo, hi) = if off == 1 { (low, high) } else { (0x80, 0xBF) };
+        for offset in 1..=width {
+            let (low_bound, high_bound) = if offset == 1 {
+                (low, high)
+            } else {
+                (0x80, 0xBF)
+            };
             out.extend([
-                (None, Step::AddImm(byte, cursor, off)),
+                (None, Step::AddImm(byte, cursor, offset)),
                 (None, Step::LdrbReg(byte, base, byte)),
             ]);
-            out.extend(cmp_br(None, lo, enc::LO, L::Fail));
-            out.extend(cmp_br(None, hi, enc::HI, L::Fail));
+            out.extend(cmp_br(None, low_bound, enc::LO, L::Fail));
+            out.extend(cmp_br(None, high_bound, enc::HI, L::Fail));
         }
         out.extend([
             (None, Step::AddImm(cursor, cursor, width + 1)),
@@ -163,23 +167,23 @@ fn encode_codec_word(step: CodecStep, instruction_word_index: usize) -> Result<u
         CodecStep::Zero(rd) => enc::movz(rd, 0, 0),
         CodecStep::Copy(rd, rm) => enc::mov(rd, rm),
         CodecStep::ByteCount(rd, rn) => enc::ubfm(true, rd, rn, 0, 7),
-        CodecStep::SubOne(r) => enc::rri12(0xd100_0000, r, r, 1),
-        CodecStep::AddOne(r) => enc::rri12(0x9100_0000, r, r, 1),
+        CodecStep::SubOne(register) => enc::rri12(0xd100_0000, register, register, 1),
+        CodecStep::AddOne(register) => enc::rri12(0x9100_0000, register, register, 1),
         CodecStep::LoadByte(rd, rn, rm) => enc::rrr(0x3860_6800, rd, rn, rm),
         CodecStep::StoreByte(rt, rn, rm) => enc::rrr(0x3820_6800, rt, rn, rm),
-        CodecStep::SignByte(r) => enc::sbfm(true, r, r, 0, 7),
-        CodecStep::ShiftLeft8(r) => enc::ubfm(true, r, r, 56, 55),
-        CodecStep::ShiftRight8(r) => enc::ubfm(true, r, r, 8, 63),
+        CodecStep::SignByte(register) => enc::sbfm(true, register, register, 0, 7),
+        CodecStep::ShiftLeft8(register) => enc::ubfm(true, register, register, 56, 55),
+        CodecStep::ShiftRight8(register) => enc::ubfm(true, register, register, 8, 63),
         CodecStep::Or(rd, rm) => enc::rrr(0xaa00_0000, rd, rd, rm),
         CodecStep::Compare(rn, rm) => enc::cmp_reg(rn, rm),
-        CodecStep::TestSigned(rt, t) => {
-            0x3640_0000 | (branch_displacement(t, 14)? << 5) | (rt as u32)
+        CodecStep::TestSigned(rt, target) => {
+            0x3640_0000 | (branch_displacement(target, 14)? << 5) | (rt as u32)
         }
-        CodecStep::ZeroBranch(rt, t) => {
-            0xb400_0000 | (branch_displacement(t, 19)? << 5) | (rt as u32)
+        CodecStep::ZeroBranch(rt, target) => {
+            0xb400_0000 | (branch_displacement(target, 19)? << 5) | (rt as u32)
         }
-        CodecStep::LessBranch(t) => 0x5400_0003 | (branch_displacement(t, 19)? << 5),
-        CodecStep::Branch(t) => 0x1400_0000 | branch_displacement(t, 26)?,
+        CodecStep::LessBranch(target) => 0x5400_0003 | (branch_displacement(target, 19)? << 5),
+        CodecStep::Branch(target) => 0x1400_0000 | branch_displacement(target, 26)?,
     })
 }
 
@@ -198,39 +202,39 @@ pub(in crate::selected_form_encoding) fn try_encode(
             } else {
                 Fam::CopyBytes
             };
-            let [src, dst, count, cur, byte] =
+            let [source, destination, count, cursor, byte] =
                 match request_registers::<5>(physical, alternative, family, operands, 3) {
-                    Ok(r) => r,
-                    Err(e) => return Some(Err(e)),
+                    Ok(regs) => regs,
+                    Err(error) => return Some(Err(error)),
                 };
             // 8-byte word loop (ldr/str) followed by byte tail (ldrb/strb).
             // Exact multiples of 8 (e.g. 16-byte slice descriptors) skip the byte loop.
             let words = [
-                enc::movz(cur, 8, 0),     // 0: cur = 8 (end of first 8B chunk)
-                enc::cmp_reg(cur, count), // 1: cur vs count
-                enc::b_cond(enc::HI, 7),  // 2: if cur > count -> word_done (9)
+                enc::movz(cursor, 8, 0),     // 0: cur = 8 (end of first 8B chunk)
+                enc::cmp_reg(cursor, count), // 1: cur vs count
+                enc::b_cond(enc::HI, 7),     // 2: if cur > count -> word_done (9)
                 // word_loop (3):
-                enc::rri12(0xd100_0000, cur, cur, 8), // 3: cur -= 8
-                enc::rrr(0xf860_6800, byte, src, cur), // 4: ldr byte, [src, cur]
-                enc::rrr(0xf820_6800, byte, dst, cur), // 5: str byte, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 16), // 6: cur += 16
-                enc::cmp_reg(cur, count),             // 7: cur vs count
-                enc::b_cond(enc::LS, -5),             // 8: if cur <= count -> word_loop (3)
+                enc::rri12(0xd100_0000, cursor, cursor, 8), // 3: cur -= 8
+                enc::rrr(0xf860_6800, byte, source, cursor), // 4: ldr byte, [src, cur]
+                enc::rrr(0xf820_6800, byte, destination, cursor), // 5: str byte, [dst, cur]
+                enc::rri12(0x9100_0000, cursor, cursor, 16), // 6: cur += 16
+                enc::cmp_reg(cursor, count),                // 7: cur vs count
+                enc::b_cond(enc::LS, -5),                   // 8: if cur <= count -> word_loop (3)
                 // word_done (9):
-                enc::rri12(0xd100_0000, cur, cur, 8), // 9: cur -= 8 (actual offset copied)
-                enc::cmp_reg(cur, count),             // 10: cur vs count
-                enc::b_cond(enc::EQ, 6),              // 11: if cur == count -> done (17)
+                enc::rri12(0xd100_0000, cursor, cursor, 8), // 9: cur -= 8 (actual offset copied)
+                enc::cmp_reg(cursor, count),                // 10: cur vs count
+                enc::b_cond(enc::EQ, 6),                    // 11: if cur == count -> done (17)
                 // byte_loop (12):
-                enc::rrr(0x3860_6800, byte, src, cur), // 12: ldrb byte, [src, cur]
-                enc::rrr(0x3820_6800, byte, dst, cur), // 13: strb byte, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 1),  // 14: cur += 1
-                enc::cmp_reg(cur, count),              // 15: cur vs count
-                enc::b_cond(enc::NE, -4),              // 16: if cur != count -> byte_loop (12)
+                enc::rrr(0x3860_6800, byte, source, cursor), // 12: ldrb byte, [src, cur]
+                enc::rrr(0x3820_6800, byte, destination, cursor), // 13: strb byte, [dst, cur]
+                enc::rri12(0x9100_0000, cursor, cursor, 1),  // 14: cur += 1
+                enc::cmp_reg(cursor, count),                 // 15: cur vs count
+                enc::b_cond(enc::NE, -4), // 16: if cur != count -> byte_loop (12)
             ];
             let bytes = if kind == Kind::StreamingCopy {
                 let pair_word = |base, pointer: u8, scaled_offset: u32| {
                     base | (scaled_offset << 15)
-                        | ((cur as u32) << 10)
+                        | ((cursor as u32) << 10)
                         | ((pointer as u32) << 5)
                         | (byte as u32)
                 };
@@ -241,10 +245,10 @@ pub(in crate::selected_form_encoding) fn try_encode(
                     enc::b_cond(enc::EQ, 5), // 1 -> 6
                     enc::rri12(0xf100_0000, enc::ZR, count, 32),
                     enc::b_cond(enc::NE, 6), // 3 -> 9 (ordinary copy)
-                    pair_word(0xa940_0000, src, 2),
-                    pair_word(0xa800_0000, dst, 2),
-                    pair_word(0xa940_0000, src, 0),
-                    pair_word(0xa800_0000, dst, 0),
+                    pair_word(0xa940_0000, source, 2),
+                    pair_word(0xa800_0000, destination, 2),
+                    pair_word(0xa940_0000, source, 0),
+                    pair_word(0xa800_0000, destination, 0),
                     0x1400_0012, // 8 -> 26 (end)
                 ];
                 let mut bytes = enc::to_bytes(&prefix);
@@ -264,17 +268,17 @@ pub(in crate::selected_form_encoding) fn try_encode(
             )
         }
         Kind::VectorCopyBytes => {
-            let [src, dst, count, cur, byte] = match request_registers::<5>(
+            let [source, destination, count, cursor, byte] = match request_registers::<5>(
                 physical,
                 alternative,
                 Fam::VectorCopyBytes,
                 operands,
                 3,
             ) {
-                Ok(r) => r,
-                Err(e) => return Some(Err(e)),
+                Ok(regs) => regs,
+                Err(error) => return Some(Err(error)),
             };
-            let words = encode_vector_copy_bytes_words(src, dst, count, cur, byte);
+            let words = encode_vector_copy_bytes_words(source, destination, count, cursor, byte);
             let mut encoded = match nzcv_effects_encoding(
                 physical,
                 operands,
@@ -303,12 +307,12 @@ pub(in crate::selected_form_encoding) fn try_encode(
             return Some(Ok(encoded));
         }
         Kind::ZeroBytes => {
-            let [dst, count, cur] =
+            let [destination, count, cursor] =
                 match request_registers::<3>(physical, alternative, Fam::ZeroBytes, operands, 2) {
-                    Ok(r) => r,
-                    Err(e) => return Some(Err(e)),
+                    Ok(regs) => regs,
+                    Err(error) => return Some(Err(error)),
                 };
-            let words = encode_zero_bytes_words(dst, count, cur);
+            let words = encode_zero_bytes_words(destination, count, cursor);
             (
                 enc::to_bytes(&words),
                 2,
@@ -319,37 +323,37 @@ pub(in crate::selected_form_encoding) fn try_encode(
             )
         }
         Kind::CompareByteSequences => {
-            let [lb, lc, rb, rc, cur, lbyte, rbyte, res] = match request_registers::<8>(
+            let [lb, lc, rb, rc, cursor, lbyte, rbyte, result_register] = match request_registers::<8>(
                 physical,
                 alternative,
                 Fam::CompareByteSequences,
                 operands,
                 4,
             ) {
-                Ok(r) => r,
-                Err(e) => return Some(Err(e)),
+                Ok(regs) => regs,
+                Err(error) => return Some(Err(error)),
             };
             let plan = [
-                (None, Step::Zero(cur)),
+                (None, Step::Zero(cursor)),
                 (None, Step::Zero(lbyte)),
                 (None, Step::Zero(rbyte)),
-                (None, Step::Zero(res)),
+                (None, Step::Zero(result_register)),
                 (None, Step::CmpReg(lc, rc)),
                 (None, Step::BCond(enc::NE, CmpLabel::Done)),
                 (None, Step::Cbz(lc, CmpLabel::Equal)),
-                (Some(CmpLabel::Loop), Step::LdrbReg(lbyte, lb, cur)),
-                (None, Step::LdrbReg(rbyte, rb, cur)),
+                (Some(CmpLabel::Loop), Step::LdrbReg(lbyte, lb, cursor)),
+                (None, Step::LdrbReg(rbyte, rb, cursor)),
                 (None, Step::CmpReg(lbyte, rbyte)),
                 (None, Step::BCond(enc::NE, CmpLabel::Done)),
-                (None, Step::AddImm(cur, cur, 1)),
-                (None, Step::CmpReg(cur, lc)),
+                (None, Step::AddImm(cursor, cursor, 1)),
+                (None, Step::CmpReg(cursor, lc)),
                 (None, Step::BCond(enc::NE, CmpLabel::Loop)),
-                (Some(CmpLabel::Equal), Step::One(res)),
-                (Some(CmpLabel::Done), Step::Zero(cur)),
+                (Some(CmpLabel::Equal), Step::One(result_register)),
+                (Some(CmpLabel::Done), Step::Zero(cursor)),
             ];
             let bytes = match plan_words::assemble(&plan) {
-                Ok(b) => b,
-                Err(e) => return Some(Err(e)),
+                Ok(assembled) => assembled,
+                Err(error) => return Some(Err(error)),
             };
             (
                 bytes,
@@ -370,12 +374,12 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 operands,
                 2,
             ) {
-                Ok(r) => r,
-                Err(e) => return Some(Err(e)),
+                Ok(regs) => regs,
+                Err(error) => return Some(Err(error)),
             };
             let bytes = match plan_words::assemble(&scan_layout(predicate, regs)) {
-                Ok(b) => b,
-                Err(e) => return Some(Err(e)),
+                Ok(assembled) => assembled,
+                Err(error) => return Some(Err(error)),
             };
             (
                 bytes,
@@ -395,8 +399,8 @@ pub(in crate::selected_form_encoding) fn try_encode(
             };
             let regs = match request_registers::<6>(physical, alternative, family, operands, inputs)
             {
-                Ok(r) => r,
-                Err(e) => return Some(Err(e)),
+                Ok(regs) => regs,
+                Err(error) => return Some(Err(error)),
             };
             let mut words = enc::WordBuf::<48>::new();
             if load {
@@ -430,8 +434,8 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 ]);
                 for (instruction_word_index, step) in slow_steps.into_iter().enumerate() {
                     match encode_codec_word(step, instruction_word_index) {
-                        Ok(w) => words.push(w),
-                        Err(e) => return Some(Err(e)),
+                        Ok(word) => words.push(word),
+                        Err(error) => return Some(Err(error)),
                     }
                 }
             } else {
@@ -463,8 +467,8 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 ]);
                 for (instruction_word_index, step) in slow_steps.into_iter().enumerate() {
                     match encode_codec_word(step, instruction_word_index) {
-                        Ok(w) => words.push(w),
-                        Err(e) => return Some(Err(e)),
+                        Ok(word) => words.push(word),
+                        Err(error) => return Some(Err(error)),
                     }
                 }
             }
@@ -564,49 +568,49 @@ pub(crate) const fn encode_vector_copy_bytes_words(
 }
 
 /// Canonical 31-word (124-byte) AArch64 scalar `ZeroBytes` loop (`stp xzr, xzr`
-/// 32-byte loop + 16/8/1-byte tails). Preserves `dst` and `count`; clobbers
-/// only `cur` and `nzcv` (no vector registers touched).
-pub(super) fn encode_zero_bytes_words(dst: u8, count: u8, cur: u8) -> [u32; 31] {
-    let stp_xzr_neg32 = 0xa900_0000 | (0x7c_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
-    let stp_xzr_neg16 = 0xa900_0000 | (0x7e_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
+/// 32-byte loop + 16/8/1-byte tails). Preserves `destination` and `count`; clobbers
+/// only `cursor` and `nzcv` (no vector registers touched).
+pub(super) fn encode_zero_bytes_words(destination: u8, count: u8, cursor: u8) -> [u32; 31] {
+    let stp_xzr_neg32 = 0xa900_0000 | (0x7c_u32 << 15) | (31 << 10) | ((cursor as u32) << 5) | 31;
+    let stp_xzr_neg16 = 0xa900_0000 | (0x7e_u32 << 15) | (31 << 10) | ((cursor as u32) << 5) | 31;
     [
-        enc::movz(cur, 32, 0),    // 0: cur = 32
-        enc::cmp_reg(cur, count), // 1: cur vs count
-        enc::b_cond(enc::HI, 9),  // 2: if cur > count -> check16 (11)
+        enc::movz(cursor, 32, 0),    // 0: cur = 32
+        enc::cmp_reg(cursor, count), // 1: cur vs count
+        enc::b_cond(enc::HI, 9),     // 2: if cur > count -> check16 (11)
         // loop32 (3):
-        enc::rrr(0x8b00_0000, cur, cur, dst), // 3: add cur, cur, dst
-        stp_xzr_neg32,                        // 4: stp xzr, xzr, [cur, #-32]
-        stp_xzr_neg16,                        // 5: stp xzr, xzr, [cur, #-16]
-        enc::rrr(0xcb00_0000, cur, cur, dst), // 6: sub cur, cur, dst
+        enc::rrr(0x8b00_0000, cursor, cursor, destination), // 3: add cur, cur, dst
+        stp_xzr_neg32,                                      // 4: stp xzr, xzr, [cur, #-32]
+        stp_xzr_neg16,                                      // 5: stp xzr, xzr, [cur, #-16]
+        enc::rrr(0xcb00_0000, cursor, cursor, destination), // 6: sub cur, cur, dst
         // `adds` + `b.cs` catches u64 wraparound when `count` is near
         // `u64::MAX` so `cur <= count` cannot loop forever.
-        enc::rri12(0xb100_0000, cur, cur, 32), // 7: adds cur, cur, #32
-        enc::b_cond(enc::HS, 3),               // 8: b.cs check16 (11) on u64 wrap
-        enc::cmp_reg(cur, count),              // 9: cur vs count
-        enc::b_cond(enc::LS, -7),              // 10: if cur <= count -> loop32 (3)
+        enc::rri12(0xb100_0000, cursor, cursor, 32), // 7: adds cur, cur, #32
+        enc::b_cond(enc::HS, 3),                     // 8: b.cs check16 (11) on u64 wrap
+        enc::cmp_reg(cursor, count),                 // 9: cur vs count
+        enc::b_cond(enc::LS, -7),                    // 10: if cur <= count -> loop32 (3)
         // check16 (11): cur == off + 32
-        enc::rri12(0xd100_0000, cur, cur, 16), // 11: cur = off + 16
-        enc::cmp_reg(cur, count),              // 12: cur vs count
-        enc::b_cond(enc::HI, 5),               // 13: if cur > count -> check8 (18)
-        enc::rrr(0x8b00_0000, cur, cur, dst),  // 14: add cur, cur, dst
-        stp_xzr_neg16,                         // 15: stp xzr, xzr, [cur, #-16]
-        enc::rrr(0xcb00_0000, cur, cur, dst),  // 16: sub cur, cur, dst
-        enc::rri12(0x9100_0000, cur, cur, 16), // 17: cur = (off + 16) + 16
+        enc::rri12(0xd100_0000, cursor, cursor, 16), // 11: cur = off + 16
+        enc::cmp_reg(cursor, count),                 // 12: cur vs count
+        enc::b_cond(enc::HI, 5),                     // 13: if cur > count -> check8 (18)
+        enc::rrr(0x8b00_0000, cursor, cursor, destination), // 14: add cur, cur, dst
+        stp_xzr_neg16,                               // 15: stp xzr, xzr, [cur, #-16]
+        enc::rrr(0xcb00_0000, cursor, cursor, destination), // 16: sub cur, cur, dst
+        enc::rri12(0x9100_0000, cursor, cursor, 16), // 17: cur = (off + 16) + 16
         // check8 (18): cur == off + 16
-        enc::rri12(0xd100_0000, cur, cur, 8), // 18: cur = off + 8
-        enc::cmp_reg(cur, count),             // 19: cur vs count
-        enc::b_cond(enc::HI, 4),              // 20: if cur > count -> check1 (24)
-        enc::rri12(0xd100_0000, cur, cur, 8), // 21: cur = off
-        enc::rrr(0xf820_6800, enc::ZR, dst, cur), // 22: str xzr, [dst, cur]
-        enc::rri12(0x9100_0000, cur, cur, 16), // 23: cur = (off + 8) + 8
+        enc::rri12(0xd100_0000, cursor, cursor, 8), // 18: cur = off + 8
+        enc::cmp_reg(cursor, count),                // 19: cur vs count
+        enc::b_cond(enc::HI, 4),                    // 20: if cur > count -> check1 (24)
+        enc::rri12(0xd100_0000, cursor, cursor, 8), // 21: cur = off
+        enc::rrr(0xf820_6800, enc::ZR, destination, cursor), // 22: str xzr, [dst, cur]
+        enc::rri12(0x9100_0000, cursor, cursor, 16), // 23: cur = (off + 8) + 8
         // check1 (24): cur == off + 8
-        enc::rri12(0xd100_0000, cur, cur, 8), // 24: cur = off
-        enc::cmp_reg(cur, count),             // 25: cur vs count
-        enc::b_cond(enc::EQ, 5),              // 26: if cur == count -> done (31)
+        enc::rri12(0xd100_0000, cursor, cursor, 8), // 24: cur = off
+        enc::cmp_reg(cursor, count),                // 25: cur vs count
+        enc::b_cond(enc::EQ, 5),                    // 26: if cur == count -> done (31)
         // byte_loop (27):
-        enc::rrr(0x3820_6800, enc::ZR, dst, cur), // 27: strb wzr, [dst, cur]
-        enc::rri12(0x9100_0000, cur, cur, 1),     // 28: cur += 1
-        enc::cmp_reg(cur, count),                 // 29: cur vs count
-        enc::b_cond(enc::NE, -3),                 // 30: if cur != count -> byte_loop (27)
+        enc::rrr(0x3820_6800, enc::ZR, destination, cursor), // 27: strb wzr, [dst, cur]
+        enc::rri12(0x9100_0000, cursor, cursor, 1),          // 28: cur += 1
+        enc::cmp_reg(cursor, count),                         // 29: cur vs count
+        enc::b_cond(enc::NE, -3), // 30: if cur != count -> byte_loop (27)
     ]
 }

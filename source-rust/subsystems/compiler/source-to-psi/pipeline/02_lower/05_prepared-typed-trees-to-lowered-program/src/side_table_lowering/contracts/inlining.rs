@@ -525,7 +525,7 @@ pub(super) fn try_eval_const_int_expr(
         ExpressionNode::Integer(lit) => {
             let mag = lit.magnitude_u128()?;
             if lit.is_negative() {
-                i128::try_from(mag).ok().map(|v| -v)
+                i128::try_from(mag).ok().map(|signed_value| -signed_value)
             } else {
                 i128::try_from(mag).ok()
             }
@@ -548,14 +548,14 @@ pub(super) fn try_eval_const_int_expr(
             }
         }
         ExpressionNode::Binary(bin) => {
-            let l = try_eval_const_int_expr(context, scope, bin.left)?;
-            let r = try_eval_const_int_expr(context, scope, bin.right)?;
+            let left_value = try_eval_const_int_expr(context, scope, bin.left)?;
+            let right_value = try_eval_const_int_expr(context, scope, bin.right)?;
             match bin.operator {
-                BinaryOperator::Add => l.checked_add(r),
-                BinaryOperator::Subtract => l.checked_sub(r),
-                BinaryOperator::Multiply => l.checked_mul(r),
-                BinaryOperator::Divide if r != 0 => l.checked_div(r),
-                BinaryOperator::Modulo if r != 0 => l.checked_rem(r),
+                BinaryOperator::Add => left_value.checked_add(right_value),
+                BinaryOperator::Subtract => left_value.checked_sub(right_value),
+                BinaryOperator::Multiply => left_value.checked_mul(right_value),
+                BinaryOperator::Divide if right_value != 0 => left_value.checked_div(right_value),
+                BinaryOperator::Modulo if right_value != 0 => left_value.checked_rem(right_value),
                 _ => None,
             }
         }
@@ -569,7 +569,7 @@ pub(super) fn try_eval_const_bool_expr(
     expr_handle: ExpressionHandle,
 ) -> Option<bool> {
     match context.syntax.expressions.expression(expr_handle) {
-        ExpressionNode::Boolean(b) => Some(*b),
+        ExpressionNode::Boolean(value) => Some(*value),
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1
@@ -587,15 +587,15 @@ pub(super) fn try_eval_const_bool_expr(
             | BinaryOperator::LessOrEqual
             | BinaryOperator::Greater
             | BinaryOperator::GreaterOrEqual => {
-                let l = try_eval_const_int_expr(context, scope, bin.left)?;
-                let r = try_eval_const_int_expr(context, scope, bin.right)?;
+                let left_value = try_eval_const_int_expr(context, scope, bin.left)?;
+                let right_value = try_eval_const_int_expr(context, scope, bin.right)?;
                 Some(match bin.operator {
-                    BinaryOperator::Equal => l == r,
-                    BinaryOperator::NotEqual => l != r,
-                    BinaryOperator::Less => l < r,
-                    BinaryOperator::LessOrEqual => l <= r,
-                    BinaryOperator::Greater => l > r,
-                    BinaryOperator::GreaterOrEqual => l >= r,
+                    BinaryOperator::Equal => left_value == right_value,
+                    BinaryOperator::NotEqual => left_value != right_value,
+                    BinaryOperator::Less => left_value < right_value,
+                    BinaryOperator::LessOrEqual => left_value <= right_value,
+                    BinaryOperator::Greater => left_value > right_value,
+                    BinaryOperator::GreaterOrEqual => left_value >= right_value,
                     _ => unreachable!(),
                 })
             }
@@ -610,7 +610,7 @@ pub(super) fn try_eval_const_bool_expr(
             _ => None,
         },
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::LogicalNot => {
-            try_eval_const_bool_expr(context, scope, unary.operand).map(|b| !b)
+            try_eval_const_bool_expr(context, scope, unary.operand).map(|value| !value)
         }
         _ => None,
     }
@@ -720,7 +720,7 @@ fn bind_inlined_machine_type_params(
                     caller_scope
                         .type_param_bindings
                         .iter()
-                        .find(|(p, _)| *p == sym)
+                        .find(|(parameter_symbol, _)| *parameter_symbol == sym)
                         .map(|&(_, ty)| ty)
                 })
                 .or_else(|| {
@@ -736,7 +736,7 @@ fn bind_inlined_machine_type_params(
                     caller_scope
                         .type_param_bindings
                         .iter()
-                        .find(|(p, _)| *p == sym)
+                        .find(|(parameter_symbol, _)| *parameter_symbol == sym)
                         .map(|&(_, ty)| ty)
                 })
         } else {
@@ -862,28 +862,28 @@ pub(super) fn project_state_result(
                 return Ok(None);
             };
             let combined = match (true_prop, false_prop) {
-                (t, Proposition::Falsehood) => {
+                (true_branch, Proposition::Falsehood) => {
                     let mut parts = Vec::new();
                     push_flattened_conjunction(guard_prop, &mut parts);
-                    push_flattened_conjunction(t, &mut parts);
+                    push_flattened_conjunction(true_branch, &mut parts);
                     crate::canonical::conjunction(parts, machine_id)?
                 }
-                (Proposition::Truth, f) => {
+                (Proposition::Truth, false_branch) => {
                     let mut parts = Vec::new();
                     push_flattened_disjunction(guard_prop, &mut parts);
-                    push_flattened_disjunction(f, &mut parts);
+                    push_flattened_disjunction(false_branch, &mut parts);
                     crate::canonical::disjunction(parts, machine_id)?
                 }
-                (t, f) => {
-                    let pos = Proposition::Implication {
+                (true_branch, false_branch) => {
+                    let positive_implication = Proposition::Implication {
                         premise: Box::new(guard_prop.clone()),
-                        conclusion: Box::new(t),
+                        conclusion: Box::new(true_branch),
                     };
                     let neg = Proposition::Implication {
                         premise: Box::new(negate_proposition(guard_prop)),
-                        conclusion: Box::new(f),
+                        conclusion: Box::new(false_branch),
                     };
-                    crate::canonical::conjunction(vec![pos, neg], machine_id)?
+                    crate::canonical::conjunction(vec![positive_implication, neg], machine_id)?
                 }
             };
             Ok(Some(combined))
@@ -1145,8 +1145,12 @@ pub(super) fn inlined_argument_semantic_domain(
                 if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return inlined_argument_semantic_domain(context, &caller_scope, substituted);
                 }
-                if let Some(pos) = scope.formal_names.iter().position(|n| n.as_ref() == name) {
-                    return scope.formal_domains.get(pos).cloned().flatten();
+                if let Some(formal_index) = scope
+                    .formal_names
+                    .iter()
+                    .position(|formal_name| formal_name.as_ref() == name)
+                {
+                    return scope.formal_domains.get(formal_index).cloned().flatten();
                 }
             } else if idents.len() == 2
                 && idents[0].as_str(context.syntax) == "self"
@@ -1299,8 +1303,10 @@ pub(super) fn bind_definition_type_params(
             if let Some(sym) = context
                 .resolved
                 .type_symbol(context.dense_index, argument.type_reference)
-                && let Some(&(_, bound)) =
-                    caller.type_param_bindings.iter().find(|(p, _)| *p == sym)
+                && let Some(&(_, bound)) = caller
+                    .type_param_bindings
+                    .iter()
+                    .find(|(parameter_symbol, _)| *parameter_symbol == sym)
             {
                 Some(bound)
             } else {
@@ -1316,7 +1322,7 @@ pub(super) fn bind_definition_type_params(
                     caller
                         .type_param_bindings
                         .iter()
-                        .find(|(p, _)| *p == sym)
+                        .find(|(parameter_symbol, _)| *parameter_symbol == sym)
                         .map(|&(_, ty)| ty)
                 })
         } else {
@@ -2299,20 +2305,20 @@ pub(super) fn lower_fixed_byte_predicate(
         if low == u8::MIN && high == u8::MAX {
             return Ok(Proposition::Truth);
         }
-        let b = byte_at(position);
+        let byte_term = byte_at(position);
         if low == high {
-            return crate::canonical::equal(b, lit(low), machine_id);
+            return crate::canonical::equal(byte_term, lit(low), machine_id);
         }
         if low == u8::MIN {
-            return Ok(Proposition::LessOrEqual(b, lit(high)));
+            return Ok(Proposition::LessOrEqual(byte_term, lit(high)));
         }
         if high == u8::MAX {
-            return Ok(Proposition::LessOrEqual(lit(low), b));
+            return Ok(Proposition::LessOrEqual(lit(low), byte_term));
         }
         crate::canonical::conjunction(
             vec![
-                Proposition::LessOrEqual(lit(low), b.clone()),
-                Proposition::LessOrEqual(b, lit(high)),
+                Proposition::LessOrEqual(lit(low), byte_term.clone()),
+                Proposition::LessOrEqual(byte_term, lit(high)),
             ],
             machine_id,
         )
@@ -2321,7 +2327,7 @@ pub(super) fn lower_fixed_byte_predicate(
         if conjuncts.contains(&Proposition::Falsehood) {
             return Ok(Proposition::Falsehood);
         }
-        conjuncts.retain(|c| *c != Proposition::Truth);
+        conjuncts.retain(|conjunct| *conjunct != Proposition::Truth);
         match conjuncts.len() {
             0 => Ok(Proposition::Truth),
             1 if !matches!(conjuncts[0], Proposition::Conjunction(_)) => {
@@ -2334,7 +2340,7 @@ pub(super) fn lower_fixed_byte_predicate(
         if disjuncts.contains(&Proposition::Truth) {
             return Ok(Proposition::Truth);
         }
-        disjuncts.retain(|d| *d != Proposition::Falsehood);
+        disjuncts.retain(|disjunct| *disjunct != Proposition::Falsehood);
         match disjuncts.len() {
             0 => Ok(Proposition::Falsehood),
             1 => Ok(disjuncts.pop().expect("single disjunct")),
@@ -2359,8 +2365,8 @@ pub(super) fn lower_fixed_byte_predicate(
             1 => within(0, low, high),
             _ => {
                 let mut bounds = Vec::with_capacity(length as usize);
-                for pos in 0..length {
-                    bounds.push(within(pos, low, high)?);
+                for byte_position in 0..length {
+                    bounds.push(within(byte_position, low, high)?);
                 }
                 crate::canonical::conjunction(bounds, machine_id)
             }
@@ -2381,7 +2387,7 @@ pub(super) fn lower_fixed_byte_predicate(
             // Encode RFC 3629 UTF-8 validity per byte position: forward rules constrain
             // the 1-3 continuation bytes following each lead byte, and the `claimed`
             // backward rule rejects stray continuation bytes with no valid lead byte.
-            let continuation = |pos: u64| within(pos, 0x80, 0xBF);
+            let continuation = |byte_position: u64| within(byte_position, 0x80, 0xBF);
             let continuations = |start: u64, count: u64| -> Checked<Proposition> {
                 if count == 0 {
                     return Ok(Proposition::Truth);
@@ -2390,8 +2396,8 @@ pub(super) fn lower_fixed_byte_predicate(
                     return Ok(Proposition::Falsehood);
                 }
                 let mut bytes = Vec::with_capacity(count as usize);
-                for pos in start..start + count {
-                    bytes.push(continuation(pos)?);
+                for byte_position in start..start + count {
+                    bytes.push(continuation(byte_position)?);
                 }
                 all(bytes)
             };
@@ -2401,83 +2407,102 @@ pub(super) fn lower_fixed_byte_predicate(
                     rules.push(rule);
                 }
             };
-            for pos in 0..length {
+            for byte_position in 0..length {
                 // ASCII is already a complete code point. Keep that case
                 // directly provable from a byte bound. A preceding lead
                 // still checks every continuation in its own forward rule.
                 let mut rules = Vec::new();
-                let legal = any(vec![continuation(pos)?, within(pos, 0xC2, 0xF4)?])?;
+                let legal = any(vec![
+                    continuation(byte_position)?,
+                    within(byte_position, 0xC2, 0xF4)?,
+                ])?;
                 push_rule(&mut rules, legal);
                 push_rule(
                     &mut rules,
-                    implies(within(pos, 0xC2, 0xDF)?, continuations(pos + 1, 1)?),
-                );
-                push_rule(
-                    &mut rules,
                     implies(
-                        within(pos, 0xE0, 0xE0)?,
-                        all(vec![within(pos + 1, 0xA0, 0xBF)?, continuation(pos + 2)?])?,
+                        within(byte_position, 0xC2, 0xDF)?,
+                        continuations(byte_position + 1, 1)?,
                     ),
                 );
                 push_rule(
                     &mut rules,
                     implies(
-                        any(vec![within(pos, 0xE1, 0xEC)?, within(pos, 0xEE, 0xEF)?])?,
-                        continuations(pos + 1, 2)?,
-                    ),
-                );
-                push_rule(
-                    &mut rules,
-                    implies(
-                        within(pos, 0xED, 0xED)?,
-                        all(vec![within(pos + 1, 0x80, 0x9F)?, continuation(pos + 2)?])?,
-                    ),
-                );
-                push_rule(
-                    &mut rules,
-                    implies(
-                        within(pos, 0xF0, 0xF0)?,
+                        within(byte_position, 0xE0, 0xE0)?,
                         all(vec![
-                            within(pos + 1, 0x90, 0xBF)?,
-                            continuations(pos + 2, 2)?,
+                            within(byte_position + 1, 0xA0, 0xBF)?,
+                            continuation(byte_position + 2)?,
                         ])?,
                     ),
                 );
                 push_rule(
                     &mut rules,
-                    implies(within(pos, 0xF1, 0xF3)?, continuations(pos + 1, 3)?),
+                    implies(
+                        any(vec![
+                            within(byte_position, 0xE1, 0xEC)?,
+                            within(byte_position, 0xEE, 0xEF)?,
+                        ])?,
+                        continuations(byte_position + 1, 2)?,
+                    ),
                 );
                 push_rule(
                     &mut rules,
                     implies(
-                        within(pos, 0xF4, 0xF4)?,
+                        within(byte_position, 0xED, 0xED)?,
                         all(vec![
-                            within(pos + 1, 0x80, 0x8F)?,
-                            continuations(pos + 2, 2)?,
+                            within(byte_position + 1, 0x80, 0x9F)?,
+                            continuation(byte_position + 2)?,
                         ])?,
                     ),
                 );
-                let claimed = match pos {
+                push_rule(
+                    &mut rules,
+                    implies(
+                        within(byte_position, 0xF0, 0xF0)?,
+                        all(vec![
+                            within(byte_position + 1, 0x90, 0xBF)?,
+                            continuations(byte_position + 2, 2)?,
+                        ])?,
+                    ),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(
+                        within(byte_position, 0xF1, 0xF3)?,
+                        continuations(byte_position + 1, 3)?,
+                    ),
+                );
+                push_rule(
+                    &mut rules,
+                    implies(
+                        within(byte_position, 0xF4, 0xF4)?,
+                        all(vec![
+                            within(byte_position + 1, 0x80, 0x8F)?,
+                            continuations(byte_position + 2, 2)?,
+                        ])?,
+                    ),
+                );
+                let claimed = match byte_position {
                     0 => Proposition::Falsehood,
                     1 => within(0, 0xC2, 0xF4)?,
                     _ => {
-                        let mut candidates = Vec::with_capacity(if pos >= 3 { 3 } else { 2 });
-                        candidates.push(within(pos - 1, 0xC2, 0xF4)?);
+                        let mut candidates =
+                            Vec::with_capacity(if byte_position >= 3 { 3 } else { 2 });
+                        candidates.push(within(byte_position - 1, 0xC2, 0xF4)?);
                         candidates.push(all(vec![
-                            within(pos - 2, 0xE0, 0xF4)?,
-                            continuation(pos - 1)?,
+                            within(byte_position - 2, 0xE0, 0xF4)?,
+                            continuation(byte_position - 1)?,
                         ])?);
-                        if pos >= 3 {
+                        if byte_position >= 3 {
                             candidates.push(all(vec![
-                                within(pos - 3, 0xF0, 0xF4)?,
-                                continuations(pos - 2, 2)?,
+                                within(byte_position - 3, 0xF0, 0xF4)?,
+                                continuations(byte_position - 2, 2)?,
                             ])?);
                         }
                         any(candidates)?
                     }
                 };
-                push_rule(&mut rules, implies(continuation(pos)?, claimed));
-                positions.push(any(vec![within(pos, 0, 0x7F)?, all(rules)?])?);
+                push_rule(&mut rules, implies(continuation(byte_position)?, claimed));
+                positions.push(any(vec![within(byte_position, 0, 0x7F)?, all(rules)?])?);
             }
             all(positions)
         }

@@ -865,11 +865,9 @@ impl<'a> SideTableContext<'a> {
                     }
                 } else if let Some((sym, _, labels, _)) = (domain.declaration.generation() == 2)
                     .then(|| {
-                        domain
-                            .identity
-                            .0
-                            .checked_sub(1)
-                            .and_then(|idx| self.generic_access_domains.get(idx as usize))
+                        domain.identity.0.checked_sub(1).and_then(|domain_index| {
+                            self.generic_access_domains.get(domain_index as usize)
+                        })
                     })
                     .flatten()
                     .filter(|(sym, _, _, _)| *sym == domain.declaration.arena_index())
@@ -1243,7 +1241,7 @@ impl<'a> SideTableContext<'a> {
             ScalarType::Callable(_) => {
                 std::sync::Arc::from(self.scalar_identity(scalar, Qualification::NONE))
             }
-            ScalarType::Integer(i) if i.is_address() => {
+            ScalarType::Integer(integer) if integer.is_address() => {
                 std::sync::Arc::from(self.scalar_identity(scalar, Qualification::NONE))
             }
             _ => {
@@ -1457,7 +1455,11 @@ impl<'a> SideTableContext<'a> {
     ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
         self.check_extent_providers(machine_id, subject)?;
         let target = ScalarAppEntry::LayoutObservation(subject, measurement);
-        if let Some(existing_index) = self.layout_observations.iter().position(|&e| e == target) {
+        if let Some(existing_index) = self
+            .layout_observations
+            .iter()
+            .position(|&entry| entry == target)
+        {
             return u64::try_from(existing_index + 1)
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
@@ -1526,7 +1528,11 @@ impl<'a> SideTableContext<'a> {
         machine_id: MachineId,
         target: ScalarAppEntry,
     ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
-        if let Some(existing_index) = self.layout_observations.iter().position(|&e| e == target) {
+        if let Some(existing_index) = self
+            .layout_observations
+            .iter()
+            .position(|&entry| entry == target)
+        {
             return u64::try_from(existing_index + 1)
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
@@ -2346,13 +2352,13 @@ impl<'a> SideTableContext<'a> {
             };
             if let Some(span) = enclosing_span {
                 let params = self.syntax.items.type_parameters(span);
-                if let Some(pos) = params.iter().position(|param| {
+                if let Some(param_index) = params.iter().position(|param| {
                     self.resolved
                         .parameter_symbol(param.name.source_span())
                         .is_some_and(|sym| sym.raw() == row.data_first)
-                }) && pos < spec_type_args_len
+                }) && param_index < spec_type_args_len
                 {
-                    return Some(pos);
+                    return Some(param_index);
                 }
             }
         }

@@ -17,8 +17,11 @@ pub enum RelativeBranchError {
 }
 
 impl std::fmt::Display for RelativeBranchError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "function-fragment frame application failed: {self:?}")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "function-fragment frame application failed: {self:?}"
+        )
     }
 }
 

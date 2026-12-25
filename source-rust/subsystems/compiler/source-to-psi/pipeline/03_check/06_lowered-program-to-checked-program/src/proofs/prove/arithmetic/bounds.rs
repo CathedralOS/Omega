@@ -343,9 +343,9 @@ impl<'a> Prover<'a> {
         match self.bound_slot(value, direction)? {
             Slot::Done(bound) => bound.as_deref().cloned(),
             Slot::InProgress(bound) => {
-                let res = bound.as_deref().cloned();
+                let in_progress_bound = bound.as_deref().cloned();
                 self.bound_hit_in_progress = true;
-                res
+                in_progress_bound
             }
             Slot::Unknown => None,
         }
@@ -1122,9 +1122,9 @@ impl<'a> Prover<'a> {
                 vec![(arm, Vec::new())];
             while let Some((node_prop, path)) = stack.pop() {
                 if let Proposition::Conjunction(parts) = node_prop {
-                    for (idx, part) in parts.iter().enumerate() {
+                    for (part_index, part) in parts.iter().enumerate() {
                         let mut next_path = path.clone();
-                        next_path.push((idx, part));
+                        next_path.push((part_index, part));
                         stack.push((part, next_path));
                     }
                     continue;
@@ -1177,10 +1177,9 @@ impl<'a> Prover<'a> {
                 }
             }
             let arm_match = best_arm?;
-            if !worst
-                .as_ref()
-                .is_some_and(|w| !direction.prefers(w.compare(integer, &arm_match.endpoint)))
-            {
+            if !worst.as_ref().is_some_and(|current_worst| {
+                !direction.prefers(current_worst.compare(integer, &arm_match.endpoint))
+            }) {
                 worst = Some(arm_match.endpoint.clone());
             }
             selected.push(arm_match);

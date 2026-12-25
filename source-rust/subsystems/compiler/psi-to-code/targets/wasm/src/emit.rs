@@ -354,9 +354,9 @@ pub(crate) fn emit_wasm_module(
         expect_memory64: is_memory64,
         expected_imports: import_plan.expected_imports.clone(),
     };
-    validate_wasm_binary(&wasm_bytes, &contract).map_err(|err| {
+    validate_wasm_binary(&wasm_bytes, &contract).map_err(|error| {
         vec![Diagnostic::error(format!(
-            "internal wasm validator rejected emitted module: {err}"
+            "internal wasm validator rejected emitted module: {error}"
         ))]
     })?;
 
@@ -371,9 +371,9 @@ pub(crate) fn emit_wasm_module(
             &wit_exports,
             true,
         )
-        .map_err(|err| {
+        .map_err(|error| {
             vec![Diagnostic::error(format!(
-                "wasm component emission failed: {err}"
+                "wasm component emission failed: {error}"
             ))]
         })?;
 
@@ -407,9 +407,9 @@ pub(crate) fn emit_wasm_module(
             &component_out.component_bytes,
             &comp_contract,
         )
-        .map_err(|err| {
+        .map_err(|error| {
             vec![Diagnostic::error(format!(
-                "internal wasm component validator rejected emitted component: {err}"
+                "internal wasm component validator rejected emitted component: {error}"
             ))]
         })?;
 
@@ -451,7 +451,7 @@ fn plan_uses_shared_memory(plan: &target_lowering::stack::StackBodyPlan<'_>) -> 
         func.blocks.iter().any(|blk| {
             blk.operations
                 .iter()
-                .any(|op| matches!(op, AbstractOperation::AtomicEvent { .. }))
+                .any(|operation| matches!(operation, AbstractOperation::AtomicEvent { .. }))
         })
     })
 }
@@ -474,13 +474,13 @@ fn verify_wasm_shadow_stack_wcsu(
     for func in &plan.functions {
         let mut callees = Vec::new();
         for block in &func.blocks {
-            for op in &block.operations {
-                if let AbstractOperation::Call { callee, .. } = op {
+            for operation in &block.operations {
+                if let AbstractOperation::Call { callee, .. } = operation {
                     callees.push(*callee);
                 } else if let AbstractOperation::CallStructural {
                     callee: AbstractCallTarget::Machine(callee),
                     ..
-                } = op
+                } = operation
                 {
                     callees.push(*callee);
                 }
@@ -557,8 +557,8 @@ fn verify_wasm_shadow_stack_wcsu(
 fn pre_intern_static_constants(plan: &AbstractOperationPlan, arena: &mut MemoryArena) {
     for func in &plan.functions {
         for blk in &func.blocks {
-            for op in &blk.operations {
-                if let AbstractOperation::EstablishByteSequenceLiteral { bytes, .. } = op {
+            for operation in &blk.operations {
+                if let AbstractOperation::EstablishByteSequenceLiteral { bytes, .. } = operation {
                     arena.intern_static(bytes, 1);
                 }
             }
@@ -574,10 +574,11 @@ fn emit_entry_call_with_materialized_args(
     locals: &mut Vec<ValType>,
     body: &mut Vec<Instruction>,
 ) {
-    let scalar_count = entry_fn.map_or(0, |f| f.parameters.len());
+    let scalar_count = entry_fn.map_or(0, |function| function.parameters.len());
     let struct_types: Vec<StructuralTypeId> = entry_fn
-        .map(|f| {
-            f.structural_parameters
+        .map(|function| {
+            function
+                .structural_parameters
                 .iter()
                 .map(|sp| sp.structural_type)
                 .collect()
@@ -624,17 +625,17 @@ fn emit_entry_call_with_materialized_params(
     let mut cursor = 0u64;
     for &structural_type in struct_types {
         let layout = layouts.get(structural_type);
-        let align = layout.map_or(8, |l| l.align).max(8);
-        let size = align_up(layout.map_or(16, |l| l.size).max(8), 8);
+        let align = layout.map_or(8, |entry| entry.align).max(8);
+        let size = align_up(layout.map_or(16, |entry| entry.size).max(8), 8);
         cursor = align_up(cursor, align);
-        let init_extent_base = layout.is_some_and(|l| match &l.kind {
+        let init_extent_base = layout.is_some_and(|entry| match &entry.kind {
             WasmTypeLayoutKind::Record { fields } => {
-                let first_is_addr = fields.first().is_some_and(|f| match &f.field_type {
+                let first_is_addr = fields.first().is_some_and(|field| match &field.field_type {
                     terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(it)) => {
                         it.is_address()
                     }
-                    terminal_psi::StructuralFieldType::RefinedScalar(r) => {
-                        matches!(r.carrier(), ScalarType::Integer(it) if it.is_address())
+                    terminal_psi::StructuralFieldType::RefinedScalar(refined) => {
+                        matches!(refined.carrier(), ScalarType::Integer(it) if it.is_address())
                     }
                     terminal_psi::StructuralFieldType::Scalar(_)
                     | terminal_psi::StructuralFieldType::Atomic(_)
@@ -683,7 +684,7 @@ fn emit_entry_call_with_materialized_params(
 
     let frame_bytes = align_up(cursor, 16);
     let frame_local = if frame_bytes > 0 {
-        let idx = locals.len() as u32;
+        let local_index = locals.len() as u32;
         locals.push(addr_ty);
         body.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
         if is_memory64 {
@@ -693,13 +694,13 @@ fn emit_entry_call_with_materialized_params(
             body.push(Instruction::I32Const(frame_bytes as i32));
             body.push(Instruction::I32Sub);
         }
-        body.push(Instruction::LocalTee(idx));
+        body.push(Instruction::LocalTee(local_index));
         body.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
 
         // Zero the entire materialized frame in one `memory.fill` pass (4 ops
         // instead of `3 * (total_slot_bytes / 8)` scalar stores), then seed any
         // `Extent` slot base pointers with `NULL_GUARD_END` (`0x0400`).
-        body.push(Instruction::LocalGet(idx));
+        body.push(Instruction::LocalGet(local_index));
         body.push(Instruction::I32Const(0));
         if is_memory64 {
             body.push(Instruction::I64Const(frame_bytes as i64));
@@ -712,7 +713,7 @@ fn emit_entry_call_with_materialized_params(
             // Entry `Extent` parameters carry `(base: addr, len: u64)` and require a non-null
             // base pointer even when empty; we seed `base = NULL_GUARD_END` (`0x0400`).
             if slot.init_extent_base {
-                body.push(Instruction::LocalGet(idx));
+                body.push(Instruction::LocalGet(local_index));
                 if is_memory64 {
                     body.push(Instruction::I64Const(NULL_GUARD_END as i64));
                     body.push(Instruction::I64Store(MemArg::new(8, slot.offset)));
@@ -722,7 +723,7 @@ fn emit_entry_call_with_materialized_params(
                 }
             }
         }
-        Some(idx)
+        Some(local_index)
     } else {
         None
     };

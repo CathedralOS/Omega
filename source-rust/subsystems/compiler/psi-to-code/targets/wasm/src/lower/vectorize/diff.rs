@@ -38,7 +38,7 @@ struct Comparison {
 }
 
 fn boolean_constant(operations: &[Operation], id: ValueId) -> Option<bool> {
-    operations.iter().find_map(|op| match op {
+    operations.iter().find_map(|operation| match operation {
         Operation::BooleanConstant { result, value, .. } if *result == id => Some(*value),
         Operation::EstablishActivationClaim { .. }
         | Operation::ReleaseActivationClaim { .. }
@@ -365,13 +365,13 @@ fn match_subtract_arm(
         return None;
     }
     let mut local_zero = None;
-    for op in prefix {
+    for operation in prefix {
         if let Operation::IntegerConstant {
             result: const_id,
             observed: None,
             value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
             ..
-        } = op
+        } = operation
         {
             local_zero = Some(*const_id);
         } else {
@@ -416,9 +416,9 @@ fn match_identity_arm(
 }
 
 fn is_zero_constant(operations: &[Operation], id: ValueId) -> bool {
-    operations.iter().any(|op| {
+    operations.iter().any(|operation| {
         matches!(
-            op,
+            operation,
             Operation::IntegerConstant {
                 result,
                 observed: None,
@@ -430,9 +430,9 @@ fn is_zero_constant(operations: &[Operation], id: ValueId) -> bool {
 }
 
 fn is_signed_zero_constant(operations: &[Operation], id: ValueId) -> bool {
-    operations.iter().any(|op| {
+    operations.iter().any(|operation| {
         matches!(
-            op,
+            operation,
             Operation::IntegerConstant {
                 result,
                 observed: None,

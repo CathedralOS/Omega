@@ -643,8 +643,8 @@ impl std::hash::Hash for MachineTables {
             forwarded_suppliers,
         } = self;
         cpu_obligations.len().hash(state);
-        for (op, feature, policy) in cpu_obligations {
-            op.hash(state);
+        for (operation, feature, policy) in cpu_obligations {
+            operation.hash(state);
             feature.hash(state);
             let policy_tag: u8 = match policy {
                 language_core::cpu_features::CpuFeaturePolicy::Runtime => 0,

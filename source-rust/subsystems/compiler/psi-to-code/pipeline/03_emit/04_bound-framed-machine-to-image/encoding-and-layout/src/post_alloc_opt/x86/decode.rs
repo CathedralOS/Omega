@@ -184,21 +184,21 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     if bytes.is_empty() {
         return DecodedInsn::BARRIER;
     }
-    let mut idx = 0;
+    let mut index = 0;
     let mut rex = 0_u8;
     // Only accept optional 0x66 (operand-size) followed by optional single REX.
     // Reject LOCK (0xf0), REP (0xf2/0xf3), segment overrides, and VEX/EVEX as barriers.
-    let has_66 = bytes[idx] == 0x66;
+    let has_66 = bytes[index] == 0x66;
     if has_66 {
-        idx += 1;
-        if idx >= bytes.len() {
+        index += 1;
+        if index >= bytes.len() {
             return DecodedInsn::BARRIER;
         }
     }
-    if (bytes[idx] & 0xf0) == 0x40 {
-        rex = bytes[idx];
-        idx += 1;
-        if idx >= bytes.len() {
+    if (bytes[index] & 0xf0) == 0x40 {
+        rex = bytes[index];
+        index += 1;
+        if index >= bytes.len() {
             return DecodedInsn::BARRIER;
         }
     }
@@ -211,17 +211,17 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     let rex_x = ((rex >> 1) & 1) << 3;
     let rex_b = (rex & 1) << 3;
 
-    let op = bytes[idx];
-    idx += 1;
+    let opcode = bytes[index];
+    index += 1;
 
     // `mov r64/r32, imm` (`0xb8..=0xbf`)
-    if (0xb8..=0xbf).contains(&op) {
+    if (0xb8..=0xbf).contains(&opcode) {
         let imm_len = if (rex & 0x08) != 0 { 8 } else { 4 };
-        if bytes.len() == idx + imm_len {
-            let dst = (op - 0xb8) | rex_b;
+        if bytes.len() == index + imm_len {
+            let destination = (opcode - 0xb8) | rex_b;
             return DecodedInsn::pure_classed(
                 0,
-                x86_gpr(dst),
+                x86_gpr(destination),
                 InstructionSchedulingClass::ScalarMove,
                 model,
             );
@@ -230,17 +230,17 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     }
 
     // Two-byte opcode (`0x0f ...`)
-    if op == 0x0f {
-        if idx >= bytes.len() {
+    if opcode == 0x0f {
+        if index >= bytes.len() {
             return DecodedInsn::BARRIER;
         }
-        let op2 = bytes[idx];
-        idx += 1;
+        let second_opcode = bytes[index];
+        index += 1;
         // `cmovcc r, r` (`0x0f 0x40..=0x4f`, reg-reg only, no 0x66).
-        if (0x40..=0x4f).contains(&op2) && bytes[0] != 0x66 {
+        if (0x40..=0x4f).contains(&second_opcode) && bytes[0] != 0x66 {
             let size = if (rex & 0x08) != 0 { 8 } else { 4 };
-            let Some((reg, RmOperand::Reg(src), end)) =
-                decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size)
+            let Some((reg, RmOperand::Reg(source), end)) =
+                decode_modrm(bytes, index, rex_r, rex_x, rex_b, size)
             else {
                 return DecodedInsn::BARRIER;
             };
@@ -248,41 +248,41 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 return DecodedInsn::BARRIER;
             }
             return DecodedInsn::pure_classed(
-                x86_gpr(reg) | x86_gpr(src) | REG_FLAGS,
+                x86_gpr(reg) | x86_gpr(source) | REG_FLAGS,
                 x86_gpr(reg),
                 InstructionSchedulingClass::ScalarSelect,
                 model,
             );
         }
         // `setcc r8` (`0x0f 0x90..=0x9f /0`, reg only, no 0x66; avoid high-byte ah..bh without REX).
-        if (0x90..=0x9f).contains(&op2) && bytes[0] != 0x66 {
-            let Some((subop, RmOperand::Reg(dst), end)) =
-                decode_modrm(bytes, idx, 0, rex_x, rex_b, 1)
+        if (0x90..=0x9f).contains(&second_opcode) && bytes[0] != 0x66 {
+            let Some((subop, RmOperand::Reg(destination), end)) =
+                decode_modrm(bytes, index, 0, rex_x, rex_b, 1)
             else {
                 return DecodedInsn::BARRIER;
             };
-            if end != bytes.len() || subop != 0 || (rex == 0 && dst >= 4) {
+            if end != bytes.len() || subop != 0 || (rex == 0 && destination >= 4) {
                 return DecodedInsn::BARRIER;
             }
             return DecodedInsn::pure_classed(
-                x86_gpr(dst) | REG_FLAGS,
-                x86_gpr(dst),
+                x86_gpr(destination) | REG_FLAGS,
+                x86_gpr(destination),
                 InstructionSchedulingClass::ScalarSelect,
                 model,
             );
         }
         // `imul r, r/m` (`0x0f 0xaf /r`)
-        if op2 == 0xaf {
+        if second_opcode == 0xaf {
             let size = if (rex & 0x08) != 0 { 8 } else { 4 };
-            let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size) else {
+            let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, size) else {
                 return DecodedInsn::BARRIER;
             };
             if end != bytes.len() {
                 return DecodedInsn::BARRIER;
             }
             return match rm {
-                RmOperand::Reg(src) => DecodedInsn::pure_classed(
-                    x86_gpr(reg) | x86_gpr(src),
+                RmOperand::Reg(source) => DecodedInsn::pure_classed(
+                    x86_gpr(reg) | x86_gpr(source),
                     x86_gpr(reg) | REG_FLAGS,
                     InstructionSchedulingClass::ScalarMul,
                     model,
@@ -297,21 +297,25 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             };
         }
         // `movzx` (`0x0f 0xb6`, `0x0f 0xb7`) and `movsx` (`0x0f 0xbe`, `0x0f 0xbf`)
-        if matches!(op2, 0xb6 | 0xb7 | 0xbe | 0xbf) {
-            let size = if matches!(op2, 0xb6 | 0xbe) { 1 } else { 2 };
-            let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size) else {
+        if matches!(second_opcode, 0xb6 | 0xb7 | 0xbe | 0xbf) {
+            let size = if matches!(second_opcode, 0xb6 | 0xbe) {
+                1
+            } else {
+                2
+            };
+            let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, size) else {
                 return DecodedInsn::BARRIER;
             };
             if end != bytes.len() {
                 return DecodedInsn::BARRIER;
             }
             return match rm {
-                RmOperand::Reg(src) => {
-                    if size == 1 && rex == 0 && src >= 4 {
+                RmOperand::Reg(source) => {
+                    if size == 1 && rex == 0 && source >= 4 {
                         return DecodedInsn::BARRIER;
                     }
                     DecodedInsn::pure_classed(
-                        x86_gpr(src),
+                        x86_gpr(source),
                         x86_gpr(reg),
                         InstructionSchedulingClass::ScalarAlu,
                         model,
@@ -330,16 +334,16 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     }
 
     // `movslq r64, r/m32` (`REX.W 0x63 /r`, no 0x66)
-    if op == 0x63 && (rex & 0x08) != 0 && bytes[0] != 0x66 {
-        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 4) else {
+    if opcode == 0x63 && (rex & 0x08) != 0 && bytes[0] != 0x66 {
+        let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, 4) else {
             return DecodedInsn::BARRIER;
         };
         if end != bytes.len() {
             return DecodedInsn::BARRIER;
         }
         return match rm {
-            RmOperand::Reg(src) => DecodedInsn::pure_classed(
-                x86_gpr(src),
+            RmOperand::Reg(source) => DecodedInsn::pure_classed(
+                x86_gpr(source),
                 x86_gpr(reg),
                 InstructionSchedulingClass::ScalarAlu,
                 model,
@@ -368,17 +372,17 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         );
     }
     // `mov r, r/m` (`0x8b`), `mov r/m, r` (`0x89`), `lea r, m` (`0x8d`)
-    if matches!(op, 0x89 | 0x8b | 0x8d) {
+    if matches!(opcode, 0x89 | 0x8b | 0x8d) {
         let size = if (rex & 0x08) != 0 { 8 } else { 4 };
-        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size) else {
+        let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
         if end != bytes.len() {
             return DecodedInsn::BARRIER;
         }
-        return match (op, rm) {
-            (0x8b, RmOperand::Reg(src)) => DecodedInsn::pure_classed(
-                x86_gpr(src),
+        return match (opcode, rm) {
+            (0x8b, RmOperand::Reg(source)) => DecodedInsn::pure_classed(
+                x86_gpr(source),
                 x86_gpr(reg),
                 InstructionSchedulingClass::ScalarMove,
                 model,
@@ -390,9 +394,9 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 InstructionSchedulingClass::ScalarLoad,
                 model,
             ),
-            (0x89, RmOperand::Reg(dst)) => DecodedInsn::pure_classed(
+            (0x89, RmOperand::Reg(destination)) => DecodedInsn::pure_classed(
                 x86_gpr(reg),
-                x86_gpr(dst),
+                x86_gpr(destination),
                 InstructionSchedulingClass::ScalarMove,
                 model,
             ),
@@ -415,8 +419,8 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
 
     // `mov r/m8, r8` (`0x88`) / `mov r8, r/m8` (`0x8a`) — only when REX is present or byte regs < 4
     // (avoiding high-byte AH/CH/DH/BH aliasing).
-    if matches!(op, 0x88 | 0x8a) {
-        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 1) else {
+    if matches!(opcode, 0x88 | 0x8a) {
+        let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, 1) else {
             return DecodedInsn::BARRIER;
         };
         if end != bytes.len() {
@@ -428,10 +432,10 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 return DecodedInsn::BARRIER;
             }
         }
-        return match (op, rm) {
+        return match (opcode, rm) {
             // 8-bit register writes preserve bits [63:8] of the destination register.
-            (0x8a, RmOperand::Reg(src)) => DecodedInsn::pure_classed(
-                x86_gpr(src) | x86_gpr(reg),
+            (0x8a, RmOperand::Reg(source)) => DecodedInsn::pure_classed(
+                x86_gpr(source) | x86_gpr(reg),
                 x86_gpr(reg),
                 InstructionSchedulingClass::ScalarMove,
                 model,
@@ -443,9 +447,9 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 InstructionSchedulingClass::ScalarLoad,
                 model,
             ),
-            (0x88, RmOperand::Reg(dst)) => DecodedInsn::pure_classed(
-                x86_gpr(reg) | x86_gpr(dst),
-                x86_gpr(dst),
+            (0x88, RmOperand::Reg(destination)) => DecodedInsn::pure_classed(
+                x86_gpr(reg) | x86_gpr(destination),
+                x86_gpr(destination),
                 InstructionSchedulingClass::ScalarMove,
                 model,
             ),
@@ -461,14 +465,14 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     }
 
     // ADC/SBB r64,r64 consume the carry as well as producing flags.
-    if matches!(op, 0x11 | 0x19) && rex & 8 != 0 {
-        if let Some((src, RmOperand::Reg(dst), end)) =
-            decode_modrm(bytes, idx, rex_r, rex_x, rex_b, 8)
+    if matches!(opcode, 0x11 | 0x19) && rex & 8 != 0 {
+        if let Some((source, RmOperand::Reg(destination), end)) =
+            decode_modrm(bytes, index, rex_r, rex_x, rex_b, 8)
             && end == bytes.len()
         {
             return DecodedInsn::pure_classed(
-                x86_gpr(src) | x86_gpr(dst) | REG_FLAGS,
-                x86_gpr(dst) | REG_FLAGS,
+                x86_gpr(source) | x86_gpr(destination) | REG_FLAGS,
+                x86_gpr(destination) | REG_FLAGS,
                 InstructionSchedulingClass::ScalarAlu,
                 model,
             );
@@ -477,7 +481,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     }
 
     // The selector uses the accumulator encoding for AND EAX, imm32.
-    if op == 0x25 && idx + 4 == bytes.len() {
+    if opcode == 0x25 && index + 4 == bytes.len() {
         return DecodedInsn::pure_classed(
             x86_gpr(0),
             x86_gpr(0) | REG_FLAGS,
@@ -488,22 +492,22 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
 
     // Standard ALU reg-reg / reg-mem (`add`/`or`/`and`/`sub`/`xor`/`cmp`: `0x01,0x03,0x09,0x0b,0x21,0x23,0x29,0x2b,0x31,0x33,0x39,0x3b`, `test`: `0x85`)
     if matches!(
-        op,
+        opcode,
         0x01 | 0x03 | 0x09 | 0x0b | 0x21 | 0x23 | 0x29 | 0x2b | 0x31 | 0x33 | 0x39 | 0x3b | 0x85
     ) {
         let size = if (rex & 0x08) != 0 { 8 } else { 4 };
-        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size) else {
+        let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
         if end != bytes.len() {
             return DecodedInsn::BARRIER;
         }
-        let is_cmp_or_test = matches!(op, 0x39 | 0x3b | 0x85);
-        let dst_is_reg = (op & 2) != 0;
+        let is_cmp_or_test = matches!(opcode, 0x39 | 0x3b | 0x85);
+        let dst_is_reg = (opcode & 2) != 0;
         return match rm {
             RmOperand::Reg(rm_reg) => {
                 // `xor r, r` (`0x31`/`0x33` with reg == rm_reg) is a zero-idiom (no true read dep).
-                let is_zero_idiom = matches!(op, 0x31 | 0x33) && reg == rm_reg;
+                let is_zero_idiom = matches!(opcode, 0x31 | 0x33) && reg == rm_reg;
                 let reads = if is_zero_idiom {
                     0
                 } else {
@@ -541,9 +545,9 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     }
 
     // Byte TEST without REX can name a high byte register.
-    if op == 0xf6 && bytes[0] != 0x66 {
+    if opcode == 0xf6 && bytes[0] != 0x66 {
         let Some((subop, RmOperand::Reg(rm_reg), end)) =
-            decode_modrm(bytes, idx, 0, rex_x, rex_b, 8)
+            decode_modrm(bytes, index, 0, rex_x, rex_b, 8)
         else {
             return DecodedInsn::BARRIER;
         };
@@ -561,12 +565,12 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     // SHL/SHR/SAR by one or CL. A zero masked count preserves flags.
     // For CL retain the incoming flags dependency and model a possible
     // write so the scheduler cannot move flag users across the shift.
-    if matches!(op, 0xd1 | 0xd3)
-        && let [modrm] = bytes[idx..]
+    if matches!(opcode, 0xd1 | 0xd3)
+        && let [modrm] = bytes[index..]
         && matches!(modrm & 0xf8, 0xe0 | 0xe8 | 0xf8)
     {
         let destination = x86_gpr((modrm & 7) | rex_b);
-        let count_reads = if op == 0xd3 {
+        let count_reads = if opcode == 0xd3 {
             x86_gpr(1) | REG_FLAGS
         } else {
             0
@@ -580,16 +584,16 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     }
 
     // Only CMP and TEST can read memory here without writing it.
-    if matches!(op, 0x81 | 0x83 | 0xc1 | 0xf7) {
-        let imm_len = if matches!(op, 0x81 | 0xf7) { 4 } else { 1 };
+    if matches!(opcode, 0x81 | 0x83 | 0xc1 | 0xf7) {
+        let imm_len = if matches!(opcode, 0x81 | 0xf7) { 4 } else { 1 };
         let size = if rex & 8 != 0 { 8 } else { 4 };
-        let Some((subop, rm, end)) = decode_modrm(bytes, idx, 0, rex_x, rex_b, size) else {
+        let Some((subop, rm, end)) = decode_modrm(bytes, index, 0, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
-        if end + imm_len != bytes.len() || (op == 0xf7 && subop != 0) {
+        if end + imm_len != bytes.len() || (opcode == 0xf7 && subop != 0) {
             return DecodedInsn::BARRIER;
         }
-        if op == 0xf7 || (op != 0xc1 && subop == 7) {
+        if opcode == 0xf7 || (opcode != 0xc1 && subop == 7) {
             return match rm {
                 RmOperand::Reg(register) => DecodedInsn::pure_classed(
                     x86_gpr(register),
@@ -609,10 +613,10 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         let RmOperand::Reg(rm_reg) = rm else {
             return DecodedInsn::BARRIER;
         };
-        if op == 0xc1 && !matches!(subop, 4 | 5 | 7) {
+        if opcode == 0xc1 && !matches!(subop, 4 | 5 | 7) {
             return DecodedInsn::BARRIER;
         }
-        let writes_flags = if op == 0xc1 {
+        let writes_flags = if opcode == 0xc1 {
             let count_mask = if (rex & 0x08) != 0 { 63 } else { 31 };
             (bytes[end] & count_mask) != 0
         } else {
@@ -620,12 +624,12 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         };
         let flag_write = if writes_flags { REG_FLAGS } else { 0 };
         let writes = x86_gpr(rm_reg) | flag_write;
-        let carry = if op != 0xc1 && matches!(subop, 2 | 3) {
+        let carry = if opcode != 0xc1 && matches!(subop, 2 | 3) {
             REG_FLAGS
         } else {
             0
         };
-        let class = if op == 0xc1 {
+        let class = if opcode == 0xc1 {
             InstructionSchedulingClass::ScalarShift
         } else {
             InstructionSchedulingClass::ScalarAlu
@@ -634,18 +638,18 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
     }
 
     // `imul r, r/m, imm8/imm32` (`0x6b` / `0x69`)
-    if matches!(op, 0x69 | 0x6b) {
-        let imm_len = if op == 0x69 { 4 } else { 1 };
+    if matches!(opcode, 0x69 | 0x6b) {
+        let imm_len = if opcode == 0x69 { 4 } else { 1 };
         let size = if (rex & 0x08) != 0 { 8 } else { 4 };
-        let Some((reg, rm, end)) = decode_modrm(bytes, idx, rex_r, rex_x, rex_b, size) else {
+        let Some((reg, rm, end)) = decode_modrm(bytes, index, rex_r, rex_x, rex_b, size) else {
             return DecodedInsn::BARRIER;
         };
         if end + imm_len != bytes.len() {
             return DecodedInsn::BARRIER;
         }
         return match rm {
-            RmOperand::Reg(src) => DecodedInsn::pure_classed(
-                x86_gpr(src),
+            RmOperand::Reg(source) => DecodedInsn::pure_classed(
+                x86_gpr(source),
                 x86_gpr(reg) | REG_FLAGS,
                 InstructionSchedulingClass::ScalarMul,
                 model,
@@ -670,19 +674,19 @@ enum RmOperand {
 
 fn decode_modrm(
     bytes: &[u8],
-    mut idx: usize,
+    mut index: usize,
     rex_r: u8,
     rex_x: u8,
     rex_b: u8,
     access_size: u8,
 ) -> Option<(u8, RmOperand, usize)> {
-    let modrm = *bytes.get(idx)?;
-    idx += 1;
+    let modrm = *bytes.get(index)?;
+    index += 1;
     let mode = modrm >> 6;
     let reg = ((modrm >> 3) & 7) | rex_r;
     let rm_low = modrm & 7;
     if mode == 3 {
-        return Some((reg, RmOperand::Reg(rm_low | rex_b), idx));
+        return Some((reg, RmOperand::Reg(rm_low | rex_b), index));
     }
     // RIP-relative addressing (`mode == 0 && rm_low == 5`) -> treat as barrier.
     if mode == 0 && rm_low == 5 {
@@ -690,31 +694,35 @@ fn decode_modrm(
     }
     let (reads, base_only) = if rm_low == 4 {
         // SIB byte
-        let sib = *bytes.get(idx)?;
-        idx += 1;
+        let sib = *bytes.get(index)?;
+        index += 1;
         let index_low = (sib >> 3) & 7;
         let base_low = sib & 7;
-        let index = index_low | rex_x;
+        let index_register = index_low | rex_x;
         let base = base_low | rex_b;
         if mode == 0 && base_low == 5 {
             // disp32 without base register -> conservative Unknown
-            let _disp = bytes.get(idx..idx + 4)?;
-            idx += 4;
-            let reads = if index == 4 { 0 } else { x86_gpr(index) };
+            let _disp = bytes.get(index..index + 4)?;
+            index += 4;
+            let reads = if index_register == 4 {
+                0
+            } else {
+                x86_gpr(index_register)
+            };
             return Some((
                 reg,
                 RmOperand::Mem {
                     reads,
                     loc: MemLoc::Unknown,
                 },
-                idx,
+                index,
             ));
         }
-        if index == 4 {
+        if index_register == 4 {
             // No index register: `[base + disp]`
             (x86_gpr(base), Some(base))
         } else {
-            (x86_gpr(base) | x86_gpr(index), None)
+            (x86_gpr(base) | x86_gpr(index_register), None)
         }
     } else {
         let base = rm_low | rex_b;
@@ -724,14 +732,14 @@ fn decode_modrm(
     let disp: i64 = match mode {
         0 => 0,
         1 => {
-            let d = *bytes.get(idx)? as i8;
-            idx += 1;
-            i64::from(d)
+            let displacement = *bytes.get(index)? as i8;
+            index += 1;
+            i64::from(displacement)
         }
         2 => {
-            let d = i32::from_le_bytes(bytes.get(idx..idx + 4)?.try_into().ok()?);
-            idx += 4;
-            i64::from(d)
+            let displacement = i32::from_le_bytes(bytes.get(index..index + 4)?.try_into().ok()?);
+            index += 4;
+            i64::from(displacement)
         }
         _ => return None,
     };
@@ -744,5 +752,5 @@ fn decode_modrm(
         },
         None => MemLoc::Unknown,
     };
-    Some((reg, RmOperand::Mem { reads, loc }, idx))
+    Some((reg, RmOperand::Mem { reads, loc }, index))
 }

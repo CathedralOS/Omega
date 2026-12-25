@@ -521,19 +521,23 @@ impl BlockLiveness {
         }
         let mut use_bits = vec![0u64; block_count * words];
         let mut def_bits = vec![0u64; block_count * words];
-        for b in 0..block_count {
-            let base = b * words;
-            for name in &block_use_names[block_use_offsets[b]..block_use_offsets[b + 1]] {
-                let idx = all_names
+        for block_index in 0..block_count {
+            let base = block_index * words;
+            for name in
+                &block_use_names[block_use_offsets[block_index]..block_use_offsets[block_index + 1]]
+            {
+                let name_index = all_names
                     .binary_search(name)
                     .expect("name collected in pass 1");
-                use_bits[base + (idx / 64)] |= 1u64 << (idx % 64);
+                use_bits[base + (name_index / 64)] |= 1u64 << (name_index % 64);
             }
-            for name in &block_def_names[block_def_offsets[b]..block_def_offsets[b + 1]] {
-                let idx = all_names
+            for name in
+                &block_def_names[block_def_offsets[block_index]..block_def_offsets[block_index + 1]]
+            {
+                let name_index = all_names
                     .binary_search(name)
                     .expect("name collected in pass 1");
-                def_bits[base + (idx / 64)] |= 1u64 << (idx % 64);
+                def_bits[base + (name_index / 64)] |= 1u64 << (name_index % 64);
             }
         }
         // Pre-resolve successor block indices into a flat CSR-style list.
@@ -585,16 +589,16 @@ impl BlockLiveness {
                 .block_slot(successor)
                 .ok_or("a suspension crossing's block leaves for an absent block")?;
             let base = slot * self.words;
-            for w in 0..self.words {
-                live_out_bits[w] |= self.entering[base + w];
+            for word_index in 0..self.words {
+                live_out_bits[word_index] |= self.entering[base + word_index];
             }
         }
         let mut out = Vec::new();
-        for (w, &word) in live_out_bits.iter().enumerate() {
+        for (word_index, &word) in live_out_bits.iter().enumerate() {
             let mut bits = word;
             while bits != 0 {
                 let tz = bits.trailing_zeros() as usize;
-                out.push(self.names[w * 64 + tz]);
+                out.push(self.names[word_index * 64 + tz]);
                 bits &= bits - 1;
             }
         }
@@ -756,9 +760,9 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
         let mut live = live_after(block, position, live_out);
         // The parked call has not completed, so its result is not established.
         if let Some(defined) = operation_definition(call)
-            && let Ok(idx) = live.binary_search(&defined)
+            && let Ok(defined_index) = live.binary_search(&defined)
         {
-            live.remove(idx);
+            live.remove(defined_index);
         }
 
         let at = (block.id, position as u32);
@@ -774,7 +778,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             scalar_decls
                 .binary_search_by_key(&value, |(id, _, _)| *id)
                 .ok()
-                .map(|idx| (scalar_decls[idx].1, scalar_decls[idx].2))
+                .map(|decl_index| (scalar_decls[decl_index].1, scalar_decls[decl_index].2))
         };
         let mut rows = Vec::new();
         for name in &live {

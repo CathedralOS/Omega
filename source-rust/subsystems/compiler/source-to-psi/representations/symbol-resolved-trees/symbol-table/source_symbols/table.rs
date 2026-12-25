@@ -180,13 +180,13 @@ impl Drop for OmitSymbolTableSourcesGuard {
     }
 }
 
-/// Runs `f` with `SymbolTable::write` writing `None` for its `sources` field so
+/// Runs `action` with `SymbolTable::write` writing `None` for its `sources` field so
 /// callers that serialize a shared `SourceMap` once in an outer envelope avoid
 /// duplicating it inside every embedded `SymbolTable`.
-pub fn with_omitted_symbol_table_sources<R>(f: impl FnOnce() -> R) -> R {
+pub fn with_omitted_symbol_table_sources<R>(action: impl FnOnce() -> R) -> R {
     let previous = OMIT_SYMBOL_TABLE_SOURCES.with(|flag| flag.replace(true));
     let _guard = OmitSymbolTableSourcesGuard(previous);
-    f()
+    action()
 }
 
 impl SymbolTable {
@@ -718,33 +718,33 @@ impl Iterator for SymbolChildHandles<'_> {
 
     // Skip whole slices by length: builtin lookups index the root's children by
     // ordinal, and stepping through them one at a time was measurable.
-    fn nth(&mut self, mut n: usize) -> Option<Self::Item> {
+    fn nth(&mut self, mut remaining: usize) -> Option<Self::Item> {
         if let Some(contiguous) = self.contiguous.as_mut() {
             let length = contiguous.len();
-            if n < length {
-                return contiguous.nth(n);
+            if remaining < length {
+                return contiguous.nth(remaining);
             }
-            n -= length;
+            remaining -= length;
             let _ = contiguous.nth(length);
         }
         if let Some(table) = self.table {
             for &symbol in self.namespace.by_ref() {
                 if table.symbol_source_is_selected(symbol) {
-                    if n == 0 {
+                    if remaining == 0 {
                         return Some(symbol);
                     }
-                    n -= 1;
+                    remaining -= 1;
                 }
             }
         } else {
             let length = self.namespace.len();
-            if n < length {
-                return self.namespace.nth(n).copied();
+            if remaining < length {
+                return self.namespace.nth(remaining).copied();
             }
-            n -= length;
+            remaining -= length;
             let _ = self.namespace.nth(length);
         }
-        self.supplemental.nth(n)
+        self.supplemental.nth(remaining)
     }
 }
 

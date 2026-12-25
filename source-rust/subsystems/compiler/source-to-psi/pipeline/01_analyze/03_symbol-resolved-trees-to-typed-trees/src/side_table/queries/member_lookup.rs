@@ -79,24 +79,25 @@ impl<'input> SideTableTyper<'input> {
                     .typed
                     .type_pool
                     .arguments_slice(act_row.data_second, act_row.data_third);
-                exp_args
-                    .iter()
-                    .zip(act_args.iter())
-                    .enumerate()
-                    .all(
-                        |(idx, (&e_raw, &a_raw))| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
-                            (Some(e), Some(a)) => {
-                                let is_const_param =
-                                    self.generic_params.is_const_param(owner_sym, idx as u32);
-                                if is_const_param {
-                                    self.const_arguments_compatible(e, a)
-                                } else {
-                                    self.types_compatible_for_conformance(e, a, depth + 1)
-                                }
+                exp_args.iter().zip(act_args.iter()).enumerate().all(
+                    |(arg_index, (&e_raw, &a_raw))| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                        (Some(expected_arg), Some(actual_arg)) => {
+                            let is_const_param = self
+                                .generic_params
+                                .is_const_param(owner_sym, arg_index as u32);
+                            if is_const_param {
+                                self.const_arguments_compatible(expected_arg, actual_arg)
+                            } else {
+                                self.types_compatible_for_conformance(
+                                    expected_arg,
+                                    actual_arg,
+                                    depth + 1,
+                                )
                             }
-                            _ => false,
-                        },
-                    )
+                        }
+                        _ => false,
+                    },
+                )
             }
             (TypeKind::Machine, TypeKind::Machine)
                 if exp_row.data_second == act_row.data_second =>
@@ -452,15 +453,17 @@ impl<'input> SideTableTyper<'input> {
                     .and_then(|base| self.lookup_trait_method_by_symbol(base.raw(), &method.name));
                 Some((operation, &method.name, axis, limit))
             })
-            .min_by_key(|(operation, ..)| operation.map_or(u32::MAX, |op| op.id.signature_index));
+            .min_by_key(|(operation, ..)| {
+                operation.map_or(u32::MAX, |method_op| method_op.id.signature_index)
+            });
         let Some((operation, name, axis, limit)) = failure else {
             return;
         };
         let span = operation
-            .map(|op| {
+            .map(|method_op| {
                 self.ast
                     .items
-                    .state_signature(op.signature_handle)
+                    .state_signature(method_op.signature_handle)
                     .name
                     .source_span()
             })
@@ -992,9 +995,9 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn unique_data_symbol(&self, name: &str, source: Option<SourceId>) -> Option<u32> {
         match source {
-            Some(src) => self
+            Some(source_id) => self
                 .data_symbols_by_source_name
-                .get(src.0 as u32, name)
+                .get(source_id.0 as u32, name)
                 .copied()
                 .flatten(),
             None => self

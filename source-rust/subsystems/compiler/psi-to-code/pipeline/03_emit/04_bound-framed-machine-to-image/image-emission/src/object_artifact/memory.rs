@@ -49,16 +49,18 @@ impl ObjectArtifact {
                 if transfers != Transfers::default() {
                     // Attribution offsets are local to the function even
                     // when private bodies change its final image offset.
-                    let lo = (function.machine, block.function_offset);
-                    let hi = (
+                    let range_start = (function.machine, block.function_offset);
+                    let range_end = (
                         function.machine,
                         block.function_offset.checked_add(block.byte_count)?,
                     );
                     let mut operations = Vec::new();
                     let mut edges = Vec::new();
-                    sites.for_each_in_range(lo, hi, |row| match row.attribution.site {
-                        machine_code::SemanticCodeSite::Operation(id) => operations.push(id),
-                        machine_code::SemanticCodeSite::Edge(id) => edges.push(id),
+                    sites.for_each_in_range(range_start, range_end, |row| {
+                        match row.attribution.site {
+                            machine_code::SemanticCodeSite::Operation(id) => operations.push(id),
+                            machine_code::SemanticCodeSite::Edge(id) => edges.push(id),
+                        }
                     });
                     blocks.push(BlockMemory {
                         operations,
@@ -85,28 +87,31 @@ impl ObjectArtifact {
             rows.sort_unstable_by_key(|row| row.machine.get());
         }
         for frame in &body.frame.functions {
-            let i = find_function_memory_index(&rows, frame.machine)?;
-            rows[i].frame_bytes = frame.frame_size_bytes;
-            rows[i].largest_slot_bytes = frame
+            let row_index = find_function_memory_index(&rows, frame.machine)?;
+            rows[row_index].frame_bytes = frame.frame_size_bytes;
+            rows[row_index].largest_slot_bytes = frame
                 .local_storage_slots
                 .iter()
-                .map(|s| s.size_bytes)
+                .map(|slot| slot.size_bytes)
                 .max()
                 .unwrap_or(0);
-            rows[i].local_slots = frame.local_storage_slots.len();
+            rows[row_index].local_slots = frame.local_storage_slots.len();
         }
-        for f in &self.physical_facts().stack.functions {
-            let i = find_function_memory_index(&rows, f.machine)?;
-            rows[i]
-                .calls
-                .extend(f.calls.iter().map(|c| (c.target, c.caller_live_bytes)));
+        for stack_function in &self.physical_facts().stack.functions {
+            let row_index = find_function_memory_index(&rows, stack_function.machine)?;
+            rows[row_index].calls.extend(
+                stack_function
+                    .calls
+                    .iter()
+                    .map(|call| (call.target, call.caller_live_bytes)),
+            );
         }
         let mut cached_machine: Option<(MachineId, usize)> = None;
         for effect in body.instruction_effects.iter() {
             let Some(encoded) = effect.effects() else {
                 continue;
             };
-            let i = match cached_machine {
+            let row_index = match cached_machine {
                 Some((machine, index)) if machine == effect.machine => index,
                 _ => {
                     let index = find_function_memory_index(&rows, effect.machine)?;
@@ -115,10 +120,10 @@ impl ObjectArtifact {
                 }
             };
             match encoded.memory {
-                MachineEncodedMemoryEffect::CopyBytesV1 { .. } => rows[i].copies += 1,
-                MachineEncodedMemoryEffect::ZeroBytesV1 { .. } => rows[i].clears += 1,
+                MachineEncodedMemoryEffect::CopyBytesV1 { .. } => rows[row_index].copies += 1,
+                MachineEncodedMemoryEffect::ZeroBytesV1 { .. } => rows[row_index].clears += 1,
                 MachineEncodedMemoryEffect::TemporaryStackStorageV1 { .. } => {
-                    rows[i].temporary_sites += 1
+                    rows[row_index].temporary_sites += 1
                 }
                 MachineEncodedMemoryEffect::NoneV1
                 | MachineEncodedMemoryEffect::ReadActivationStackV1 { .. }
@@ -184,14 +189,15 @@ impl<'a> AttributionSites<'a> {
 
     fn for_each_in_range(
         &self,
-        lo: (MachineId, u64),
-        hi: (MachineId, u64),
+        range_start: (MachineId, u64),
+        range_end: (MachineId, u64),
         mut visit: impl FnMut(&super::ObjectCodeAttribution),
     ) {
         match self {
             Self::Direct(rows) => {
-                let start = rows.partition_point(|row| attribution_key(row) < lo);
-                let end = start + rows[start..].partition_point(|row| attribution_key(row) < hi);
+                let start = rows.partition_point(|row| attribution_key(row) < range_start);
+                let end =
+                    start + rows[start..].partition_point(|row| attribution_key(row) < range_end);
                 for row in &rows[start..end] {
                     if row.attribution.byte_count != 0 {
                         visit(row);
@@ -199,8 +205,9 @@ impl<'a> AttributionSites<'a> {
                 }
             }
             Self::Sorted(rows) => {
-                let start = rows.partition_point(|row| attribution_key(row) < lo);
-                let end = start + rows[start..].partition_point(|row| attribution_key(row) < hi);
+                let start = rows.partition_point(|row| attribution_key(row) < range_start);
+                let end =
+                    start + rows[start..].partition_point(|row| attribution_key(row) < range_end);
                 for row in &rows[start..end] {
                     visit(row);
                 }

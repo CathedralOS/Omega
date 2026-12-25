@@ -35,22 +35,22 @@ impl Selector<'_> {
     pub(super) fn wide_value_slot(&self, value: ValueId) -> Result<usize, String> {
         self.wide_values
             .binary_search_by_key(&value, |&(id, _)| id)
-            .map(|pos| self.wide_values[pos].1)
+            .map(|position| self.wide_values[position].1)
             .map_err(|_| format!("missing Alpha 128-bit frame slot for {value:?}"))
     }
 
     pub(super) fn load_wide_pair(
         &mut self,
         value: ValueId,
-        lo: Register,
-        hi: Register,
+        low: Register,
+        high: Register,
     ) -> Result<(), String> {
         let slot = self.wide_value_slot(value)?;
         self.code.extend([
             Instruction::LocalAddress(slot),
-            Instruction::Load(lo, SCRATCH),
+            Instruction::Load(low, SCRATCH),
             Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Load(hi, SCRATCH),
+            Instruction::Load(high, SCRATCH),
         ]);
         Ok(())
     }
@@ -58,51 +58,51 @@ impl Selector<'_> {
     pub(super) fn store_wide_pair(
         &mut self,
         destination: ValueId,
-        lo: Register,
-        hi: Register,
+        low: Register,
+        high: Register,
     ) -> Result<(), String> {
         let slot = self.wide_value_slot(destination)?;
         self.code.extend([
             Instruction::LocalAddress(slot),
-            Instruction::Store(SCRATCH, lo),
+            Instruction::Store(SCRATCH, low),
             Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Store(SCRATCH, hi),
+            Instruction::Store(SCRATCH, high),
         ]);
         Ok(())
     }
 
-    // Loads any integer `ValueId` (1..=64 or 128 bits) as a 128-bit `(lo, hi)` pair.
+    // Loads any integer `ValueId` (1..=64 or 128 bits) as a 128-bit `(low, high)` pair.
     fn load_as_wide_pair(
         &mut self,
         value: ValueId,
         signed: bool,
-        lo: Register,
-        hi: Register,
+        low: Register,
+        high: Register,
     ) -> Result<(), String> {
         if self.is_wide_value(value) {
-            self.load_wide_pair(value, lo, hi)
+            self.load_wide_pair(value, low, high)
         } else {
-            self.code.push(Instruction::Mov(lo, Value(value)));
-            self.emit_extend_u64_to_wide_hi(lo, hi, signed);
+            self.code.push(Instruction::Mov(low, Value(value)));
+            self.emit_extend_u64_to_wide_hi(low, high, signed);
             Ok(())
         }
     }
 
-    // Computes the upper 64 bits for extending `lo` to 128 bits.
-    fn emit_extend_u64_to_wide_hi(&mut self, lo: Register, hi: Register, signed: bool) {
+    // Computes the upper 64 bits for extending `low` to 128 bits.
+    fn emit_extend_u64_to_wide_hi(&mut self, low: Register, high: Register, signed: bool) {
         if !signed {
-            self.code.push(Instruction::Imm(hi, 0));
+            self.code.push(Instruction::Imm(high, 0));
             return;
         }
         let is_neg = self.label();
         let done = self.label();
         self.code.extend([
             Instruction::Imm(SCRATCH, 0),
-            Instruction::JumpLess(lo, SCRATCH, is_neg),
-            Instruction::Imm(hi, 0),
+            Instruction::JumpLess(low, SCRATCH, is_neg),
+            Instruction::Imm(high, 0),
             Instruction::Jump(done),
             Instruction::Label(is_neg),
-            Instruction::Imm(hi, u64::MAX),
+            Instruction::Imm(high, u64::MAX),
             Instruction::Label(done),
         ]);
     }
@@ -119,52 +119,52 @@ impl Selector<'_> {
         ]);
     }
 
-    // Sets `dst` to 1 if `src` has bit 63 set (`src < 0` signed), else 0.
+    // Sets `destination` to 1 if `source` has bit 63 set (`source < 0` signed), else 0.
     // Clobbers `SCRATCH`.
-    fn emit_high_bit(&mut self, dst: Register, src: Register) {
+    fn emit_high_bit(&mut self, destination: Register, source: Register) {
         let is_neg = self.label();
         let done = self.label();
         self.code.extend([
             Instruction::Imm(SCRATCH, 0),
-            Instruction::JumpLess(src, SCRATCH, is_neg),
-            Instruction::Imm(dst, 0),
+            Instruction::JumpLess(source, SCRATCH, is_neg),
+            Instruction::Imm(destination, 0),
             Instruction::Jump(done),
             Instruction::Label(is_neg),
-            Instruction::Imm(dst, 1),
+            Instruction::Imm(destination, 1),
             Instruction::Label(done),
         ]);
     }
 
-    // Negates `(lo, hi)` in place (128-bit two's complement).
+    // Negates `(low, high)` in place (128-bit two's complement).
     // Clobbers `SCRATCH`, `RIGHT_SCRATCH`.
-    fn emit_negate_wide(&mut self, lo: Register, hi: Register) {
+    fn emit_negate_wide(&mut self, low: Register, high: Register) {
         let no_borrow = self.label();
         self.code.extend([
             Instruction::Imm(SCRATCH, 0),
-            Instruction::Sub(SCRATCH, lo),
-            Instruction::Mov(lo, SCRATCH),
+            Instruction::Sub(SCRATCH, low),
+            Instruction::Mov(low, SCRATCH),
             Instruction::Imm(RIGHT_SCRATCH, 0),
-            Instruction::Sub(RIGHT_SCRATCH, hi),
-            Instruction::Mov(hi, RIGHT_SCRATCH),
-            Instruction::JumpZero(lo, no_borrow),
+            Instruction::Sub(RIGHT_SCRATCH, high),
+            Instruction::Mov(high, RIGHT_SCRATCH),
+            Instruction::JumpZero(low, no_borrow),
             Instruction::Imm(SCRATCH, 1),
-            Instruction::Sub(hi, SCRATCH),
+            Instruction::Sub(high, SCRATCH),
             Instruction::Label(no_borrow),
         ]);
     }
 
-    // Computes `(a * b) >>u 64` into `dst` (unsigned 64x64 -> high 64 bits).
-    // Inputs `a`, `b` must not alias `SCRATCH`/`RIGHT_SCRATCH`/`AUXILIARY`/`TEMP1`/`W4..W11`.
-    fn emit_mul_hi_u64(&mut self, dst: Register, a: Register, b: Register) {
-        if a != W10 {
-            self.code.push(Instruction::Mov(W10, a));
+    // Computes `(left * right) >>u 64` into `destination` (unsigned 64x64 -> high 64 bits).
+    // Inputs `left`, `right` must not alias `SCRATCH`/`RIGHT_SCRATCH`/`AUXILIARY`/`TEMP1`/`W4..W11`.
+    fn emit_mul_hi_u64(&mut self, destination: Register, left: Register, right: Register) {
+        if left != W10 {
+            self.code.push(Instruction::Mov(W10, left));
         }
-        if b != W11 {
-            self.code.push(Instruction::Mov(W11, b));
+        if right != W11 {
+            self.code.push(Instruction::Mov(W11, right));
         }
         self.call_helper(AlphaRuntimeHelper::WideMulHiU64);
-        if dst != W9 {
-            self.code.push(Instruction::Mov(dst, W9));
+        if destination != W9 {
+            self.code.push(Instruction::Mov(destination, W9));
         }
     }
 
@@ -182,13 +182,13 @@ impl Selector<'_> {
         value: IntegerValue,
     ) -> Result<(), String> {
         let bits = match value {
-            IntegerValue::Signed(v) => v as u128,
-            IntegerValue::Unsigned(v) => v,
+            IntegerValue::Signed(signed_value) => signed_value as u128,
+            IntegerValue::Unsigned(unsigned_value) => unsigned_value,
         };
-        let lo = bits as u64;
-        let hi = (bits >> 64) as u64;
+        let low = bits as u64;
+        let high = (bits >> 64) as u64;
         self.code
-            .extend([Instruction::Imm(TEMP1, lo), Instruction::Imm(TEMP2, hi)]);
+            .extend([Instruction::Imm(TEMP1, low), Instruction::Imm(TEMP2, high)]);
         self.store_wide_pair(destination, TEMP1, TEMP2)
     }
 
@@ -209,7 +209,7 @@ impl Selector<'_> {
                     .value_types
                     .binary_search_by_key(&operand, |&(id, _)| id)
                     .ok()
-                    .map(|idx| self.value_types[idx].1)
+                    .map(|index| self.value_types[index].1)
                     .is_some_and(|ty| {
                         matches!(
                             ty,
@@ -464,15 +464,15 @@ impl Selector<'_> {
 
     pub(super) fn wide_bitwise(
         &mut self,
-        op: BitwiseOp,
+        operation: BitwiseOp,
         result: ValueId,
         left: ValueId,
         right: ValueId,
     ) -> Result<(), String> {
         self.load_wide_pair(left, W0, W1)?;
         self.load_wide_pair(right, W2, W3)?;
-        self.bitwise_regs(op, W4, W0, W2);
-        self.bitwise_regs(op, W5, W1, W3);
+        self.bitwise_regs(operation, W4, W0, W2);
+        self.bitwise_regs(operation, W5, W1, W3);
         self.store_wide_pair(result, W4, W5)
     }
 
@@ -754,14 +754,14 @@ impl Selector<'_> {
             return Err("Alpha staging register bank exhausted for 128-bit edge copy".into());
         }
         for (index, &(_, source)) in copies.iter().enumerate() {
-            let lo = Fixed(FIRST_STAGING + (index * 2) as u8);
-            let hi = Fixed(FIRST_STAGING + (index * 2 + 1) as u8);
-            self.load_wide_pair(source, lo, hi)?;
+            let low = Fixed(FIRST_STAGING + (index * 2) as u8);
+            let high = Fixed(FIRST_STAGING + (index * 2 + 1) as u8);
+            self.load_wide_pair(source, low, high)?;
         }
         for (index, &(destination, _)) in copies.iter().enumerate() {
-            let lo = Fixed(FIRST_STAGING + (index * 2) as u8);
-            let hi = Fixed(FIRST_STAGING + (index * 2 + 1) as u8);
-            self.store_wide_pair(destination, lo, hi)?;
+            let low = Fixed(FIRST_STAGING + (index * 2) as u8);
+            let high = Fixed(FIRST_STAGING + (index * 2 + 1) as u8);
+            self.store_wide_pair(destination, low, high)?;
         }
         Ok(())
     }

@@ -65,7 +65,7 @@ impl TargetOperationPlan {
                 .functions
                 .binary_search_by_key(&machine, |function| function.machine)
                 .ok()
-                .map(|pos| &self.functions[pos]);
+                .map(|function_position| &self.functions[function_position]);
         }
         self.functions
             .iter()

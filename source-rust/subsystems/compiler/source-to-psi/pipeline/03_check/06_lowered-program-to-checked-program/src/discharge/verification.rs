@@ -182,8 +182,8 @@ fn collect_referenced_indices(
     seen: &mut PtrMap<bool>,
 ) -> bool {
     use terminal_psi::ProofRule;
-    let ptr = node as *const terminal_psi::ProofNode as usize;
-    if let Some(&ok) = seen.get(&ptr) {
+    let node_address = node as *const terminal_psi::ProofNode as usize;
+    if let Some(&ok) = seen.get(&node_address) {
         return ok;
     }
     let visit = |child: &terminal_psi::ProofNode,
@@ -219,7 +219,7 @@ fn collect_referenced_indices(
             visit(premise, assumptions, axioms, seen)
                 && !computed
                     .as_deref()
-                    .is_some_and(|c| !visit(c, assumptions, axioms, seen))
+                    .is_some_and(|computed_node| !visit(computed_node, assumptions, axioms, seen))
         }
         ProofRule::ValueEqualityTransport {
             premise,
@@ -228,7 +228,7 @@ fn collect_referenced_indices(
             visit(premise, assumptions, axioms, seen)
                 && equalities
                     .iter()
-                    .all(|e| visit(e, assumptions, axioms, seen))
+                    .all(|equality| visit(equality, assumptions, axioms, seen))
         }
         ProofRule::PredicateDenotation { premise }
         | ProofRule::ConjunctionElimination {
@@ -250,53 +250,55 @@ fn collect_referenced_indices(
         }
         ProofRule::ConjunctionIntroduction(nodes)
         | ProofRule::IeeeFloatOrderChain(nodes)
-        | ProofRule::FloatMeaningNormalization(nodes) => {
-            nodes.iter().all(|n| visit(n, assumptions, axioms, seen))
-        }
+        | ProofRule::FloatMeaningNormalization(nodes) => nodes
+            .iter()
+            .all(|sub_node| visit(sub_node, assumptions, axioms, seen)),
         ProofRule::DisjunctionElimination {
             disjunction,
             branches,
         } => {
             visit(disjunction, assumptions, axioms, seen)
-                && branches.iter().all(|b| visit(b, assumptions, axioms, seen))
+                && branches
+                    .iter()
+                    .all(|branch| visit(branch, assumptions, axioms, seen))
         }
         ProofRule::ImplicationElimination {
-            implication: a,
-            premise: b,
+            implication: first,
+            premise: second,
         }
         | ProofRule::EqualityTransitivity {
-            left_equals_middle: a,
-            middle_equals_right: b,
+            left_equals_middle: first,
+            middle_equals_right: second,
         }
         | ProofRule::IntegerMultiplyOrder {
-            nonnegative: a,
-            relation: b,
+            nonnegative: first,
+            relation: second,
         }
         | ProofRule::IntegerOrderAntisymmetry {
-            forward: a,
-            backward: b,
+            forward: first,
+            backward: second,
         }
         | ProofRule::IntegerSubtractOrder {
-            difference: a,
-            positive: b,
+            difference: first,
+            positive: second,
         }
         | ProofRule::IntegerAddOrder {
-            sum: a,
-            positive: b,
+            sum: first,
+            positive: second,
         }
         | ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: a,
-            middle_less_or_equal_right: b,
+            left_less_or_equal_middle: first,
+            middle_less_or_equal_right: second,
         }
         | ProofRule::IntegerStrictOrderTransitivity {
-            left_to_middle: a,
-            middle_to_right: b,
+            left_to_middle: first,
+            middle_to_right: second,
         }
         | ProofRule::IntegerOrderSubstitution {
-            relation: a,
-            equality: b,
+            relation: first,
+            equality: second,
             ..
-        } => visit(a, assumptions, axioms, seen) && visit(b, assumptions, axioms, seen),
+        } => visit(first, assumptions, axioms, seen) && visit(second, assumptions, axioms, seen),
         ProofRule::IntegerSubtractAntitone {
             smaller,
             larger,
@@ -310,14 +312,14 @@ fn collect_referenced_indices(
             root_bound,
             witness,
         } => {
-            for &idx in &witness.definition_axioms {
-                if idx < graph_axiom_count {
-                    axioms.push(idx);
+            for &axiom_index in &witness.definition_axioms {
+                if axiom_index < graph_axiom_count {
+                    axioms.push(axiom_index);
                 }
             }
-            for idx in witness.literal_axioms.iter().flatten().copied() {
-                if idx < graph_axiom_count {
-                    axioms.push(idx);
+            for axiom_index in witness.literal_axioms.iter().flatten().copied() {
+                if axiom_index < graph_axiom_count {
+                    axioms.push(axiom_index);
                 }
             }
             visit(root_bound, assumptions, axioms, seen)
@@ -342,9 +344,9 @@ fn collect_referenced_indices(
             root_bound,
             witness,
         } => {
-            for &idx in &witness.definition_axioms {
-                if idx < graph_axiom_count {
-                    axioms.push(idx);
+            for &axiom_index in &witness.definition_axioms {
+                if axiom_index < graph_axiom_count {
+                    axioms.push(axiom_index);
                 }
             }
             visit(root_bound, assumptions, axioms, seen)
@@ -354,7 +356,7 @@ fn collect_referenced_indices(
             .all(|premise| visit(premise, assumptions, axioms, seen)),
         ProofRule::IntegerCorrelatedForbiddenRoots { .. } => false,
     };
-    seen.insert(ptr, ok);
+    seen.insert(node_address, ok);
     ok
 }
 
@@ -388,8 +390,8 @@ fn remap_shared_proof_node(
     // subproof rather than cloning each reference independently. Keep the
     // original `Arc` alive in `remapped` until traversal ends so freed
     // addresses cannot collide with later allocations.
-    let ptr = std::sync::Arc::as_ptr(child) as usize;
-    if let Some((_, existing)) = remapped.get(&ptr) {
+    let child_address = std::sync::Arc::as_ptr(child) as usize;
+    if let Some((_, existing)) = remapped.get(&child_address) {
         *child = existing.clone();
     } else {
         let original = std::sync::Arc::clone(child);
@@ -403,7 +405,7 @@ fn remap_shared_proof_node(
             remapped,
         );
         let replacement = std::sync::Arc::new(inner);
-        remapped.insert(ptr, (original, replacement.clone()));
+        remapped.insert(child_address, (original, replacement.clone()));
         *child = replacement;
     }
 }
@@ -454,8 +456,8 @@ fn remap_proof_indices(
         ProofRule::SemanticAxiom { index } => map_axiom(index),
         ProofRule::FloatIntegerConversion { premise, computed } => {
             remap(premise);
-            if let Some(c) = computed {
-                remap(c);
+            if let Some(computed_node) = computed {
+                remap(computed_node);
             }
         }
         ProofRule::ValueEqualityTransport {
@@ -463,8 +465,8 @@ fn remap_proof_indices(
             equalities,
         } => {
             remap(premise);
-            for e in equalities {
-                remap(e);
+            for equality in equalities {
+                remap(equality);
             }
         }
         ProofRule::PredicateDenotation { premise }
@@ -487,8 +489,8 @@ fn remap_proof_indices(
         | ProofRule::IeeeFloatOrderChain(nodes)
         | ProofRule::FloatMeaningNormalization(nodes)
         | ProofRule::IntegerMathRemainderZero(nodes) => {
-            for n in nodes {
-                remap(n);
+            for sub_node in nodes {
+                remap(sub_node);
             }
         }
         ProofRule::DisjunctionElimination {
@@ -496,49 +498,49 @@ fn remap_proof_indices(
             branches,
         } => {
             remap(disjunction);
-            for b in branches {
-                remap(b);
+            for branch in branches {
+                remap(branch);
             }
         }
         ProofRule::ImplicationElimination {
-            implication: a,
-            premise: b,
+            implication: first,
+            premise: second,
         }
         | ProofRule::EqualityTransitivity {
-            left_equals_middle: a,
-            middle_equals_right: b,
+            left_equals_middle: first,
+            middle_equals_right: second,
         }
         | ProofRule::IntegerMultiplyOrder {
-            nonnegative: a,
-            relation: b,
+            nonnegative: first,
+            relation: second,
         }
         | ProofRule::IntegerOrderAntisymmetry {
-            forward: a,
-            backward: b,
+            forward: first,
+            backward: second,
         }
         | ProofRule::IntegerSubtractOrder {
-            difference: a,
-            positive: b,
+            difference: first,
+            positive: second,
         }
         | ProofRule::IntegerAddOrder {
-            sum: a,
-            positive: b,
+            sum: first,
+            positive: second,
         }
         | ProofRule::IntegerLessOrEqualTransitivity {
-            left_less_or_equal_middle: a,
-            middle_less_or_equal_right: b,
+            left_less_or_equal_middle: first,
+            middle_less_or_equal_right: second,
         }
         | ProofRule::IntegerStrictOrderTransitivity {
-            left_to_middle: a,
-            middle_to_right: b,
+            left_to_middle: first,
+            middle_to_right: second,
         }
         | ProofRule::IntegerOrderSubstitution {
-            relation: a,
-            equality: b,
+            relation: first,
+            equality: second,
             ..
         } => {
-            remap(a);
-            remap(b);
+            remap(first);
+            remap(second);
         }
         ProofRule::IntegerSubtractAntitone {
             smaller,
@@ -553,11 +555,11 @@ fn remap_proof_indices(
             root_bound,
             witness,
         } => {
-            for idx in &mut witness.definition_axioms {
-                map_axiom(idx);
+            for axiom_index in &mut witness.definition_axioms {
+                map_axiom(axiom_index);
             }
-            for idx in witness.literal_axioms.iter_mut().flatten() {
-                map_axiom(idx);
+            for axiom_index in witness.literal_axioms.iter_mut().flatten() {
+                map_axiom(axiom_index);
             }
             remap(root_bound);
         }
@@ -579,8 +581,8 @@ fn remap_proof_indices(
             root_bound,
             witness,
         } => {
-            for idx in &mut witness.definition_axioms {
-                map_axiom(idx);
+            for axiom_index in &mut witness.definition_axioms {
+                map_axiom(axiom_index);
             }
             remap(root_bound);
         }

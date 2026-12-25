@@ -204,10 +204,10 @@ fn write_callable_result_bytes(
     match result {
         ClosedConformanceCallableResult::Unit => sink(&[1]),
         ClosedConformanceCallableResult::Structural(identity) => {
-            let mut buf = [0u8; 9];
-            buf[0] = 3;
-            buf[1..9].copy_from_slice(&identity.get().to_le_bytes());
-            sink(&buf);
+            let mut bytes = [0u8; 9];
+            bytes[0] = 3;
+            bytes[1..9].copy_from_slice(&identity.get().to_le_bytes());
+            sink(&bytes);
         }
         ClosedConformanceCallableResult::Scalar(ScalarType::Boolean) => sink(&[2, 1]),
         ClosedConformanceCallableResult::Scalar(ScalarType::BooleanBits(width)) => {
@@ -215,11 +215,11 @@ fn write_callable_result_bytes(
             sink(&[2, 5, low, high]);
         }
         ClosedConformanceCallableResult::Scalar(ScalarType::Callable(contract)) => {
-            let mut buf = [0u8; 10];
-            buf[0] = 2;
-            buf[1] = 4;
-            buf[2..10].copy_from_slice(&contract.get().to_le_bytes());
-            sink(&buf);
+            let mut bytes = [0u8; 10];
+            bytes[0] = 2;
+            bytes[1] = 4;
+            bytes[2..10].copy_from_slice(&contract.get().to_le_bytes());
+            sink(&bytes);
         }
         ClosedConformanceCallableResult::Scalar(ScalarType::Integer(integer)) => {
             let tag = match (integer.carrier(), integer.sign()) {
@@ -250,10 +250,10 @@ fn write_callable_bytes(callable: crate::TargetMachineCallable, sink: &mut impl 
         crate::TargetMachineCallable::Machine(machine) => (1, machine.get()),
         crate::TargetMachineCallable::Boundary(boundary) => (2, boundary.get()),
     };
-    let mut buf = [0u8; 9];
-    buf[0] = tag;
-    buf[1..9].copy_from_slice(&identity.to_le_bytes());
-    sink(&buf);
+    let mut bytes = [0u8; 9];
+    bytes[0] = tag;
+    bytes[1..9].copy_from_slice(&identity.to_le_bytes());
+    sink(&bytes);
 }
 
 fn write_schema_application_bytes(

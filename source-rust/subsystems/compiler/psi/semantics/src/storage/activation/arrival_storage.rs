@@ -176,11 +176,11 @@ pub fn arrival_parameter(
             let parameter = machine.structural_parameters.get(position as usize)?;
             (parameter.place == place
                 && parameter.position == position
-                && !machine
-                    .structural_parameters
-                    .iter()
-                    .enumerate()
-                    .any(|(idx, candidate)| idx != position as usize && candidate.place == place)
+                && !machine.structural_parameters.iter().enumerate().any(
+                    |(parameter_index, candidate)| {
+                        parameter_index != position as usize && candidate.place == place
+                    },
+                )
                 && machine.blocks.iter().all(|block| {
                     block
                         .structural_parameters

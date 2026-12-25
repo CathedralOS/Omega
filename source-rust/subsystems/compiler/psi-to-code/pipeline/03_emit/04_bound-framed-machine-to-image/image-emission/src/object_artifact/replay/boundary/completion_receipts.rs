@@ -184,11 +184,11 @@ impl<'a> ReceiptClaimLookup<'a> {
             Self::DirectSorted(receipts) => receipts
                 .binary_search_by_key(&claim, |receipt| receipt.claim)
                 .ok()
-                .map(|idx| receipts[idx].argument_index),
+                .map(|index| receipts[index].argument_index),
             Self::Indexed(indexed) => indexed
                 .binary_search_by_key(&claim, |&(candidate, _)| candidate)
                 .ok()
-                .map(|idx| indexed[idx].1),
+                .map(|index| indexed[index].1),
         }
     }
 }

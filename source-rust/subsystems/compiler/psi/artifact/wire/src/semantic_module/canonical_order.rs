@@ -74,7 +74,11 @@ macro_rules! check_order {
 pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), CodecError> {
     let mut scratch = CanonicalOrderScratch::default();
     check_order!(
-        module.types.structural_referents.iter().map(|r| r.id),
+        module
+            .types
+            .structural_referents
+            .iter()
+            .map(|referent| referent.id),
         "structural referent identities"
     );
     check_order!(
@@ -82,7 +86,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .interfaces
             .callback_applications
             .iter()
-            .map(|r| r.application_index),
+            .map(|application| application.application_index),
         "callback applications"
     );
     for application in module.interfaces.callback_applications.iter().chain(
@@ -118,25 +122,33 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         "boundary application candidates"
     );
     let packages = &module.execution.packages;
-    check_order!(packages.schemas.iter().map(|s| s.record), "package schemas");
     check_order!(
-        packages.sites.iter().map(|s| (s.machine, s.operation)),
+        packages.schemas.iter().map(|schema| schema.record),
+        "package schemas"
+    );
+    check_order!(
+        packages
+            .sites
+            .iter()
+            .map(|site| (site.machine, site.operation)),
         "package operation sites"
     );
     let demands = &module.execution.task_activation_demands;
     check_order!(
-        demands
-            .iter()
-            .map(|d| (d.report_fingerprint, d.machine_callable_identity, d.entry)),
+        demands.iter().map(|demand| (
+            demand.report_fingerprint,
+            demand.machine_callable_identity,
+            demand.entry
+        )),
         "task activation demands by report fingerprint, machine, and entry"
     );
     for demand in demands {
         check_order!(
-            demand.frames.iter().map(|f| f.identity),
+            demand.frames.iter().map(|frame| frame.identity),
             "task activation frames"
         );
         check_order!(
-            demand.crossings.iter().map(|c| c.identity),
+            demand.crossings.iter().map(|crossing| crossing.identity),
             "task activation crossings"
         );
         for crossing in &demand.crossings {
@@ -148,7 +160,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .interfaces
             .boundary_application_demands
             .iter()
-            .map(|d| d.terminal_operation()),
+            .map(|demand| demand.terminal_operation()),
         "boundary application demands by operation"
     );
     for candidate in &module.interfaces.boundary_application_candidates {
@@ -208,7 +220,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .proofs
             .scalar_block_invariants
             .iter()
-            .map(|i| (i.machine, i.header)),
+            .map(|invariant| (invariant.machine, invariant.header)),
         "scalar blocks? invariants by machine and header"
     );
     check_order!(
@@ -216,7 +228,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .proofs
             .theorem_parameters
             .iter()
-            .map(|r| (r.machine, r.proof_position)),
+            .map(|parameter| (parameter.machine, parameter.proof_position)),
         "logical parameters by machine and header position"
     );
     check_order!(
@@ -224,21 +236,21 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .proofs
             .theorem_applications
             .iter()
-            .map(|r| (r.machine, r.edge)),
+            .map(|application| (application.machine, application.edge)),
         "logical applications by machine and edge"
     );
     check_order!(
-        module
-            .proofs
-            .theorem_citations
-            .iter()
-            .map(|r| (r.machine, r.site, r.proof_position)),
+        module.proofs.theorem_citations.iter().map(|citation| (
+            citation.machine,
+            citation.site,
+            citation.proof_position
+        )),
         "logical supplies by machine, site and header position"
     );
     for invariant in &module.proofs.scalar_block_invariants {
         validate_canonical_proposition_with_order_scratch(&invariant.predicate, &mut scratch)?;
         check_order!(
-            invariant.arrivals.iter().map(|a| a.edge),
+            invariant.arrivals.iter().map(|arrival| arrival.edge),
             "scalar block invariant arrivals by EdgeId"
         );
     }
@@ -247,7 +259,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .proofs
             .operation_crash_contracts
             .iter()
-            .map(|c| (c.machine, c.operation)),
+            .map(|contract| (contract.machine, contract.operation)),
         "operation crash contracts by machine and operation"
     );
     check_order!(
@@ -255,7 +267,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .proofs
             .assembly_linear_disposals
             .iter()
-            .map(|d| (d.machine, d.parameter)),
+            .map(|disposal| (disposal.machine, disposal.parameter)),
         "assembly linear disposals by machine and parameter"
     );
     for contract in &module.proofs.operation_crash_contracts {
@@ -278,7 +290,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .execution
             .suspension_call_sites
             .iter()
-            .map(|s| (s.operation, s.crossing)),
+            .map(|site| (site.operation, site.crossing)),
         "suspension call sites by operation and crossing"
     );
     check_order!(
@@ -286,7 +298,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .execution
             .suspension_call_plans
             .iter()
-            .map(|p| (p.operation, p.crossing)),
+            .map(|plan| (plan.operation, plan.crossing)),
         "suspension call plans by operation and crossing"
     );
     for plan in &module.execution.suspension_call_plans {
@@ -303,7 +315,11 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         check_order!(all plan.live_values, |live| live.claims.iter().copied(), "suspension live claims by ClaimId");
     }
     check_order!(
-        module.types.structural_types.iter().map(|d| d.id),
+        module
+            .types
+            .structural_types
+            .iter()
+            .map(|declaration| declaration.id),
         "structural types by StructuralTypeId"
     );
     for declaration in &module.types.structural_types {
@@ -334,7 +350,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .proofs
             .proof_output_calls
             .iter()
-            .map(|i| (i.caller, i.ordinal)),
+            .map(|invocation| (invocation.caller, invocation.ordinal)),
         "evidence package invocations by caller and ordinal"
     );
     check_order!(
@@ -342,13 +358,13 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .proofs
             .closed_conformance_applications
             .iter()
-            .map(|a| (
-                a.owner,
+            .map(|application| (
+                application.owner,
                 module
                     .identities
-                    .text(a.declaration_identity)
+                    .text(application.declaration_identity)
                     .unwrap_or_default(),
-                a.report_fingerprint,
+                application.report_fingerprint,
             )),
         "closed conformance applications by owner, declaration, and fingerprint"
     );
@@ -366,7 +382,11 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         validate_structural_type_order(declaration, &mut scratch)?;
     }
     check_order!(
-        module.types.structural_domains.iter().map(|d| d.id),
+        module
+            .types
+            .structural_domains
+            .iter()
+            .map(|domain| domain.id),
         "structural domains by StructuralDomainId"
     );
     check_order!(
@@ -374,19 +394,19 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .types
             .structural_qualification_changes
             .iter()
-            .map(|c| (c.machine, c.edge, c.argument_ordinal)),
+            .map(|change| (change.machine, change.edge, change.argument_ordinal)),
         "structural qualification changes by machine, edge and argument"
     );
     check_order!(
         all module.types.structural_qualification_changes,
-        |c| c.establishments.iter().map(|r| r.domain),
+        |change| change.establishments.iter().map(|establishment| establishment.domain),
         "structural qualification change establishments by StructuralDomainId"
     );
     check_order!(
-        module.interfaces.services.iter().map(|d| d.id),
+        module.interfaces.services.iter().map(|service| service.id),
         "services by ServiceId"
     );
-    check_order!(all module.interfaces.services, |d| d.parents.iter().copied(), "service parents by ServiceId");
+    check_order!(all module.interfaces.services, |service| service.parents.iter().copied(), "service parents by ServiceId");
     check_order!(
         module
             .interfaces
@@ -402,17 +422,17 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .root_service_reach
             .installation_dependencies
             .iter()
-            .map(|d| {
+            .map(|dependency| {
                 module
                     .identities
-                    .text(d.requirement_identity)
+                    .text(dependency.requirement_identity)
                     .unwrap_or_default()
             }),
         "installation reach dependencies by requirement identity"
     );
     check_order!(
         all module.interfaces.root_service_reach.installation_dependencies,
-        |d| d.upper_bound.iter().copied(),
+        |dependency| dependency.upper_bound.iter().copied(),
         "installation reach upper bounds by ServiceId"
     );
     if module
@@ -430,7 +450,11 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         ));
     }
     check_order!(
-        module.interfaces.boundary_machines.iter().map(|d| d.id),
+        module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .map(|declaration| declaration.id),
         "boundary machines by BoundaryMachineId"
     );
     for declaration in &module.interfaces.boundary_machines {
@@ -445,22 +469,26 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         "provider exports by exact schema"
     );
     check_order!(
-        module.interfaces.provider_candidates.iter().map(|c| (
-            c.boundary,
-            module
-                .identities
-                .text(c.provider_identity)
-                .unwrap_or_default(),
-            module
-                .identities
-                .text(c.provider_declaration.identity())
-                .unwrap_or_default(),
-            module
-                .identities
-                .text(c.candidate_identity)
-                .unwrap_or_default(),
-            c.candidate,
-        )),
+        module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .map(|candidate| (
+                candidate.boundary,
+                module
+                    .identities
+                    .text(candidate.provider_identity)
+                    .unwrap_or_default(),
+                module
+                    .identities
+                    .text(candidate.provider_declaration.identity())
+                    .unwrap_or_default(),
+                module
+                    .identities
+                    .text(candidate.candidate_identity)
+                    .unwrap_or_default(),
+                candidate.candidate,
+            )),
         "provider candidates by exact conformance identity"
     );
     check_order!(
@@ -468,11 +496,11 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .interfaces
             .provider_instance_requirements
             .iter()
-            .map(|r| (
-                r.template,
-                r.package,
-                &r.selecting_declaration,
-                r.source_candidate_identity,
+            .map(|requirement| (
+                requirement.template,
+                requirement.package,
+                &requirement.selecting_declaration,
+                requirement.source_candidate_identity,
             )),
         "provider instance requirement templates by callable and package"
     );
@@ -507,12 +535,12 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .scalars
             .scalar_predicate_definitions
             .iter()
-            .map(|d| d.declaration),
+            .map(|definition| definition.declaration),
         "scalar predicate definitions by declaration identity"
     );
     for definition in &module.scalars.scalar_predicate_definitions {
         check_order!(
-            definition.parameters.iter().map(|p| p.id),
+            definition.parameters.iter().map(|parameter| parameter.id),
             "scalar predicate inputs by ValueId"
         );
         if let Some(body) = definition
@@ -523,60 +551,80 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         }
     }
     check_order!(
-        module.proofs.proposition_declarations.iter().map(|d| (
-            &d.name,
-            &d.binders,
-            &d.parameter_types,
-            &d.evidence
-        )),
+        module
+            .proofs
+            .proposition_declarations
+            .iter()
+            .map(|declaration| (
+                &declaration.name,
+                &declaration.binders,
+                &declaration.parameter_types,
+                &declaration.evidence
+            )),
         "proposition declarations by semantic identity"
     );
     check_order!(
-        module.proofs.proposition_declarations.iter().map(|d| d.id),
+        module
+            .proofs
+            .proposition_declarations
+            .iter()
+            .map(|declaration| declaration.id),
         "proposition declarations by PropositionId"
     );
     check_order!(
-        module.proofs.proposition_applications.iter().map(|a| (
-            a.declaration,
-            &a.binder_arguments,
-            &a.arguments,
-            &a.evidence_interface,
-        )),
+        module
+            .proofs
+            .proposition_applications
+            .iter()
+            .map(|application| (
+                application.declaration,
+                &application.binder_arguments,
+                &application.arguments,
+                &application.evidence_interface,
+            )),
         "proposition applications by semantic identity"
     );
     check_order!(
-        module.proofs.proposition_applications.iter().map(|a| a.id),
+        module
+            .proofs
+            .proposition_applications
+            .iter()
+            .map(|application| application.id),
         "proposition applications by PropositionId"
     );
     check_order!(
-        module
-            .proofs
-            .evidence_terms
-            .iter()
-            .map(|t| (t.proposition, &t.interface, t.id)),
+        module.proofs.evidence_terms.iter().map(|term| (
+            term.proposition,
+            &term.interface,
+            term.id
+        )),
         "evidence terms by proposition and EvidenceTermId"
     );
     check_order!(
-        module.proofs.evidence_terms.iter().map(|t| t.id),
+        module.proofs.evidence_terms.iter().map(|term| term.id),
         "evidence terms by EvidenceTermId"
     );
     check_order!(
-        module
-            .proofs
-            .evidence_contract_lanes
-            .iter()
-            .map(|l| (l.owner, l.kind, l.position)),
+        module.proofs.evidence_contract_lanes.iter().map(|lane| (
+            lane.owner,
+            lane.kind,
+            lane.position
+        )),
         "evidence contract lanes by machine, kind, and position"
     );
     check_order!(
-        module.execution.declaration_contracts.iter().map(|c| c.id),
+        module
+            .execution
+            .declaration_contracts
+            .iter()
+            .map(|contract| contract.id),
         "declaration contracts by ContractId"
     );
     for contract in &module.execution.declaration_contracts {
         validate_contract_order(contract, &mut scratch)?;
     }
     check_order!(
-        module.machines.iter().map(|m| m.id),
+        module.machines.iter().map(|machine| machine.id),
         "machines by MachineId"
     );
     for machine in &module.machines {
@@ -606,28 +654,28 @@ fn validate_structural_type_order(
     match &declaration.shape {
         StructuralTypeShape::Record { fields, .. } => {
             check_order!(
-                fields.iter().map(|f| f.id),
+                fields.iter().map(|field| field.id),
                 "structural fields by StructuralFieldId"
             );
         }
         StructuralTypeShape::Sum { cases } => {
             check_order!(
-                cases.iter().map(|c| c.id),
+                cases.iter().map(|case| case.id),
                 "structural cases by StructuralCaseId"
             );
-            check_order!(all cases, |c| c.fields.iter().map(|f| f.id), "structural case fields by StructuralFieldId");
+            check_order!(all cases, |case| case.fields.iter().map(|field| field.id), "structural case fields by StructuralFieldId");
         }
         StructuralTypeShape::Mixed { fields, cases }
         | StructuralTypeShape::TargetSum { fields, cases, .. } => {
             check_order!(
-                fields.iter().map(|f| f.id),
+                fields.iter().map(|field| field.id),
                 "mixed structural fields by StructuralFieldId"
             );
             check_order!(
-                cases.iter().map(|c| c.id),
+                cases.iter().map(|case| case.id),
                 "mixed structural cases by StructuralCaseId"
             );
-            check_order!(all cases, |c| c.fields.iter().map(|f| f.id), "mixed structural case fields by StructuralFieldId");
+            check_order!(all cases, |case| case.fields.iter().map(|field| field.id), "mixed structural case fields by StructuralFieldId");
         }
         StructuralTypeShape::Opaque
         | StructuralTypeShape::BorrowingOpaque { .. }
@@ -704,7 +752,10 @@ fn validate_machine_order(
 ) -> Result<(), CodecError> {
     validate_contract_order(&machine.contract, scratch)?;
     check_order!(
-        machine.call_formations.iter().map(|r| r.site),
+        machine
+            .call_formations
+            .iter()
+            .map(|formation| formation.site),
         "call acknowledgements by canonical call site"
     );
     for block in &machine.blocks {
@@ -738,23 +789,27 @@ fn validate_machine_order(
         validate_parameter_order(&block.structural_parameters)?;
     }
     check_order!(
-        machine.block_entry_claims.iter().map(|c| c.claim),
+        machine.block_entry_claims.iter().map(|entry| entry.claim),
         "block entry claims by ClaimId"
     );
     check_order!(
-        machine
-            .loan_completions
-            .iter()
-            .map(|c| (c.operation, c.place, &c.path)),
+        machine.loan_completions.iter().map(|completion| (
+            completion.operation,
+            completion.place,
+            &completion.path
+        )),
         "loan completions by call and owned region"
     );
     for completion in &machine.loan_completions {
         check_order!(
-            completion.claims.iter().map(|c| c.claim),
+            completion.claims.iter().map(|entry| entry.claim),
             "loan completion claims by ClaimId"
         );
     }
-    check_order!(machine.blocks.iter().map(|b| b.id), "blocks by BlockId");
+    check_order!(
+        machine.blocks.iter().map(|block| block.id),
+        "blocks by BlockId"
+    );
     for operation in machine.operations() {
         if let Some(result) = operation.result.as_structural() {
             validate_input_observation_order(
@@ -767,7 +822,7 @@ fn validate_machine_order(
                 "structural operation result qualifications by StructuralDomainId"
             );
             check_order!(
-                result.claims.iter().map(|b| b.claim),
+                result.claims.iter().map(|binding| binding.claim),
                 "structural operation result claims by ClaimId"
             );
         }
@@ -820,15 +875,20 @@ fn validate_machine_order(
             );
         }
         if let call_structural_pair_pattern!(selected_evidence, ..) = &operation.kind
-            && (!strictly_increasing(
-                selected_evidence
-                    .iter()
-                    .map(|b| (b.guard, b.position, b.output_field.as_str(), b.output)),
-            ) || selected_evidence.iter().any(|b| {
-                !strictly_increasing(b.argument_substitutions.iter())
-                    || !strictly_increasing(b.validity.proposition_dependencies.iter().copied())
-                    || !strictly_increasing(b.validity.interface_dependencies.iter().copied())
-                    || !strictly_increasing(b.uses.iter())
+            && (!strictly_increasing(selected_evidence.iter().map(|binding| {
+                (
+                    binding.guard,
+                    binding.position,
+                    binding.output_field.as_str(),
+                    binding.output,
+                )
+            })) || selected_evidence.iter().any(|binding| {
+                !strictly_increasing(binding.argument_substitutions.iter())
+                    || !strictly_increasing(
+                        binding.validity.proposition_dependencies.iter().copied(),
+                    )
+                    || !strictly_increasing(binding.validity.interface_dependencies.iter().copied())
+                    || !strictly_increasing(binding.uses.iter())
             }))
         {
             return Err(noncanonical!(
@@ -891,7 +951,7 @@ fn validate_machine_order(
         }
     }
     check_order!(
-        machine.structural_places.iter().map(|p| p.id),
+        machine.structural_places.iter().map(|place| place.id),
         "structural places by PlaceId"
     );
     validate_identity_reshuffles(&machine.content_identity_reshuffles)?;
@@ -901,7 +961,10 @@ fn validate_machine_order(
     );
     for composition in &machine.content_partition_compositions {
         check_order!(
-            composition.source_structural_places.iter().map(|p| p.id),
+            composition
+                .source_structural_places
+                .iter()
+                .map(|place| place.id),
             "partition source structural places by PlaceId"
         );
         check_order!(
@@ -936,7 +999,7 @@ fn validate_contract_order(
         check_order!(routes routes, "authored crash route buckets");
     }
     check_order!(
-        contract.entry_claims.iter().map(|c| c.claim),
+        contract.entry_claims.iter().map(|entry| entry.claim),
         "entry claims by ClaimId"
     );
     check_order!(
@@ -949,12 +1012,15 @@ fn validate_contract_order(
     );
     check_order!(routes & contract.crash_routes, "crash route buckets");
     check_order!(
-        contract.content_entry_claims.iter().map(|b| b.claim),
+        contract
+            .content_entry_claims
+            .iter()
+            .map(|entry| entry.claim),
         "content entry claims by ClaimId"
     );
-    check_order!(all contract.content_entry_claims, |b| b.projections.iter(), "entry-claim content projections by identity and algebra");
+    check_order!(all contract.content_entry_claims, |entry| entry.projections.iter(), "entry-claim content projections by identity and algebra");
     check_order!(
-        contract.ensures.iter().map(|c| c.obligation),
+        contract.ensures.iter().map(|clause| clause.obligation),
         "ensures by ObligationId"
     );
     for clause in &contract.ensures {
@@ -1009,8 +1075,8 @@ fn validate_parameter_order(
     {
         return Err(noncanonical!("structural parameters by dense position"));
     }
-    check_order!(all parameters, |p| p.qualifications.iter().copied(), "structural parameter qualifications by StructuralDomainId");
-    check_order!(all parameters, |p| p.projected_qualifications.iter(), "projected structural qualifications by path and StructuralDomainId");
+    check_order!(all parameters, |parameter| parameter.qualifications.iter().copied(), "structural parameter qualifications by StructuralDomainId");
+    check_order!(all parameters, |parameter| parameter.projected_qualifications.iter(), "projected structural qualifications by path and StructuralDomainId");
     for parameter in parameters {
         validate_input_observation_order(
             &parameter.qualifications,
@@ -1024,7 +1090,7 @@ fn validate_parameter_order(
 // A single claim may appear in multiple reshuffle rows only when all rows for that
 // claim share the exact same input and projections and land in mutually exclusive sum cases.
 fn validate_identity_reshuffles(rows: &[ContentIdentityReshuffle]) -> Result<(), CodecError> {
-    if !strictly_increasing(rows.iter().map(|r| (r.claim, &r.output))) {
+    if !strictly_increasing(rows.iter().map(|row| (row.claim, &row.output))) {
         return Err(noncanonical!(
             "content identity reshuffles by claim and exclusive output case"
         ));
@@ -1044,7 +1110,7 @@ fn validate_identity_reshuffles(rows: &[ContentIdentityReshuffle]) -> Result<(),
             ));
         }
     }
-    check_order!(all rows, |r| r.projections.iter(), "claim content projections by identity and algebra");
+    check_order!(all rows, |row| row.projections.iter(), "claim content projections by identity and algebra");
     Ok(())
 }
 

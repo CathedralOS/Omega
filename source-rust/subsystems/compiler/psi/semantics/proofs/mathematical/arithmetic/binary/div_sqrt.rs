@@ -20,34 +20,48 @@ mod pos_homomorphisms;
 
 /// Proof of `int_succ (int_double x) = int_odd x`.
 pub(super) fn succ_double(
-    b: &Builder<'_>,
-    c: IntegerCore,
-    ba: IntegerBinaryAddLaws,
-    x: TermHandle,
+    builder: &Builder<'_>,
+    core: IntegerCore,
+    binary_add_laws: IntegerBinaryAddLaws,
+    value_term: TermHandle,
 ) -> TermHandle {
-    let i = b.c0(c.int);
-    let dx = b.app1(c.int_double, x);
-    let ox = b.app1(c.int_odd, x);
-    b.apps(
-        b.c0(ba.int_succ_double),
-        &[x, dx, ox, b.refl(i, dx), b.refl(i, ox)],
+    let int_type = builder.c0(core.int);
+    let dx = builder.app1(core.int_double, value_term);
+    let ox = builder.app1(core.int_odd, value_term);
+    builder.apps(
+        builder.c0(binary_add_laws.int_succ_double),
+        &[
+            value_term,
+            dx,
+            ox,
+            builder.refl(int_type, dx),
+            builder.refl(int_type, ox),
+        ],
     )
 }
 
 /// Proof of `int_succ (int_odd x) = int_double (int_succ x)`.
 pub(super) fn succ_odd(
-    b: &Builder<'_>,
-    c: IntegerCore,
-    ba: IntegerBinaryAddLaws,
-    x: TermHandle,
+    builder: &Builder<'_>,
+    core: IntegerCore,
+    binary_add_laws: IntegerBinaryAddLaws,
+    value_term: TermHandle,
 ) -> TermHandle {
-    let i = b.c0(c.int);
-    let sx = b.app1(c.int_succ, x);
-    let ox = b.app1(c.int_odd, x);
-    let dsx = b.app1(c.int_double, sx);
-    b.apps(
-        b.c0(ba.int_succ_odd),
-        &[x, sx, ox, dsx, b.refl(i, ox), b.refl(i, sx), b.refl(i, dsx)],
+    let int_type = builder.c0(core.int);
+    let sx = builder.app1(core.int_succ, value_term);
+    let ox = builder.app1(core.int_odd, value_term);
+    let dsx = builder.app1(core.int_double, sx);
+    builder.apps(
+        builder.c0(binary_add_laws.int_succ_odd),
+        &[
+            value_term,
+            sx,
+            ox,
+            dsx,
+            builder.refl(int_type, ox),
+            builder.refl(int_type, sx),
+            builder.refl(int_type, dsx),
+        ],
     )
 }
 
@@ -56,24 +70,34 @@ pub(super) fn succ_odd(
 pub(in crate::arithmetic) fn emit_binary_div_sqrt_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    o: IntegerOrderLaws,
-    m: IntegerMulLaws,
+    core: IntegerCore,
+    order_laws: IntegerOrderLaws,
+    mul_laws: IntegerMulLaws,
     cmp: IntegerCompareOps,
-    ba: IntegerBinaryAddLaws,
+    binary_add_laws: IntegerBinaryAddLaws,
     ops: BinaryOps,
     arith: BinaryArithOps,
     bridge: BinaryIntBridge,
 ) -> Option<BinaryDivSqrtOps> {
-    let nd = nat_div::emit_nat_div_ops(arena, declarations, c, o, m, cmp, ba, ops)?;
-    let ni = nat_isqrt::emit_nat_isqrt_ops(arena, declarations, c, o, m, cmp, &nd)?;
+    let nd = nat_div::emit_nat_div_ops(
+        arena,
+        declarations,
+        core,
+        order_laws,
+        mul_laws,
+        cmp,
+        binary_add_laws,
+        ops,
+    )?;
+    let ni =
+        nat_isqrt::emit_nat_isqrt_ops(arena, declarations, core, order_laws, mul_laws, cmp, &nd)?;
     let ph = pos_homomorphisms::emit_pos_homomorphisms(
         arena,
         declarations,
-        c,
-        o,
-        m,
-        ba,
+        core,
+        order_laws,
+        mul_laws,
+        binary_add_laws,
         ops,
         arith,
         bridge,
@@ -81,9 +105,9 @@ pub(in crate::arithmetic) fn emit_binary_div_sqrt_ops(
     pos_div_sqrt::emit_pos_div_sqrt_ops(
         arena,
         declarations,
-        c,
-        o,
-        ba,
+        core,
+        order_laws,
+        binary_add_laws,
         ops,
         arith,
         bridge,

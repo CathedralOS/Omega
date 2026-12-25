@@ -636,7 +636,9 @@ impl ReachabilityScratch {
 
 fn cmp_call_target(left: &SelectedCallTarget, right: &SelectedCallTarget) -> std::cmp::Ordering {
     match (*left, *right) {
-        (SelectedCallTarget::Machine(a), SelectedCallTarget::Machine(b)) => a.cmp(&b),
+        (SelectedCallTarget::Machine(left_machine), SelectedCallTarget::Machine(right_machine)) => {
+            left_machine.cmp(&right_machine)
+        }
         (SelectedCallTarget::Machine(_), SelectedCallTarget::Callable { .. }) => {
             std::cmp::Ordering::Less
         }
@@ -644,9 +646,13 @@ fn cmp_call_target(left: &SelectedCallTarget, right: &SelectedCallTarget) -> std
             std::cmp::Ordering::Greater
         }
         (
-            SelectedCallTarget::Callable { contract: a },
-            SelectedCallTarget::Callable { contract: b },
-        ) => a.cmp(&b),
+            SelectedCallTarget::Callable {
+                contract: left_contract,
+            },
+            SelectedCallTarget::Callable {
+                contract: right_contract,
+            },
+        ) => left_contract.cmp(&right_contract),
     }
 }
 

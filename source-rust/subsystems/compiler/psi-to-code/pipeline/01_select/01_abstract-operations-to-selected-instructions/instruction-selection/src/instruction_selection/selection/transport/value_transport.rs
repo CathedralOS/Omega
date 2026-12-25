@@ -421,22 +421,22 @@ mod tests {
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap())
     }
 
-    fn const_inst(op: u64, val: u64, imm: u128) -> LegalizedScalarInstruction {
+    fn const_inst(operation_id: u64, value_id: u64, imm: u128) -> LegalizedScalarInstruction {
         LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
+            operation: OperationId::new(operation_id).unwrap(),
             result: Some(LegalizedValueDefinition {
-                value: ValueId::new(val).unwrap(),
+                value: ValueId::new(value_id).unwrap(),
                 scalar_type: u64_ty(),
                 definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
                     block: BlockId::new(1).unwrap(),
-                    node: op as u32,
+                    node: operation_id as u32,
                 },
             }),
             kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(imm)),
             work: Vec::new(),
             effect: EffectLink {
-                input: op,
-                output: op + 1,
+                input: operation_id,
+                output: operation_id + 1,
             },
             ownership: Vec::new(),
         }

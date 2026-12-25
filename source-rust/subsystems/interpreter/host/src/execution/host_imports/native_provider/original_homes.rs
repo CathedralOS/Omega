@@ -36,7 +36,7 @@ pub(super) struct Sponsor {
 impl Sponsor {
     pub fn with<T>(
         &mut self,
-        f: impl FnOnce(&mut NativeProviderProcess) -> Result<T, NativeProviderError>,
+        operation: impl FnOnce(&mut NativeProviderProcess) -> Result<T, NativeProviderError>,
     ) -> Result<T, TerminalEffectRejection> {
         if let Some(reason) = &self.failure {
             return Err(rejection(reason.as_ref()));
@@ -62,7 +62,7 @@ impl Sponsor {
             self.failure = Some(Arc::clone(&message));
             rejection(message.as_ref())
         })?;
-        f(self.process.as_mut().unwrap()).map_err(|error| {
+        operation(self.process.as_mut().unwrap()).map_err(|error| {
             let message: Arc<str> = Arc::from(error.to_string());
             self.failure = Some(Arc::clone(&message));
             rejection(message.as_ref())
@@ -458,8 +458,9 @@ struct Resident {
 }
 
 impl std::fmt::Debug for Resident {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NativeOriginalScalar")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NativeOriginalScalar")
             .field("home", &self.home)
             .field("offset", &self.offset)
             .finish_non_exhaustive()

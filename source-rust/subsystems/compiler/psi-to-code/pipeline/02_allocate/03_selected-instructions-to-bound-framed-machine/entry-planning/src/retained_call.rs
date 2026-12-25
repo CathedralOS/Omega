@@ -108,7 +108,7 @@ pub fn plan_returning_job_bridge(
         ([job], [Some(_)]) => Some(job.shape),
         _ => return Err(Error::UnsupportedValueTransport),
     };
-    let homes = ReturningJobHomes::pack(argument, call.result.as_ref().map(|r| r.shape))?;
+    let homes = ReturningJobHomes::pack(argument, call.result.as_ref().map(|result| result.shape))?;
     let code = crate::native_foreign_bridge::plan_call(
         request,
         Some(crate::native_foreign_bridge::InlineJob {

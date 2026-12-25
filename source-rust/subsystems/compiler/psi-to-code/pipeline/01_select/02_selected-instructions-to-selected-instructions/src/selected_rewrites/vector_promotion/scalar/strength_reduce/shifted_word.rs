@@ -26,41 +26,50 @@ impl WordFold {
 }
 impl WordFolder<'_> {
     fn definition(&self, reg: VirtualRegisterId, before: usize) -> Option<usize> {
-        (0..before).rev().find(|&i| {
-            !self.deleted[i]
-                && self.instructions[i]
+        (0..before).rev().find(|&instruction_index| {
+            !self.deleted[instruction_index]
+                && self.instructions[instruction_index]
                     .operands
                     .iter()
-                    .any(|op| op.virtual_register == reg && op.access != RegisterOperandAccess::Use)
+                    .any(|operand| {
+                        operand.virtual_register == reg
+                            && operand.access != RegisterOperandAccess::Use
+                    })
         })
     }
-    fn row(&self, i: usize, arity: usize) -> bool {
-        let inst = &self.instructions[i];
+    fn row(&self, instruction_index: usize, arity: usize) -> bool {
+        let inst = &self.instructions[instruction_index];
         inst.operands.len() == arity
-            && inst.operands.iter().enumerate().all(|(n, op)| {
-                op.class == self.class
-                    && op.fixed_view.is_none()
-                    && op.tied_to.is_none()
-                    && !op.early_clobber
-                    && op.access
-                        == if n + 1 == arity {
-                            RegisterOperandAccess::Def
-                        } else {
-                            RegisterOperandAccess::Use
-                        }
-            })
+            && inst
+                .operands
+                .iter()
+                .enumerate()
+                .all(|(operand_index, operand)| {
+                    operand.class == self.class
+                        && operand.fixed_view.is_none()
+                        && operand.tied_to.is_none()
+                        && !operand.early_clobber
+                        && operand.access
+                            == if operand_index + 1 == arity {
+                                RegisterOperandAccess::Def
+                            } else {
+                                RegisterOperandAccess::Use
+                            }
+                })
             && inst.implicit_uses.is_empty()
             && inst.implicit_defs.is_empty()
             && inst.clobbers.is_empty()
             && inst.provenance.edges.is_empty()
             && (self.memory.is_empty() || self.memory.binary_search(&inst.id).is_err())
     }
-    fn single(&self, r: VirtualRegisterId) -> bool {
-        let i = r.0 as usize;
-        self.uses.get(i) == Some(&1) && self.defs[i] == 1 && !self.pinned[i]
+    fn single(&self, register: VirtualRegisterId) -> bool {
+        let register_index = register.0 as usize;
+        self.uses.get(register_index) == Some(&1)
+            && self.defs[register_index] == 1
+            && !self.pinned[register_index]
     }
-    fn stable(&self, r: VirtualRegisterId, start: usize, end: usize) -> bool {
-        self.definition(r, end).is_none_or(|def| def < start)
+    fn stable(&self, register: VirtualRegisterId, start: usize, end: usize) -> bool {
+        self.definition(register, end).is_none_or(|def| def < start)
     }
     fn shift_source(
         &self,
@@ -70,38 +79,38 @@ impl WordFolder<'_> {
         if !self.single(reg) {
             return None;
         }
-        let mut pos = self.definition(reg, before)?;
-        if !self.row(pos, 2) {
+        let mut position = self.definition(reg, before)?;
+        if !self.row(position, 2) {
             return None;
         }
         let mut normalization = None;
         if matches!(
-            self.instructions[pos].kind,
+            self.instructions[position].kind,
             SelectedInstructionKind::ZeroExtendU32 | SelectedInstructionKind::SignExtendI32
         ) {
-            normalization = Some(pos);
-            let raw = self.instructions[pos].operands[0].virtual_register;
+            normalization = Some(position);
+            let raw = self.instructions[position].operands[0].virtual_register;
             if !self.single(raw) {
                 return None;
             }
-            pos = self.definition(raw, pos)?;
-            if !self.row(pos, 2) {
+            position = self.definition(raw, position)?;
+            if !self.row(position, 2) {
                 return None;
             }
         }
         let (direction, shift) =
             if let SelectedInstructionKind::ExtractBitsU64 { shift, width: 32 } =
-                self.instructions[pos].kind
+                self.instructions[position].kind
             {
                 (ShiftDirection::RightUnsigned, shift)
             } else {
-                immediate_shift_kind(self.instructions[pos].kind)?
+                immediate_shift_kind(self.instructions[position].kind)?
             };
         Some((
-            self.instructions[pos].operands[0].virtual_register,
+            self.instructions[position].operands[0].virtual_register,
             direction,
             shift,
-            pos,
+            position,
             normalization,
         ))
     }
@@ -140,16 +149,16 @@ impl WordFolder<'_> {
     }
     pub fn can_move(&self, fold: &WordFold, end: usize) -> bool {
         let mut merged = self.instructions[end].provenance.clone();
-        for &p in fold.removed.iter().flatten() {
-            let prov = &self.instructions[p].provenance;
+        for &removed_index in fold.removed.iter().flatten() {
+            let prov = &self.instructions[removed_index].provenance;
             let has_work = !prov.work.is_empty();
             let has_obl = prov.has_any_obligations();
             if has_work || has_obl {
-                let blocked = (p + 1..end).any(|k| {
-                    if self.deleted[k] || fold.removed.contains(&Some(k)) {
+                let blocked = (removed_index + 1..end).any(|between_index| {
+                    if self.deleted[between_index] || fold.removed.contains(&Some(between_index)) {
                         return false;
                     }
-                    let mid = &self.instructions[k];
+                    let mid = &self.instructions[between_index];
                     mid.kind.is_call_or_barrier()
                         || mid.kind.effect().may_trap
                         || mid.provenance.has_any_obligations()
@@ -180,15 +189,15 @@ impl WordFolder<'_> {
         {
             return None;
         }
-        let p = self.definition(tested.virtual_register, end)?;
-        if !self.row(p, 3) {
+        let def_index = self.definition(tested.virtual_register, end)?;
+        if !self.row(def_index, 3) {
             return None;
         }
-        let producer = &self.instructions[p];
+        let producer = &self.instructions[def_index];
         let (shift_kind, shift, narrow) = shifted_and(producer.kind)?;
         let lhs = producer.operands[0].virtual_register;
         let rhs = producer.operands[1].virtual_register;
-        if !self.stable(lhs, p, end) || !self.stable(rhs, p, end) {
+        if !self.stable(lhs, def_index, end) || !self.stable(rhs, def_index, end) {
             return None;
         }
         let kind = if narrow {
@@ -201,7 +210,7 @@ impl WordFolder<'_> {
                 kind,
                 lhs,
                 rhs,
-                removed: [Some(p), None, None],
+                removed: [Some(def_index), None, None],
             },
             narrow,
         ))
@@ -215,12 +224,12 @@ impl WordFolder<'_> {
         };
         if (!self.memory.is_empty() && self.memory.binary_search(&cmp.id).is_ok())
             || !cmp.implicit_uses.is_empty()
-            || cmp.operands.iter().any(|op| {
-                op.class != self.class
-                    || op.access != RegisterOperandAccess::Use
-                    || op.fixed_view.is_some()
-                    || op.tied_to.is_some()
-                    || op.early_clobber
+            || cmp.operands.iter().any(|operand| {
+                operand.class != self.class
+                    || operand.access != RegisterOperandAccess::Use
+                    || operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || operand.early_clobber
             })
         {
             return None;
@@ -229,8 +238,8 @@ impl WordFolder<'_> {
             self.shift_source(rhs.virtual_register, end)?;
 
         let lhs_def = self.definition(lhs.virtual_register, end)?;
-        let norm = if let Some(pos) = normalization {
-            self.instructions[pos].kind
+        let norm = if let Some(norm_index) = normalization {
+            self.instructions[norm_index].kind
         } else if matches!(
             self.instructions[producer].kind,
             K::ExtractBitsU64 { width: 32, .. }
@@ -270,11 +279,11 @@ impl WordFolder<'_> {
             return None;
         }
         let inst = &self.instructions[alu];
-        let a = inst.operands[0].virtual_register;
-        let b = inst.operands[1].virtual_register;
+        let first_operand = inst.operands[0].virtual_register;
+        let second_operand = inst.operands[1].virtual_register;
         #[allow(clippy::wildcard_enum_match_arm)]
         // Only low-word ring operations distribute over truncation.
-        let op = match inst.kind {
+        let operation = match inst.kind {
             K::WrappingAddI64 | K::ExactAddI64 { .. } | K::AddShiftedLeftI64 { .. } => {
                 ShiftedAluOp::Add
             }
@@ -282,7 +291,7 @@ impl WordFolder<'_> {
             K::BitwiseAndI64 => ShiftedAluOp::BitwiseAnd,
             K::BitwiseOrI64 => ShiftedAluOp::BitwiseOr,
             K::BitwiseXorI64 => ShiftedAluOp::BitwiseXor,
-            K::ShiftedAluI64 { op, .. } => op,
+            K::ShiftedAluI64 { op: shifted_op, .. } => shifted_op,
             _ => return None,
         };
         let fused = if let K::ShiftedAluI64 {
@@ -295,25 +304,39 @@ impl WordFolder<'_> {
         } else {
             None
         };
-        for (lhs, other) in [(a, b), (b, a)] {
-            if lhs == b && a != b && (fused.is_some() || op == ShiftedAluOp::Subtract) {
+        for (lhs, other) in [
+            (first_operand, second_operand),
+            (second_operand, first_operand),
+        ] {
+            if lhs == second_operand
+                && first_operand != second_operand
+                && (fused.is_some() || operation == ShiftedAluOp::Subtract)
+            {
                 break;
             }
-            let (rhs, dir, shift, pos, extras) = if let Some((dir, shift)) = fused {
+            let (rhs, dir, shift, source_position, extras) = if let Some((dir, shift)) = fused {
                 (other, dir, shift, alu, [None, None])
-            } else if let Some((rhs, dir, shift, pos, norm)) = self.shift_source(other, alu) {
-                (rhs, dir, shift, pos, [Some(pos), norm])
+            } else if let Some((rhs, dir, shift, shift_position, norm)) =
+                self.shift_source(other, alu)
+            {
+                (
+                    rhs,
+                    dir,
+                    shift,
+                    shift_position,
+                    [Some(shift_position), norm],
+                )
             } else {
                 continue;
             };
-            if let Some(dir) = self.word_direction(rhs, dir, shift, pos)
-                && self.stable(rhs, pos, end)
+            if let Some(dir) = self.word_direction(rhs, dir, shift, source_position)
+                && self.stable(rhs, source_position, end)
                 && self.stable(lhs, alu, end)
             {
                 let removed = [Some(alu), extras[0], extras[1]];
                 return Some(WordFold {
                     kind: K::ShiftedAluI32 {
-                        op,
+                        op: operation,
                         shift_kind: dir,
                         shift,
                     },

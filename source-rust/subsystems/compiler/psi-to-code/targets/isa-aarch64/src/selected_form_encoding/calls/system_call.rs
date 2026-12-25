@@ -22,12 +22,12 @@ pub fn encode_aarch64_selected_system_call_form(
 ) -> Result<Encoded, Error> {
     // Always emit all four halfwords into `x8` so the sequence has a fixed
     // 20-byte footprint regardless of the syscall number.
-    let n = number as u64;
+    let syscall_number = number as u64;
     let bytes = enc::words_to_bytes_20([
-        enc::movz(8, n as u16, 0),
-        enc::movk(8, (n >> 16) as u16, 1),
-        enc::movk(8, (n >> 32) as u16, 2),
-        enc::movk(8, (n >> 48) as u16, 3),
+        enc::movz(8, syscall_number as u16, 0),
+        enc::movk(8, (syscall_number >> 16) as u16, 1),
+        enc::movk(8, (syscall_number >> 32) as u16, 2),
+        enc::movk(8, (syscall_number >> 48) as u16, 3),
         enc::SVC_0,
     ]);
     validate_aarch64_selected_system_call_form(

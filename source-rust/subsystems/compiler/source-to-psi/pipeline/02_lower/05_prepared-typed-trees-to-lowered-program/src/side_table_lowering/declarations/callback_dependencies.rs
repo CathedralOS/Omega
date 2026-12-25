@@ -296,7 +296,7 @@ fn record_delegated_boundary_call<'syntax>(
                 .items
                 .type_parameters(trait_def.type_parameters)
                 .iter()
-                .map(|p| p.name.as_str(context.syntax)),
+                .map(|parameter| parameter.name.as_str(context.syntax)),
         );
         let state_sig = context.syntax.items.state_signature(sig_handle);
         boundary_param_names.extend(
@@ -305,7 +305,7 @@ fn record_delegated_boundary_call<'syntax>(
                 .items
                 .type_parameters(state_sig.type_parameters)
                 .iter()
-                .map(|p| p.name.as_str(context.syntax)),
+                .map(|parameter| parameter.name.as_str(context.syntax)),
         );
         boundary_contracts.extend(
             context
@@ -325,7 +325,7 @@ fn record_delegated_boundary_call<'syntax>(
                 .items
                 .type_parameters(machine_decl.type_parameters)
                 .iter()
-                .map(|p| p.name.as_str(context.syntax)),
+                .map(|parameter| parameter.name.as_str(context.syntax)),
         );
         boundary_contracts.extend(
             context
@@ -445,9 +445,9 @@ fn record_delegated_boundary_call<'syntax>(
     let single_callback_formal = {
         let mut found = None;
         let mut count = 0usize;
-        for pos in 0..parameters.len() {
-            if binding(pos).is_some() {
-                found = Some(pos);
+        for param_position in 0..parameters.len() {
+            if binding(param_position).is_some() {
+                found = Some(param_position);
                 count += 1;
             }
         }
@@ -465,8 +465,8 @@ fn record_delegated_boundary_call<'syntax>(
         } else {
             None
         };
-        if let Some(pos) = caller_pos
-            && let Some((index, allowed)) = binding(pos)
+        if let Some(formal_position) = caller_pos
+            && let Some((index, allowed)) = binding(formal_position)
         {
             arguments[index].include(delegated_axes.permitted(allowed));
         }

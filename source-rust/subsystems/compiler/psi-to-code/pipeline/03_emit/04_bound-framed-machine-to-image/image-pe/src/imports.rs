@@ -268,11 +268,12 @@ pub(crate) fn build_import_table(
     let mut next_in_library = vec![usize::MAX; imports.len()];
     for (import_index, import) in imports.iter().enumerate() {
         let library = import.library.as_slice();
-        let existing = if let Some(last) = libraries.last_mut().filter(|g| g.name == library) {
-            Some(last)
-        } else {
-            libraries.iter_mut().find(|group| group.name == library)
-        };
+        let existing =
+            if let Some(last) = libraries.last_mut().filter(|group| group.name == library) {
+                Some(last)
+            } else {
+                libraries.iter_mut().find(|group| group.name == library)
+            };
         if let Some(group) = existing {
             next_in_library[group.last_import] = import_index;
             group.last_import = import_index;

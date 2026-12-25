@@ -73,15 +73,15 @@ pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) -> Vec<Invariant
     if !has_non_entry_structural && !has_non_entry_scalar {
         return Vec::new();
     }
-    let Some(cfg) = CfgDominance::compute(function) else {
+    let Some(dominance) = CfgDominance::compute(function) else {
         return Vec::new();
     };
     if has_non_entry_structural {
-        eliminate_structural(function, &cfg);
+        eliminate_structural(function, &dominance);
     }
     let mut eliminated = Vec::new();
     if has_non_entry_scalar {
-        eliminate_scalar(function, &cfg, &mut eliminated);
+        eliminate_scalar(function, &dominance, &mut eliminated);
     }
     eliminated
 }
@@ -96,10 +96,10 @@ struct CfgDominance {
 
 impl CfgDominance {
     fn compute(function: &LegalizedScalarFunction) -> Option<Self> {
-        let n = function.blocks.len();
+        let block_count = function.blocks.len();
         let entry_idx = function.block_index(function.entry_block)?;
-        let mut succ_offsets = Vec::with_capacity(n + 1);
-        let mut succ_targets = Vec::with_capacity(n.saturating_mul(2));
+        let mut succ_offsets = Vec::with_capacity(block_count + 1);
+        let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
         succ_offsets.push(0);
         for block in &function.blocks {
             let mut missing_target = false;
@@ -119,8 +119,8 @@ impl CfgDominance {
         }
 
         // Compute reachability and reverse postorder via iterative DFS from entry.
-        let mut reachable = vec![false; n];
-        let mut rpo = Vec::with_capacity(n);
+        let mut reachable = vec![false; block_count];
+        let mut rpo = Vec::with_capacity(block_count);
         let mut stack: Vec<(usize, usize)> = vec![(entry_idx, succ_offsets[entry_idx])];
         reachable[entry_idx] = true;
         while let Some((node, edge_cursor)) = stack.pop() {
@@ -138,22 +138,24 @@ impl CfgDominance {
         }
         rpo.reverse();
 
-        let mut rpo_index = vec![usize::MAX; n];
+        let mut rpo_index = vec![usize::MAX; block_count];
         for (order_pos, &block_index) in rpo.iter().enumerate() {
             rpo_index[block_index] = order_pos;
         }
 
-        let mut pred_counts = vec![0usize; n];
+        let mut pred_counts = vec![0usize; block_count];
         let mut total_reachable_edges = 0usize;
-        for &u in &rpo {
-            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
-                pred_counts[v] += 1;
+        for &source_block in &rpo {
+            for &target_block in
+                &succ_targets[succ_offsets[source_block]..succ_offsets[source_block + 1]]
+            {
+                pred_counts[target_block] += 1;
                 total_reachable_edges += 1;
             }
         }
         let entry_has_predecessors = pred_counts[entry_idx] != 0;
-        let mut pred_offsets = Vec::with_capacity(n + 1);
-        let mut pred_cursor = Vec::with_capacity(n);
+        let mut pred_offsets = Vec::with_capacity(block_count + 1);
+        let mut pred_cursor = Vec::with_capacity(block_count);
         let mut running = 0usize;
         pred_offsets.push(0);
         for &count in &pred_counts {
@@ -162,16 +164,18 @@ impl CfgDominance {
             pred_offsets.push(running);
         }
         let mut pred_targets = vec![0usize; total_reachable_edges];
-        for &u in &rpo {
-            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
-                let slot = pred_cursor[v];
-                pred_targets[slot] = u;
-                pred_cursor[v] = slot + 1;
+        for &source_block in &rpo {
+            for &target_block in
+                &succ_targets[succ_offsets[source_block]..succ_offsets[source_block + 1]]
+            {
+                let slot = pred_cursor[target_block];
+                pred_targets[slot] = source_block;
+                pred_cursor[target_block] = slot + 1;
             }
         }
 
         // Cooper-Harvey-Kennedy immediate dominators in O(B) space.
-        let mut idom = vec![usize::MAX; n];
+        let mut idom = vec![usize::MAX; block_count];
         idom[entry_idx] = entry_idx;
         let intersect = |mut left: usize, mut right: usize, idom: &[usize]| -> usize {
             while left != right {
@@ -209,7 +213,7 @@ impl CfgDominance {
 
         // Build CSR dominator-tree children and compute Euler-tour `(tin, tout)`
         // timestamps so every `dominates(a, b)` query runs in O(1) time.
-        let mut child_counts = vec![0usize; n];
+        let mut child_counts = vec![0usize; block_count];
         let mut total_children = 0usize;
         for (block_index, &parent_index) in idom.iter().enumerate() {
             if block_index != entry_idx && parent_index != usize::MAX {
@@ -217,8 +221,8 @@ impl CfgDominance {
                 total_children += 1;
             }
         }
-        let mut child_offsets = Vec::with_capacity(n + 1);
-        let mut child_cursors = Vec::with_capacity(n);
+        let mut child_offsets = Vec::with_capacity(block_count + 1);
+        let mut child_cursors = Vec::with_capacity(block_count);
         let mut child_running = 0usize;
         child_offsets.push(0);
         for &count in &child_counts {
@@ -235,8 +239,8 @@ impl CfgDominance {
             }
         }
 
-        let mut tin = vec![0u32; n];
-        let mut tout = vec![0u32; n];
+        let mut tin = vec![0u32; block_count];
+        let mut tout = vec![0u32; block_count];
         let mut timer = 1u32;
         let mut tour_stack: Vec<(usize, usize)> = Vec::with_capacity(rpo.len());
         tin[entry_idx] = timer;
@@ -412,8 +416,12 @@ enum Lattice<T: Copy + Eq> {
 impl<T: Copy + Eq> Lattice<T> {
     fn meet(self, other: Self) -> Self {
         match (self, other) {
-            (Self::Top, x) | (x, Self::Top) => x,
-            (Self::Candidate(a), Self::Candidate(b)) if a == b => Self::Candidate(a),
+            (Self::Top, candidate) | (candidate, Self::Top) => candidate,
+            (Self::Candidate(first_value), Self::Candidate(second_value))
+                if first_value == second_value =>
+            {
+                Self::Candidate(first_value)
+            }
             _ => Self::Bottom,
         }
     }
@@ -602,21 +610,21 @@ fn is_immutable_borrowed_or_view_parameter(
 }
 
 fn same_borrowed_contract(
-    a: &StructuralParameterDeclaration,
-    b: &StructuralParameterDeclaration,
+    first: &StructuralParameterDeclaration,
+    second: &StructuralParameterDeclaration,
 ) -> bool {
-    a.structural_type == b.structural_type
-        && a.access == b.access
-        && a.multiplicity == b.multiplicity
-        && a.qualifications == b.qualifications
-        && a.projected_qualifications == b.projected_qualifications
-        && a.additional_input_qualifications == b.additional_input_qualifications
+    first.structural_type == second.structural_type
+        && first.access == second.access
+        && first.multiplicity == second.multiplicity
+        && first.qualifications == second.qualifications
+        && first.projected_qualifications == second.projected_qualifications
+        && first.additional_input_qualifications == second.additional_input_qualifications
 }
 
 fn collect_structural_roots(
     function: &LegalizedScalarFunction,
     contract: &LegalizedStructuralContract,
-    cfg: &CfgDominance,
+    dominance: &CfgDominance,
 ) -> DenseIdMap<PlaceId, StructuralRoot> {
     let mut roots = DenseIdMap::new();
     for param in &contract.parameters {
@@ -633,8 +641,8 @@ fn collect_structural_roots(
 
     // Dominating owned local homes established once in an entry block with no
     // backedges (e.g., `let tbl: [u8; 128] = "..."` or `mutable st: S = ...`).
-    if !cfg.entry_has_predecessors {
-        let entry_block = &function.blocks[cfg.entry_idx];
+    if !dominance.entry_has_predecessors {
+        let entry_block = &function.blocks[dominance.entry_idx];
         for instr in &entry_block.instructions {
             #[allow(
                 clippy::wildcard_enum_match_arm,
@@ -656,7 +664,7 @@ fn collect_structural_roots(
                         roots.insert(
                             result.place,
                             StructuralRoot::OwnedHome {
-                                block_idx: cfg.entry_idx,
+                                block_idx: dominance.entry_idx,
                                 operation: instr.operation,
                                 result: result.clone(),
                             },
@@ -671,7 +679,7 @@ fn collect_structural_roots(
                     roots.insert(
                         destination.id,
                         StructuralRoot::EstablishedByteView {
-                            block_idx: cfg.entry_idx,
+                            block_idx: dominance.entry_idx,
                             operation: instr.operation,
                             place: destination.id,
                             structural_type: structural_type.id,
@@ -684,7 +692,7 @@ fn collect_structural_roots(
     }
 
     for (block_idx, block) in function.blocks.iter().enumerate() {
-        if block_idx == cfg.entry_idx || !cfg.reachable[block_idx] {
+        if block_idx == dominance.entry_idx || !dominance.reachable[block_idx] {
             continue;
         }
         for param in block.structural_parameters.iter() {
@@ -706,11 +714,11 @@ fn collect_structural_roots(
 fn collect_transparent_shared_view_copies(
     function: &LegalizedScalarFunction,
     contract: &LegalizedStructuralContract,
-    cfg: &CfgDominance,
+    dominance: &CfgDominance,
 ) -> DenseIdMap<PlaceId, (usize, PlaceId, StructuralTypeId)> {
     let mut copies = DenseIdMap::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
-        if !cfg.reachable[block_idx] {
+        if !dominance.reachable[block_idx] {
             continue;
         }
         for instr in &block.instructions {
@@ -762,17 +770,17 @@ fn unwrap_same_block_view_copy(
     copies: &DenseIdMap<PlaceId, (usize, PlaceId, StructuralTypeId)>,
 ) -> PlaceId {
     let mut steps = 0usize;
-    while let Some(&(def_block_idx, src, ty)) = copies.get(&place) {
+    while let Some(&(def_block_idx, source, ty)) = copies.get(&place) {
         if def_block_idx != pred_idx || ty != expected_type || steps > copies.len() {
             break;
         }
-        place = src;
+        place = source;
         steps += 1;
     }
     place
 }
 
-fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) {
+fn eliminate_structural(function: &mut LegalizedScalarFunction, dominance: &CfgDominance) {
     let Some(contract) = function.structural.as_ref() else {
         return;
     };
@@ -781,7 +789,7 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
     let mut candidates: DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)> =
         DenseIdMap::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
-        if block_idx == cfg.entry_idx || !cfg.reachable[block_idx] {
+        if block_idx == dominance.entry_idx || !dominance.reachable[block_idx] {
             continue;
         }
         for param in block.structural_parameters.iter() {
@@ -797,21 +805,24 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
     // Whole copies of immutable shared-view descriptors (`@[u8]`, `@[T]`) emitted
     // in a predecessor block right before a state transition carry the exact same
     // `(ptr, len)` descriptor bytes as their source.
-    let transparent_view_copies = collect_transparent_shared_view_copies(function, contract, cfg);
+    let transparent_view_copies =
+        collect_transparent_shared_view_copies(function, contract, dominance);
 
     // Collect every reachable incoming binding for each candidate.
-    let mut incoming: DenseIdMap<PlaceId, Option<Vec<PlaceId>>> =
-        candidates.keys().map(|p| (p, Some(Vec::new()))).collect();
+    let mut incoming: DenseIdMap<PlaceId, Option<Vec<PlaceId>>> = candidates
+        .keys()
+        .map(|place| (place, Some(Vec::new())))
+        .collect();
 
     for (pred_idx, block) in function.blocks.iter().enumerate() {
-        if !cfg.reachable[pred_idx] {
+        if !dominance.reachable[pred_idx] {
             continue;
         }
         let mut visit_edge = |target: BlockId, bindings: &[LegalizedStructuralBinding]| {
             let Some(target_idx) = function.block_index(target) else {
                 return;
             };
-            if target_idx == cfg.entry_idx || !cfg.reachable[target_idx] {
+            if target_idx == dominance.entry_idx || !dominance.reachable[target_idx] {
                 return;
             }
             for param in function.blocks[target_idx].structural_parameters.iter() {
@@ -835,7 +846,7 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
                         valid = false;
                         break;
                     }
-                    let src = if transparent_view_copies.is_empty() {
+                    let source = if transparent_view_copies.is_empty() {
                         binding.semantic.argument.place
                     } else {
                         unwrap_same_block_view_copy(
@@ -845,10 +856,10 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
                             &transparent_view_copies,
                         )
                     };
-                    found = Some(src);
+                    found = Some(source);
                 }
-                if valid && let Some(src) = found {
-                    list.push(src);
+                if valid && let Some(source) = found {
+                    list.push(source);
                 } else {
                     *entry = None;
                 }
@@ -900,26 +911,26 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         let Some(Some(sources)) = incoming.get(&place) else {
             return Lattice::Bottom;
         };
-        let mut acc = Lattice::Top;
-        for &src in sources {
-            if src == place {
+        let mut accumulator = Lattice::Top;
+        for &source in sources {
+            if source == place {
                 continue;
             }
-            let contrib = if let Some((_, _, src_decl)) = candidates.get(&src) {
+            let contrib = if let Some((_, _, src_decl)) = candidates.get(&source) {
                 if same_borrowed_contract(src_decl, decl) {
-                    state.get(&src).copied().unwrap_or(Lattice::Bottom)
+                    state.get(&source).copied().unwrap_or(Lattice::Bottom)
                 } else {
                     Lattice::Bottom
                 }
             } else {
-                Lattice::Candidate(src)
+                Lattice::Candidate(source)
             };
-            acc = acc.meet(contrib);
-            if acc == Lattice::Bottom {
+            accumulator = accumulator.meet(contrib);
+            if accumulator == Lattice::Bottom {
                 break;
             }
         }
-        acc
+        accumulator
     });
 
     // Pass 2: inner loops whose invariant root is a strictly dominating outer block parameter
@@ -927,9 +938,11 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
     let mut pass2: DenseIdMap<PlaceId, Lattice<PlaceId>> = DenseIdMap::new();
     for (place, &st) in &state {
         if st == Lattice::Bottom
-            && incoming
-                .get(&place)
-                .is_some_and(|edges| edges.as_ref().is_some_and(|l| !l.is_empty()))
+            && incoming.get(&place).is_some_and(|edges| {
+                edges
+                    .as_ref()
+                    .is_some_and(|edge_list| !edge_list.is_empty())
+            })
         {
             pass2.insert(place, Lattice::Top);
         }
@@ -942,19 +955,19 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         let Some(Some(sources)) = incoming.get(&place) else {
             return Lattice::Bottom;
         };
-        let mut acc = Lattice::Top;
-        for &src in sources {
-            if src == place {
+        let mut accumulator = Lattice::Top;
+        for &source in sources {
+            if source == place {
                 continue;
             }
-            let contrib = if let Some(&(src_block_idx, _, ref src_decl)) = candidates.get(&src) {
+            let contrib = if let Some(&(src_block_idx, _, ref src_decl)) = candidates.get(&source) {
                 if !same_borrowed_contract(src_decl, decl) {
                     Lattice::Bottom
-                } else if cfg.strictly_dominates(src_block_idx, block_idx)
-                    && state.get(&src).copied() == Some(Lattice::Bottom)
+                } else if dominance.strictly_dominates(src_block_idx, block_idx)
+                    && state.get(&source).copied() == Some(Lattice::Bottom)
                 {
-                    Lattice::Candidate(src)
-                } else if let Some(&p2) = pass2.get(&src) {
+                    Lattice::Candidate(source)
+                } else if let Some(&p2) = pass2.get(&source) {
                     p2
                 } else {
                     Lattice::Bottom
@@ -962,12 +975,12 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
             } else {
                 Lattice::Bottom
             };
-            acc = acc.meet(contrib);
-            if acc == Lattice::Bottom {
+            accumulator = accumulator.meet(contrib);
+            if accumulator == Lattice::Bottom {
                 break;
             }
         }
-        acc
+        accumulator
     });
 
     let has_any_candidate_root = candidates.keys().any(|place| {
@@ -980,13 +993,13 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         return;
     }
 
-    let roots = collect_structural_roots(function, contract, cfg);
+    let roots = collect_structural_roots(function, contract, dominance);
     let mut resolved: DenseIdMap<PlaceId, StructuralRoot> = DenseIdMap::new();
     for (place, &(block_idx, _, ref decl)) in &candidates {
         let root_place = match state.get(&place).copied().unwrap_or(Lattice::Bottom) {
-            Lattice::Candidate(r) => Some(r),
+            Lattice::Candidate(root) => Some(root),
             Lattice::Bottom => match pass2.get(&place).copied() {
-                Some(Lattice::Candidate(r)) => Some(r),
+                Some(Lattice::Candidate(root)) => Some(root),
                 _ => None,
             },
             Lattice::Top => None,
@@ -1003,8 +1016,8 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         if !root.compatible_with(decl) {
             continue;
         }
-        let def_block = root.effective_def_block(cfg.entry_idx);
-        if !cfg.strictly_dominates(def_block, block_idx) {
+        let def_block = root.effective_def_block(dominance.entry_idx);
+        if !dominance.strictly_dominates(def_block, block_idx) {
             continue;
         }
         resolved.insert(place, root.clone());
@@ -1020,10 +1033,10 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         let to_drop: Vec<PlaceId> = resolved
             .iter()
             .filter(|(_, root)| resolved.contains_key(&root.place()))
-            .map(|(p, _)| p)
+            .map(|(place, _)| place)
             .collect();
-        for p in to_drop {
-            resolved.remove(&p);
+        for place in to_drop {
+            resolved.remove(&place);
             filtered_out = true;
         }
     }
@@ -1038,7 +1051,7 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
             audit_instruction_places(
                 instr,
                 use_block_idx,
-                cfg,
+                dominance,
                 &candidates,
                 &resolved,
                 &mut rejected,
@@ -1047,15 +1060,15 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
         audit_terminator_places(
             &block.terminator,
             use_block_idx,
-            cfg,
+            dominance,
             &candidates,
             &resolved,
             &mut rejected,
         );
     }
 
-    for p in rejected.iter() {
-        resolved.remove(&p);
+    for place in rejected.iter() {
+        resolved.remove(&place);
     }
     if resolved.is_empty() {
         return;
@@ -1066,13 +1079,13 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
     // stay consistent with `structural_places` and `block.structural_parameters`.
     let mut renumbered_positions: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
     for (block_idx, block) in function.blocks.iter_mut().enumerate() {
-        if block_idx == cfg.entry_idx || block.structural_parameters.is_empty() {
+        if block_idx == dominance.entry_idx || block.structural_parameters.is_empty() {
             continue;
         }
         if !block
             .structural_parameters
             .iter()
-            .any(|p| resolved.contains_key(&p.place))
+            .any(|place| resolved.contains_key(&place.place))
         {
             continue;
         }
@@ -1119,7 +1132,7 @@ fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominan
 fn audit_call_places(
     call: &LegalizedScalarCall,
     use_block_idx: usize,
-    cfg: &CfgDominance,
+    dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
     rejected: &mut DenseIdSet<PlaceId>,
@@ -1175,7 +1188,8 @@ fn audit_call_places(
                 rejected.insert(place);
                 continue;
             };
-            let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+            let ok = dominance
+                .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
                 && target.root_structural_type == param_decl.structural_type
                 && target.source
                     == TargetStructuralArgumentSource::BlockParameter {
@@ -1192,20 +1206,21 @@ fn audit_call_places(
 fn audit_instruction_places(
     instr: &LegalizedScalarInstruction,
     use_block_idx: usize,
-    cfg: &CfgDominance,
+    dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
     rejected: &mut DenseIdSet<PlaceId>,
 ) {
-    let check_generic =
-        |place: PlaceId, allow_owned_home: bool, rejected: &mut DenseIdSet<PlaceId>| {
-            if let Some(root) = resolved.get(&place)
-                && (!cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
-                    || (!allow_owned_home && root.is_owned_home()))
-            {
-                rejected.insert(place);
-            }
-        };
+    let check_generic = |place: PlaceId,
+                         allow_owned_home: bool,
+                         rejected: &mut DenseIdSet<PlaceId>| {
+        if let Some(root) = resolved.get(&place)
+            && (!dominance.dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
+                || (!allow_owned_home && root.is_owned_home()))
+        {
+            rejected.insert(place);
+        }
+    };
     let reject_if_candidate = |place: PlaceId, rejected: &mut DenseIdSet<PlaceId>| {
         if resolved.contains_key(&place) {
             rejected.insert(place);
@@ -1214,7 +1229,14 @@ fn audit_instruction_places(
 
     match &instr.kind {
         Kind::Call(call) => {
-            audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+            audit_call_places(
+                call,
+                use_block_idx,
+                dominance,
+                candidates,
+                resolved,
+                rejected,
+            );
         }
         Kind::ByteSequenceRead { source, .. }
         | Kind::ByteSequenceLength { source, .. }
@@ -1268,7 +1290,8 @@ fn audit_instruction_places(
                     }
                     StructuralScalarStoreDestination::OwnedResult { .. } => false,
                 };
-                let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                let ok = dominance
+                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
                     && dest_ok
                     && (!is_view_descriptor || !path.is_empty())
                     && root.store_destination().is_some();
@@ -1295,7 +1318,8 @@ fn audit_instruction_places(
                     }
                     StructuralScalarStoreDestination::OwnedResult { .. } => false,
                 };
-                let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                let ok = dominance
+                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
                     && dest_ok
                     && (!is_view_descriptor || !path.is_empty())
                     && root.store_destination().is_some();
@@ -1339,10 +1363,21 @@ fn audit_instruction_places(
             check_generic(left.place, false, rejected);
             check_generic(right.place, false, rejected);
         }
-        Kind::PackedIntegerTernary { a, b, c, .. } | Kind::PackedFloatTernary { a, b, c, .. } => {
-            check_generic(a.place, false, rejected);
-            check_generic(b.place, false, rejected);
-            check_generic(c.place, false, rejected);
+        Kind::PackedIntegerTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        }
+        | Kind::PackedFloatTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        } => {
+            check_generic(first_operand.place, false, rejected);
+            check_generic(second_operand.place, false, rejected);
+            check_generic(third_operand.place, false, rejected);
         }
         Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
             for field in fields {
@@ -1525,19 +1560,27 @@ fn audit_instruction_places(
 fn audit_terminator_places(
     terminator: &Terminator,
     use_block_idx: usize,
-    cfg: &CfgDominance,
+    dominance: &CfgDominance,
     candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
     resolved: &DenseIdMap<PlaceId, StructuralRoot>,
     rejected: &mut DenseIdSet<PlaceId>,
 ) {
     let audit_successor = |succ: &LegalizedScalarSuccessor, rejected: &mut DenseIdSet<PlaceId>| {
         for (_, call) in &succ.cleanup_calls {
-            audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+            audit_call_places(
+                call,
+                use_block_idx,
+                dominance,
+                candidates,
+                resolved,
+                rejected,
+            );
         }
         for binding in &succ.structural_bindings {
             if !resolved.contains_key(&binding.semantic.parameter)
                 && let Some(root) = resolved.get(&binding.semantic.argument.place)
-                && !cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                && !dominance
+                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
             {
                 rejected.insert(binding.semantic.argument.place);
             }
@@ -1556,7 +1599,8 @@ fn audit_terminator_places(
         Terminator::StructuralCase { source, cases, .. } => {
             let place = source.place();
             if let Some(root) = resolved.get(&place) {
-                let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                let ok = dominance
+                    .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
                     && matches!(source, LegalizedStructuralCaseSource::BlockParameter { .. })
                     && root.case_source().is_some();
                 if !ok {
@@ -1570,12 +1614,20 @@ fn audit_terminator_places(
                     }
                 }
                 for (_, call) in &case.cleanup_calls {
-                    audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+                    audit_call_places(
+                        call,
+                        use_block_idx,
+                        dominance,
+                        candidates,
+                        resolved,
+                        rejected,
+                    );
                 }
                 for binding in &case.structural_bindings {
                     if !resolved.contains_key(&binding.semantic.parameter)
                         && let Some(root) = resolved.get(&binding.semantic.argument.place)
-                        && !cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                        && !dominance
+                            .dominates(root.effective_def_block(dominance.entry_idx), use_block_idx)
                     {
                         rejected.insert(binding.semantic.argument.place);
                     }
@@ -1583,7 +1635,14 @@ fn audit_terminator_places(
             }
         }
         Terminator::InvokeNoNormal { call, .. } => {
-            audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+            audit_call_places(
+                call,
+                use_block_idx,
+                dominance,
+                candidates,
+                resolved,
+                rejected,
+            );
         }
         Terminator::EliminateEmpty { source, .. } => {
             if resolved.contains_key(source) {
@@ -1606,7 +1665,14 @@ fn audit_terminator_places(
         Terminator::ReturnCleanup { returned, calls } => {
             audit_return_places(&returned.value, resolved, rejected);
             for (_, call) in calls {
-                audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+                audit_call_places(
+                    call,
+                    use_block_idx,
+                    dominance,
+                    candidates,
+                    resolved,
+                    rejected,
+                );
             }
         }
         Terminator::PrivilegeExit {
@@ -1773,10 +1839,21 @@ fn rewrite_instruction_places(
             rewrite_place(&mut left.place, resolved);
             rewrite_place(&mut right.place, resolved);
         }
-        Kind::PackedIntegerTernary { a, b, c, .. } | Kind::PackedFloatTernary { a, b, c, .. } => {
-            rewrite_place(&mut a.place, resolved);
-            rewrite_place(&mut b.place, resolved);
-            rewrite_place(&mut c.place, resolved);
+        Kind::PackedIntegerTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        }
+        | Kind::PackedFloatTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        } => {
+            rewrite_place(&mut first_operand.place, resolved);
+            rewrite_place(&mut second_operand.place, resolved);
+            rewrite_place(&mut third_operand.place, resolved);
         }
         Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
             for field in fields {
@@ -1952,14 +2029,14 @@ fn rewrite_terminator_places(
 
 fn eliminate_scalar(
     function: &mut LegalizedScalarFunction,
-    cfg: &CfgDominance,
+    dominance: &CfgDominance,
     eliminated: &mut Vec<InvariantScalarParameter>,
 ) {
     // Exclude any scalar block parameter bound by a StructuralCase payload.
     let mut case_payload_params = DenseIdSet::new();
     let mut has_case_predecessor = vec![false; function.blocks.len()];
     for (pred_idx, block) in function.blocks.iter().enumerate() {
-        if !cfg.reachable[pred_idx] {
+        if !dominance.reachable[pred_idx] {
             continue;
         }
         if let Terminator::StructuralCase { cases, .. } = &block.terminator {
@@ -1976,8 +2053,8 @@ fn eliminate_scalar(
 
     let mut candidates: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
-        if block_idx == cfg.entry_idx
-            || !cfg.reachable[block_idx]
+        if block_idx == dominance.entry_idx
+            || !dominance.reachable[block_idx]
             || has_case_predecessor[block_idx]
         {
             continue;
@@ -1993,18 +2070,20 @@ fn eliminate_scalar(
     }
 
     // Collect reachable incoming bindings for each scalar candidate.
-    let mut incoming: DenseIdMap<ValueId, Option<Vec<ValueId>>> =
-        candidates.keys().map(|v| (v, Some(Vec::new()))).collect();
+    let mut incoming: DenseIdMap<ValueId, Option<Vec<ValueId>>> = candidates
+        .keys()
+        .map(|value_id| (value_id, Some(Vec::new())))
+        .collect();
 
     for (pred_idx, block) in function.blocks.iter().enumerate() {
-        if !cfg.reachable[pred_idx] {
+        if !dominance.reachable[pred_idx] {
             continue;
         }
         let mut visit_edge = |succ: &LegalizedScalarSuccessor| {
             let Some(target_idx) = function.block_index(succ.target) else {
                 return;
             };
-            if target_idx == cfg.entry_idx || !cfg.reachable[target_idx] {
+            if target_idx == dominance.entry_idx || !dominance.reachable[target_idx] {
                 return;
             }
             for param in &function.blocks[target_idx].parameters {
@@ -2056,76 +2135,78 @@ fn eliminate_scalar(
 
     // Pass 1: monotone lattice to find invariant external roots.
     let mut state: DenseIdMap<ValueId, Lattice<ValueId>> = DenseIdMap::new();
-    for (val, edges) in &incoming {
+    for (value, edges) in &incoming {
         let init = match edges {
             Some(list) if !list.is_empty() => Lattice::Top,
             _ => Lattice::Bottom,
         };
-        state.insert(val, init);
+        state.insert(value, init);
     }
 
     let candidate_values: Vec<ValueId> = candidates.keys().collect();
-    solve_flat_lattice_worklist(&candidate_values, &incoming, &mut state, |val, state| {
-        let Some(&(_, scalar_type)) = candidates.get(&val) else {
+    solve_flat_lattice_worklist(&candidate_values, &incoming, &mut state, |value, state| {
+        let Some(&(_, scalar_type)) = candidates.get(&value) else {
             return Lattice::Bottom;
         };
-        let Some(Some(sources)) = incoming.get(&val) else {
+        let Some(Some(sources)) = incoming.get(&value) else {
             return Lattice::Bottom;
         };
-        let mut acc = Lattice::Top;
-        for &src in sources {
-            if src == val {
+        let mut accumulator = Lattice::Top;
+        for &source in sources {
+            if source == value {
                 continue;
             }
-            let contrib = if let Some(&(_, src_ty)) = candidates.get(&src) {
+            let contrib = if let Some(&(_, src_ty)) = candidates.get(&source) {
                 if src_ty == scalar_type {
-                    state.get(&src).copied().unwrap_or(Lattice::Bottom)
+                    state.get(&source).copied().unwrap_or(Lattice::Bottom)
                 } else {
                     Lattice::Bottom
                 }
             } else {
-                Lattice::Candidate(src)
+                Lattice::Candidate(source)
             };
-            acc = acc.meet(contrib);
-            if acc == Lattice::Bottom {
+            accumulator = accumulator.meet(contrib);
+            if accumulator == Lattice::Bottom {
                 break;
             }
         }
-        acc
+        accumulator
     });
 
     // Pass 2: inner loops invariant over a strictly dominating outer block parameter.
     let mut pass2: DenseIdMap<ValueId, Lattice<ValueId>> = DenseIdMap::new();
-    for (val, &st) in &state {
+    for (value, &st) in &state {
         if st == Lattice::Bottom
-            && incoming
-                .get(&val)
-                .is_some_and(|edges| edges.as_ref().is_some_and(|l| !l.is_empty()))
+            && incoming.get(&value).is_some_and(|edges| {
+                edges
+                    .as_ref()
+                    .is_some_and(|edge_list| !edge_list.is_empty())
+            })
         {
-            pass2.insert(val, Lattice::Top);
+            pass2.insert(value, Lattice::Top);
         }
     }
     let pass2_keys: Vec<ValueId> = pass2.keys().collect();
-    solve_flat_lattice_worklist(&pass2_keys, &incoming, &mut pass2, |val, pass2| {
-        let Some(&(block_idx, scalar_type)) = candidates.get(&val) else {
+    solve_flat_lattice_worklist(&pass2_keys, &incoming, &mut pass2, |value, pass2| {
+        let Some(&(block_idx, scalar_type)) = candidates.get(&value) else {
             return Lattice::Bottom;
         };
-        let Some(Some(sources)) = incoming.get(&val) else {
+        let Some(Some(sources)) = incoming.get(&value) else {
             return Lattice::Bottom;
         };
-        let mut acc = Lattice::Top;
-        for &src in sources {
-            if src == val {
+        let mut accumulator = Lattice::Top;
+        for &source in sources {
+            if source == value {
                 continue;
             }
-            let contrib = if let Some(&(src_block_idx, src_ty)) = candidates.get(&src) {
+            let contrib = if let Some(&(src_block_idx, src_ty)) = candidates.get(&source) {
                 if src_ty != scalar_type {
                     Lattice::Bottom
-                } else if cfg.strictly_dominates(src_block_idx, block_idx)
-                    && state.get(&src).copied() == Some(Lattice::Bottom)
+                } else if dominance.strictly_dominates(src_block_idx, block_idx)
+                    && state.get(&source).copied() == Some(Lattice::Bottom)
                 {
-                    Lattice::Candidate(src)
-                } else if let Some(&p2) = pass2.get(&src) {
+                    Lattice::Candidate(source)
+                } else if let Some(&p2) = pass2.get(&source) {
                     p2
                 } else {
                     Lattice::Bottom
@@ -2133,19 +2214,19 @@ fn eliminate_scalar(
             } else {
                 Lattice::Bottom
             };
-            acc = acc.meet(contrib);
-            if acc == Lattice::Bottom {
+            accumulator = accumulator.meet(contrib);
+            if accumulator == Lattice::Bottom {
                 break;
             }
         }
-        acc
+        accumulator
     });
 
-    let has_any_candidate_root = candidates.keys().any(|val| {
+    let has_any_candidate_root = candidates.keys().any(|value| {
         matches!(
-            state.get(&val).copied().unwrap_or(Lattice::Bottom),
+            state.get(&value).copied().unwrap_or(Lattice::Bottom),
             Lattice::Candidate(_)
-        ) || matches!(pass2.get(&val).copied(), Some(Lattice::Candidate(_)))
+        ) || matches!(pass2.get(&value).copied(), Some(Lattice::Candidate(_)))
     });
     if !has_any_candidate_root {
         return;
@@ -2154,10 +2235,10 @@ fn eliminate_scalar(
     // Record defining block and ClosedScalarType of every reachable scalar value.
     let mut value_defs: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
     for param in &function.parameters {
-        value_defs.insert(param.value, (cfg.entry_idx, param.scalar_type));
+        value_defs.insert(param.value, (dominance.entry_idx, param.scalar_type));
     }
     for (block_idx, block) in function.blocks.iter().enumerate() {
-        if !cfg.reachable[block_idx] {
+        if !dominance.reachable[block_idx] {
             continue;
         }
         for param in &block.parameters {
@@ -2171,11 +2252,11 @@ fn eliminate_scalar(
     }
 
     let mut resolved: DenseIdMap<ValueId, ValueId> = DenseIdMap::new();
-    for (val, &(block_idx, scalar_type)) in &candidates {
-        let root_val = match state.get(&val).copied().unwrap_or(Lattice::Bottom) {
-            Lattice::Candidate(r) => Some(r),
-            Lattice::Bottom => match pass2.get(&val).copied() {
-                Some(Lattice::Candidate(r)) => Some(r),
+    for (value, &(block_idx, scalar_type)) in &candidates {
+        let root_val = match state.get(&value).copied().unwrap_or(Lattice::Bottom) {
+            Lattice::Candidate(root) => Some(root),
+            Lattice::Bottom => match pass2.get(&value).copied() {
+                Some(Lattice::Candidate(root)) => Some(root),
                 _ => None,
             },
             Lattice::Top => None,
@@ -2183,16 +2264,16 @@ fn eliminate_scalar(
         let Some(root_val) = root_val else {
             continue;
         };
-        if root_val == val {
+        if root_val == value {
             continue;
         }
         let Some(&(root_block_idx, root_type)) = value_defs.get(&root_val) else {
             continue;
         };
-        if root_type != scalar_type || !cfg.strictly_dominates(root_block_idx, block_idx) {
+        if root_type != scalar_type || !dominance.strictly_dominates(root_block_idx, block_idx) {
             continue;
         }
-        resolved.insert(val, root_val);
+        resolved.insert(value, root_val);
     }
     if resolved.is_empty() {
         return;
@@ -2205,10 +2286,10 @@ fn eliminate_scalar(
         let to_drop: Vec<ValueId> = resolved
             .iter()
             .filter(|(_, root)| resolved.contains_key(root))
-            .map(|(v, _)| v)
+            .map(|(value_id, _)| value_id)
             .collect();
-        for v in to_drop {
-            resolved.remove(&v);
+        for value_id in to_drop {
+            resolved.remove(&value_id);
             filtered_out = true;
         }
     }
@@ -2217,29 +2298,29 @@ fn eliminate_scalar(
     // unreachable/non-dominated block.
     let mut rejected = DenseIdSet::new();
     for (use_block_idx, block) in function.blocks.iter().enumerate() {
-        let check_dom = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
-            if let Some(&root) = resolved.get(&v)
+        let check_dom = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+            if let Some(&root) = resolved.get(&value_id)
                 && let Some(&(root_block_idx, _)) = value_defs.get(&root)
-                && !cfg.dominates(root_block_idx, use_block_idx)
+                && !dominance.dominates(root_block_idx, use_block_idx)
             {
-                rejected.insert(v);
+                rejected.insert(value_id);
             }
         };
         for instr in &block.instructions {
-            instr.visit_scalar_operands(|v| check_dom(v, &mut rejected));
+            instr.visit_scalar_operands(|value_id| check_dom(value_id, &mut rejected));
             audit_unsupported_scalar_uses(instr, &resolved, &mut rejected);
         }
         audit_terminator_scalar_uses(
             &block.terminator,
             use_block_idx,
-            cfg,
+            dominance,
             &value_defs,
             &resolved,
             &mut rejected,
         );
     }
-    for v in rejected.iter() {
-        resolved.remove(&v);
+    for value_id in rejected.iter() {
+        resolved.remove(&value_id);
     }
     if resolved.is_empty() {
         return;
@@ -2247,23 +2328,23 @@ fn eliminate_scalar(
 
     // Remove eliminated scalar block parameters and renumber remaining positions.
     for (block_idx, block) in function.blocks.iter_mut().enumerate() {
-        if block_idx == cfg.entry_idx || block.parameters.is_empty() {
+        if block_idx == dominance.entry_idx || block.parameters.is_empty() {
             continue;
         }
         if !block
             .parameters
             .iter()
-            .any(|p| resolved.contains_key(&p.value))
+            .any(|parameter| resolved.contains_key(&parameter.value))
         {
             continue;
         }
         block
             .parameters
-            .retain(|p| !resolved.contains_key(&p.value));
-        for (pos, param) in block.parameters.iter_mut().enumerate() {
+            .retain(|parameter| !resolved.contains_key(&parameter.value));
+        for (param_index, param) in block.parameters.iter_mut().enumerate() {
             param.definition_site = ValueDefinitionSite::BlockParameter {
                 block: block.id,
-                position: pos as u32,
+                position: param_index as u32,
             };
         }
     }
@@ -2305,15 +2386,15 @@ fn audit_call_unsupported_scalars(
                     rejected.insert(*index);
                 }
             }
-            for idx in &target.indices {
-                let v = idx.operand.source_value();
-                if resolved.contains_key(&v) {
-                    rejected.insert(v);
+            for runtime_index in &target.indices {
+                let value_id = runtime_index.operand.source_value();
+                if resolved.contains_key(&value_id) {
+                    rejected.insert(value_id);
                 }
             }
-            for idx in indices {
-                if resolved.contains_key(&idx.operand.value) {
-                    rejected.insert(idx.operand.value);
+            for runtime_index in indices {
+                if resolved.contains_key(&runtime_index.operand.value) {
+                    rejected.insert(runtime_index.operand.value);
                 }
             }
         }
@@ -2325,9 +2406,9 @@ fn audit_unsupported_scalar_uses(
     resolved: &DenseIdMap<ValueId, ValueId>,
     rejected: &mut DenseIdSet<ValueId>,
 ) {
-    let reject = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
-        if resolved.contains_key(&v) {
-            rejected.insert(v);
+    let reject = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+        if resolved.contains_key(&value_id) {
+            rejected.insert(value_id);
         }
     };
     let reject_path = |path: &[StructuralPathSegment], rejected: &mut DenseIdSet<ValueId>| {
@@ -2344,8 +2425,8 @@ fn audit_unsupported_scalar_uses(
                 reject(arg.source.source_value(), rejected);
             }
             for idxs in &call.structural_indices {
-                for idx in idxs {
-                    reject(idx.operand.value, rejected);
+                for runtime_index in idxs {
+                    reject(runtime_index.operand.value, rejected);
                 }
             }
             for arg in &call.structural_arguments {
@@ -2353,8 +2434,8 @@ fn audit_unsupported_scalar_uses(
             }
         }
         Kind::RegisterAccess { event, .. } => {
-            for &v in event.inputs() {
-                reject(v, rejected);
+            for &value_id in event.inputs() {
+                reject(value_id, rejected);
             }
         }
         Kind::AtomicAccess {
@@ -2367,8 +2448,8 @@ fn audit_unsupported_scalar_uses(
             for index in indices {
                 reject(index.operand.value, rejected);
             }
-            for v in event.operands() {
-                reject(v, rejected);
+            for value_id in event.operands() {
+                reject(value_id, rejected);
             }
         }
         Kind::InstallStaticInterrupt {
@@ -2380,8 +2461,8 @@ fn audit_unsupported_scalar_uses(
             for arg in arguments {
                 reject_path(&arg.path, rejected);
             }
-            for idx in indices.iter().flatten() {
-                reject(idx.operand.value, rejected);
+            for runtime_index in indices.iter().flatten() {
+                reject(runtime_index.operand.value, rejected);
             }
             for call in calls {
                 audit_call_unsupported_scalars(call, resolved, rejected);
@@ -2397,8 +2478,8 @@ fn audit_unsupported_scalar_uses(
         }
         Kind::StaticInterrupt { token, indices, .. } => {
             reject_path(&token.path, rejected);
-            for idx in indices {
-                reject(idx.operand.value, rejected);
+            for runtime_index in indices {
+                reject(runtime_index.operand.value, rejected);
             }
         }
         Kind::AccessLifecycle {
@@ -2407,8 +2488,8 @@ fn audit_unsupported_scalar_uses(
             for arg in operands.arguments() {
                 reject_path(&arg.path, rejected);
             }
-            for idx in indices {
-                reject(idx.operand.value, rejected);
+            for runtime_index in indices {
+                reject(runtime_index.operand.value, rejected);
             }
         }
         Kind::ActivateTaskRegister {
@@ -2421,8 +2502,8 @@ fn audit_unsupported_scalar_uses(
             for arg in [gdt, task_state, scratch] {
                 reject_path(&arg.path, rejected);
             }
-            for idx in indices.iter().flatten() {
-                reject(idx.operand.value, rejected);
+            for runtime_index in indices.iter().flatten() {
+                reject(runtime_index.operand.value, rejected);
             }
         }
         Kind::ReloadSegmentDescriptors {
@@ -2434,8 +2515,8 @@ fn audit_unsupported_scalar_uses(
             for arg in [gdt, scratch] {
                 reject_path(&arg.path, rejected);
             }
-            for idx in indices.iter().flatten() {
-                reject(idx.operand.value, rejected);
+            for runtime_index in indices.iter().flatten() {
+                reject(runtime_index.operand.value, rejected);
             }
         }
         Kind::AccessorScalarAccess {
@@ -2445,8 +2526,8 @@ fn audit_unsupported_scalar_uses(
             ..
         } => {
             reject_path(&location.path, rejected);
-            for idx in indices {
-                reject(idx.operand.value, rejected);
+            for runtime_index in indices {
+                reject(runtime_index.operand.value, rejected);
             }
             if let target_vocabulary::storage::AccessorTransfer::Structural {
                 replacement: Some((arg, sels)),
@@ -2454,8 +2535,8 @@ fn audit_unsupported_scalar_uses(
             } = transfer
             {
                 reject_path(&arg.path, rejected);
-                for idx in sels {
-                    reject(idx.operand.value, rejected);
+                for runtime_index in sels {
+                    reject(runtime_index.operand.value, rejected);
                 }
             }
         }
@@ -2483,10 +2564,21 @@ fn audit_unsupported_scalar_uses(
             reject_path(&left.path, rejected);
             reject_path(&right.path, rejected);
         }
-        Kind::PackedIntegerTernary { a, b, c, .. } | Kind::PackedFloatTernary { a, b, c, .. } => {
-            reject_path(&a.path, rejected);
-            reject_path(&b.path, rejected);
-            reject_path(&c.path, rejected);
+        Kind::PackedIntegerTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        }
+        | Kind::PackedFloatTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        } => {
+            reject_path(&first_operand.path, rejected);
+            reject_path(&second_operand.path, rejected);
+            reject_path(&third_operand.path, rejected);
         }
         Kind::EstablishStructuralArray { elements, .. } => {
             for arg in elements {
@@ -2631,22 +2723,22 @@ fn audit_unsupported_scalar_uses(
 fn audit_terminator_scalar_uses(
     terminator: &Terminator,
     use_block_idx: usize,
-    cfg: &CfgDominance,
+    dominance: &CfgDominance,
     value_defs: &DenseIdMap<ValueId, (usize, ClosedScalarType)>,
     resolved: &DenseIdMap<ValueId, ValueId>,
     rejected: &mut DenseIdSet<ValueId>,
 ) {
-    let check_dom = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
-        if let Some(&root) = resolved.get(&v)
+    let check_dom = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+        if let Some(&root) = resolved.get(&value_id)
             && let Some(&(root_block_idx, _)) = value_defs.get(&root)
-            && !cfg.dominates(root_block_idx, use_block_idx)
+            && !dominance.dominates(root_block_idx, use_block_idx)
         {
-            rejected.insert(v);
+            rejected.insert(value_id);
         }
     };
-    let reject = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
-        if resolved.contains_key(&v) {
-            rejected.insert(v);
+    let reject = |value_id: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+        if resolved.contains_key(&value_id) {
+            rejected.insert(value_id);
         }
     };
     let audit_succ = |succ: &LegalizedScalarSuccessor, rejected: &mut DenseIdSet<ValueId>| {
@@ -2661,9 +2753,9 @@ fn audit_terminator_scalar_uses(
                 }
             }
         }
-        for b in &succ.bindings {
-            if !resolved.contains_key(&b.parameter) {
-                check_dom(b.argument, rejected);
+        for binding in &succ.bindings {
+            if !resolved.contains_key(&binding.parameter) {
+                check_dom(binding.argument, rejected);
             }
         }
         for sb in &succ.structural_bindings {
@@ -2672,8 +2764,8 @@ fn audit_terminator_scalar_uses(
                     reject(*index, rejected);
                 }
             }
-            for idx in &sb.indices {
-                reject(idx.operand.value, rejected);
+            for runtime_index in &sb.indices {
+                reject(runtime_index.operand.value, rejected);
             }
         }
     };
@@ -2755,8 +2847,8 @@ fn audit_terminator_scalar_uses(
                     reject(*index, rejected);
                 }
             }
-            for idx in indices {
-                reject(idx.operand.value, rejected);
+            for runtime_index in indices {
+                reject(runtime_index.operand.value, rejected);
             }
             for case in cases {
                 for (_, call) in &case.cleanup_calls {
@@ -2776,8 +2868,8 @@ fn audit_terminator_scalar_uses(
                             reject(*index, rejected);
                         }
                     }
-                    for idx in &sb.indices {
-                        reject(idx.operand.value, rejected);
+                    for runtime_index in &sb.indices {
+                        reject(runtime_index.operand.value, rejected);
                     }
                 }
             }
@@ -2797,17 +2889,17 @@ fn audit_terminator_scalar_uses(
                         reject(*index, rejected);
                     }
                 }
-                for idx in &regs.indices {
-                    reject(idx.operand.value, rejected);
+                for runtime_index in &regs.indices {
+                    reject(runtime_index.operand.value, rejected);
                 }
             }
         }
     }
 }
 
-fn remap_val(v: &mut ValueId, map: &DenseIdMap<ValueId, ValueId>) {
-    if let Some(&root) = map.get(v) {
-        *v = root;
+fn remap_val(value_id: &mut ValueId, map: &DenseIdMap<ValueId, ValueId>) {
+    if let Some(&root) = map.get(value_id) {
+        *value_id = root;
     }
 }
 
@@ -2823,8 +2915,8 @@ fn remap_runtime_indices(
     indices: &mut [LegalizedRuntimeIndexOperand],
     map: &DenseIdMap<ValueId, ValueId>,
 ) {
-    for idx in indices {
-        remap_val(&mut idx.operand.value, map);
+    for runtime_index in indices {
+        remap_val(&mut runtime_index.operand.value, map);
     }
 }
 
@@ -2840,7 +2932,7 @@ fn remap_call_scalars(call: &mut LegalizedScalarCall, map: &DenseIdMap<ValueId, 
 }
 
 fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<ValueId, ValueId>) {
-    let mut map_fn = |v: ValueId| map.get(&v).copied().unwrap_or(v);
+    let mut map_fn = |value_id: ValueId| map.get(&value_id).copied().unwrap_or(value_id);
     for instr in &mut block.instructions {
         match &mut instr.kind {
             Kind::EstablishActivationClaim { committed, .. }
@@ -2853,8 +2945,8 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
                 right.remap_length(&mut map_fn);
             }
             Kind::EstablishScalarArray { elements, .. } => {
-                for v in elements {
-                    remap_val(v, map);
+                for value_id in elements {
+                    remap_val(value_id, map);
                 }
             }
             Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
@@ -3213,9 +3305,10 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
         for (_, call) in &mut succ.cleanup_calls {
             remap_call_scalars(call, map);
         }
-        succ.bindings.retain(|b| !map.contains_key(&b.parameter));
-        for b in &mut succ.bindings {
-            remap_val(&mut b.argument, map);
+        succ.bindings
+            .retain(|binding| !map.contains_key(&binding.parameter));
+        for binding in &mut succ.bindings {
+            remap_val(&mut binding.argument, map);
         }
     };
     match &mut block.terminator {

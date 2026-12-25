@@ -72,7 +72,7 @@ pub(super) fn install_settled_inferred(
     for &(block_id, ref proposal) in settled {
         let valid_block = usize::try_from(block_id.get() - 1)
             .ok()
-            .and_then(|pos| lowered.blocks.get(pos))
+            .and_then(|block_index| lowered.blocks.get(block_index))
             .is_some_and(|row| row.id == block_id);
         if !valid_block {
             return false;
@@ -355,7 +355,7 @@ fn infer<'a>(
                         activity,
                     )
                 });
-                let d = describe(
+                let description = describe(
                     lowered,
                     id,
                     tables,
@@ -372,7 +372,7 @@ fn infer<'a>(
                     bounds,
                     allow_nested_parallel,
                 )?;
-                disjuncts.push(d);
+                disjuncts.push(description);
             }
             if let Some(error) = preparation_error {
                 return Err(error);
@@ -1336,11 +1336,11 @@ impl MonotoneInputBounds {
         let block_count = machine.blocks.len();
         let mut reachable = crate::storage::places::InlineBitset::new();
         for &block in rpo {
-            if let Some(pos) = usize::try_from(block.get().saturating_sub(1))
+            if let Some(block_index) = usize::try_from(block.get().saturating_sub(1))
                 .ok()
-                .filter(|pos| *pos < block_count)
+                .filter(|block_index| *block_index < block_count)
             {
-                reachable.insert(pos);
+                reachable.insert(block_index);
             }
         }
 
@@ -1353,20 +1353,20 @@ impl MonotoneInputBounds {
         let mut diff_bound: Vec<Option<(ValueId, ValueId)>> = vec![None; value_count];
         for &block_id in rpo {
             let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
-            for op in &block.operations {
-                let Some(res) = op.result.as_scalar() else {
+            for operation in &block.operations {
+                let Some(result) = operation.result.as_scalar() else {
                     continue;
                 };
-                let Some(at) = Self::value_slot(tables, res.id) else {
+                let Some(at) = Self::value_slot(tables, result.id) else {
                     continue;
                 };
-                match &op.kind {
+                match &operation.kind {
                     terminal_psi::OperationKind::IntegerConstant { value } => {
                         const_int[at] = Some(*value);
                     }
                     terminal_psi::OperationKind::ExactIntegerSubtract { left, right, .. }
                         if matches!(
-                            res.scalar_type,
+                            result.scalar_type,
                             ScalarType::Integer(int_ty) if int_ty.sign() == IntegerSign::Unsigned
                         ) =>
                     {
@@ -1376,7 +1376,7 @@ impl MonotoneInputBounds {
                     | terminal_psi::OperationKind::ExactIntegerRemainder { left, .. }
                     | terminal_psi::OperationKind::ExactIntegerShiftRight { value: left, .. }
                         if matches!(
-                            res.scalar_type,
+                            result.scalar_type,
                             ScalarType::Integer(int_ty) if int_ty.sign() == IntegerSign::Unsigned
                         ) =>
                     {
@@ -1527,18 +1527,21 @@ impl MonotoneInputBounds {
         for &block_id in rpo {
             let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
             let mut record = |target: BlockId, args: &[ValueId]| {
-                let Some(dest_pos) = usize::try_from(target.get().saturating_sub(1))
-                    .ok()
-                    .filter(|pos| *pos < block_count && reachable.contains(*pos))
+                let Some(dest_pos) =
+                    usize::try_from(target.get().saturating_sub(1))
+                        .ok()
+                        .filter(|block_index| {
+                            *block_index < block_count && reachable.contains(*block_index)
+                        })
                 else {
                     return;
                 };
                 let dest = &machine.blocks[dest_pos];
-                for (pos, param) in dest.parameters.iter().enumerate() {
+                for (param_index, param) in dest.parameters.iter().enumerate() {
                     if let Some((_, rows)) =
                         Self::value_slot(tables, param.id).and_then(|at| incoming[at].as_mut())
                     {
-                        rows.push(args.get(pos).copied());
+                        rows.push(args.get(param_index).copied());
                     }
                 }
             };
@@ -1573,22 +1576,27 @@ impl MonotoneInputBounds {
         let is_zero = |value: ValueId| -> bool {
             Self::value_slot(tables, value)
                 .and_then(|at| const_int[at])
-                .is_some_and(|v| matches!(v, IntegerValue::Unsigned(0) | IntegerValue::Signed(0)))
+                .is_some_and(|int_value| {
+                    matches!(
+                        int_value,
+                        IntegerValue::Unsigned(0) | IntegerValue::Signed(0)
+                    )
+                })
         };
         let is_nonneg_const = |value: ValueId| -> bool {
             Self::value_slot(tables, value)
                 .and_then(|at| const_int[at])
-                .is_some_and(|v| match v {
+                .is_some_and(|int_value| match int_value {
                     IntegerValue::Unsigned(_) => true,
-                    IntegerValue::Signed(n) => n >= 0,
+                    IntegerValue::Signed(signed) => signed >= 0,
                 })
         };
         let is_nonpos_const = |value: ValueId| -> bool {
             Self::value_slot(tables, value)
                 .and_then(|at| const_int[at])
-                .is_some_and(|v| match v {
-                    IntegerValue::Unsigned(n) => n == 0,
-                    IntegerValue::Signed(n) => n <= 0,
+                .is_some_and(|int_value| match int_value {
+                    IntegerValue::Unsigned(unsigned) => unsigned == 0,
+                    IntegerValue::Signed(signed) => signed <= 0,
                 })
         };
 
@@ -1642,8 +1650,8 @@ impl MonotoneInputBounds {
                 upper: &crate::storage::places::InlineBitset,
                 formal_view: Option<semantic_vocabulary::PlaceId>,
             ) -> (bool, bool) {
-                let lo = |slot: Option<usize>| slot.is_some_and(|at| lower.contains(at));
-                let hi = |slot: Option<usize>| slot.is_some_and(|at| upper.contains(at));
+                let is_lower = |slot: Option<usize>| slot.is_some_and(|at| lower.contains(at));
+                let is_upper = |slot: Option<usize>| slot.is_some_and(|at| upper.contains(at));
                 match self.kind {
                     MonotoneOpKind::UnsignedAdd {
                         left,
@@ -1653,11 +1661,11 @@ impl MonotoneInputBounds {
                         left_diff_minuend,
                         right_diff_minuend,
                     } => (
-                        lo(left) || lo(right),
-                        (hi(left) && right_zero)
-                            || (hi(right) && left_zero)
-                            || hi(left_diff_minuend)
-                            || hi(right_diff_minuend),
+                        is_lower(left) || is_lower(right),
+                        (is_upper(left) && right_zero)
+                            || (is_upper(right) && left_zero)
+                            || is_upper(left_diff_minuend)
+                            || is_upper(right_diff_minuend),
                     ),
                     MonotoneOpKind::SignedAdd {
                         left,
@@ -1667,18 +1675,21 @@ impl MonotoneInputBounds {
                         left_nonpos,
                         right_nonpos,
                     } => (
-                        (lo(left) && right_nonneg) || (lo(right) && left_nonneg),
-                        (hi(left) && right_nonpos) || (hi(right) && left_nonpos),
+                        (is_lower(left) && right_nonneg) || (is_lower(right) && left_nonneg),
+                        (is_upper(left) && right_nonpos) || (is_upper(right) && left_nonpos),
                     ),
                     MonotoneOpKind::UnsignedSub { left, right_zero } => {
-                        (lo(left) && right_zero, hi(left))
+                        (is_lower(left) && right_zero, is_upper(left))
                     }
                     MonotoneOpKind::SignedSub {
                         left,
                         right_nonpos,
                         right_nonneg,
-                    } => (lo(left) && right_nonpos, hi(left) && right_nonneg),
-                    MonotoneOpKind::UnsignedHiCopy { left } => (false, hi(left)),
+                    } => (
+                        is_lower(left) && right_nonpos,
+                        is_upper(left) && right_nonneg,
+                    ),
+                    MonotoneOpKind::UnsignedHiCopy { left } => (false, is_upper(left)),
                     MonotoneOpKind::ViewLength {
                         formal_place,
                         exact,
@@ -1729,14 +1740,14 @@ impl MonotoneInputBounds {
         let mut monotone_ops: Vec<MonotoneOp> = Vec::new();
         for &block_id in rpo {
             let block = &machine.blocks[usize::try_from(block_id.get() - 1).expect("dense block")];
-            for op in &block.operations {
-                let Some(res) = op.result.as_scalar() else {
+            for operation in &block.operations {
+                let Some(result) = operation.result.as_scalar() else {
                     continue;
                 };
-                let ScalarType::Integer(integer) = res.scalar_type else {
+                let ScalarType::Integer(integer) = result.scalar_type else {
                     continue;
                 };
-                let Some(res_slot) = Self::value_slot(tables, res.id) else {
+                let Some(res_slot) = Self::value_slot(tables, result.id) else {
                     continue;
                 };
                 let diff_minuend = |base: ValueId, delta: ValueId| -> Option<usize> {
@@ -1745,7 +1756,7 @@ impl MonotoneInputBounds {
                         .filter(|&(_, subtrahend)| subtrahend == base)
                         .and_then(|(minuend, _)| Self::value_slot(tables, minuend))
                 };
-                let kind = match &op.kind {
+                let kind = match &operation.kind {
                     terminal_psi::OperationKind::ExactIntegerAdd { left, right, .. } => {
                         match integer.sign() {
                             IntegerSign::Unsigned => Some(MonotoneOpKind::UnsignedAdd {
@@ -1941,7 +1952,7 @@ impl MonotoneInputBounds {
                 row.map(|(integer, args)| {
                     let resolved = args
                         .into_iter()
-                        .map(|arg| arg.and_then(|v| Self::value_slot(tables, v)))
+                        .map(|arg| arg.and_then(|value_id| Self::value_slot(tables, value_id)))
                         .collect();
                     (integer, resolved)
                 })
@@ -1987,14 +1998,14 @@ impl MonotoneInputBounds {
                 monotone_ops
                     .iter()
                     .copied()
-                    .filter(|op| op.integer == integer),
+                    .filter(|operation| operation.integer == integer),
             );
 
             // Round 1: evaluate relevant ops in RPO order, then meet parameters.
-            for op in &relevant_ops {
-                let (new_lo, new_hi) = op.eval(&lower, &upper, formal_view);
-                lower.set(op.res_slot, new_lo);
-                upper.set(op.res_slot, new_hi);
+            for operation in &relevant_ops {
+                let (new_lo, new_hi) = operation.eval(&lower, &upper, formal_view);
+                lower.set(operation.res_slot, new_lo);
+                upper.set(operation.res_slot, new_hi);
             }
             worklist.clear();
             in_worklist.clear_dirty();
@@ -2024,8 +2035,8 @@ impl MonotoneInputBounds {
             // propagate drops along a flat dependency CSR worklist (at most 2 pops per value).
             if !worklist.is_empty() {
                 dep_edges.clear();
-                for (op_index, op) in relevant_ops.iter().enumerate() {
-                    op.push_dep_edges(op_index, &mut dep_edges);
+                for (op_index, operation) in relevant_ops.iter().enumerate() {
+                    operation.push_dep_edges(op_index, &mut dep_edges);
                 }
                 for (param_index, &slot) in params.iter().enumerate() {
                     if let Some((_, args)) = &incoming_slots[slot] {
@@ -2057,15 +2068,15 @@ impl MonotoneInputBounds {
                     for &tag in &dep_targets[dep_start..dep_end] {
                         let dep_index = (tag >> 1) as usize;
                         if (tag & 1) == 0 {
-                            let op = relevant_ops[dep_index];
-                            let (new_lo, new_hi) = op.eval(&lower, &upper, formal_view);
-                            if new_lo != lower.contains(op.res_slot)
-                                || new_hi != upper.contains(op.res_slot)
+                            let operation = relevant_ops[dep_index];
+                            let (new_lo, new_hi) = operation.eval(&lower, &upper, formal_view);
+                            if new_lo != lower.contains(operation.res_slot)
+                                || new_hi != upper.contains(operation.res_slot)
                             {
-                                lower.set(op.res_slot, new_lo);
-                                upper.set(op.res_slot, new_hi);
-                                if in_worklist.insert(op.res_slot) {
-                                    worklist.push(op.res_slot);
+                                lower.set(operation.res_slot, new_lo);
+                                upper.set(operation.res_slot, new_hi);
+                                if in_worklist.insert(operation.res_slot) {
+                                    worklist.push(operation.res_slot);
                                 }
                             }
                         } else {
@@ -2118,11 +2129,11 @@ impl MonotoneInputBounds {
                 if param.scalar_type != *scalar_type || param.id == *input_val {
                     continue;
                 }
-                let lo = lower.contains(slot);
-                let hi = upper.contains(slot);
+                let has_lower = lower.contains(slot);
+                let has_upper = upper.contains(slot);
                 let param_term = ScalarTerm::value(param.id, *scalar_type);
                 let input_term = ScalarTerm::value(*input_val, *scalar_type);
-                match (lo, hi) {
+                match (has_lower, has_upper) {
                     (true, true) => out.push(Proposition::Equal(param_term, input_term)),
                     (true, false) => out.push(Proposition::LessOrEqual(input_term, param_term)),
                     (false, true) => out.push(Proposition::LessOrEqual(param_term, input_term)),
@@ -2152,14 +2163,15 @@ fn recurrence_input_invariant(
     let mut candidates = Vec::new();
     // A loop-invariant scalar parameter (entry passes `m`, backedges pass `p` or `m`)
     // preserves `p == m` for loop-exit `ensures` and const-generic extents.
-    for (pos, (param, &entry_arg)) in head.parameters.iter().zip(arguments).enumerate() {
+    for (param_index, (param, &entry_arg)) in head.parameters.iter().zip(arguments).enumerate() {
         let forwarded_everywhere = machine.blocks.iter().all(|block| match &block.terminator {
             terminal_psi::Terminator::Jump {
-                target: dst,
+                target: target_block,
                 arguments: args,
                 ..
-            } if *dst == head.id && block.id != machine.entry => {
-                args.get(pos) == Some(&param.id) || args.get(pos) == Some(&entry_arg)
+            } if *target_block == head.id && block.id != machine.entry => {
+                args.get(param_index) == Some(&param.id)
+                    || args.get(param_index) == Some(&entry_arg)
             }
             terminal_psi::Terminator::Conditional {
                 when_true,
@@ -2168,8 +2180,8 @@ fn recurrence_input_invariant(
             } => [when_true, when_false].into_iter().all(|succ| {
                 succ.target != head.id
                     || block.id == machine.entry
-                    || succ.arguments.get(pos) == Some(&param.id)
-                    || succ.arguments.get(pos) == Some(&entry_arg)
+                    || succ.arguments.get(param_index) == Some(&param.id)
+                    || succ.arguments.get(param_index) == Some(&entry_arg)
             }),
             terminal_psi::Terminator::EliminateEmpty { .. }
             | terminal_psi::Terminator::InvokeNoNormal { .. }
@@ -2300,12 +2312,13 @@ fn recurrence_input_invariant(
             }
             let mut current = side.clone();
             let mut bound = true;
-            current.remap_value_ids(|v| {
-                if let Some(pos) = arguments.iter().position(|a| *a == v) {
-                    head.parameters[pos].id
+            current.remap_value_ids(|value_id| {
+                if let Some(arg_index) = arguments.iter().position(|argument| *argument == value_id)
+                {
+                    head.parameters[arg_index].id
                 } else {
                     bound = false;
-                    v
+                    value_id
                 }
             });
             if bound && current != *side {

@@ -331,12 +331,22 @@ fn expand_edge(
     };
 
     match &machine.blocks[block_index].terminator {
-        Terminator::ReturnUnit { edge: e, .. }
-        | Terminator::Return { edge: e, .. }
-        | Terminator::ReturnStructural { edge: e, .. }
-        | Terminator::Jump { edge: e, .. }
-            if *e == edge =>
-        {
+        Terminator::ReturnUnit {
+            edge: terminator_edge,
+            ..
+        }
+        | Terminator::Return {
+            edge: terminator_edge,
+            ..
+        }
+        | Terminator::ReturnStructural {
+            edge: terminator_edge,
+            ..
+        }
+        | Terminator::Jump {
+            edge: terminator_edge,
+            ..
+        } if *terminator_edge == edge => {
             let original = std::mem::replace(
                 &mut machine.blocks[block_index].terminator,
                 Terminator::ReturnUnit {

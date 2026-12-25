@@ -20,40 +20,40 @@ enum Op {
     Store(Id, i64, Id, Id),
 }
 struct Graph {
-    x: [Id; 32],
-    q: [Option<[Id; 2]>; 32],
+    general_registers: [Id; 32],
+    vector_registers: [Option<[Id; 2]>; 32],
     slots: Vec<Option<(Id, bool)>>,
-    ops: Vec<(Location, Op, Id)>,
+    operations: Vec<(Location, Op, Id)>,
     count: usize,
-    loc: Location,
+    location: Location,
 }
 impl Graph {
-    fn emit(&mut self, op: Op, n: usize) -> Id {
+    fn emit(&mut self, operation: Op, value_count: usize) -> Id {
         let id = self.count;
-        self.count += n;
-        self.ops.push((self.loc, op, id));
+        self.count += value_count;
+        self.operations.push((self.location, operation, id));
         id
     }
-    fn alu(&mut self, w: u32, a: Id, b: Option<Id>) -> Id {
+    fn alu(&mut self, instruction_word: u32, first_operand: Id, second_operand: Option<Id>) -> Id {
         // Fuse XOR with extraction of an upper word. When a packed
         // value was just constructed, reuse its high half directly.
-        if w == 0xca00_0000
-            && let Some(right) = b
+        if instruction_word == 0xca00_0000
+            && let Some(right) = second_operand
         {
-            for (other, value) in [(a, right), (right, a)] {
-                if let Some((0xd360_fc00, src, None)) = self.def(value) {
-                    return self.emit(Op::Alu(0xca40_8000, other, Some(src)), 1);
+            for (other, value) in [(first_operand, right), (right, first_operand)] {
+                if let Some((0xd360_fc00, source, None)) = self.def(value) {
+                    return self.emit(Op::Alu(0xca40_8000, other, Some(source)), 1);
                 }
             }
         }
-        for &(_, op, id) in &self.ops {
-            if let Op::Alu(word, left, right) = op
-                && (word, left, right) == (w, a, b)
+        for &(_, operation, id) in &self.operations {
+            if let Op::Alu(word, left, right) = operation
+                && (word, left, right) == (instruction_word, first_operand, second_operand)
             {
                 return id;
             }
         }
-        self.emit(Op::Alu(w, a, b), 1)
+        self.emit(Op::Alu(instruction_word, first_operand, second_operand), 1)
     }
     fn write(&mut self, index: usize, id: Id) -> Option<()> {
         *self.slots.get_mut(index)? = Some((id, false));
@@ -61,27 +61,31 @@ impl Graph {
         Some(())
     }
     fn def(&self, id: Id) -> Option<(u32, Id, Option<Id>)> {
-        self.ops.iter().find_map(|&(_, op, out)| match op {
-            Op::Alu(w, a, b) if id == out => Some((w, a, b)),
-            Op::Alu(..) | Op::Load(..) | Op::Store(..) => None,
-        })
+        self.operations
+            .iter()
+            .find_map(|&(_, operation, out)| match operation {
+                Op::Alu(instruction_word, first_operand, second_operand) if id == out => {
+                    Some((instruction_word, first_operand, second_operand))
+                }
+                Op::Alu(..) | Op::Load(..) | Op::Store(..) => None,
+            })
     }
     fn narrow(&self, id: Id, budget: u8) -> bool {
         if budget == 0 {
             return false;
         }
         match self.def(id) {
-            Some((w, _, None))
-                if w & 0xffc0_0000 == 0xd340_0000
-                    && ((w >> 10) & 63) < 32
-                    && ((w >> 16) & 63) <= ((w >> 10) & 63) =>
+            Some((instruction_word, _, None))
+                if instruction_word & 0xffc0_0000 == 0xd340_0000
+                    && ((instruction_word >> 10) & 63) < 32
+                    && ((instruction_word >> 16) & 63) <= ((instruction_word >> 10) & 63) =>
             {
                 true
             }
             Some((0xd360_fc00, _, None)) => true,
-            Some((0xca40_8000, a, Some(_))) => self.narrow(a, budget - 1),
-            Some((0xca00_0000 | 0xaa00_0000, a, Some(b))) => {
-                self.narrow(a, budget - 1) && self.narrow(b, budget - 1)
+            Some((0xca40_8000, first_operand, Some(_))) => self.narrow(first_operand, budget - 1),
+            Some((0xca00_0000 | 0xaa00_0000, first_operand, Some(second_operand))) => {
+                self.narrow(first_operand, budget - 1) && self.narrow(second_operand, budget - 1)
             }
             _ => false,
         }
@@ -90,10 +94,17 @@ impl Graph {
         let (id, high) = (*self.slots.get(index)?)?;
         if !high
             && let Some((0xca40_8000, mask, Some(base))) = self.def(id)
-            && let Some(packed) = self.ops.iter().find_map(|&(_, op, val)| match op {
-                Op::Alu(0xca00_8000, a, Some(b)) if (a, b) == (base, mask) => Some(val),
-                Op::Alu(..) | Op::Load(..) | Op::Store(..) => None,
-            })
+            && let Some(packed) =
+                self.operations
+                    .iter()
+                    .find_map(|&(_, operation, value)| match operation {
+                        Op::Alu(0xca00_0000, first_operand, Some(second_operand))
+                            if (first_operand, second_operand) == (base, mask) =>
+                        {
+                            Some(value)
+                        }
+                        Op::Alu(..) | Op::Load(..) | Op::Store(..) => None,
+                    })
         {
             return Some(self.alu(0xd360_fc00, packed, None));
         }
@@ -103,128 +114,184 @@ impl Graph {
         Some(self.alu(if high { 0xd360_fc00 } else { 0xd340_7c00 }, id, None))
     }
     fn read(&mut self, index: usize) -> Option<Id> {
-        let (a, hi) = (*self.slots.get(index)?)?;
-        let (b, upper) = (*self.slots.get(index + 1)?)?;
-        if a == b && !hi && upper {
-            return Some(a);
+        let (first_id, is_high) = (*self.slots.get(index)?)?;
+        let (second_id, upper) = (*self.slots.get(index + 1)?)?;
+        if first_id == second_id && !is_high && upper {
+            return Some(first_id);
         }
-        let lo = self.read32(index)?;
-        let hi = if upper { self.read32(index + 1)? } else { b };
+        let low_word = self.read32(index)?;
+        let high_word = if upper {
+            self.read32(index + 1)?
+        } else {
+            second_id
+        };
         // Replacing the upper word by its XOR with a mask can use a
         // shifted XOR directly on the original doubleword.
-        if let Some((0xd340_7c00, src, None)) = self.def(lo)
-            && let Some((0xca40_8000, b, Some(a))) = self.def(hi)
-            && a == src
+        if let Some((0xd340_7c00, source, None)) = self.def(low_word)
+            && let Some((0xca40_8000, mask_id, Some(base_id))) = self.def(high_word)
+            && base_id == source
         {
-            return Some(self.alu(0xca00_8000, src, Some(b)));
+            return Some(self.alu(0xca00_0000, source, Some(mask_id)));
         }
-        Some(self.alu(0xaa00_8000, lo, Some(hi)))
+        Some(self.alu(0xaa00_8000, low_word, Some(high_word)))
     }
-    fn vector(&mut self, load: bool, v: usize, n: usize, off: i64) -> Option<()> {
+    fn vector(
+        &mut self,
+        load: bool,
+        vector_register: usize,
+        base_register: usize,
+        byte_offset: i64,
+    ) -> Option<()> {
         // Register 31 is SP in addressing forms but XZR in MOV.
-        if n != 31 && self.x[n] == ZERO {
+        if base_register != 31 && self.general_registers[base_register] == ZERO {
             return None;
         }
-        let index = usize::try_from(off).ok()? / 4;
+        let index = usize::try_from(byte_offset).ok()? / 4;
         if load {
-            let lanes = if n == 31 {
+            let lanes = if base_register == 31 {
                 [self.read(index)?, self.read(index + 2)?]
             } else {
-                let id = self.emit(Op::Load(self.x[n], off), 2);
+                let id = self.emit(
+                    Op::Load(self.general_registers[base_register], byte_offset),
+                    2,
+                );
                 [id, id + 1]
             };
-            self.q[v] = Some(lanes);
+            self.vector_registers[vector_register] = Some(lanes);
         } else {
-            let [lo, hi] = self.q[v]?;
-            if n == 31 {
-                self.write(index, lo)?;
-                self.write(index + 2, hi)?;
+            let [low_word, high_word] = self.vector_registers[vector_register]?;
+            if base_register == 31 {
+                self.write(index, low_word)?;
+                self.write(index + 2, high_word)?;
             } else {
-                self.emit(Op::Store(self.x[n], off, lo, hi), 0);
+                self.emit(
+                    Op::Store(
+                        self.general_registers[base_register],
+                        byte_offset,
+                        low_word,
+                        high_word,
+                    ),
+                    0,
+                );
             }
         }
         Some(())
     }
-    fn step(&mut self, w: u32) -> Option<()> {
-        let d = (w & 31) as usize;
-        let n = ((w >> 5) & 31) as usize;
-        let m = ((w >> 16) & 31) as usize;
-        let t = ((w >> 10) & 31) as usize;
-        let off = i64::from((w >> 10) & 4095);
-        let load = w & 0x0040_0000 != 0;
-        match w & 0xff80_0000 {
-            0x3d80_0000 => return self.vector(load, d, n, off * 16),
-            0xad00_0000 if w & 0x0020_0000 == 0 && d != t => {
-                let base = i64::from((w >> 15) & 63) * 16;
-                self.vector(load, d, n, base)?;
-                return self.vector(load, t, n, base + 16);
+    fn step(&mut self, instruction_word: u32) -> Option<()> {
+        let destination_register = (instruction_word & 31) as usize;
+        let base_register = ((instruction_word >> 5) & 31) as usize;
+        let source_register = ((instruction_word >> 16) & 31) as usize;
+        let second_register = ((instruction_word >> 10) & 31) as usize;
+        let word_offset = i64::from((instruction_word >> 10) & 4095);
+        let load = instruction_word & 0x0040_0000 != 0;
+        match instruction_word & 0xff80_0000 {
+            0x3d80_0000 => {
+                return self.vector(load, destination_register, base_register, word_offset * 16);
+            }
+            0xad00_0000
+                if instruction_word & 0x0020_0000 == 0
+                    && destination_register != second_register =>
+            {
+                let base = i64::from((instruction_word >> 15) & 63) * 16;
+                self.vector(load, destination_register, base_register, base)?;
+                return self.vector(load, second_register, base_register, base + 16);
             }
             _ => {}
         }
-        if n == 31 {
-            match w & 0xffc0_0000 {
-                0x2900_0000 if w & 0x0020_0000 == 0 => {
-                    let idx = ((w >> 15) & 63) as usize;
-                    *self.slots.get_mut(idx)? = Some((self.x[d], false));
-                    *self.slots.get_mut(idx + 1)? = Some((self.x[t], false));
+        if base_register == 31 {
+            match instruction_word & 0xffc0_0000 {
+                0x2900_0000 if instruction_word & 0x0020_0000 == 0 => {
+                    let slot_index = ((instruction_word >> 15) & 63) as usize;
+                    *self.slots.get_mut(slot_index)? =
+                        Some((self.general_registers[destination_register], false));
+                    *self.slots.get_mut(slot_index + 1)? =
+                        Some((self.general_registers[second_register], false));
                     return Some(());
                 }
-                0xf900_0000 => return self.write(off as usize * 2, self.x[d]),
+                0xf900_0000 => {
+                    return self.write(
+                        word_offset as usize * 2,
+                        self.general_registers[destination_register],
+                    );
+                }
                 _ => {}
             }
         }
-        match w & 0xffff_fc00 {
+        match instruction_word & 0xffff_fc00 {
             0x9e67_0000 => {
-                self.q[d] = Some([self.x[n], ZERO]);
+                self.vector_registers[destination_register] =
+                    Some([self.general_registers[base_register], ZERO]);
                 return Some(());
             }
             0x4e18_1c00 => {
-                self.q[d].as_mut()?[1] = self.x[n];
+                self.vector_registers[destination_register].as_mut()?[1] =
+                    self.general_registers[base_register];
                 return Some(());
             }
             _ => {}
         }
-        if d == 31 {
+        if destination_register == 31 {
             return None;
         }
-        let result = if w & 0xffff_fc00 == 0x9e66_0000 {
-            self.q[n]?[0]
-        } else if w & 0xffff_fc00 == 0x4e18_3c00 {
-            self.q[n]?[1]
-        } else if w & 0xffe0_ffe0 == 0xaa00_03e0 {
-            self.x[m]
-        } else if w & 0xffc0_03e0 == 0xb940_03e0 {
-            self.read32(off as usize)?
-        } else if w & 0xffc0_03e0 == 0xf940_03e0 {
-            self.read(off as usize * 2)?
-        } else if w & 0xffc0_0000 == 0xd340_0000
-            || (w & 0xffc0_0000 == 0x9100_0000 && n != 31 && self.x[n] != ZERO)
+        let result = if instruction_word & 0xffff_fc00 == 0x9e66_0000 {
+            self.vector_registers[base_register]?[0]
+        } else if instruction_word & 0xffff_fc00 == 0x4e18_3c00 {
+            self.vector_registers[base_register]?[1]
+        } else if instruction_word & 0xffe0_ffe0 == 0xaa00_03e0 {
+            self.general_registers[source_register]
+        } else if instruction_word & 0xffc0_03e0 == 0xb940_03e0 {
+            self.read32(word_offset as usize)?
+        } else if instruction_word & 0xffc0_03e0 == 0xf940_03e0 {
+            self.read(word_offset as usize * 2)?
+        } else if instruction_word & 0xffc0_0000 == 0xd340_0000
+            || (instruction_word & 0xffc0_0000 == 0x9100_0000
+                && base_register != 31
+                && self.general_registers[base_register] != ZERO)
         {
-            if n == d {
-                self.emit(Op::Alu(w & !1023, self.x[n], None), 1)
+            if base_register == destination_register {
+                self.emit(
+                    Op::Alu(
+                        instruction_word & !1023,
+                        self.general_registers[base_register],
+                        None,
+                    ),
+                    1,
+                )
             } else {
-                self.alu(w & !1023, self.x[n], None)
+                self.alu(
+                    instruction_word & !1023,
+                    self.general_registers[base_register],
+                    None,
+                )
             }
         } else if matches!(
-            w & 0xff20_0000,
+            instruction_word & 0xff20_0000,
             0x8b00_0000 | 0xcb00_0000 | 0xca00_0000 | 0xaa00_0000
         ) {
-            let op = w & !0x001f_03ff;
-            if op == 0xcb00_0000
-                && let Some((add, val, None)) = self.def(self.x[m])
+            let opcode = instruction_word & !0x001f_03ff;
+            if opcode == 0xcb00_0000
+                && let Some((add, value, None)) = self.def(self.general_registers[source_register])
                 && add & 0xffc0_0000 == 0x9100_0000
-                && let Some((0xd340_7c00, wide, None)) = self.def(val)
-                && self.x[n] != ZERO
+                && let Some((0xd340_7c00, wide, None)) = self.def(value)
+                && self.general_registers[base_register] != ZERO
             {
-                let diff = self.alu(0xcb20_4000, self.x[n], Some(wide));
+                let diff = self.alu(
+                    0xcb20_4000,
+                    self.general_registers[base_register],
+                    Some(wide),
+                );
                 self.alu(add | 0x4000_0000, diff, None)
             } else {
-                self.alu(op, self.x[n], Some(self.x[m]))
+                self.alu(
+                    opcode,
+                    self.general_registers[base_register],
+                    Some(self.general_registers[source_register]),
+                )
             }
         } else {
             return None;
         };
-        self.x[d] = result;
+        self.general_registers[destination_register] = result;
         Some(())
     }
 
@@ -234,68 +301,70 @@ impl Graph {
         let mut last = vec![None; self.count];
         let mut pinned = vec![None; self.count];
         let mut reg = vec![31u32; self.count];
-        for r in 0..31 {
-            reg[r] = r as u32;
-            if live & (1 << r) != 0 {
-                let id = self.x[r];
-                if id != r && (id < 32 || pinned[id].replace(r as u32).is_some()) {
+        for register_index in 0..31 {
+            reg[register_index] = register_index as u32;
+            if live & (1 << register_index) != 0 {
+                let id = self.general_registers[register_index];
+                if id != register_index
+                    && (id < 32 || pinned[id].replace(register_index as u32).is_some())
+                {
                     return None;
                 }
-                last[id] = Some(self.ops.len());
-                free &= !(1 << r);
+                last[id] = Some(self.operations.len());
+                free &= !(1 << register_index);
             }
         }
-        for (i, &(_, op, id)) in self.ops.iter().enumerate().rev() {
-            let mut use_id = |x: usize| {
-                last[x].get_or_insert(i);
+        for (operation_index, &(_, operation, id)) in self.operations.iter().enumerate().rev() {
+            let mut use_id = |value_id: usize| {
+                last[value_id].get_or_insert(operation_index);
             };
-            match op {
+            match operation {
                 Op::Load(base, _) => use_id(base),
-                Op::Store(base, _, a, b) => {
+                Op::Store(base, _, first_operand, second_operand) => {
                     use_id(base);
-                    use_id(a);
-                    use_id(b)
+                    use_id(first_operand);
+                    use_id(second_operand)
                 }
-                Op::Alu(_, a, b) => {
+                Op::Alu(_, first_operand, second_operand) => {
                     if last[id].is_some() {
-                        last[a].get_or_insert(i);
-                        if let Some(x) = b {
-                            last[x].get_or_insert(i);
+                        last[first_operand].get_or_insert(operation_index);
+                        if let Some(other_id) = second_operand {
+                            last[other_id].get_or_insert(operation_index);
                         }
                     }
                 }
             }
         }
         let mut out = Vec::new();
-        for (i, &(loc, op, id)) in self.ops.iter().enumerate() {
-            let mut release = |x: usize| {
-                if x >= 32 && last[x] == Some(i) && reg[x] < 31 {
-                    free |= 1 << reg[x]
+        for (operation_index, &(location, operation, id)) in self.operations.iter().enumerate() {
+            let mut release = |value_id: usize| {
+                if value_id >= 32 && last[value_id] == Some(operation_index) && reg[value_id] < 31 {
+                    free |= 1 << reg[value_id]
                 }
             };
-            match op {
+            match operation {
                 Op::Load(base, _) => release(base),
-                Op::Store(base, _, a, b) => {
+                Op::Store(base, _, first_operand, second_operand) => {
                     release(base);
-                    release(a);
-                    release(b)
+                    release(first_operand);
+                    release(second_operand)
                 }
-                Op::Alu(_, a, b) => {
+                Op::Alu(_, first_operand, second_operand) => {
                     if last[id].is_none() {
                         continue;
                     }
-                    release(a);
-                    if let Some(x) = b {
-                        release(x)
+                    release(first_operand);
+                    if let Some(other_id) = second_operand {
+                        release(other_id)
                     }
                 }
             }
             let mut take = |id: usize| -> Option<u32> {
-                if let Some(r) = pinned[id] {
-                    if last[r as usize].is_some_and(|end| end > i) {
+                if let Some(pinned_register) = pinned[id] {
+                    if last[pinned_register as usize].is_some_and(|end| end > operation_index) {
                         return None;
                     }
-                    return Some(r);
+                    return Some(pinned_register);
                 }
                 if last[id].is_none() {
                     return Some(31);
@@ -303,62 +372,94 @@ impl Graph {
                 if free == 0 {
                     return None;
                 }
-                let r = free.trailing_zeros();
+                let allocated_register = free.trailing_zeros();
                 free &= free - 1;
-                Some(r)
+                Some(allocated_register)
             };
-            let w = match op {
-                Op::Alu(w, a, b) => {
+            let instruction_word = match operation {
+                Op::Alu(opcode_word, first_operand, second_operand) => {
                     reg[id] = take(id)?;
-                    w | reg[id] | (reg[a] << 5) | b.map_or(0, |x| reg[x] << 16)
+                    opcode_word
+                        | reg[id]
+                        | (reg[first_operand] << 5)
+                        | second_operand.map_or(0, |other_id| reg[other_id] << 16)
                 }
-                Op::Load(base, off) => {
+                Op::Load(base, byte_offset) => {
                     reg[id] = take(id)?;
                     reg[id + 1] = take(id + 1)?;
-                    encode_ldp_stp(true, PairRegClass::X, reg[id], reg[id + 1], reg[base], off)?
+                    encode_ldp_stp(
+                        true,
+                        PairRegClass::X,
+                        reg[id],
+                        reg[id + 1],
+                        reg[base],
+                        byte_offset,
+                    )?
                 }
-                Op::Store(base, off, a, b) => {
-                    encode_ldp_stp(false, PairRegClass::X, reg[a], reg[b], reg[base], off)?
-                }
+                Op::Store(base, byte_offset, first_operand, second_operand) => encode_ldp_stp(
+                    false,
+                    PairRegClass::X,
+                    reg[first_operand],
+                    reg[second_operand],
+                    reg[base],
+                    byte_offset,
+                )?,
             };
-            out.push((loc, w));
+            out.push((location, instruction_word));
         }
         // Pull independent additions off the dependency chain of a
         // shifted add. Only commute through an independent instruction.
-        for i in 0..out.len().saturating_sub(2) {
-            let w = out[i].1;
-            if w & 0xffc0_0000 != 0x8b40_0000 {
+        for operation_index in 0..out.len().saturating_sub(2) {
+            let instruction_word = out[operation_index].1;
+            if instruction_word & 0xffc0_0000 != 0x8b40_0000 {
                 continue;
             }
-            let tmp = w & 31;
-            let a = (w >> 5) & 31;
-            let b = (w >> 16) & 31;
-            for j in i + 1..=(i + 2).min(out.len() - 1) {
-                let add = out[j].1;
-                let dst = add & 31;
-                if add == 0x8b00_0000 | (tmp << 16) | (dst << 5) | dst
-                    && dst != tmp
-                    && dst != 31
-                    && b != dst
-                    && out[i + 1..j].iter().all(|&(_, op)| {
-                        let d = decode_aarch64(op);
-                        !d.is_barrier
-                            && (d.reads | d.writes) & ((1 << tmp) | (1 << dst)) == 0
-                            && d.writes & (1 << b) == 0
-                    })
-                    && out[j + 1..].iter().find_map(|&(_, op)| {
-                        let d = decode_aarch64(op);
-                        if d.is_barrier || d.reads & (1 << tmp) != 0 {
-                            Some(false)
-                        } else if d.writes & (1 << tmp) != 0 {
-                            Some(true)
-                        } else {
-                            None
-                        }
-                    }) == Some(true)
+            let temporary_register = instruction_word & 31;
+            let first_source = (instruction_word >> 5) & 31;
+            let second_source = (instruction_word >> 16) & 31;
+            for follow_index in operation_index + 1..=(operation_index + 2).min(out.len() - 1) {
+                let add = out[follow_index].1;
+                let destination_register = add & 31;
+                if add
+                    == 0x8b00_0000
+                        | (temporary_register << 16)
+                        | (destination_register << 5)
+                        | destination_register
+                    && destination_register != temporary_register
+                    && destination_register != 31
+                    && second_source != destination_register
+                    && out[operation_index + 1..follow_index]
+                        .iter()
+                        .all(|&(_, candidate_word)| {
+                            let decoded = decode_aarch64(candidate_word);
+                            !decoded.is_barrier
+                                && (decoded.reads | decoded.writes)
+                                    & ((1 << temporary_register) | (1 << destination_register))
+                                    == 0
+                                && decoded.writes & (1 << second_source) == 0
+                        })
+                    && out[follow_index + 1..]
+                        .iter()
+                        .find_map(|&(_, candidate_word)| {
+                            let decoded = decode_aarch64(candidate_word);
+                            if decoded.is_barrier || decoded.reads & (1 << temporary_register) != 0
+                            {
+                                Some(false)
+                            } else if decoded.writes & (1 << temporary_register) != 0 {
+                                Some(true)
+                            } else {
+                                None
+                            }
+                        })
+                        == Some(true)
                 {
-                    out[i].1 = 0x8b00_0000 | (a << 16) | (dst << 5) | dst;
-                    out[j].1 = (w & !1023) | (dst << 5) | dst;
+                    out[operation_index].1 = 0x8b00_0000
+                        | (first_source << 16)
+                        | (destination_register << 5)
+                        | destination_register;
+                    out[follow_index].1 = (instruction_word & !1023)
+                        | (destination_register << 5)
+                        | destination_register;
                     break;
                 }
             }
@@ -368,14 +469,14 @@ impl Graph {
 }
 
 pub(in crate::post_alloc_opt) fn lower(
-    f: &mut FunctionFragment,
+    fragment: &mut FunctionFragment,
     edges: &SuccessorGraph,
     frame: &FunctionTargetFrameLayout,
     gprs: u32,
     vectors: u32,
     writable_gprs: u32,
 ) -> Option<()> {
-    if frame.machine != f.machine
+    if frame.machine != fragment.machine
         || frame.contains_call
         || frame.frame_size_bytes > 4096
         || frame.red_zone_resident_bytes != 0
@@ -386,21 +487,25 @@ pub(in crate::post_alloc_opt) fn lower(
     }
     // The only entry is a straight-line preheader. Tag copies of
     // enregistered stack values so a backedge cannot supply a stale copy.
-    let mut tags: [usize; 32] = std::array::from_fn(|i| i);
+    let mut tags: [usize; 32] = std::array::from_fn(|register_index| register_index);
     let mut next = 32;
     let sites = ForeignSiteSet::default();
     let mut seeds = Vec::new();
-    let mut h = 0;
-    while let &[to] = edges.of(h) {
-        if to as usize != h + 1
+    let mut header_block = 0;
+    while let &[to] = edges.of(header_block) {
+        if to as usize != header_block + 1
             || !matches!(
-                f.blocks[h].instructions.last()?.branch.as_deref(),
+                fragment.blocks[header_block]
+                    .instructions
+                    .last()?
+                    .branch
+                    .as_deref(),
                 Some(Branch::Jump(_))
             )
         {
             return None;
         }
-        for row in &f.blocks[h].instructions {
+        for row in &fragment.blocks[header_block].instructions {
             if row.branch.is_some() {
                 if !row.bytes.is_empty()
                     || row.internal_machine_fixup.is_some()
@@ -417,39 +522,45 @@ pub(in crate::post_alloc_opt) fn lower(
             if row.bytes.is_empty() {
                 continue;
             }
-            let w = read_u32_le(&row.bytes)?;
-            let d = decode_aarch64(w);
-            if d.is_barrier || d.writes & REG_SP != 0 {
+            let instruction_word = read_u32_le(&row.bytes)?;
+            let decoded = decode_aarch64(instruction_word);
+            if decoded.is_barrier || decoded.writes & REG_SP != 0 {
                 return None;
             }
-            if d.reads & REG_SP != 0 {
-                if w & 0xffc0_03e0 != 0xf900_03e0 || w & 31 == 31 {
+            if decoded.reads & REG_SP != 0 {
+                if instruction_word & 0xffc0_03e0 != 0xf900_03e0 || instruction_word & 31 == 31 {
                     return None;
                 }
-                seeds.push((((w >> 10) & 4095) as usize * 2, tags[(w & 31) as usize]));
+                seeds.push((
+                    ((instruction_word >> 10) & 4095) as usize * 2,
+                    tags[(instruction_word & 31) as usize],
+                ));
             }
-            if w & 0xffe0_ffe0 == 0xaa00_03e0 && w & 31 != 31 {
-                tags[(w & 31) as usize] = tags[((w >> 16) & 31) as usize]
+            if instruction_word & 0xffe0_ffe0 == 0xaa00_03e0 && instruction_word & 31 != 31 {
+                tags[(instruction_word & 31) as usize] =
+                    tags[((instruction_word >> 16) & 31) as usize]
             } else {
-                for (r, tag) in tags.iter_mut().enumerate() {
-                    if d.writes & (1 << r) != 0 {
+                for (register_index, tag) in tags.iter_mut().enumerate() {
+                    if decoded.writes & (1 << register_index) != 0 {
                         *tag = next;
                         next += 1
                     }
                 }
             }
         }
-        h += 1;
+        header_block += 1;
     }
-    let &[exit, first] = edges.of(h) else {
+    let &[exit, first] = edges.of(header_block) else {
         return None;
     };
-    let (cmp, cond) = crate::post_alloc_opt::aarch64::control::guard(&f.blocks[h])?;
-    if f.blocks[h].instructions.len() != 2 || !edges.of(exit as usize).is_empty() {
+    let (cmp, cond) =
+        crate::post_alloc_opt::aarch64::control::guard(&fragment.blocks[header_block])?;
+    if fragment.blocks[header_block].instructions.len() != 2 || !edges.of(exit as usize).is_empty()
+    {
         return None;
     }
     let mut live = decode_aarch64(cmp).reads;
-    for row in &f.blocks[exit as usize].instructions {
+    for row in &fragment.blocks[exit as usize].instructions {
         if matches!(
             row.control,
             machine_code::FunctionFragmentControlProvenance::Return { .. }
@@ -477,24 +588,25 @@ pub(in crate::post_alloc_opt) fn lower(
     }
     let protected = live as u32 | !gprs | !writable_gprs;
     let mut path = Vec::new();
-    let mut b = first as usize;
+    let mut block_index = first as usize;
     let mut defined = 0u128;
     let mut code = Vec::new();
-    while b != h {
-        if b < h || b == exit as usize || path.contains(&b) {
+    while block_index != header_block {
+        if block_index < header_block || block_index == exit as usize || path.contains(&block_index)
+        {
             return None;
         }
-        path.push(b);
-        let block = &f.blocks[b];
+        path.push(block_index);
+        let block = &fragment.blocks[block_index];
         if !matches!(
             block.instructions.last()?.branch.as_deref(),
             Some(Branch::Jump(_))
         ) {
             return None;
         }
-        for (i, row) in block.instructions.iter().enumerate() {
+        for (row_index, row) in block.instructions.iter().enumerate() {
             if row.branch.is_some() {
-                if i + 1 != block.instructions.len()
+                if row_index + 1 != block.instructions.len()
                     || row.internal_machine_fixup.is_some()
                     || row.normalized_foreign_call_fixup.is_some()
                     || row.image_address_fixup.is_some()
@@ -507,98 +619,112 @@ pub(in crate::post_alloc_opt) fn lower(
                 return None;
             }
             for &bytes in row.bytes.as_chunks::<4>().0 {
-                let w = u32::from_le_bytes(bytes);
-                let (reads, writes) = registers(w)?;
+                let instruction_word = u32::from_le_bytes(bytes);
+                let (reads, writes) = registers(instruction_word)?;
                 if writes & REG_SP != 0 {
                     return None;
                 }
                 live |= reads & !defined;
                 defined |= writes;
-                code.push(((b, i), w));
+                code.push(((block_index, row_index), instruction_word));
             }
         }
-        let &[to] = edges.of(b) else { return None };
-        b = to as usize;
+        let &[to] = edges.of(block_index) else {
+            return None;
+        };
+        block_index = to as usize;
     }
     if code.len() > 128
-        || !code.iter().any(|&(_, w)| w & 0xffc0_03e0 == 0x3d80_03e0)
+        || !code
+            .iter()
+            .any(|&(_, instruction_word)| instruction_word & 0xffc0_03e0 == 0x3d80_03e0)
         || (defined >> 32) as u32 & (!vectors | (live >> 32) as u32) != 0
     {
         return None;
     }
     let mut live = live as u32 | !gprs;
     let mut graph = Graph {
-        x: std::array::from_fn(|i| i),
-        q: [None; 32],
+        general_registers: std::array::from_fn(|register_index| register_index),
+        vector_registers: [None; 32],
         slots: vec![None; frame.frame_size_bytes as usize / 4],
-        ops: vec![],
+        operations: vec![],
         count: 32,
-        loc: (0, 0),
+        location: (0, 0),
     };
-    for (idx, tag) in seeds {
-        let r = (0..31).find(|&r| tags[r] == tag && defined & (1 << r) == 0)?;
+    for (slot_index, tag) in seeds {
+        let register_index =
+            (0..31).find(|&register| tags[register] == tag && defined & (1 << register) == 0)?;
         // Only seed an immutable stack word.
-        for &(_, w) in &code {
+        for &(_, instruction_word) in &code {
             if let MemAccess::Store(MemLoc::BaseOffset {
                 base: 31,
                 offset,
                 size,
-            }) = decode_aarch64(w).mem
-                && offset < idx as i64 * 4 + 8
-                && offset + i64::from(size) > idx as i64 * 4
+            }) = decode_aarch64(instruction_word).mem
+                && offset < slot_index as i64 * 4 + 8
+                && offset + i64::from(size) > slot_index as i64 * 4
             {
                 return None;
             }
         }
-        live |= 1 << r;
-        graph.write(idx, r)?;
+        live |= 1 << register_index;
+        graph.write(slot_index, register_index)?;
     }
-    for &(loc, w) in &code {
-        graph.loc = loc;
-        graph.step(w)?;
+    for &(location, instruction_word) in &code {
+        graph.location = location;
+        graph.step(instruction_word)?;
     }
     // An invariant immediate add with no other use of its input may
     // occupy the input register once, before the loop guard.
     let mut setup = Vec::new();
-    if h > 0
-        && f.blocks[h - 1]
+    if header_block > 0
+        && fragment.blocks[header_block - 1]
             .instructions
             .iter()
-            .any(|r| r.branch.is_none() && !r.bytes.is_empty())
+            .any(|row| row.branch.is_none() && !row.bytes.is_empty())
     {
-        for r in 0..31 {
-            if (protected | defined as u32) & (1 << r) != 0 {
+        for register_index in 0..31 {
+            if (protected | defined as u32) & (1 << register_index) != 0 {
                 continue;
             }
-            let mut uses = graph.ops.iter().filter(|&&(_, op, _)| match op {
-                Op::Alu(_, a, b) => a == r || b == Some(r),
-                Op::Load(a, _) => a == r,
-                Op::Store(a, _, b, c) => [a, b, c].contains(&r),
-            });
-            if let Some(&(_, Op::Alu(w, _, None), id)) = uses.next()
-                && w & 0xffc0_0000 == 0x9100_0000
+            let mut uses = graph
+                .operations
+                .iter()
+                .filter(|&&(_, operation, _)| match operation {
+                    Op::Alu(_, first_operand, second_operand) => {
+                        first_operand == register_index || second_operand == Some(register_index)
+                    }
+                    Op::Load(base, _) => base == register_index,
+                    Op::Store(base, _, first_operand, second_operand) => {
+                        [base, first_operand, second_operand].contains(&register_index)
+                    }
+                });
+            if let Some(&(_, Op::Alu(instruction_word, _, None), id)) = uses.next()
+                && instruction_word & 0xffc0_0000 == 0x9100_0000
                 && uses.next().is_none()
-                && !graph.x.contains(&id)
+                && !graph.general_registers.contains(&id)
             {
-                setup.push(w | ((r as u32) << 5) | r as u32);
-                for (_, op, _) in &mut graph.ops {
-                    let subst = |v: &mut usize| {
-                        if *v == id {
-                            *v = r
+                setup.push(
+                    instruction_word | ((register_index as u32) << 5) | register_index as u32,
+                );
+                for (_, operation, _) in &mut graph.operations {
+                    let substitute = |value_id: &mut usize| {
+                        if *value_id == id {
+                            *value_id = register_index
                         }
                     };
-                    match op {
-                        Op::Alu(_, a, b) => {
-                            subst(a);
-                            if let Some(x) = b {
-                                subst(x)
+                    match operation {
+                        Op::Alu(_, first_operand, second_operand) => {
+                            substitute(first_operand);
+                            if let Some(other_id) = second_operand {
+                                substitute(other_id)
                             }
                         }
-                        Op::Load(a, _) => subst(a),
-                        Op::Store(a, _, b, c) => {
-                            subst(a);
-                            subst(b);
-                            subst(c)
+                        Op::Load(base, _) => substitute(base),
+                        Op::Store(base, _, first_operand, second_operand) => {
+                            substitute(base);
+                            substitute(first_operand);
+                            substitute(second_operand)
                         }
                     }
                 }
@@ -609,10 +735,10 @@ pub(in crate::post_alloc_opt) fn lower(
     if result.len() >= code.len() {
         return None;
     }
-    if h > 0
+    if header_block > 0
         && cond.predicate
             == machine_code::FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1
-        && let Some(slot) = f.blocks[h - 1]
+        && let Some(slot) = fragment.blocks[header_block - 1]
             .instructions
             .iter_mut()
             .rev()
@@ -626,13 +752,15 @@ pub(in crate::post_alloc_opt) fn lower(
     } else if !setup.is_empty() {
         return None;
     }
-    for ((b, i), _) in code {
-        f.blocks[b].instructions[i].bytes.clear()
-    }
-    for ((b, i), w) in result {
-        f.blocks[b].instructions[i]
+    for ((block_index, row_index), _) in code {
+        fragment.blocks[block_index].instructions[row_index]
             .bytes
-            .extend_from_slice(&w.to_le_bytes())
+            .clear()
+    }
+    for ((block_index, row_index), instruction_word) in result {
+        fragment.blocks[block_index].instructions[row_index]
+            .bytes
+            .extend_from_slice(&instruction_word.to_le_bytes())
     }
     Some(())
 }
@@ -667,14 +795,14 @@ fn advance(
         return None;
     };
     let base = (addr >> 5) & 31;
-    let ptr = addr & 31;
-    let tmp = inc & 31;
+    let pointer = addr & 31;
+    let temporary = inc & 31;
     if live & (1 << index) == 0
         || base == 31
         || base == index
-        || tmp == ptr
-        || live & ((1 << tmp) | (1 << ptr)) != 0
-        || [ptr, tmp].contains(&base)
+        || temporary == pointer
+        || live & ((1 << temporary) | (1 << pointer)) != 0
+        || [pointer, temporary].contains(&base)
     {
         return None;
     }
@@ -687,40 +815,46 @@ fn advance(
     if stride > 4095 {
         return None;
     }
-    let scale_op = |r, d| 0x8b00_0000u32 | (r << 16) | (mul << 10) | (r << 5) | d;
-    let address = |r| 0x8b00_0000u32 | (r << 16) | (shift << 10) | (base << 5) | r;
-    if inc != 0x9100_0400 | (index << 5) | tmp
-        || mask != 0xd340_0000 | ((limit.trailing_zeros() - 1) << 10) | (tmp << 5) | tmp
-        || scale != scale_op(index, ptr)
-        || addr != address(ptr)
-        || next_scale != scale_op(tmp, tmp)
-        || next_addr != address(tmp)
+    let scale_op = |register, destination| {
+        0x8b00_0000u32 | (register << 16) | (mul << 10) | (register << 5) | destination
+    };
+    let address =
+        |register| 0x8b00_0000u32 | (register << 16) | (shift << 10) | (base << 5) | register;
+    if inc != 0x9100_0400 | (index << 5) | temporary
+        || mask != 0xd340_0000 | ((limit.trailing_zeros() - 1) << 10) | (temporary << 5) | temporary
+        || scale != scale_op(index, pointer)
+        || addr != address(pointer)
+        || next_scale != scale_op(temporary, temporary)
+        || next_addr != address(temporary)
     {
         return None;
     }
     if out.last()?.1 != 0x9100_0400 | (index << 5) | index {
         return None;
     }
-    for &(_, w) in &out[6..out.len() - 1] {
-        let d = decode_aarch64(w);
-        if w & 0xffe0_fc00 == 0xcb20_4000 && ![ptr, base, index].contains(&(w & 31)) {
+    for &(_, instruction_word) in &out[6..out.len() - 1] {
+        let decoded = decode_aarch64(instruction_word);
+        if instruction_word & 0xffe0_fc00 == 0xcb20_4000
+            && ![pointer, base, index].contains(&(instruction_word & 31))
+        {
             continue;
         }
-        if d.is_barrier || d.writes & ((1 << ptr) | (1 << base) | (1 << index)) != 0 {
+        if decoded.is_barrier || decoded.writes & ((1 << pointer) | (1 << base) | (1 << index)) != 0
+        {
             return None;
         }
     }
     out[0].1 = 0xf100_001f | ((limit - 1) << 10) | (index << 5);
-    out[1].1 = 0x9100_0000 | (stride << 10) | (ptr << 5) | tmp;
-    out[2].1 = 0x9a80_3000 | (base << 16) | (tmp << 5) | tmp;
+    out[1].1 = 0x9100_0000 | (stride << 10) | (pointer << 5) | temporary;
+    out[2].1 = 0x9a80_3000 | (base << 16) | (temporary << 5) | temporary;
     out.drain(3..6);
     out.push((
         out.last()?.0,
-        0x9100_0000 | (stride << 10) | (ptr << 5) | ptr,
+        0x9100_0000 | (stride << 10) | (pointer << 5) | pointer,
     ));
     let mut setup = vec![scale, addr];
     if protected & (1 << base) == 0
-        && let Some(rebased) = bias(out, ptr, tmp, base, stride)
+        && let Some(rebased) = bias(out, pointer, temporary, base, stride)
     {
         setup.push(rebased)
     }
@@ -730,50 +864,66 @@ fn advance(
 
 // When the wrapping base is otherwise dead, bias it down one stride.
 // The next record's loads can then use constant displacements directly.
-fn bias(out: &mut Vec<(Location, u32)>, ptr: u32, tmp: u32, base: u32, stride: u32) -> Option<u32> {
+fn bias(
+    out: &mut Vec<(Location, u32)>,
+    pointer: u32,
+    temporary: u32,
+    base: u32,
+    stride: u32,
+) -> Option<u32> {
     use crate::post_alloc_opt::aarch64::decode::match_signed_offset_pair_op;
     let mut patches = Vec::new();
     let mut active = true;
-    for (i, &(_, w)) in out.iter().enumerate().skip(3) {
-        if w & 0xffe0_fc00 == 0xcb20_4000 {
-            if [w & 31, (w >> 5) & 31, (w >> 16) & 31].contains(&base) || active {
+    for (instruction_index, &(_, instruction_word)) in out.iter().enumerate().skip(3) {
+        if instruction_word & 0xffe0_fc00 == 0xcb20_4000 {
+            if [
+                instruction_word & 31,
+                (instruction_word >> 5) & 31,
+                (instruction_word >> 16) & 31,
+            ]
+            .contains(&base)
+                || active
+            {
                 return None;
             }
             continue;
         }
-        let d = decode_aarch64(w);
-        if d.is_barrier || (d.writes | d.reads) & (1 << base) != 0 {
+        let decoded = decode_aarch64(instruction_word);
+        if decoded.is_barrier || (decoded.writes | decoded.reads) & (1 << base) != 0 {
             return None;
         }
         if !active {
             continue;
         }
-        if d.reads & (1 << tmp) != 0 {
-            let mem = match_signed_offset_pair_op(w)?;
-            if !mem.is_load || mem.class != PairRegClass::X || mem.rn != tmp {
+        if decoded.reads & (1 << temporary) != 0 {
+            let memory_access = match_signed_offset_pair_op(instruction_word)?;
+            if !memory_access.is_load
+                || memory_access.class != PairRegClass::X
+                || memory_access.rn != temporary
+            {
                 return None;
             }
             patches.push((
-                i,
+                instruction_index,
                 encode_ldp_stp(
                     true,
                     PairRegClass::X,
-                    mem.rt1,
-                    mem.rt2,
-                    tmp,
-                    mem.offset + i64::from(stride),
+                    memory_access.rt1,
+                    memory_access.rt2,
+                    temporary,
+                    memory_access.offset + i64::from(stride),
                 )?,
             ))
         }
-        active = d.writes & (1 << tmp) == 0;
+        active = decoded.writes & (1 << temporary) == 0;
     }
     if active || patches.is_empty() {
         return None;
     }
-    for (i, w) in patches {
-        out[i].1 = w
+    for (instruction_index, instruction_word) in patches {
+        out[instruction_index].1 = instruction_word
     }
-    out[2].1 = 0x9a80_3000 | (base << 16) | (ptr << 5) | tmp;
+    out[2].1 = 0x9a80_3000 | (base << 16) | (pointer << 5) | temporary;
     out.remove(1);
     Some(0xd100_0000 | (stride << 10) | (base << 5) | base)
 }
@@ -783,25 +933,25 @@ mod tests {
     use super::*;
     #[test]
     fn preserve_overlapping_word_writes() {
-        let mut g = Graph {
-            x: std::array::from_fn(|n| n),
-            q: [None; 32],
+        let mut graph = Graph {
+            general_registers: std::array::from_fn(|register_index| register_index),
+            vector_registers: [None; 32],
             slots: vec![None; 4],
-            ops: vec![],
+            operations: vec![],
             count: 32,
-            loc: (0, 0),
+            location: (0, 0),
         };
-        assert_eq!(g.read(0), None);
-        g.write(0, 1).unwrap();
-        assert_eq!(g.read(0), Some(1));
-        g.write(1, 2).unwrap();
-        let packed = g.read(0).unwrap();
-        let (op, lo, hi) = g.def(packed).unwrap();
-        assert_eq!((op, hi), (0xaa00_8000, Some(2)));
-        assert_eq!(g.def(lo), Some((0xd340_7c00, 1, None)));
-        assert_eq!(g.read(1), Some(2));
-        assert_eq!(g.read(2), None);
-        assert!(g.vector(true, 0, 31, 0).is_none());
+        assert_eq!(graph.read(0), None);
+        graph.write(0, 1).unwrap();
+        assert_eq!(graph.read(0), Some(1));
+        graph.write(1, 2).unwrap();
+        let packed = graph.read(0).unwrap();
+        let (operation, low_word, high_word) = graph.def(packed).unwrap();
+        assert_eq!((operation, high_word), (0xaa00_8000, Some(2)));
+        assert_eq!(graph.def(low_word), Some((0xd340_7c00, 1, None)));
+        assert_eq!(graph.read(1), Some(2));
+        assert_eq!(graph.read(2), None);
+        assert!(graph.vector(true, 0, 31, 0).is_none());
     }
 
     #[test]
@@ -810,7 +960,7 @@ mod tests {
             0x91000401, 0xd3401c21, 0x8b000402, 0x8b021062, 0x8b010421, 0x8b011061, 0x91000400,
         ]
         .into_iter()
-        .map(|w| ((0, 0), w))
+        .map(|instruction_word| ((0, 0), instruction_word))
         .collect();
         let cmp = 0xf104001f;
         assert!(advance(&mut original.clone(), cmp, 1, 8).is_some());

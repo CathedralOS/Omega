@@ -20,7 +20,12 @@ pub(super) fn same(
     if public.is_empty() {
         return true;
     }
-    if fields.len() == supplied.len() && fields.iter().zip(supplied).all(|(a, b)| a.id == b.id) {
+    if fields.len() == supplied.len()
+        && fields
+            .iter()
+            .zip(supplied)
+            .all(|(field, supplied_field)| field.id == supplied_field.id)
+    {
         return public == actual;
     }
     let mut bindings = MemberFields { fields, supplied };
@@ -33,7 +38,10 @@ pub(super) fn same(
         let Ok(mapped) = substitute_clause(clause, &mut bindings) else {
             return false;
         };
-        let Some(index) = remaining.iter().position(|p| **p == mapped) else {
+        let Some(index) = remaining
+            .iter()
+            .position(|clause_entry| **clause_entry == mapped)
+        else {
             return false;
         };
         remaining.swap_remove(index);

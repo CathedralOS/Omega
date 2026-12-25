@@ -39,17 +39,18 @@ impl<K: Ord> MaskAccumulator<K> {
             return;
         }
         if !self.entries.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
-            self.entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            self.entries
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
         }
         let mut current = 0;
         let mut combined = self.entries[0].1;
-        for idx in 1..self.entries.len() {
-            if self.entries[idx].0 == self.entries[current].0 {
-                combined |= self.entries[idx].1;
+        for entry_index in 1..self.entries.len() {
+            if self.entries[entry_index].0 == self.entries[current].0 {
+                combined |= self.entries[entry_index].1;
             } else {
                 on_mask(combined);
-                current = idx;
-                combined = self.entries[idx].1;
+                current = entry_index;
+                combined = self.entries[entry_index].1;
             }
         }
         on_mask(combined);
@@ -209,8 +210,8 @@ impl FixedIndexSymmetry {
         for (class_id, &mask) in this.classes[..this.class_count].iter().enumerate() {
             let mut bits = mask;
             while bits != 0 {
-                let idx = bits.trailing_zeros() as usize;
-                this.class_of[idx] = class_id as u8;
+                let bit_index = bits.trailing_zeros() as usize;
+                this.class_of[bit_index] = class_id as u8;
                 bits &= bits - 1;
             }
         }
@@ -250,14 +251,14 @@ impl FixedIndexSymmetry {
             return;
         }
         let existing = self.class_count;
-        for idx in 0..existing {
-            let class = self.classes[idx];
+        for class_index in 0..existing {
+            let class = self.classes[class_index];
             if class.count_ones() <= 1 {
                 continue;
             }
             let inside = class & mask;
             if inside != 0 && inside != class {
-                self.classes[idx] = inside;
+                self.classes[class_index] = inside;
                 self.classes[self.class_count] = class & !mask;
                 self.class_count += 1;
             }
@@ -409,53 +410,53 @@ impl FixedIndexSymmetry {
             return;
         }
         masks.clear();
-        for (src, dst) in pairs {
-            self.record_pair(src, dst, tag, masks);
+        for (source, destination) in pairs {
+            self.record_pair(source, destination, tag, masks);
         }
         masks.flush(|mask| self.refine_mask(mask));
     }
 
     fn record_pair(
         &mut self,
-        src: &DescriptorLocation,
-        dst: &DescriptorLocation,
+        source: &DescriptorLocation,
+        destination: &DescriptorLocation,
         tag: u8,
         masks: &mut PairMasks,
     ) {
-        let src_scan = self.record_touched_and_scan(&src.path);
-        let dst_scan = self.record_touched_and_scan(&dst.path);
+        let source_scan = self.record_touched_and_scan(&source.path);
+        let destination_scan = self.record_touched_and_scan(&destination.path);
         if self.all_singletons() {
             return;
         }
-        match (src_scan, dst_scan) {
+        match (source_scan, destination_scan) {
             (SegmentsScan::Zero, SegmentsScan::Zero) => {}
             (SegmentsScan::One { index, offset }, SegmentsScan::Zero) => {
-                let key = (wildcard_location(src, offset), dst.clone(), tag);
+                let key = (wildcard_location(source, offset), destination.clone(), tag);
                 masks.record(key, 1u64 << index);
             }
             (SegmentsScan::Zero, SegmentsScan::One { index, offset }) => {
-                let key = (src.clone(), wildcard_location(dst, offset), tag);
+                let key = (source.clone(), wildcard_location(destination, offset), tag);
                 masks.record(key, 1u64 << index);
             }
             (
                 SegmentsScan::One {
-                    index: src_index,
-                    offset: src_offset,
+                    index: source_index,
+                    offset: source_offset,
                 },
                 SegmentsScan::One {
-                    index: dst_index,
-                    offset: dst_offset,
+                    index: destination_index,
+                    offset: destination_offset,
                 },
             ) => {
-                if src_index == dst_index {
+                if source_index == destination_index {
                     let key = (
-                        wildcard_location(src, src_offset),
-                        wildcard_location(dst, dst_offset),
+                        wildcard_location(source, source_offset),
+                        wildcard_location(destination, destination_offset),
                         tag,
                     );
-                    masks.record(key, 1u64 << src_index);
+                    masks.record(key, 1u64 << source_index);
                 } else {
-                    self.split_singletons((1u64 << src_index) | (1u64 << dst_index));
+                    self.split_singletons((1u64 << source_index) | (1u64 << destination_index));
                 }
             }
             (SegmentsScan::One { index, .. }, SegmentsScan::Complex)
@@ -532,18 +533,18 @@ impl FixedIndexSymmetry {
 
 #[inline]
 fn range_mask(start: u64, end: u64) -> u64 {
-    let lo = start.min(64);
-    let hi = end.min(64);
-    if lo >= hi {
+    let low = start.min(64);
+    let high = end.min(64);
+    if low >= high {
         return 0;
     }
-    let width = hi - lo;
+    let width = high - low;
     let bits = if width == 64 {
         !0u64
     } else {
         (1u64 << width) - 1
     };
-    bits << lo
+    bits << low
 }
 
 #[inline]
@@ -726,9 +727,9 @@ pub(crate) fn group_symmetric_slots<'t>(
         let mut single_index = 0u64;
         let mut single_offset = 0usize;
         for (offset, seg) in path.iter().enumerate() {
-            if let DescriptorPathSegment::FixedIndex(k) = *seg {
+            if let DescriptorPathSegment::FixedIndex(fixed_index) = *seg {
                 if index_count == 0 {
-                    single_index = k;
+                    single_index = fixed_index;
                     single_offset = offset;
                 }
                 index_count += 1;
@@ -792,9 +793,9 @@ pub(crate) fn group_symmetric_slots<'t>(
             continue;
         }
 
-        let first_untouched = path.iter().position(
-            |seg| matches!(*seg, DescriptorPathSegment::FixedIndex(k) if !symmetry.is_touched(k)),
-        );
+        let first_untouched = path.iter().position(|seg| {
+            matches!(*seg, DescriptorPathSegment::FixedIndex(fixed_index) if !symmetry.is_touched(fixed_index))
+        });
         let Some(split_idx) = first_untouched else {
             groups.push(SlotSymmetryGroup {
                 rep_path: path.as_slice(),
@@ -807,7 +808,7 @@ pub(crate) fn group_symmetric_slots<'t>(
         };
         key_path_buffer.clear();
         key_path_buffer.extend(path.iter().map(|seg| match *seg {
-            DescriptorPathSegment::FixedIndex(k) if !symmetry.is_touched(k) => {
+            DescriptorPathSegment::FixedIndex(fixed_index) if !symmetry.is_touched(fixed_index) => {
                 DescriptorPathSegment::FixedIndex(u64::MAX)
             }
             other => other,
@@ -863,7 +864,7 @@ fn substitute_map_tail(
     to_tail: &[DescriptorPathSegment],
 ) -> FlatLocationMap {
     map.iter()
-        .map(|(pos, locs)| {
+        .map(|(position, locs)| {
             let mut mapped: Vec<DescriptorLocation> = locs
                 .iter()
                 .map(|loc| substitute_tail(loc, from_tail, to_tail))
@@ -872,17 +873,25 @@ fn substitute_map_tail(
                 mapped.sort_unstable();
                 mapped.dedup();
             }
-            (*pos, mapped)
+            (*position, mapped)
         })
         .collect()
 }
 
-fn swap_fixed_index(loc: &DescriptorLocation, a: u64, b: u64) -> DescriptorLocation {
+fn swap_fixed_index(
+    loc: &DescriptorLocation,
+    first_index: u64,
+    second_index: u64,
+) -> DescriptorLocation {
     let mut path = Vec::with_capacity(loc.path.len());
     for seg in &loc.path {
         path.push(match *seg {
-            DescriptorPathSegment::FixedIndex(k) if k == a => DescriptorPathSegment::FixedIndex(b),
-            DescriptorPathSegment::FixedIndex(k) if k == b => DescriptorPathSegment::FixedIndex(a),
+            DescriptorPathSegment::FixedIndex(fixed_index) if fixed_index == first_index => {
+                DescriptorPathSegment::FixedIndex(second_index)
+            }
+            DescriptorPathSegment::FixedIndex(fixed_index) if fixed_index == second_index => {
+                DescriptorPathSegment::FixedIndex(first_index)
+            }
             other => other,
         });
     }
@@ -894,18 +903,20 @@ fn swap_fixed_index(loc: &DescriptorLocation, a: u64, b: u64) -> DescriptorLocat
 
 fn swap_map_fixed_index(
     map: &[(DescriptorPosition, Vec<DescriptorLocation>)],
-    a: u64,
-    b: u64,
+    first_index: u64,
+    second_index: u64,
 ) -> FlatLocationMap {
     map.iter()
-        .map(|(pos, locs)| {
-            let mut mapped: Vec<DescriptorLocation> =
-                locs.iter().map(|loc| swap_fixed_index(loc, a, b)).collect();
+        .map(|(position, locs)| {
+            let mut mapped: Vec<DescriptorLocation> = locs
+                .iter()
+                .map(|loc| swap_fixed_index(loc, first_index, second_index))
+                .collect();
             if mapped.len() > 1 && !mapped.windows(2).all(|pair| pair[0] < pair[1]) {
                 mapped.sort_unstable();
                 mapped.dedup();
             }
-            (*pos, mapped)
+            (*position, mapped)
         })
         .collect()
 }

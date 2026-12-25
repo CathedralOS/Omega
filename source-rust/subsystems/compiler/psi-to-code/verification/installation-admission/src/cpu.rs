@@ -29,10 +29,10 @@ impl From<crate::selected::Error> for Error {
     }
 }
 impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Mismatch(reason) | Self::Unsupported(reason) => f.write_str(reason),
-            Self::SelectedOperand(error) => error.fmt(f),
+            Self::Mismatch(reason) | Self::Unsupported(reason) => formatter.write_str(reason),
+            Self::SelectedOperand(error) => error.fmt(formatter),
         }
     }
 }
@@ -142,9 +142,9 @@ struct UnitSet {
 impl UnitSet {
     #[inline]
     fn insert(&mut self, unit: RegisterUnitId) {
-        let idx = unit.0 as usize;
-        if idx < INLINE_UNIT_CAPACITY {
-            self.words[idx >> 6] |= 1u64 << (idx & 63);
+        let unit_index = unit.0 as usize;
+        if unit_index < INLINE_UNIT_CAPACITY {
+            self.words[unit_index >> 6] |= 1u64 << (unit_index & 63);
         } else {
             self.overflow.push(unit);
         }
@@ -359,28 +359,28 @@ impl Footprint {
             while ui < self.units.overflow.len() || ri < self.reads.overflow.len() {
                 let (unit, in_units, in_reads) =
                     match (self.units.overflow.get(ui), self.reads.overflow.get(ri)) {
-                        (Some(&u), Some(&r)) => match u.cmp(&r) {
+                        (Some(&unit), Some(&read)) => match unit.cmp(&read) {
                             Ordering::Less => {
                                 ui += 1;
-                                (u, true, false)
+                                (unit, true, false)
                             }
                             Ordering::Greater => {
                                 ri += 1;
-                                (r, false, true)
+                                (read, false, true)
                             }
                             Ordering::Equal => {
                                 ui += 1;
                                 ri += 1;
-                                (u, true, true)
+                                (unit, true, true)
                             }
                         },
-                        (Some(&u), None) => {
+                        (Some(&unit), None) => {
                             ui += 1;
-                            (u, true, false)
+                            (unit, true, false)
                         }
-                        (None, Some(&r)) => {
+                        (None, Some(&read)) => {
                             ri += 1;
-                            (r, false, true)
+                            (read, false, true)
                         }
                         (None, None) => break,
                     };
@@ -417,8 +417,8 @@ fn parse_numbered_reg(name: &str, prefix: &str, limit: usize) -> Option<usize> {
     if suffix.is_empty() || (suffix.len() > 1 && suffix.starts_with('0')) {
         return None;
     }
-    let idx = suffix.parse::<usize>().ok()?;
-    (idx < limit).then_some(idx)
+    let register_index = suffix.parse::<usize>().ok()?;
+    (register_index < limit).then_some(register_index)
 }
 
 fn x86_general_index(name: &str) -> Option<usize> {
@@ -467,20 +467,20 @@ impl UnitRegisterTable {
                 any_unit = true;
             }
             let name = view.name.as_ref();
-            if let Some(i) = parse_numbered_reg(name, "x", 31) {
-                aarch64_x[i].get_or_insert(vidx);
-            } else if let Some(i) = parse_numbered_reg(name, "q", 32) {
-                aarch64_q[i].get_or_insert(vidx);
-            } else if let Some(i) = parse_numbered_reg(name, "d", 32) {
-                aarch64_d[i].get_or_insert(vidx);
-            } else if let Some(i) = x86_general_index(name) {
-                x86_gen[i].get_or_insert(vidx);
-            } else if let Some(i) = parse_numbered_reg(name, "ymm", 16) {
-                x86_ymm[i].get_or_insert(vidx);
-            } else if let Some(i) = parse_numbered_reg(name, "xmm", 16) {
-                x86_xmm[i].get_or_insert(vidx);
-            } else if let Some(i) = parse_numbered_reg(name, "zmm", 32) {
-                x86_evex_zmm[i].get_or_insert(vidx);
+            if let Some(register_index) = parse_numbered_reg(name, "x", 31) {
+                aarch64_x[register_index].get_or_insert(vidx);
+            } else if let Some(register_index) = parse_numbered_reg(name, "q", 32) {
+                aarch64_q[register_index].get_or_insert(vidx);
+            } else if let Some(register_index) = parse_numbered_reg(name, "d", 32) {
+                aarch64_d[register_index].get_or_insert(vidx);
+            } else if let Some(register_index) = x86_general_index(name) {
+                x86_gen[register_index].get_or_insert(vidx);
+            } else if let Some(register_index) = parse_numbered_reg(name, "ymm", 16) {
+                x86_ymm[register_index].get_or_insert(vidx);
+            } else if let Some(register_index) = parse_numbered_reg(name, "xmm", 16) {
+                x86_xmm[register_index].get_or_insert(vidx);
+            } else if let Some(register_index) = parse_numbered_reg(name, "zmm", 32) {
+                x86_evex_zmm[register_index].get_or_insert(vidx);
             }
         }
         let table_len = if any_unit { max_unit + 1 } else { 0 };

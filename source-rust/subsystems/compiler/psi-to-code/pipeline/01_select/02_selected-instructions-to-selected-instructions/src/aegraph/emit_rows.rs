@@ -101,10 +101,10 @@ impl<'env> EmitRows<'env> {
     ) -> Option<Self> {
         let resolve_opt =
             |key: Option<RegisterConstraintKey>, arity: usize| -> Option<KeyRow<'env>> {
-                key.and_then(|k| {
-                    env.constraint(k)
-                        .filter(|r| is_untied(r, arity))
-                        .map(|r| (k, r))
+                key.and_then(|constraint_key| {
+                    env.constraint(constraint_key)
+                        .filter(|row| is_untied(row, arity))
+                        .map(|row| (constraint_key, row))
                 })
             };
         let mat_row = env.constraint(keys.materialize_i64)?;
@@ -129,12 +129,12 @@ impl<'env> EmitRows<'env> {
         });
         let add_imm_key = env
             .constraint(keys.add_i64_immediate)
-            .filter(|r| is_untied(r, 2))
-            .map(|r| (keys.add_i64_immediate, r));
+            .filter(|row| is_untied(row, 2))
+            .map(|row| (keys.add_i64_immediate, row));
         let sub_imm_key = env
             .constraint(keys.subtract_i64_immediate)
-            .filter(|r| is_untied(r, 2))
-            .map(|r| (keys.subtract_i64_immediate, r));
+            .filter(|row| is_untied(row, 2))
+            .map(|row| (keys.subtract_i64_immediate, row));
         let madd_key = (arch == Architecture::Aarch64)
             .then(|| resolve_opt(keys.multiply_add_i64, 4))
             .flatten();
@@ -189,8 +189,8 @@ impl<'env> EmitRows<'env> {
         };
         let vec128_class = vec
             .copy_128
-            .map(|(_, r)| r.operands[0].class)
-            .or_else(|| vec.zero.map(|(_, r)| r.operands[0].class));
+            .map(|(_, row)| row.operands[0].class)
+            .or_else(|| vec.zero.map(|(_, row)| row.operands[0].class));
         Some(Self {
             arch,
             vec128_class,
@@ -239,65 +239,65 @@ impl<'env> EmitRows<'env> {
             max_add_shifted_left,
             has_madd: self
                 .madd_key
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_select_transform: self.arch == Architecture::Aarch64
                 && self
                     .select_key
-                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                    .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_materialize_boolean: self
                 .materialize_boolean_key
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_shifted_alu: self.arch == Architecture::Aarch64 && add_safe,
             has_mul_imm: self
                 .mul_imm_key
                 .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_add_imm: self
                 .add_imm_key
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             architecture: self.arch,
             has_sub_imm: self
                 .sub_imm_key
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             can_introduce_shift_or_mask: ext_safe,
             has_vec_mul_add_i16x8: self.arch == Architecture::Aarch64
                 && self
                     .vec
                     .mul_add_i16x8
-                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                    .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_mul_add_i32x4: self.arch == Architecture::Aarch64
                 && self
                     .vec
                     .fma_f32x4
-                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                    .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_sra_narrow_u8x8: self.arch == Architecture::Aarch64
                 && self
                     .vec
                     .narrow_i16x8_u8x8
-                    .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                    .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_zero: self
                 .vec
                 .zero
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_add_i16x8: self
                 .vec
                 .add_i16x8
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_sub_i16x8: self
                 .vec
                 .sub_i16x8
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_mul_i16x8: self
                 .vec
                 .mul_i16x8
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_sra_i16x8: self
                 .vec
                 .sra_i16x8
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             has_vec_pack_i32x4_to_i16x8: self
                 .vec
                 .pack_i32x4_pair_i16x8_sat
-                .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
+                .is_some_and(|(_, row)| row_safe_for_live_units(row, live_units)),
             known_flags,
         }
     }
@@ -339,7 +339,7 @@ impl<'env> EmitRows<'env> {
                 _ => return false,
             },
             ENode::AddShiftedLeft { shift, .. } => {
-                let max_s = match self.arch {
+                let max_shift = match self.arch {
                     Architecture::Aarch64 => 63,
                     Architecture::X86_64 => 3,
                     Architecture::Alpha
@@ -347,7 +347,7 @@ impl<'env> EmitRows<'env> {
                     | Architecture::Wasm32
                     | Architecture::Wasm64 => 0,
                 };
-                if shift == 0 || shift > max_s {
+                if shift == 0 || shift > max_shift {
                     return false;
                 }
                 self.add_row
@@ -359,11 +359,11 @@ impl<'env> EmitRows<'env> {
                 self.add_row
             }
             ENode::Madd { .. } => match self.madd_key {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
-            ENode::ShlImm(_, s) | ENode::ShrUImm(_, s) | ENode::ShrSImm(_, s) => {
-                if !(1..=63).contains(&s) {
+            ENode::ShlImm(_, shift) | ENode::ShrUImm(_, shift) | ENode::ShrSImm(_, shift) => {
+                if !(1..=63).contains(&shift) {
                     return false;
                 }
                 self.ext_row
@@ -374,7 +374,7 @@ impl<'env> EmitRows<'env> {
                 }
                 self.ext_row
             }
-            ENode::AndMask(_, w) => {
+            ENode::AndMask(_, width) => {
                 let max_width = match self.arch {
                     Architecture::Aarch64 => 63,
                     Architecture::X86_64 => 31,
@@ -385,7 +385,7 @@ impl<'env> EmitRows<'env> {
                         return false;
                     }
                 };
-                if !(1..=max_width).contains(&w) {
+                if !(1..=max_width).contains(&width) {
                     return false;
                 }
                 self.ext_row
@@ -397,7 +397,7 @@ impl<'env> EmitRows<'env> {
             }
             ENode::Not(_) | ENode::Zext(_, _) | ENode::Sext(_, _) => self.copy_row,
             ENode::Select { .. } => match self.select_key {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::MaterializeBool(cond) => {
@@ -405,29 +405,29 @@ impl<'env> EmitRows<'env> {
                     return false;
                 }
                 match self.materialize_boolean_key {
-                    Some((_, r)) => r,
+                    Some((_, row)) => row,
                     None => return false,
                 }
             }
             ENode::VecZero => match self.vec.zero {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecAddI16x8(..) => match self.vec.add_i16x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecSubI16x8(..) => match self.vec.sub_i16x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecMulI16x8(..) => match self.vec.mul_i16x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => {
                 match self.vec.mul_add_i16x8 {
-                    Some((_, r)) => r,
+                    Some((_, row)) => row,
                     None => return false,
                 }
             }
@@ -436,12 +436,12 @@ impl<'env> EmitRows<'env> {
                     return false;
                 }
                 match self.vec.sra_i16x8 {
-                    Some((_, r)) => r,
+                    Some((_, row)) => row,
                     None => return false,
                 }
             }
             ENode::VecNarrowI16x8ToU8x8Sat(_) => match self.vec.narrow_i16x8_u8x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecSraNarrowI16x8ToU8x8Sat(_, count) => {
@@ -449,20 +449,20 @@ impl<'env> EmitRows<'env> {
                     return false;
                 }
                 match self.vec.narrow_i16x8_u8x8 {
-                    Some((_, r)) => r,
+                    Some((_, row)) => row,
                     None => return false,
                 }
             }
             ENode::VecAddU32x4(..) => match self.vec.add_u32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecSubI32x4(..) => match self.vec.sub_i32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecMulI32x4(..) => match self.vec.mul_i32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecMulAddI32x4 { .. } => {
@@ -470,76 +470,76 @@ impl<'env> EmitRows<'env> {
                     return false;
                 }
                 match self.vec.fma_f32x4 {
-                    Some((_, r)) => r,
+                    Some((_, row)) => row,
                     None => return false,
                 }
             }
             ENode::VecAddF32x4(..) => match self.vec.add_f32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecSubF32x4(..) => match self.vec.sub_f32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecMulF32x4(..) => match self.vec.mul_f32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecFmaF32x4 { .. } => match self.vec.fma_f32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecAddF64x2(..) => match self.vec.add_f64x2 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecSubF64x2(..) => match self.vec.sub_f64x2 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecMulF64x2(..) => match self.vec.mul_f64x2 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecFmaF64x2 { .. } => match self.vec.fma_f64x2 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecXorU64x2(..) => match self.vec.xor_u64x2 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecXorU32x4(..) => match self.vec.xor_u32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecAndU32x4(..) => match self.vec.and_u32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecOrU32x4(..) => match self.vec.or_u32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecAndI16x8(..) => match self.vec.and_i16x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecWidenU8x8ToI16x8(_) => match self.vec.widen_u8x8_i16x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecWidenLowI16x8ToI32x4(_) => match self.vec.widen_low_i16x8_i32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecWidenHighI16x8ToI32x4(_) => match self.vec.widen_high_i16x8_i32x4 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecPackI32x4PairToI16x8Sat(..) => match self.vec.pack_i32x4_pair_i16x8_sat {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecSraI32x4(_, count) => {
@@ -547,16 +547,16 @@ impl<'env> EmitRows<'env> {
                     return false;
                 }
                 match self.vec.sra_i32x4 {
-                    Some((_, r)) => r,
+                    Some((_, row)) => row,
                     None => return false,
                 }
             }
             ENode::VecSatAddI16x8(..) => match self.vec.sat_add_i16x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
             ENode::VecSatSubI16x8(..) => match self.vec.sat_sub_i16x8 {
-                Some((_, r)) => r,
+                Some((_, row)) => row,
                 None => return false,
             },
         };
@@ -565,8 +565,8 @@ impl<'env> EmitRows<'env> {
 
     pub(super) fn build_copy(
         &self,
-        src: VirtualRegisterId,
-        dst: VirtualRegisterId,
+        source: VirtualRegisterId,
+        destination: VirtualRegisterId,
         id: SelectedInstructionId,
         provenance: SelectedInstructionProvenance,
     ) -> SelectedInstruction {
@@ -574,7 +574,7 @@ impl<'env> EmitRows<'env> {
             id,
             kind: SelectedInstructionKind::CopyI64,
             constraint: self.copy_key,
-            operands: make_operands(self.copy_row, &[src, dst]).into(),
+            operands: make_operands(self.copy_row, &[source, destination]).into(),
             implicit_uses: self.copy_row.implicit_uses.as_slice().into(),
             implicit_defs: self.copy_row.implicit_defs.as_slice().into(),
             clobbers: self.copy_row.clobbers.as_slice().into(),
@@ -584,8 +584,8 @@ impl<'env> EmitRows<'env> {
 
     pub(super) fn build_vec_copy(
         &self,
-        src: VirtualRegisterId,
-        dst: VirtualRegisterId,
+        source: VirtualRegisterId,
+        destination: VirtualRegisterId,
         id: SelectedInstructionId,
         provenance: SelectedInstructionProvenance,
     ) -> Option<SelectedInstruction> {
@@ -594,7 +594,7 @@ impl<'env> EmitRows<'env> {
             id,
             kind: SelectedInstructionKind::PackedCopy128Reg,
             constraint: key,
-            operands: make_operands(row, &[src, dst]).into(),
+            operands: make_operands(row, &[source, destination]).into(),
             implicit_uses: row.implicit_uses.as_slice().into(),
             implicit_defs: row.implicit_defs.as_slice().into(),
             clobbers: row.clobbers.as_slice().into(),
@@ -605,7 +605,7 @@ impl<'env> EmitRows<'env> {
     pub(super) fn build_instruction(
         &self,
         node: ENode,
-        dst: VirtualRegisterId,
+        destination: VirtualRegisterId,
         id: SelectedInstructionId,
         provenance: SelectedInstructionProvenance,
         resolve: impl Fn(EClassId) -> Option<VirtualRegisterId>,
@@ -628,31 +628,31 @@ impl<'env> EmitRows<'env> {
 
         Some(match node {
             ENode::External(_) | ENode::ExternalVec(_) => return None,
-            ENode::Const(c) => make(
+            ENode::Const(value) => make(
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(u128::from(c)),
+                    value: IntegerValue::Unsigned(u128::from(value)),
                 },
                 self.mat_key,
                 self.mat_row,
-                &[dst],
+                &[destination],
             ),
-            ENode::Add(a, b) => make(
+            ENode::Add(left, right) => make(
                 SelectedInstructionKind::WrappingAddI64,
                 self.add_key,
                 self.add_row,
-                &[resolve(a)?, resolve(b)?, dst],
+                &[resolve(left)?, resolve(right)?, destination],
             ),
-            ENode::Sub(a, b) => make(
+            ENode::Sub(left, right) => make(
                 SelectedInstructionKind::WrappingSubtractI64,
                 self.sub_key,
                 self.sub_row,
-                &[resolve(a)?, resolve(b)?, dst],
+                &[resolve(left)?, resolve(right)?, destination],
             ),
-            ENode::Mul(a, b) => make(
+            ENode::Mul(left, right) => make(
                 SelectedInstructionKind::WrappingMultiplyI64,
                 self.mul_key,
                 self.mul_row,
-                &[resolve(a)?, resolve(b)?, dst],
+                &[resolve(left)?, resolve(right)?, destination],
             ),
             ENode::MulImm(source, immediate) => {
                 let (key, row) = self.mul_imm_key?;
@@ -660,19 +660,19 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate },
                     key,
                     row,
-                    &[resolve(source)?, dst],
+                    &[resolve(source)?, destination],
                 )
             }
-            ENode::AddImm(a, offset) => {
+            ENode::AddImm(operand, offset) => {
                 let (key, row) = self.add_imm_key?;
                 make(
                     SelectedInstructionKind::WrappingAddI64Immediate { offset },
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::SubImm(a, imm) => {
+            ENode::SubImm(operand, imm) => {
                 let (key, row) = self.sub_imm_key?;
                 make(
                     SelectedInstructionKind::WrappingSubtractI64Immediate {
@@ -680,14 +680,14 @@ impl<'env> EmitRows<'env> {
                     },
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
             ENode::AddShiftedLeft { base, index, shift } => make(
                 SelectedInstructionKind::AddShiftedLeftI64 { shift },
                 self.add_key,
                 self.add_row,
-                &[resolve(base)?, resolve(index)?, dst],
+                &[resolve(base)?, resolve(index)?, destination],
             ),
             ENode::ShiftedAlu {
                 op,
@@ -703,7 +703,7 @@ impl<'env> EmitRows<'env> {
                 },
                 self.add_key,
                 self.add_row,
-                &[resolve(lhs)?, resolve(rhs)?, dst],
+                &[resolve(lhs)?, resolve(rhs)?, destination],
             ),
             ENode::Madd { lhs, rhs, addend } => {
                 let (key, row) = self.madd_key?;
@@ -711,50 +711,50 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::MultiplyAddI64,
                     key,
                     row,
-                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, dst],
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, destination],
                 )
             }
-            ENode::ShlImm(a, shift) => make(
+            ENode::ShlImm(operand, shift) => make(
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift },
                 self.ext_key,
                 self.ext_row,
-                &[resolve(a)?, dst],
+                &[resolve(operand)?, destination],
             ),
-            ENode::ShrUImm(a, shift) => make(
+            ENode::ShrUImm(operand, shift) => make(
                 SelectedInstructionKind::ShiftRightU64Immediate { shift },
                 self.ext_key,
                 self.ext_row,
-                &[resolve(a)?, dst],
+                &[resolve(operand)?, destination],
             ),
-            ENode::ShrSImm(a, shift) => make(
+            ENode::ShrSImm(operand, shift) => make(
                 SelectedInstructionKind::ShiftRightI64Immediate { shift },
                 self.ext_key,
                 self.ext_row,
-                &[resolve(a)?, dst],
+                &[resolve(operand)?, destination],
             ),
-            ENode::And(a, b) => make(
+            ENode::And(left, right) => make(
                 SelectedInstructionKind::BitwiseAndI64,
                 self.sub_key,
                 self.sub_row,
-                &[resolve(a)?, resolve(b)?, dst],
+                &[resolve(left)?, resolve(right)?, destination],
             ),
-            ENode::Or(a, b) => make(
+            ENode::Or(left, right) => make(
                 SelectedInstructionKind::BitwiseOrI64,
                 self.sub_key,
                 self.sub_row,
-                &[resolve(a)?, resolve(b)?, dst],
+                &[resolve(left)?, resolve(right)?, destination],
             ),
-            ENode::Xor(a, b) => make(
+            ENode::Xor(left, right) => make(
                 SelectedInstructionKind::BitwiseXorI64,
                 self.sub_key,
                 self.sub_row,
-                &[resolve(a)?, resolve(b)?, dst],
+                &[resolve(left)?, resolve(right)?, destination],
             ),
-            ENode::Not(a) => make(
+            ENode::Not(operand) => make(
                 SelectedInstructionKind::BitwiseNotI64,
                 self.copy_key,
                 self.copy_row,
-                &[resolve(a)?, dst],
+                &[resolve(operand)?, destination],
             ),
             ENode::ExtractBits(input, shift, width) => {
                 if !self.supports_unsigned_field(shift, width) {
@@ -764,32 +764,42 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::ExtractBitsU64 { shift, width },
                     self.ext_key,
                     self.ext_row,
-                    &[resolve(input)?, dst],
+                    &[resolve(input)?, destination],
                 )
             }
-            ENode::AndMask(a, width) => make(
+            ENode::AndMask(operand, width) => make(
                 SelectedInstructionKind::BitwiseAndI64Mask { width },
                 self.ext_key,
                 self.ext_row,
-                &[resolve(a)?, dst],
+                &[resolve(operand)?, destination],
             ),
-            ENode::Zext(a, bits) => {
+            ENode::Zext(operand, bits) => {
                 let kind = match bits {
                     8 => SelectedInstructionKind::ZeroExtendU8,
                     16 => SelectedInstructionKind::ZeroExtendU16,
                     32 => SelectedInstructionKind::ZeroExtendU32,
                     _ => return None,
                 };
-                make(kind, self.copy_key, self.copy_row, &[resolve(a)?, dst])
+                make(
+                    kind,
+                    self.copy_key,
+                    self.copy_row,
+                    &[resolve(operand)?, destination],
+                )
             }
-            ENode::Sext(a, bits) => {
+            ENode::Sext(operand, bits) => {
                 let kind = match bits {
                     8 => SelectedInstructionKind::SignExtendI8,
                     16 => SelectedInstructionKind::SignExtendI16,
                     32 => SelectedInstructionKind::SignExtendI32,
                     _ => return None,
                 };
-                make(kind, self.copy_key, self.copy_row, &[resolve(a)?, dst])
+                make(
+                    kind,
+                    self.copy_key,
+                    self.copy_row,
+                    &[resolve(operand)?, destination],
+                )
             }
             ENode::Select {
                 transform,
@@ -809,13 +819,13 @@ impl<'env> EmitRows<'env> {
                     kind,
                     key,
                     row,
-                    &[resolve(true_val)?, resolve(false_val)?, dst],
+                    &[resolve(true_val)?, resolve(false_val)?, destination],
                 )
             }
             ENode::MaterializeBool(cond) => {
                 let (key, row) = self.materialize_boolean_key?;
                 let kind = materialize_boolean_kind(cond)?;
-                make(kind, key, row, &[dst])
+                make(kind, key, row, &[destination])
             }
             ENode::VecZero => {
                 let (key, row) = self.vec.zero?;
@@ -823,34 +833,34 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::PackedMaterializeZero,
                     key,
                     row,
-                    &[dst],
+                    &[destination],
                 )
             }
-            ENode::VecAddI16x8(a, b) => {
+            ENode::VecAddI16x8(left, right) => {
                 let (key, row) = self.vec.add_i16x8?;
                 make(
                     SelectedInstructionKind::PackedAddI16x8Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecSubI16x8(a, b) => {
+            ENode::VecSubI16x8(left, right) => {
                 let (key, row) = self.vec.sub_i16x8?;
                 make(
                     SelectedInstructionKind::PackedSubI16x8Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecMulI16x8(a, b) => {
+            ENode::VecMulI16x8(left, right) => {
                 let (key, row) = self.vec.mul_i16x8?;
                 make(
                     SelectedInstructionKind::PackedMulI16x8Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
             ENode::VecMulAddI16x8 { lhs, rhs, addend } => {
@@ -859,7 +869,7 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::PackedMulAddI16x8Reg,
                     key,
                     row,
-                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, dst],
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, destination],
                 )
             }
             ENode::VecMulSubI16x8 { lhs, rhs, minuend } => {
@@ -868,28 +878,28 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::PackedMulSubI16x8Reg,
                     key,
                     row,
-                    &[resolve(lhs)?, resolve(rhs)?, resolve(minuend)?, dst],
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(minuend)?, destination],
                 )
             }
-            ENode::VecSraI16x8(a, count) => {
+            ENode::VecSraI16x8(operand, count) => {
                 let (key, row) = self.vec.sra_i16x8?;
                 make(
                     SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count },
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::VecNarrowI16x8ToU8x8Sat(a) => {
+            ENode::VecNarrowI16x8ToU8x8Sat(operand) => {
                 let (key, row) = self.vec.narrow_i16x8_u8x8?;
                 make(
                     SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg,
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::VecSraNarrowI16x8ToU8x8Sat(a, count) => {
+            ENode::VecSraNarrowI16x8ToU8x8Sat(operand, count) => {
                 let (key, row) = self.vec.narrow_i16x8_u8x8?;
                 make(
                     SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
@@ -897,34 +907,34 @@ impl<'env> EmitRows<'env> {
                     },
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::VecAddU32x4(a, b) => {
+            ENode::VecAddU32x4(left, right) => {
                 let (key, row) = self.vec.add_u32x4?;
                 make(
                     SelectedInstructionKind::PackedAddU32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecSubI32x4(a, b) => {
+            ENode::VecSubI32x4(left, right) => {
                 let (key, row) = self.vec.sub_i32x4?;
                 make(
                     SelectedInstructionKind::PackedSubI32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecMulI32x4(a, b) => {
+            ENode::VecMulI32x4(left, right) => {
                 let (key, row) = self.vec.mul_i32x4?;
                 make(
                     SelectedInstructionKind::PackedMulI32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
             ENode::VecMulAddI32x4 { lhs, rhs, addend } => {
@@ -933,34 +943,34 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::PackedMulAddI32x4Reg,
                     key,
                     row,
-                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, dst],
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, destination],
                 )
             }
-            ENode::VecAddF32x4(a, b) => {
+            ENode::VecAddF32x4(left, right) => {
                 let (key, row) = self.vec.add_f32x4?;
                 make(
                     SelectedInstructionKind::PackedAddF32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecSubF32x4(a, b) => {
+            ENode::VecSubF32x4(left, right) => {
                 let (key, row) = self.vec.sub_f32x4?;
                 make(
                     SelectedInstructionKind::PackedSubF32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecMulF32x4(a, b) => {
+            ENode::VecMulF32x4(left, right) => {
                 let (key, row) = self.vec.mul_f32x4?;
                 make(
                     SelectedInstructionKind::PackedMulF32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
             ENode::VecFmaF32x4 { lhs, rhs, acc } => {
@@ -969,34 +979,34 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::PackedFmaF32x4Reg,
                     key,
                     row,
-                    &[resolve(lhs)?, resolve(rhs)?, resolve(acc)?, dst],
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(acc)?, destination],
                 )
             }
-            ENode::VecAddF64x2(a, b) => {
+            ENode::VecAddF64x2(left, right) => {
                 let (key, row) = self.vec.add_f64x2?;
                 make(
                     SelectedInstructionKind::PackedAddF64x2Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecSubF64x2(a, b) => {
+            ENode::VecSubF64x2(left, right) => {
                 let (key, row) = self.vec.sub_f64x2?;
                 make(
                     SelectedInstructionKind::PackedSubF64x2Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecMulF64x2(a, b) => {
+            ENode::VecMulF64x2(left, right) => {
                 let (key, row) = self.vec.mul_f64x2?;
                 make(
                     SelectedInstructionKind::PackedMulF64x2Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
             ENode::VecFmaF64x2 { lhs, rhs, acc } => {
@@ -1005,115 +1015,115 @@ impl<'env> EmitRows<'env> {
                     SelectedInstructionKind::PackedFmaF64x2Reg,
                     key,
                     row,
-                    &[resolve(lhs)?, resolve(rhs)?, resolve(acc)?, dst],
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(acc)?, destination],
                 )
             }
-            ENode::VecXorU64x2(a, b) => {
+            ENode::VecXorU64x2(left, right) => {
                 let (key, row) = self.vec.xor_u64x2?;
                 make(
                     SelectedInstructionKind::PackedBitXorU64x2Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecXorU32x4(a, b) => {
+            ENode::VecXorU32x4(left, right) => {
                 let (key, row) = self.vec.xor_u32x4?;
                 make(
                     SelectedInstructionKind::PackedBitXorU32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecAndU32x4(a, b) => {
+            ENode::VecAndU32x4(left, right) => {
                 let (key, row) = self.vec.and_u32x4?;
                 make(
                     SelectedInstructionKind::PackedBitAndU32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecOrU32x4(a, b) => {
+            ENode::VecOrU32x4(left, right) => {
                 let (key, row) = self.vec.or_u32x4?;
                 make(
                     SelectedInstructionKind::PackedBitOrU32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecAndI16x8(a, b) => {
+            ENode::VecAndI16x8(left, right) => {
                 let (key, row) = self.vec.and_i16x8?;
                 make(
                     SelectedInstructionKind::PackedBitAndI16x8Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecWidenU8x8ToI16x8(a) => {
+            ENode::VecWidenU8x8ToI16x8(operand) => {
                 let (key, row) = self.vec.widen_u8x8_i16x8?;
                 make(
                     SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::VecWidenLowI16x8ToI32x4(a) => {
+            ENode::VecWidenLowI16x8ToI32x4(operand) => {
                 let (key, row) = self.vec.widen_low_i16x8_i32x4?;
                 make(
                     SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::VecWidenHighI16x8ToI32x4(a) => {
+            ENode::VecWidenHighI16x8ToI32x4(operand) => {
                 let (key, row) = self.vec.widen_high_i16x8_i32x4?;
                 make(
                     SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+            ENode::VecPackI32x4PairToI16x8Sat(low, high) => {
                 let (key, row) = self.vec.pack_i32x4_pair_i16x8_sat?;
                 make(
                     SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
                     key,
                     row,
-                    &[resolve(lo)?, resolve(hi)?, dst],
+                    &[resolve(low)?, resolve(high)?, destination],
                 )
             }
-            ENode::VecSraI32x4(a, count) => {
+            ENode::VecSraI32x4(operand, count) => {
                 let (key, row) = self.vec.sra_i32x4?;
                 make(
                     SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count },
                     key,
                     row,
-                    &[resolve(a)?, dst],
+                    &[resolve(operand)?, destination],
                 )
             }
-            ENode::VecSatAddI16x8(a, b) => {
+            ENode::VecSatAddI16x8(left, right) => {
                 let (key, row) = self.vec.sat_add_i16x8?;
                 make(
                     SelectedInstructionKind::PackedSaturatingAddI16x8Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
-            ENode::VecSatSubI16x8(a, b) => {
+            ENode::VecSatSubI16x8(left, right) => {
                 let (key, row) = self.vec.sat_sub_i16x8?;
                 make(
                     SelectedInstructionKind::PackedSaturatingSubI16x8Reg,
                     key,
                     row,
-                    &[resolve(a)?, resolve(b)?, dst],
+                    &[resolve(left)?, resolve(right)?, destination],
                 )
             }
         })
@@ -1126,13 +1136,12 @@ impl<'env> EmitRows<'env> {
 fn is_untied(row: &RegisterInstructionConstraint, arity: usize) -> bool {
     arity >= 1
         && row.operands.len() == arity
-        && row
-            .operands
-            .iter()
-            .all(|op| op.tied_to.is_none() && op.fixed_view.is_none() && !op.early_clobber)
+        && row.operands.iter().all(|operand| {
+            operand.tied_to.is_none() && operand.fixed_view.is_none() && !operand.early_clobber
+        })
         && row.operands[..arity - 1]
             .iter()
-            .all(|op| op.access == register_model::RegisterOperandAccess::Use)
+            .all(|operand| operand.access == register_model::RegisterOperandAccess::Use)
         && row.operands[arity - 1].access == register_model::RegisterOperandAccess::Def
 }
 
@@ -1143,9 +1152,9 @@ pub(super) fn make_operands(
     row.operands
         .iter()
         .zip(regs.iter().copied())
-        .map(|(spec, vr)| SelectedOperand {
+        .map(|(spec, virtual_register)| SelectedOperand {
             operand: spec.operand,
-            virtual_register: vr,
+            virtual_register,
             access: spec.access,
             class: spec.class,
             fixed_view: spec.fixed_view,
@@ -1218,16 +1227,16 @@ pub(super) fn checked_arithmetic_kind(
 
 pub(super) const fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
     match value {
-        IntegerValue::Unsigned(v) => {
-            if v <= u64::MAX as u128 {
-                Some(v as u64)
+        IntegerValue::Unsigned(unsigned_value) => {
+            if unsigned_value <= u64::MAX as u128 {
+                Some(unsigned_value as u64)
             } else {
                 None
             }
         }
-        IntegerValue::Signed(v) => {
-            if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
-                Some((v as i64) as u64)
+        IntegerValue::Signed(signed_value) => {
+            if signed_value >= i64::MIN as i128 && signed_value <= i64::MAX as i128 {
+                Some((signed_value as i64) as u64)
             } else {
                 None
             }
@@ -1274,40 +1283,40 @@ pub(super) fn merge_provenance_into(
         return;
     }
     target.extend_inlined_obligations(source.inlined_obligations().iter().copied());
-    let src = source.as_data();
-    if src.is_empty() {
+    let source_data = source.as_data();
+    if source_data.is_empty() {
         return;
     }
-    let dst = &mut **target;
-    for &op in &src.operations {
-        if !dst.operations.contains(&op) {
-            dst.operations.push(op);
+    let destination = &mut **target;
+    for &operation in &source_data.operations {
+        if !destination.operations.contains(&operation) {
+            destination.operations.push(operation);
         }
     }
-    for &val in &src.values {
-        if !dst.values.contains(&val) {
-            dst.values.push(val);
+    for &value in &source_data.values {
+        if !destination.values.contains(&value) {
+            destination.values.push(value);
         }
     }
-    for &edge in &src.edges {
-        if !dst.edges.contains(&edge) {
-            dst.edges.push(edge);
+    for &edge in &source_data.edges {
+        if !destination.edges.contains(&edge) {
+            destination.edges.push(edge);
         }
     }
-    for &obl in &src.obligations {
-        if !dst.obligations.contains(&obl) {
-            dst.obligations.push(obl);
+    for &obligation in &source_data.obligations {
+        if !destination.obligations.contains(&obligation) {
+            destination.obligations.push(obligation);
         }
     }
-    for &work in &src.work {
-        if let Some(existing) = dst
+    for &work in &source_data.work {
+        if let Some(existing) = destination
             .work
             .iter_mut()
             .find(|existing| existing.site == work.site)
         {
             existing.units = existing.units.saturating_add(work.units);
         } else {
-            dst.work.push(work);
+            destination.work.push(work);
         }
     }
 }

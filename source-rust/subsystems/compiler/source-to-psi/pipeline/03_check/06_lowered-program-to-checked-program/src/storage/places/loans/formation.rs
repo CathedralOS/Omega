@@ -503,8 +503,8 @@ impl<'a> Storage<'a> {
         let block = self.block(at.0)?;
         let start_idx = (at.1 as usize).saturating_add(1);
         let mut length_positions = Vec::new();
-        for (offset, op) in block.operations.iter().enumerate().skip(start_idx) {
-            match &op.kind {
+        for (offset, operation) in block.operations.iter().enumerate().skip(start_idx) {
+            match &operation.kind {
                 OperationKind::ElementViewLength { source }
                 | OperationKind::ByteSequenceLength { source }
                     if source.place == place && source.path.is_empty() =>
@@ -522,15 +522,18 @@ impl<'a> Storage<'a> {
                     let sub_at = (at.0, sub_pos);
                     let step_uses_place = |step: &DescriptorFlowStep| {
                         step.observed_inputs().any(|loc| loc.root == place)
-                            || step.derivations.iter().any(|(src, _)| src.root == place)
+                            || step
+                                .derivations
+                                .iter()
+                                .any(|(source_location, _)| source_location.root == place)
                             || step
                                 .authority_derivations
                                 .iter()
-                                .any(|(src, _)| src.root == place)
+                                .any(|(source_location, _)| source_location.root == place)
                             || step
                                 .value_transfers
                                 .iter()
-                                .any(|(src, _)| src.root == place)
+                                .any(|(source_location, _)| source_location.root == place)
                             || step
                                 .byte_write
                                 .as_ref()
@@ -540,17 +543,22 @@ impl<'a> Storage<'a> {
                                 .iter()
                                 .any(|loc| loc.root == place)
                     };
-                    let used_elsewhere = flow.iter().any(|(&pos, step)| {
-                        if pos == at || pos == sub_at || length_positions.contains(&pos) {
+                    let used_elsewhere = flow.iter().any(|(&flow_position, step)| {
+                        if flow_position == at
+                            || flow_position == sub_at
+                            || length_positions.contains(&flow_position)
+                        {
                             return false;
                         }
                         if self
-                            .block(pos.0)
+                            .block(flow_position.0)
                             .ok()
-                            .and_then(|b| b.operations.get(pos.1 as usize))
-                            .is_some_and(|op| {
+                            .and_then(|flow_block| {
+                                flow_block.operations.get(flow_position.1 as usize)
+                            })
+                            .is_some_and(|flow_operation| {
                                 matches!(
-                                    &op.kind,
+                                    &flow_operation.kind,
                                     OperationKind::ReleaseReference { source, path }
                                         if *source == place && path.is_empty()
                                 )
@@ -562,8 +570,9 @@ impl<'a> Storage<'a> {
                             || step.successors.iter().any(|edge| {
                                 edge.effects.iter().any(|(_, eff)| step_uses_place(eff))
                             })
-                    }) || self.lowered.blocks.iter().any(|b| {
-                        b.terminator
+                    }) || self.lowered.blocks.iter().any(|candidate_block| {
+                        candidate_block
+                            .terminator
                             .successor_block_arguments()
                             .into_iter()
                             .flatten()

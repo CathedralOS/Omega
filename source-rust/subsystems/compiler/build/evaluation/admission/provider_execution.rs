@@ -283,8 +283,8 @@ impl BuildProviderScope {
                 {
                     return Some(inner.rsplit("::").next().unwrap_or(inner));
                 }
-                if let Some(pos) = identity.rfind(r"path\(") {
-                    let after = &identity[pos + 6..];
+                if let Some(position) = identity.rfind(r"path\(") {
+                    let after = &identity[position + 6..];
                     if let Some(end) = after.find(r"\)") {
                         let inner = &after[..end];
                         return Some(inner.rsplit("::").next().unwrap_or(inner));

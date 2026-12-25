@@ -106,7 +106,7 @@ impl BuildMachineFilesystemScope {
         self.ensure_write_roots()
             .map_err(|diagnostics| diagnostics::join_messages(&diagnostics))?;
         let staging = super::bound_directory::BoundDirectory::bind(&self.build_dir)
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         Ok(self.runtime_at(staging, account))
     }
 
@@ -193,7 +193,10 @@ impl BuildFilesystemRuntime {
         use super::runtime_directory::BuildDirectory;
         self.resolve_view(root, relative)?;
         if root == BUILD_OUTPUT_ROOT_IDENTITY {
-            let selected = self.staging.subtree(relative).map_err(|e| e.to_string())?;
+            let selected = self
+                .staging
+                .subtree(relative)
+                .map_err(|error| error.to_string())?;
             let mut scope = self.effects.scope.clone();
             scope
                 .build_dir
@@ -204,7 +207,7 @@ impl BuildFilesystemRuntime {
         if access == platform_custody::directory_mappings::DirectoryAccess::ReadWrite {
             return Err("a captured Build directory cannot be delegated read-write".into());
         }
-        BuildDirectory::captured(self.snapshot(root)?, relative).map_err(|e| e.to_string())
+        BuildDirectory::captured(self.snapshot(root)?, relative).map_err(|error| error.to_string())
     }
 
     pub fn forward_directory(
@@ -250,7 +253,7 @@ impl BuildFilesystemRuntime {
                 rows,
                 u64::try_from(bytes).map_err(|_| "directory mapping size overflowed")?,
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         let grants = incoming
             .remount(from, guest, access, BuildDirectory::subtree)
             .map_err(|error| format!("cannot forward directory {from} to {guest}: {error}"))?;

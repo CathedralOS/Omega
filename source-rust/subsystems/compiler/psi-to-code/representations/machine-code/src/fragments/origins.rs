@@ -18,8 +18,8 @@ pub enum ResolvedFragmentEmissionError {
 }
 
 impl std::fmt::Display for ResolvedFragmentEmissionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "resolved fragment projection failed: {self:?}")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "resolved fragment projection failed: {self:?}")
     }
 }
 
@@ -49,7 +49,7 @@ impl FragmentFunctionOrigin {
         {
             return Some(block);
         }
-        self.blocks.iter().find(|b| b.id == id)
+        self.blocks.iter().find(|block| block.id == id)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

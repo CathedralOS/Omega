@@ -36,7 +36,10 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
             self.entries.push((key, value));
             return None;
         }
-        match self.entries.binary_search_by_key(&key, |(k, _)| *k) {
+        match self
+            .entries
+            .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+        {
             Ok(entry_index) => Some(std::mem::replace(&mut self.entries[entry_index].1, value)),
             Err(entry_index) => {
                 self.entries.insert(entry_index, (key, value));
@@ -47,20 +50,22 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
 
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
         self.entries
-            .binary_search_by_key(key, |(k, _)| *k)
+            .binary_search_by_key(key, |(entry_key, _)| *entry_key)
             .ok()
             .map(|entry_index| &self.entries[entry_index].1)
     }
 
     pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         self.entries
-            .binary_search_by_key(key, |(k, _)| *k)
+            .binary_search_by_key(key, |(entry_key, _)| *entry_key)
             .ok()
             .map(|entry_index| &mut self.entries[entry_index].1)
     }
 
     pub(crate) fn contains_key(&self, key: &K) -> bool {
-        self.entries.binary_search_by_key(key, |(k, _)| *k).is_ok()
+        self.entries
+            .binary_search_by_key(key, |(entry_key, _)| *entry_key)
+            .is_ok()
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &(K, V)> {
@@ -85,7 +90,10 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
             self.entries.push((key, default));
             return &mut self.entries[0].1;
         }
-        match self.entries.binary_search_by_key(&key, |(k, _)| *k) {
+        match self
+            .entries
+            .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+        {
             Ok(entry_index) => &mut self.entries[entry_index].1,
             Err(entry_index) => {
                 self.entries.insert(entry_index, (key, default));

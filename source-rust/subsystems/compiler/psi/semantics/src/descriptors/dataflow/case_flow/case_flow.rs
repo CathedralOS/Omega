@@ -111,33 +111,33 @@ impl CaseSet {
 
     pub(super) fn union(&self, other: &Self) -> Self {
         match (self, other) {
-            (Self::Single(a), Self::Single(b)) => {
-                return match a.cmp(b) {
-                    std::cmp::Ordering::Equal => Self::Single(*a),
-                    std::cmp::Ordering::Less => Self::Many(Arc::from([*a, *b])),
-                    std::cmp::Ordering::Greater => Self::Many(Arc::from([*b, *a])),
+            (Self::Single(left_case), Self::Single(right_case)) => {
+                return match left_case.cmp(right_case) {
+                    std::cmp::Ordering::Equal => Self::Single(*left_case),
+                    std::cmp::Ordering::Less => Self::Many(Arc::from([*left_case, *right_case])),
+                    std::cmp::Ordering::Greater => Self::Many(Arc::from([*right_case, *left_case])),
                 };
             }
-            (Self::Single(x), Self::Many(slice)) => {
-                return match slice.binary_search(x) {
+            (Self::Single(case_id), Self::Many(slice)) => {
+                return match slice.binary_search(case_id) {
                     Ok(_) => other.clone(),
-                    Err(pos) => {
+                    Err(insert_position) => {
                         let mut merged = Vec::with_capacity(slice.len() + 1);
-                        merged.extend_from_slice(&slice[..pos]);
-                        merged.push(*x);
-                        merged.extend_from_slice(&slice[pos..]);
+                        merged.extend_from_slice(&slice[..insert_position]);
+                        merged.push(*case_id);
+                        merged.extend_from_slice(&slice[insert_position..]);
                         Self::from_sorted_unique(merged)
                     }
                 };
             }
-            (Self::Many(slice), Self::Single(x)) => {
-                return match slice.binary_search(x) {
+            (Self::Many(slice), Self::Single(case_id)) => {
+                return match slice.binary_search(case_id) {
                     Ok(_) => self.clone(),
-                    Err(pos) => {
+                    Err(insert_position) => {
                         let mut merged = Vec::with_capacity(slice.len() + 1);
-                        merged.extend_from_slice(&slice[..pos]);
-                        merged.push(*x);
-                        merged.extend_from_slice(&slice[pos..]);
+                        merged.extend_from_slice(&slice[..insert_position]);
+                        merged.push(*case_id);
+                        merged.extend_from_slice(&slice[insert_position..]);
                         Self::from_sorted_unique(merged)
                     }
                 };
@@ -152,26 +152,26 @@ impl CaseSet {
         let left = self.as_slice();
         let right = other.as_slice();
         let mut merged = Vec::with_capacity(left.len() + right.len());
-        let (mut i, mut j) = (0, 0);
-        while i < left.len() && j < right.len() {
-            match left[i].cmp(&right[j]) {
+        let (mut left_index, mut right_index) = (0, 0);
+        while left_index < left.len() && right_index < right.len() {
+            match left[left_index].cmp(&right[right_index]) {
                 std::cmp::Ordering::Less => {
-                    merged.push(left[i]);
-                    i += 1;
+                    merged.push(left[left_index]);
+                    left_index += 1;
                 }
                 std::cmp::Ordering::Greater => {
-                    merged.push(right[j]);
-                    j += 1;
+                    merged.push(right[right_index]);
+                    right_index += 1;
                 }
                 std::cmp::Ordering::Equal => {
-                    merged.push(left[i]);
-                    i += 1;
-                    j += 1;
+                    merged.push(left[left_index]);
+                    left_index += 1;
+                    right_index += 1;
                 }
             }
         }
-        merged.extend_from_slice(&left[i..]);
-        merged.extend_from_slice(&right[j..]);
+        merged.extend_from_slice(&left[left_index..]);
+        merged.extend_from_slice(&right[right_index..]);
         if merged.len() == left.len() {
             return self.clone();
         }
@@ -183,10 +183,10 @@ impl CaseSet {
 
     pub(super) fn for_each_try<E>(
         &self,
-        mut f: impl FnMut(StructuralCaseId) -> Option<E>,
+        mut visitor: impl FnMut(StructuralCaseId) -> Option<E>,
     ) -> Option<()> {
         for &id in self.as_slice() {
-            f(id)?;
+            visitor(id)?;
         }
         Some(())
     }
@@ -245,11 +245,11 @@ impl CurrentCases {
             return false;
         }
         if self.zeroed.is_empty() {
-            for (idx, segment) in location.path.iter().enumerate() {
+            for (segment_index, segment) in location.path.iter().enumerate() {
                 if let DescriptorPathSegment::Case(case) = segment
                     && self
                         .facts
-                        .get_by_parts(location.root, &location.path[..idx])
+                        .get_by_parts(location.root, &location.path[..segment_index])
                         .is_some_and(|active| !active.is_empty() && !active.contains(case))
                 {
                     return true;

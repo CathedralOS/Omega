@@ -711,7 +711,9 @@ fn build_native_service_method_and_calling(
                         .resolved
                         .nominal_contracts
                         .iter()
-                        .find_map(|&(p, r)| (p == param_sym).then_some(r))
+                        .find_map(|&(parameter, requirement)| {
+                            (parameter == param_sym).then_some(requirement)
+                        })
                         .ok_or_else(incomplete)?;
                     let (owner_trait_sym, method_ordinal) = syntax
                         .resolved
@@ -730,8 +732,8 @@ fn build_native_service_method_and_calling(
                 | TypeParameterKind::Proposition { .. }
                 | TypeParameterKind::SomeType => return Err(incomplete()),
             };
-            let mut cb_trait_matches = ast.root_item_handles().iter().copied().filter(|&h| {
-                syntax.resolved.item_symbol(&syntax.dense_index, h) == Some(owner_trait_sym)
+            let mut cb_trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+                syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(owner_trait_sym)
             });
             let (Some(cb_trait_handle), None) = (cb_trait_matches.next(), cb_trait_matches.next())
             else {
@@ -742,7 +744,7 @@ fn build_native_service_method_and_calling(
             };
             let cb_file = files
                 .file_at(cb_trait.name.source_span())
-                .filter(|f| files.source_is_selected(f.source_id))
+                .filter(|file| files.source_is_selected(file.source_id))
                 .ok_or_else(incomplete)?;
             let cb_trait_path = format!(
                 "{}::{}",
@@ -1053,12 +1055,12 @@ fn collect_calling_opaque_uses(
          role: BoundaryOpaqueRepresentationMovementRole,
          path: Vec<PackageReviewOpaqueRepresentationPathElement>,
          placement: PackageReviewBoundaryValuePlacement| {
-            if let Some(pos) = calling_app
+            if let Some(position) = calling_app
                 .opaque_applications
                 .iter()
                 .position(|app| app.shape_root == carrier_shape_root)
             {
-                matched_roots[pos] = true;
+                matched_roots[position] = true;
             }
             let occurrence = PackageReviewOpaqueRepresentationOccurrence {
                 carrier_shape_root,

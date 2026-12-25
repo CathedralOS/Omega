@@ -202,10 +202,10 @@ impl Writer {
     #[inline(always)]
     pub fn u8_and_u128(&mut self, tag: u8, value: u128) {
         let le = value.to_le_bytes();
-        let mut buf = [0u8; 17];
-        buf[0] = tag;
-        buf[1..17].copy_from_slice(&le);
-        self.bytes.extend_from_slice(&buf);
+        let mut buffer = [0u8; 17];
+        buffer[0] = tag;
+        buffer[1..17].copy_from_slice(&le);
+        self.bytes.extend_from_slice(&buffer);
     }
 
     #[inline(always)]

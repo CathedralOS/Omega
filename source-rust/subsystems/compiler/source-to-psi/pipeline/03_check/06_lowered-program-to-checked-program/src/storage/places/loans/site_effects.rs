@@ -49,10 +49,10 @@ impl PositionBucketCsr {
         let mut indices = Vec::with_capacity(pairs.len());
         let mut cursor = 0;
         while cursor < pairs.len() {
-            let pos = pairs[cursor].0;
+            let position = pairs[cursor].0;
             offsets.push(indices.len() as u32);
-            positions.push(pos);
-            while cursor < pairs.len() && pairs[cursor].0 == pos {
+            positions.push(position);
+            while cursor < pairs.len() && pairs[cursor].0 == position {
                 indices.push(pairs[cursor].1);
                 cursor += 1;
             }
@@ -67,15 +67,15 @@ impl PositionBucketCsr {
 
     pub(super) fn indices_at(
         &self,
-        pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     ) -> &[usize] {
         if self.positions.is_empty() {
             return &[];
         }
         let slot = if self.positions.len() <= 8 {
-            self.positions.iter().position(|&entry| entry == pos)
+            self.positions.iter().position(|&entry| entry == position)
         } else {
-            self.positions.binary_search(&pos).ok()
+            self.positions.binary_search(&position).ok()
         };
         let Some(slot) = slot else {
             return &[];
@@ -101,10 +101,10 @@ impl ActiveLoanIndex {
         }
         let mut entries = Vec::new();
         let mut by_obligation = vec![None; obligation_count];
-        for (idx, loan) in formed.iter().enumerate() {
+        for (loan_index, loan) in formed.iter().enumerate() {
             let slot = index(loan.obligation.get());
             if slot < by_obligation.len() {
-                by_obligation[slot] = Some(idx);
+                by_obligation[slot] = Some(loan_index);
             }
             let Some(life) = &loan.lifetime else {
                 continue;
@@ -116,8 +116,8 @@ impl ActiveLoanIndex {
             {
                 continue;
             }
-            for &pos in life.authorized.keys().chain(life.surviving.keys()) {
-                entries.push((pos, idx));
+            for &position in life.authorized.keys().chain(life.surviving.keys()) {
+                entries.push((position, loan_index));
             }
         }
         Self {
@@ -132,9 +132,9 @@ impl ActiveLoanIndex {
 
     pub(super) fn at(
         &self,
-        pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     ) -> impl Iterator<Item = usize> + '_ {
-        self.buckets.indices_at(pos).iter().copied()
+        self.buckets.indices_at(position).iter().copied()
     }
 }
 
@@ -150,20 +150,20 @@ impl<'a> PostRetentionLoanIndex<'a> {
         let mut holding_pairs = Vec::new();
         let mut formed_pairs = Vec::with_capacity(formed.len());
         let mut by_invocation = Vec::new();
-        for (idx, loan) in formed.iter().enumerate() {
-            formed_pairs.push((loan.at, idx));
+        for (loan_index, loan) in formed.iter().enumerate() {
+            formed_pairs.push((loan.at, loan_index));
             if let Some(invocation) = loan.invocation {
-                by_invocation.push((invocation, idx));
+                by_invocation.push((invocation, loan_index));
             }
             let Some(life) = &loan.lifetime else {
                 continue;
             };
-            for &pos in &life.live {
-                holding_pairs.push((pos, idx));
+            for &position in &life.live {
+                holding_pairs.push((position, loan_index));
             }
-            for (&pos, names) in &life.surviving {
+            for (&position, names) in &life.surviving {
                 if !names.is_empty() {
-                    holding_pairs.push((pos, idx));
+                    holding_pairs.push((position, loan_index));
                 }
             }
         }
@@ -180,16 +180,16 @@ impl<'a> PostRetentionLoanIndex<'a> {
 
     pub(super) fn holding_at(
         &self,
-        pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     ) -> &[usize] {
-        self.holding.indices_at(pos)
+        self.holding.indices_at(position)
     }
 
     pub(super) fn formed_at(
         &self,
-        pos: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     ) -> &[usize] {
-        self.formed.indices_at(pos)
+        self.formed.indices_at(position)
     }
 
     /// Populates `loan_bits` with the set of earlier loan indices (`< at`) that
@@ -207,35 +207,35 @@ impl<'a> PostRetentionLoanIndex<'a> {
             let start = self
                 .by_invocation
                 .partition_point(|(inv, _)| *inv < invocation);
-            for &(inv, idx) in &self.by_invocation[start..] {
-                if inv != invocation || idx >= at {
+            for &(inv, loan_index) in &self.by_invocation[start..] {
+                if inv != invocation || loan_index >= at {
                     break;
                 }
-                loan_bits.insert(idx);
+                loan_bits.insert(loan_index);
             }
         }
-        for &idx in self.holding_at(loan.at) {
-            if idx >= at {
+        for &loan_index in self.holding_at(loan.at) {
+            if loan_index >= at {
                 break;
             }
-            loan_bits.insert(idx);
+            loan_bits.insert(loan_index);
         }
         if let Some(life) = &loan.lifetime {
-            for &pos in &life.live {
-                for &idx in self.formed_at(pos) {
-                    if idx >= at {
+            for &position in &life.live {
+                for &loan_index in self.formed_at(position) {
+                    if loan_index >= at {
                         break;
                     }
-                    loan_bits.insert(idx);
+                    loan_bits.insert(loan_index);
                 }
             }
-            for (&pos, names) in &life.surviving {
+            for (&position, names) in &life.surviving {
                 if !names.is_empty() {
-                    for &idx in self.formed_at(pos) {
-                        if idx >= at {
+                    for &loan_index in self.formed_at(position) {
+                        if loan_index >= at {
                             break;
                         }
-                        loan_bits.insert(idx);
+                        loan_bits.insert(loan_index);
                     }
                 }
             }
@@ -417,7 +417,7 @@ impl PreparedSiteEffects {
                 if let terminal_psi::OperationKind::ReleaseReference { source, path } =
                     &operation.kind
                 {
-                    let pos = crate::position(position, storage.machine)?;
+                    let operation_position = crate::position(position, storage.machine)?;
                     let concerns = Construct::Operation(operation.id);
                     let descriptor = storage
                         .released_reference(*source, path, concerns)?
@@ -430,8 +430,8 @@ impl PreparedSiteEffects {
                         })?;
                     release_ops.push(PreparedReleaseOp {
                         block_idx,
-                        pos,
-                        at: (block.id, pos),
+                        pos: operation_position,
+                        at: (block.id, operation_position),
                         concerns,
                         descriptor,
                     });
@@ -461,13 +461,13 @@ impl PreparedSiteEffects {
         storage: &super::super::Storage<'a>,
         references: &mut super::super::DescriptorAnalysis<'a>,
         block_idx: usize,
-        pos: u32,
+        operation_position: u32,
     ) -> Checked<&PreparedOperationEffects> {
-        let slot = self.block_op_offsets[block_idx] as usize + pos as usize;
+        let slot = self.block_op_offsets[block_idx] as usize + operation_position as usize;
         if self.op_effects[slot].is_none() {
             let block = &storage.lowered.blocks[block_idx];
-            let operation = &block.operations[pos as usize];
-            let at = (block.id, pos);
+            let operation = &block.operations[operation_position as usize];
+            let at = (block.id, operation_position);
             let concerns = Construct::Operation(operation.id);
             let atomic_change = matches!(
                 operation.kind,
@@ -509,11 +509,11 @@ impl PreparedSiteEffects {
         storage: &super::super::Storage<'a>,
         references: &mut super::super::DescriptorAnalysis<'a>,
         block_idx: usize,
-        pos: u32,
+        terminator_position: u32,
     ) -> Checked<&PreparedOperationEffects> {
         if self.term_effects[block_idx].is_none() {
             let block = &storage.lowered.blocks[block_idx];
-            let at = (block.id, pos);
+            let at = (block.id, terminator_position);
             let concerns = match &block.terminator {
                 terminal_psi::Terminator::StructuralCase { .. } => Construct::Block(block.id),
                 terminator @ terminal_psi::Terminator::EliminateEmpty { .. }

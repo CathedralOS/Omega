@@ -918,9 +918,9 @@ impl<'a> Storage<'a> {
             }
             OperationKind::PackedIntegerTernary {
                 operation: primitive,
-                a,
-                b,
-                c,
+                a: first_input,
+                b: second_input,
+                c: third_input,
             } => {
                 let result = produced.ok_or_else(|| {
                     self.foreign(
@@ -945,9 +945,12 @@ impl<'a> Storage<'a> {
                     ));
                 }
                 for (argument, role) in [
-                    (a, terminal_semantics::PackedArrayRole::Input),
-                    (b, terminal_semantics::PackedArrayRole::RightInput),
-                    (c, terminal_semantics::PackedArrayRole::ThirdInput),
+                    (first_input, terminal_semantics::PackedArrayRole::Input),
+                    (
+                        second_input,
+                        terminal_semantics::PackedArrayRole::RightInput,
+                    ),
+                    (third_input, terminal_semantics::PackedArrayRole::ThirdInput),
                 ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
@@ -971,9 +974,9 @@ impl<'a> Storage<'a> {
             }
             OperationKind::PackedFloatTernary {
                 operation: primitive,
-                a,
-                b,
-                c,
+                a: first_input,
+                b: second_input,
+                c: third_input,
             } => {
                 use terminal_semantics::PackedFloatRole;
                 let result = produced.ok_or_else(|| {
@@ -996,9 +999,9 @@ impl<'a> Storage<'a> {
                     ));
                 }
                 for (argument, role) in [
-                    (a, PackedFloatRole::FirstInput),
-                    (b, PackedFloatRole::SecondInput),
-                    (c, PackedFloatRole::ThirdInput),
+                    (first_input, PackedFloatRole::FirstInput),
+                    (second_input, PackedFloatRole::SecondInput),
+                    (third_input, PackedFloatRole::ThirdInput),
                 ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
@@ -1078,14 +1081,14 @@ impl<'a> Storage<'a> {
             OperationKind::PortWrite { .. }
                 if matches!(operation.result, terminal_psi::OperationResult::Unit) => {}
             OperationKind::RegisterAccess { service, event } => {
-                let op = event.operation();
+                let register_operation = event.operation();
                 let result_matches = matches!(
-                    (op.result_carrier(), &operation.result),
+                    (register_operation.result_carrier(), &operation.result),
                     (None, terminal_psi::OperationResult::Unit)
                         | (Some(_), terminal_psi::OperationResult::Scalar(_))
                 );
-                if !op.is_admitted()
-                    || service.is_some() != op.requires_service_authority()
+                if !register_operation.is_admitted()
+                    || service.is_some() != register_operation.requires_service_authority()
                     || !result_matches
                 {
                     return Err(self.foreign(
@@ -1283,7 +1286,8 @@ impl<'a> Storage<'a> {
                             let backed = self.argument(argument, concerns)?;
                             if !self.operation_preserves_borrowed_extent_descriptor(
                                 operation,
-                                (0..backed.address_count()).map(|i| backed.address(i).root),
+                                (0..backed.address_count())
+                                    .map(|address_index| backed.address(address_index).root),
                             ) {
                                 rows.push((backed, Stored::Established));
                             }
@@ -1313,7 +1317,8 @@ impl<'a> Storage<'a> {
                     let lent = self.argument(argument, concerns)?;
                     if self.operation_preserves_borrowed_extent_descriptor(
                         operation,
-                        (0..lent.address_count()).map(|i| lent.address(i).root),
+                        (0..lent.address_count())
+                            .map(|address_index| lent.address(address_index).root),
                     ) {
                         continue;
                     }
@@ -1446,10 +1451,14 @@ impl<'a> Storage<'a> {
                 if !has_mutable_arg {
                     return false;
                 }
-                let result_borrows = operation
-                    .result
-                    .as_structural()
-                    .is_some_and(|res| self.type_index.has_borrowed_storage(res.structural_type));
+                let result_borrows =
+                    operation
+                        .result
+                        .as_structural()
+                        .is_some_and(|structural_result| {
+                            self.type_index
+                                .has_borrowed_storage(structural_result.structural_type)
+                        });
                 if result_borrows {
                     return true;
                 }
@@ -1568,10 +1577,12 @@ impl<'a> Storage<'a> {
                     };
                     if self.operation_preserves_borrowed_extent_descriptor(
                         operation,
-                        (0..backing.address_count()).map(|i| backing.address(i).root),
+                        (0..backing.address_count())
+                            .map(|address_index| backing.address(address_index).root),
                     ) || self.result_preserves_borrowed_extent_descriptor(
                         operation,
-                        (0..backing.address_count()).map(|i| backing.address(i).root),
+                        (0..backing.address_count())
+                            .map(|address_index| backing.address(address_index).root),
                     ) {
                         continue;
                     }
@@ -1584,7 +1595,7 @@ impl<'a> Storage<'a> {
                                 .log
                                 .iter()
                                 .enumerate()
-                                .map(|(idx, row)| (row.block, row.position, idx))
+                                .map(|(row_index, row)| (row.block, row.position, row_index))
                                 .collect();
                             if rows.len() > 1
                                 && !rows.is_sorted_by_key(|&(block, position, _)| (block, position))
@@ -1595,18 +1606,24 @@ impl<'a> Storage<'a> {
                             }
                             rows
                         });
-                        let start =
-                            ordered.partition_point(|&(b, p, _)| (b, p) < (block, position));
+                        let start = ordered.partition_point(|&(row_block, row_position, _)| {
+                            (row_block, row_position) < (block, position)
+                        });
                         if !ordered
                             .get(start)
-                            .is_some_and(|&(b, p, _)| (b, p) == (block, position))
+                            .is_some_and(|&(row_block, row_position, _)| {
+                                (row_block, row_position) == (block, position)
+                            })
                         {
                             return false;
                         }
                         let end = start
                             + 1
-                            + ordered[start + 1..]
-                                .partition_point(|&(b, p, _)| (b, p) == (block, position));
+                            + ordered[start + 1..].partition_point(
+                                |&(row_block, row_position, _)| {
+                                    (row_block, row_position) == (block, position)
+                                },
+                            );
                         ordered[start..end].iter().any(|&(_, _, row_idx)| {
                             let row = &self.log[row_idx];
                             (0..backing.address_count()).all(|bi| {
@@ -2042,12 +2059,15 @@ impl Storage<'_> {
                     return Ok(Vec::new());
                 };
                 (
-                    contract.ensures.iter().map(|c| &c.proposition).collect(),
-                    &contract.structural_parameters,
                     contract
-                        .result
-                        .structural()
-                        .map(|r| (r.place, r.structural_type)),
+                        .ensures
+                        .iter()
+                        .map(|clause| &clause.proposition)
+                        .collect(),
+                    &contract.structural_parameters,
+                    contract.result.structural().map(|structural_result| {
+                        (structural_result.place, structural_result.structural_type)
+                    }),
                 )
             }
             Callee::Selected { callable } => {
@@ -2059,13 +2079,12 @@ impl Storage<'_> {
                         .proof
                         .ensures
                         .iter()
-                        .map(|c| &c.proposition)
+                        .map(|clause| &clause.proposition)
                         .collect(),
                     &contract.structural_parameters,
-                    contract
-                        .proof_result
-                        .structural()
-                        .map(|r| (r.place, r.structural_type)),
+                    contract.proof_result.structural().map(|structural_result| {
+                        (structural_result.place, structural_result.structural_type)
+                    }),
                 )
             }
             Callee::Declared(TargetMachineCallable::Boundary(boundary)) => {
@@ -2117,19 +2136,22 @@ impl Storage<'_> {
             }
             let left = &identity.values[identity.left as usize];
             let right = &identity.values[identity.right as usize];
-            let (ClauseOperand::Input(l), ClauseOperand::Input(r)) =
+            let (ClauseOperand::Input(left_operand), ClauseOperand::Input(right_operand)) =
                 (&left.operand, &right.operand)
             else {
                 continue;
             };
-            let (res_subj, arg_subj) =
-                if l.root() == result_formal_place && r.root() != result_formal_place {
-                    (l, r)
-                } else if r.root() == result_formal_place && l.root() != result_formal_place {
-                    (r, l)
-                } else {
-                    continue;
-                };
+            let (res_subj, arg_subj) = if left_operand.root() == result_formal_place
+                && right_operand.root() != result_formal_place
+            {
+                (left_operand, right_operand)
+            } else if right_operand.root() == result_formal_place
+                && left_operand.root() != result_formal_place
+            {
+                (right_operand, left_operand)
+            } else {
+                continue;
+            };
             let Some((position, formal)) = formals
                 .iter()
                 .enumerate()
@@ -2213,13 +2235,13 @@ impl Storage<'_> {
         concerns: Construct,
     ) -> Checked<bool> {
         let mut current = base.clone();
-        for (pos, &step) in suffix.iter().enumerate() {
+        for (step_index, &step) in suffix.iter().enumerate() {
             match step {
                 Segment::Field(_) | Segment::Case(_) => {
                     current.segments.push(step);
                 }
                 Segment::Extent => {
-                    return Ok(pos + 1 == suffix.len());
+                    return Ok(step_index + 1 == suffix.len());
                 }
                 Segment::FixedIndex(_) | Segment::RuntimeIndex { .. } => {
                     let Shape::Typed(ty) = self.shape(&current, concerns)? else {

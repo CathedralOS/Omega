@@ -74,8 +74,12 @@ fn is_recovery_candidate_indexed(
         VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
             let def_inst = if let Some(locs) = inst_locs {
                 locs.get(instruction.0 as usize)
-                    .filter(|&&(b, _)| b != u32::MAX)
-                    .and_then(|&(b, i)| body.blocks[b as usize].instructions.get(i as usize))
+                    .filter(|&&(block_index, _)| block_index != u32::MAX)
+                    .and_then(|&(block_index, instruction_index)| {
+                        body.blocks[block_index as usize]
+                            .instructions
+                            .get(instruction_index as usize)
+                    })
             } else {
                 body.blocks
                     .instruction_block(instruction)
@@ -207,14 +211,14 @@ impl LoopUseIndex {
         let domains_sorted = !block_domains.is_empty()
             && block_domains
                 .windows(2)
-                .all(|w| w[0].start <= w[1].start && w[0].end <= w[1].end);
+                .all(|pair| pair[0].start <= pair[1].start && pair[0].end <= pair[1].end);
         self.loop_domains.clear();
         let (domain_min, domain_max) = if domains_sorted {
-            for d in block_domains {
-                let depth = depths.get(d.block.0 as usize).copied().unwrap_or(0);
+            for domain in block_domains {
+                let depth = depths.get(domain.block.0 as usize).copied().unwrap_or(0);
                 if depth > 0 {
                     self.loop_domains
-                        .push((d.start, d.end, loop_depth_weight(depth)));
+                        .push((domain.start, domain.end, loop_depth_weight(depth)));
                 }
             }
             (
@@ -283,11 +287,11 @@ impl LoopUseIndex {
                     for occ in ranges.occurrences(range) {
                         let point = occ.point;
                         let weight = if point >= min_loop && point < max_loop {
-                            let cur = self.loop_domains[cursor];
-                            if point >= cur.0 && point < cur.1 {
-                                cur.2
+                            let current = self.loop_domains[cursor];
+                            if point >= current.0 && point < current.1 {
+                                current.2
                             } else {
-                                let idx = if point >= cur.1 {
+                                let domain_index = if point >= current.1 {
                                     let next = cursor + 1;
                                     if next < self.loop_domains.len()
                                         && point >= self.loop_domains[next].0
@@ -296,15 +300,20 @@ impl LoopUseIndex {
                                         next
                                     } else {
                                         next + self.loop_domains[next..]
-                                            .partition_point(|d| d.1 <= point)
+                                            .partition_point(|entry| entry.1 <= point)
                                     }
                                 } else {
-                                    self.loop_domains[..cursor].partition_point(|d| d.1 <= point)
+                                    self.loop_domains[..cursor]
+                                        .partition_point(|entry| entry.1 <= point)
                                 };
-                                if idx < self.loop_domains.len() {
-                                    cursor = idx;
-                                    let d = self.loop_domains[idx];
-                                    if point >= d.0 && point < d.1 { d.2 } else { 0 }
+                                if domain_index < self.loop_domains.len() {
+                                    cursor = domain_index;
+                                    let domain = self.loop_domains[domain_index];
+                                    if point >= domain.0 && point < domain.1 {
+                                        domain.2
+                                    } else {
+                                        0
+                                    }
                                 } else {
                                     0
                                 }
@@ -313,8 +322,10 @@ impl LoopUseIndex {
                             ranges
                                 .fragments(range)
                                 .iter()
-                                .find(|f| f.start <= point && point < f.end)
-                                .and_then(|f| self.topology.depths.get(f.block.0 as usize).copied())
+                                .find(|fragment| fragment.start <= point && point < fragment.end)
+                                .and_then(|fragment| {
+                                    self.topology.depths.get(fragment.block.0 as usize).copied()
+                                })
                                 .filter(|&depth| depth > 0)
                                 .map_or(0, loop_depth_weight)
                         } else {
@@ -334,14 +345,16 @@ impl LoopUseIndex {
                 for occ in ranges.occurrences(range) {
                     let block = block_domains
                         .iter()
-                        .find(|d| d.start <= occ.point && occ.point < d.end)
-                        .map(|d| d.block)
+                        .find(|domain| domain.start <= occ.point && occ.point < domain.end)
+                        .map(|domain| domain.block)
                         .or_else(|| {
                             ranges
                                 .fragments(range)
                                 .iter()
-                                .find(|f| f.start <= occ.point && occ.point < f.end)
-                                .map(|f| f.block)
+                                .find(|fragment| {
+                                    fragment.start <= occ.point && occ.point < fragment.end
+                                })
+                                .map(|fragment| fragment.block)
                         });
                     if let Some(block) = block {
                         let depth = self
@@ -469,17 +482,17 @@ pub(crate) fn compute_loop_depths_into(
                 &mut depths_by_pos,
             );
         }
-        if depths_by_pos.iter().all(|&d| d == 0) {
+        if depths_by_pos.iter().all(|&depth| depth == 0) {
             return;
         }
         let max_block_id = (0..block_count)
-            .map(|pos| body.blocks[pos].id.0 as usize)
+            .map(|position| body.blocks[position].id.0 as usize)
             .max()
             .unwrap_or(0);
         scratch.depths.resize(max_block_id + 1, 0);
-        for (pos, &depth) in depths_by_pos.iter().enumerate() {
+        for (position, &depth) in depths_by_pos.iter().enumerate() {
             if depth > 0 {
-                scratch.depths[body.blocks[pos].id.0 as usize] = depth;
+                scratch.depths[body.blocks[position].id.0 as usize] = depth;
             }
         }
         return;
@@ -498,10 +511,10 @@ pub(crate) struct LoopTopology {
 
 impl LoopTopology {
     pub(super) fn exits_on(&self, edge: (SelectedBlockId, SelectedBlockId)) -> u32 {
-        let start = self.exits.partition_point(|e| *e < edge);
+        let start = self.exits.partition_point(|exit| *exit < edge);
         self.exits[start..]
             .iter()
-            .take_while(|&&e| e == edge)
+            .take_while(|&&exit| exit == edge)
             .count() as u32
     }
 }
@@ -580,8 +593,8 @@ pub(crate) fn compute_loop_topology(
             dominance.as_ref(),
             &component,
             &cyclic_nodes,
-            |src, tgt| {
-                exits.push((body.blocks[src].id, body.blocks[tgt].id));
+            |source_index, target_index| {
+                exits.push((body.blocks[source_index].id, body.blocks[target_index].id));
             },
         );
         if let Some(dom) = dominance.as_ref() {
@@ -593,20 +606,20 @@ pub(crate) fn compute_loop_topology(
                 &mut depths_by_pos,
             );
         }
-        if depths_by_pos.iter().all(|&d| d == 0) {
+        if depths_by_pos.iter().all(|&depth| depth == 0) {
             return LoopTopology::default();
         }
         if exits.len() > 1 && !exits.is_sorted() {
             exits.sort_unstable();
         }
         let max_block_id = (0..block_count)
-            .map(|pos| body.blocks[pos].id.0 as usize)
+            .map(|position| body.blocks[position].id.0 as usize)
             .max()
             .unwrap_or(0);
         let mut depths = vec![0u32; max_block_id + 1];
-        for (pos, &depth) in depths_by_pos.iter().enumerate() {
+        for (position, &depth) in depths_by_pos.iter().enumerate() {
             if depth > 0 {
-                depths[body.blocks[pos].id.0 as usize] = depth;
+                depths[body.blocks[position].id.0 as usize] = depth;
             }
         }
         return LoopTopology { depths, exits };
@@ -617,8 +630,8 @@ pub(crate) fn compute_loop_topology(
     let mut max_block_id: Option<usize> = None;
     let mut observe_back_edge = |source: SelectedBlockId, target: SelectedBlockId| {
         if target.0 <= source.0 {
-            let hi = source.0 as usize;
-            max_block_id = Some(max_block_id.map_or(hi, |prev| prev.max(hi)));
+            let source_index = source.0 as usize;
+            max_block_id = Some(max_block_id.map_or(source_index, |prev| prev.max(source_index)));
         }
     };
     for transfer in &ranges.edge_transfers {
@@ -708,8 +721,8 @@ fn discount_conditional_cold_call_blocks_csr(
     if latches.is_empty() {
         return;
     }
-    for (pos, block) in body.blocks.iter().enumerate() {
-        if depths[pos] == 0 {
+    for (block_position, block) in body.blocks.iter().enumerate() {
+        if depths[block_position] == 0 {
             continue;
         }
         let term = selected_instructions::terminator_instruction(&block.terminator);
@@ -724,8 +737,12 @@ fn discount_conditional_cold_call_blocks_csr(
                         selected_instructions::SelectedInstructionKind::NormalizedForeignCall { .. }
                     )
             });
-        if has_call && !latches.iter().any(|&latch| dom.dominates(pos, latch)) {
-            depths[pos] = depths[pos].saturating_sub(1);
+        if has_call
+            && !latches
+                .iter()
+                .any(|&latch| dom.dominates(block_position, latch))
+        {
+            depths[block_position] = depths[block_position].saturating_sub(1);
         }
     }
 }
@@ -748,10 +765,10 @@ fn build_pred_csr(
     pred_offsets.push(cursor);
     let mut pred_targets = vec![0usize; cursor];
     let mut write_cursors = pred_offsets[..block_count].to_vec();
-    for src in 0..block_count {
-        for &tgt in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+    for source_index in 0..block_count {
+        for &tgt in &succ_targets[succ_offsets[source_index]..succ_offsets[source_index + 1]] {
             let slot = write_cursors[tgt];
-            pred_targets[slot] = src;
+            pred_targets[slot] = source_index;
             write_cursors[tgt] = slot + 1;
         }
     }
@@ -785,34 +802,34 @@ fn find_cyclic_sccs_csr_into(block_count: usize, scratch: &mut LoopTopologyScrat
         scratch.tarjan_stack.push(start);
         scratch.on_stack[start] = true;
         scratch.call_stack.push((start, succ_offsets[start]));
-        while let Some((u, edge_pos)) = scratch.call_stack.last_mut() {
-            let u = *u;
-            let edge_end = succ_offsets[u + 1];
+        while let Some((node, edge_pos)) = scratch.call_stack.last_mut() {
+            let node = *node;
+            let edge_end = succ_offsets[node + 1];
             if *edge_pos < edge_end {
-                let v = succ_targets[*edge_pos];
+                let neighbor = succ_targets[*edge_pos];
                 *edge_pos += 1;
-                if scratch.index_of[v] == u32::MAX {
-                    scratch.index_of[v] = next_idx;
-                    scratch.lowlink[v] = next_idx;
+                if scratch.index_of[neighbor] == u32::MAX {
+                    scratch.index_of[neighbor] = next_idx;
+                    scratch.lowlink[neighbor] = next_idx;
                     next_idx += 1;
-                    scratch.tarjan_stack.push(v);
-                    scratch.on_stack[v] = true;
-                    scratch.call_stack.push((v, succ_offsets[v]));
-                } else if scratch.on_stack[v] {
-                    scratch.lowlink[u] = scratch.lowlink[u].min(scratch.index_of[v]);
+                    scratch.tarjan_stack.push(neighbor);
+                    scratch.on_stack[neighbor] = true;
+                    scratch.call_stack.push((neighbor, succ_offsets[neighbor]));
+                } else if scratch.on_stack[neighbor] {
+                    scratch.lowlink[node] = scratch.lowlink[node].min(scratch.index_of[neighbor]);
                 }
             } else {
                 scratch.call_stack.pop();
                 if let Some(&(parent, _)) = scratch.call_stack.last() {
-                    scratch.lowlink[parent] = scratch.lowlink[parent].min(scratch.lowlink[u]);
+                    scratch.lowlink[parent] = scratch.lowlink[parent].min(scratch.lowlink[node]);
                 }
-                if scratch.lowlink[u] == scratch.index_of[u] {
+                if scratch.lowlink[node] == scratch.index_of[node] {
                     scratch.scc_scratch.clear();
-                    while let Some(w) = scratch.tarjan_stack.pop() {
-                        scratch.on_stack[w] = false;
-                        scratch.component[w] = u;
-                        scratch.scc_scratch.push(w);
-                        if w == u {
+                    while let Some(member) = scratch.tarjan_stack.pop() {
+                        scratch.on_stack[member] = false;
+                        scratch.component[member] = node;
+                        scratch.scc_scratch.push(member);
+                        if member == node {
                             break;
                         }
                     }
@@ -854,34 +871,34 @@ fn find_cyclic_sccs_csr(
         tarjan_stack.push(start);
         on_stack[start] = true;
         call_stack.push((start, succ_offsets[start]));
-        while let Some((u, edge_pos)) = call_stack.last_mut() {
-            let u = *u;
-            let edge_end = succ_offsets[u + 1];
+        while let Some((node, edge_pos)) = call_stack.last_mut() {
+            let node = *node;
+            let edge_end = succ_offsets[node + 1];
             if *edge_pos < edge_end {
-                let v = succ_targets[*edge_pos];
+                let neighbor = succ_targets[*edge_pos];
                 *edge_pos += 1;
-                if index_of[v] == u32::MAX {
-                    index_of[v] = next_idx;
-                    lowlink[v] = next_idx;
+                if index_of[neighbor] == u32::MAX {
+                    index_of[neighbor] = next_idx;
+                    lowlink[neighbor] = next_idx;
                     next_idx += 1;
-                    tarjan_stack.push(v);
-                    on_stack[v] = true;
-                    call_stack.push((v, succ_offsets[v]));
-                } else if on_stack[v] {
-                    lowlink[u] = lowlink[u].min(index_of[v]);
+                    tarjan_stack.push(neighbor);
+                    on_stack[neighbor] = true;
+                    call_stack.push((neighbor, succ_offsets[neighbor]));
+                } else if on_stack[neighbor] {
+                    lowlink[node] = lowlink[node].min(index_of[neighbor]);
                 }
             } else {
                 call_stack.pop();
                 if let Some(&(parent, _)) = call_stack.last() {
-                    lowlink[parent] = lowlink[parent].min(lowlink[u]);
+                    lowlink[parent] = lowlink[parent].min(lowlink[node]);
                 }
-                if lowlink[u] == index_of[u] {
+                if lowlink[node] == index_of[node] {
                     scc_scratch.clear();
-                    while let Some(w) = tarjan_stack.pop() {
-                        on_stack[w] = false;
-                        component[w] = u;
-                        scc_scratch.push(w);
-                        if w == u {
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        component[member] = node;
+                        scc_scratch.push(member);
+                        if member == node {
                             break;
                         }
                     }
@@ -1057,13 +1074,13 @@ pub(super) fn compute_loop_uses(
     let domains_sorted = !block_domains.is_empty()
         && block_domains
             .windows(2)
-            .all(|w| w[0].start <= w[1].start && w[0].end <= w[1].end);
+            .all(|pair| pair[0].start <= pair[1].start && pair[0].end <= pair[1].end);
     if domains_sorted {
         let mut loop_domains: Vec<(LiveRangePoint, LiveRangePoint, u64)> = Vec::new();
-        for d in block_domains {
-            let depth = depths.get(d.block.0 as usize).copied().unwrap_or(0);
+        for domain in block_domains {
+            let depth = depths.get(domain.block.0 as usize).copied().unwrap_or(0);
             if depth > 0 {
-                loop_domains.push((d.start, d.end, loop_depth_weight(depth)));
+                loop_domains.push((domain.start, domain.end, loop_depth_weight(depth)));
             }
         }
         let domain_min = block_domains.first().unwrap().start;
@@ -1081,11 +1098,11 @@ pub(super) fn compute_loop_uses(
                 for occ in ranges.occurrences(range) {
                     let point = occ.point;
                     let weight = if point >= min_loop && point < max_loop {
-                        let cur = loop_domains[cursor];
-                        if point >= cur.0 && point < cur.1 {
-                            cur.2
+                        let current = loop_domains[cursor];
+                        if point >= current.0 && point < current.1 {
+                            current.2
                         } else {
-                            let idx = if point >= cur.1 {
+                            let domain_index = if point >= current.1 {
                                 let next = cursor + 1;
                                 if next < loop_domains.len()
                                     && point >= loop_domains[next].0
@@ -1093,15 +1110,20 @@ pub(super) fn compute_loop_uses(
                                 {
                                     next
                                 } else {
-                                    next + loop_domains[next..].partition_point(|d| d.1 <= point)
+                                    next + loop_domains[next..]
+                                        .partition_point(|entry| entry.1 <= point)
                                 }
                             } else {
-                                loop_domains[..cursor].partition_point(|d| d.1 <= point)
+                                loop_domains[..cursor].partition_point(|entry| entry.1 <= point)
                             };
-                            if idx < loop_domains.len() {
-                                cursor = idx;
-                                let d = loop_domains[idx];
-                                if point >= d.0 && point < d.1 { d.2 } else { 0 }
+                            if domain_index < loop_domains.len() {
+                                cursor = domain_index;
+                                let domain = loop_domains[domain_index];
+                                if point >= domain.0 && point < domain.1 {
+                                    domain.2
+                                } else {
+                                    0
+                                }
                             } else {
                                 0
                             }
@@ -1110,8 +1132,8 @@ pub(super) fn compute_loop_uses(
                         ranges
                             .fragments(range)
                             .iter()
-                            .find(|f| f.start <= point && point < f.end)
-                            .and_then(|f| depths.get(f.block.0 as usize).copied())
+                            .find(|fragment| fragment.start <= point && point < fragment.end)
+                            .and_then(|fragment| depths.get(fragment.block.0 as usize).copied())
                             .filter(|&depth| depth > 0)
                             .map_or(0, loop_depth_weight)
                     } else {
@@ -1131,16 +1153,16 @@ pub(super) fn compute_loop_uses(
     } else {
         let block_for_point =
             |point: LiveRangePoint, fragments: &[LiveRangeFragment]| -> Option<SelectedBlockId> {
-                if let Some(d) = block_domains
+                if let Some(domain) = block_domains
                     .iter()
-                    .find(|d| d.start <= point && point < d.end)
+                    .find(|domain| domain.start <= point && point < domain.end)
                 {
-                    return Some(d.block);
+                    return Some(domain.block);
                 }
                 fragments
                     .iter()
-                    .find(|f| f.start <= point && point < f.end)
-                    .map(|f| f.block)
+                    .find(|fragment| fragment.start <= point && point < fragment.end)
+                    .map(|fragment| fragment.block)
             };
         for range in &ranges.virtual_registers {
             let reg_idx = range.virtual_register.0 as usize;
@@ -1252,18 +1274,16 @@ impl BatchFunctionIndex {
     ) -> Self {
         let components =
             crate::allocation::assignment::same_home::SameHomeComponents::from_ranges(ranges);
-        let mut max_reg_id = ranges
-            .virtual_registers
-            .iter()
-            .map(|r| r.virtual_register.0 as usize)
-            .chain(
-                ranges
-                    .edge_transfers
-                    .iter()
-                    .flat_map(|t| [t.argument.0 as usize, t.parameter.0 as usize]),
-            )
-            .max()
-            .unwrap_or(0);
+        let mut max_reg_id =
+            ranges
+                .virtual_registers
+                .iter()
+                .map(|range| range.virtual_register.0 as usize)
+                .chain(ranges.edge_transfers.iter().flat_map(|transfer| {
+                    [transfer.argument.0 as usize, transfer.parameter.0 as usize]
+                }))
+                .max()
+                .unwrap_or(0);
         let mut degrees = std::mem::take(&mut scratch.degrees);
         degrees.clear();
         degrees.resize(max_reg_id + 1, 0);
@@ -1284,9 +1304,9 @@ impl BatchFunctionIndex {
             bits.resize((max_reg_id + 1).div_ceil(64), 0);
             for &reg in regs {
                 components.visit_members(reg, |member| {
-                    let idx = member.0 as usize;
-                    if idx <= max_reg_id {
-                        bits[idx >> 6] |= 1u64 << (idx & 63);
+                    let member_index = member.0 as usize;
+                    if member_index <= max_reg_id {
+                        bits[member_index >> 6] |= 1u64 << (member_index & 63);
                     }
                 });
             }
@@ -1296,17 +1316,18 @@ impl BatchFunctionIndex {
         neighbor_offsets.clear();
         neighbor_offsets.resize(max_reg_id + 2, 0);
         if let Some(bits) = indexed_bits.as_deref() {
-            for i in 0..=max_reg_id {
-                let add = if (bits[i >> 6] & (1u64 << (i & 63))) != 0 {
-                    degrees[i]
+            for register_index in 0..=max_reg_id {
+                let add = if (bits[register_index >> 6] & (1u64 << (register_index & 63))) != 0 {
+                    degrees[register_index]
                 } else {
                     0
                 };
-                neighbor_offsets[i + 1] = neighbor_offsets[i] + add;
+                neighbor_offsets[register_index + 1] = neighbor_offsets[register_index] + add;
             }
         } else {
-            for i in 0..=max_reg_id {
-                neighbor_offsets[i + 1] = neighbor_offsets[i] + degrees[i];
+            for register_index in 0..=max_reg_id {
+                neighbor_offsets[register_index + 1] =
+                    neighbor_offsets[register_index] + degrees[register_index];
             }
         }
         let cursors = &mut scratch.cursors;
@@ -1538,9 +1559,9 @@ impl BatchFunctionIndex {
         let Some(bits) = self.indexed_bits.as_deref() else {
             return true;
         };
-        let idx = register.0 as usize;
-        bits.get(idx >> 6)
-            .is_some_and(|&w| (w & (1u64 << (idx & 63))) != 0)
+        let register_index = register.0 as usize;
+        bits.get(register_index >> 6)
+            .is_some_and(|&word| (word & (1u64 << (register_index & 63))) != 0)
     }
 
     pub(super) fn register_neighbors(
@@ -1548,13 +1569,13 @@ impl BatchFunctionIndex {
         ranges: &FunctionLiveRanges,
         register: VirtualRegisterId,
     ) -> std::borrow::Cow<'_, [VirtualRegisterId]> {
-        let idx = register.0 as usize;
-        if idx + 1 >= self.neighbor_offsets.len() {
+        let register_index = register.0 as usize;
+        if register_index + 1 >= self.neighbor_offsets.len() {
             return std::borrow::Cow::Borrowed(&[]);
         }
         if self.is_indexed(register) {
-            let start = self.neighbor_offsets[idx] as usize;
-            let end = self.neighbor_offsets[idx + 1] as usize;
+            let start = self.neighbor_offsets[register_index] as usize;
+            let end = self.neighbor_offsets[register_index + 1] as usize;
             return std::borrow::Cow::Borrowed(&self.neighbor_targets[start..end]);
         }
         let mut neighbor_rows = self.extra_neighbors.borrow_mut();

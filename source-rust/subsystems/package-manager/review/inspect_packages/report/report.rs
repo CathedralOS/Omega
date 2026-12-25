@@ -623,17 +623,17 @@ impl AcceptedOccurrenceLookup {
                     if key_at(last_index) < package_identity {
                         return;
                     }
-                    let mut lo = 1;
-                    let mut hi = last_index;
-                    while lo < hi {
-                        let mid = lo + (hi - lo) / 2;
+                    let mut low = 1;
+                    let mut high = last_index;
+                    while low < high {
+                        let mid = low + (high - low) / 2;
                         if key_at(mid) < package_identity {
-                            lo = mid + 1;
+                            low = mid + 1;
                         } else {
-                            hi = mid;
+                            high = mid;
                         }
                     }
-                    lo
+                    low
                 };
                 for index in start..count {
                     if key_at(index) != package_identity {

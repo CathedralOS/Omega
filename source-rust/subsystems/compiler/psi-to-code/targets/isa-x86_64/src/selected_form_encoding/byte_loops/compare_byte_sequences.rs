@@ -20,33 +20,33 @@ enum Op {
 }
 
 fn encode_bytes(regs: [u8; 8]) -> Result<Vec<u8>, Error> {
-    let [lb, lc, rb, rc, cur, lbyte, rbyte, res] = regs;
+    let [lb, lc, rb, rc, cursor, lbyte, rbyte, result] = regs;
     let stream = [
-        (None, Op::Zero(cur)),
+        (None, Op::Zero(cursor)),
         (None, Op::Zero(lbyte)),
         (None, Op::Zero(rbyte)),
-        (None, Op::Zero(res)),
+        (None, Op::Zero(result)),
         // Check lengths before touching memory so mismatched or zero-length slices never load a byte.
         (None, Op::Cmp64(rc, lc)),
         (None, Op::Jcc(CC_NE, Label::Done)),
         (None, Op::Test64(lc)),
         (None, Op::Jcc(CC_E, Label::Equal)),
-        (Some(Label::Loop), Op::LoadByte(lbyte, lb, cur)),
-        (None, Op::LoadByte(rbyte, rb, cur)),
+        (Some(Label::Loop), Op::LoadByte(lbyte, lb, cursor)),
+        (None, Op::LoadByte(rbyte, rb, cursor)),
         (None, Op::Cmp64(rbyte, lbyte)),
         (None, Op::Jcc(CC_NE, Label::Done)),
-        (None, Op::Inc(cur)),
-        (None, Op::Cmp64(lc, cur)),
+        (None, Op::Inc(cursor)),
+        (None, Op::Cmp64(lc, cursor)),
         (None, Op::Jcc(CC_NE, Label::Loop)),
-        (Some(Label::Equal), Op::Inc(res)),
-        (Some(Label::Done), Op::Zero(cur)),
+        (Some(Label::Equal), Op::Inc(result)),
+        (Some(Label::Done), Op::Zero(cursor)),
     ];
-    assemble_labeled_stream(&stream, |bytes, op, patches| match op {
-        Op::Zero(r) => append_self_clear(bytes, r),
-        Op::Inc(r) => append_inc(bytes, r),
-        Op::Test64(r) => append_self_test(bytes, r),
-        Op::Cmp64(src, dst) => rr64(bytes, 0x39, src, dst),
-        Op::LoadByte(val, base, idx) => append_indexed_byte_load(bytes, val, base, idx, 0),
+    assemble_labeled_stream(&stream, |bytes, operation, patches| match operation {
+        Op::Zero(reg) => append_self_clear(bytes, reg),
+        Op::Inc(reg) => append_inc(bytes, reg),
+        Op::Test64(reg) => append_self_test(bytes, reg),
+        Op::Cmp64(source, destination) => rr64(bytes, 0x39, source, destination),
+        Op::LoadByte(value, base, index) => append_indexed_byte_load(bytes, value, base, index, 0),
         Op::Jcc(cc, target) => append_jcc_rel32(bytes, cc, target, patches),
     })
 }

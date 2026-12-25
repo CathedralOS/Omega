@@ -46,7 +46,7 @@ impl Instruction {
             return Some((instruction, tail));
         }
         let (&leading_prefix_byte, bytes_after_prefix_lead) = bytes.split_first()?;
-        let (map, r_high, b_high, w, is_256, vvvv, pp, bytes_after_prefix) =
+        let (map, r_high, b_high, wide_bit, is_256, vvvv, pp, bytes_after_prefix) =
             match leading_prefix_byte {
                 0xc5 => {
                     let (&first_prefix_payload_byte, tail) =
@@ -75,14 +75,14 @@ impl Instruction {
                     let map = first_prefix_payload_byte & 0x1f;
                     let r_high = ((first_prefix_payload_byte >> 7) ^ 1) << 3;
                     let b_high = (((first_prefix_payload_byte >> 5) & 1) ^ 1) << 3;
-                    let w = (second_prefix_payload_byte >> 7) != 0;
+                    let wide_bit = (second_prefix_payload_byte >> 7) != 0;
                     let is_256 = (second_prefix_payload_byte & 0x04) != 0;
                     let vvvv = (!(second_prefix_payload_byte >> 3)) & 0x0f;
                     let pp = second_prefix_payload_byte & 3;
-                    if map == 1 && !w && b_high == 0 {
+                    if map == 1 && !wide_bit && b_high == 0 {
                         return None; // Non-canonical 3-byte VEX when 2-byte applies
                     }
-                    (map, r_high, b_high, w, is_256, vvvv, pp, tail)
+                    (map, r_high, b_high, wide_bit, is_256, vvvv, pp, tail)
                 }
                 _ => return None,
             };
@@ -94,7 +94,7 @@ impl Instruction {
         let low_rm = rm & 7;
         if mode == 3 {
             if is_256 {
-                let (instruction, tail) = match (map, pp, w, opcode) {
+                let (instruction, tail) = match (map, pp, wide_bit, opcode) {
                     (1, 0, false, 0x58) => (
                         Self::VaddpsYmm {
                             destination_ymm: reg,
@@ -933,7 +933,7 @@ impl Instruction {
                 };
                 return Some((instruction, tail));
             }
-            let (instruction, tail) = match (map, pp, w, opcode) {
+            let (instruction, tail) = match (map, pp, wide_bit, opcode) {
                 (3, 1, false, 0x0f) => {
                     let (&count, tail) = after_modrm.split_first()?;
                     (
@@ -1957,7 +1957,7 @@ impl Instruction {
             };
             return Some((instruction, tail));
         }
-        if vvvv != 0 || w {
+        if vvvv != 0 || wide_bit {
             return None;
         }
         let after_sib = if low_rm == 4 {

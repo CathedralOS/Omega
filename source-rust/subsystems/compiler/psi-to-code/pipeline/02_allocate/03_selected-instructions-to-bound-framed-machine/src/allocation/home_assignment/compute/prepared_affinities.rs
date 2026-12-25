@@ -78,8 +78,8 @@ impl PreparedAffinities {
                 self.offsets[destination_domain as usize + 1] += 1;
             }
         }
-        for i in 0..domain_count {
-            self.offsets[i + 1] += self.offsets[i];
+        for domain_index in 0..domain_count {
+            self.offsets[domain_index + 1] += self.offsets[domain_index];
         }
         let total = self.offsets[domain_count] as usize;
         if total == 0 {

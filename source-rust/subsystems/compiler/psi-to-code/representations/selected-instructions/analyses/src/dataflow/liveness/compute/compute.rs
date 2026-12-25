@@ -85,7 +85,7 @@ pub fn compute_function_units_filtered(
                 function
                     .blocks
                     .block_implicit_units_and_fixed_views(index)
-                    .is_some_and(|(units, _)| units.iter().any(|u| filter.contains(*u)))
+                    .is_some_and(|(units, _)| units.iter().any(|unit| filter.contains(*unit)))
             };
             if state.unit_exit.is_empty() && !has_local_unit_use {
                 return UnitBlockLiveness {
@@ -500,12 +500,12 @@ fn materialize_block(
 ) -> Result<BlockLiveness, LivenessError> {
     let inst_count = block.instructions.len() + 1;
     let mut instructions = Vec::with_capacity(inst_count);
-    for (idx, instruction) in block_instructions(block).enumerate() {
-        let pos = block_first_pos + idx as u32;
+    for (inst_index, instruction) in block_instructions(block).enumerate() {
+        let position = block_first_pos + inst_index as u32;
         instructions.push(InstructionLiveness {
-            position: LivenessPosition(pos),
+            position: LivenessPosition(position),
             instruction: instruction.id,
-            operands: operand_spans[pos as usize],
+            operands: operand_spans[position as usize],
         });
     }
     let terminator = selected_instructions::terminator_instruction(&block.terminator);

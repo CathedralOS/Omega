@@ -323,11 +323,11 @@ where
             FamilyTerm::Literal(value) => {
                 self.integer_literal(id, bignum::BigInt::from_i128(*value))
             }
-            FamilyTerm::Binary(op, left, right) => {
+            FamilyTerm::Binary(operator, left, right) => {
                 let left = self.family_term_kernel(id, left, index_terms, payload_terms)?;
                 let right = self.family_term_kernel(id, right, index_terms, payload_terms)?;
                 let vocab = self.integer_vocabulary(id)?;
-                let head = self.constant(match op {
+                let head = self.constant(match operator {
                     IndexOp::Add => vocab.add,
                     IndexOp::Sub => vocab.subtract,
                     IndexOp::Mul => vocab.multiply,
@@ -353,11 +353,11 @@ where
             EvidenceTerm::Literal(value) => {
                 self.integer_literal(id, bignum::BigInt::from_i128(*value))
             }
-            EvidenceTerm::Binary(op, left, right) => {
+            EvidenceTerm::Binary(operator, left, right) => {
                 let left = self.evidence_term_kernel(id, left, open)?;
                 let right = self.evidence_term_kernel(id, right, open)?;
                 let vocab = self.integer_vocabulary(id)?;
-                let head = self.constant(match op {
+                let head = self.constant(match operator {
                     IndexOp::Add => vocab.add,
                     IndexOp::Sub => vocab.subtract,
                     IndexOp::Mul => vocab.multiply,

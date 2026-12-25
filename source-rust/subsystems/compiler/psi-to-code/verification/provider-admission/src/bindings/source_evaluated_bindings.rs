@@ -243,7 +243,10 @@ fn ensure_unique_demanded_imports(imports: &[DemandedImport<'_>]) -> Result<(), 
     if !names.is_sorted() {
         names.sort_unstable();
     }
-    if let Some(repeated) = names.chunk_by(|a, b| a == b).find(|group| group.len() > 1) {
+    if let Some(repeated) = names
+        .chunk_by(|left, right| left == right)
+        .find(|group| group.len() > 1)
+    {
         return Err(diagnostics::error_in_context(
             "Terminal native proposal",
             format!(

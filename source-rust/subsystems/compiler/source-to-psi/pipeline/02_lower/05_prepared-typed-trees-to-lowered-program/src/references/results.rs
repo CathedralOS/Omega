@@ -1786,12 +1786,12 @@ fn publish_parents(
             terminal_semantics::descriptor_lifetimes::DescriptorPosition,
             usize,
         )> = Vec::new();
-        for (idx, (_, life)) in parents.iter().enumerate() {
+        for (parent_index, (_, life)) in parents.iter().enumerate() {
             if life.authorized.values().all(|set| set.is_empty()) {
                 continue;
             }
-            for &pos in life.authorized.keys().chain(life.surviving.keys()) {
-                parent_positions.push((pos, idx));
+            for &position in life.authorized.keys().chain(life.surviving.keys()) {
+                parent_positions.push((position, parent_index));
             }
         }
         if parent_positions.len() > 1 {
@@ -1812,8 +1812,8 @@ fn publish_parents(
                         "reference reborrow has no exact formation point",
                     )
                 })?;
-            let start = parent_positions.partition_point(|(pos, _)| *pos < at);
-            let end = parent_positions.partition_point(|(pos, _)| *pos <= at);
+            let start = parent_positions.partition_point(|(position, _)| *position < at);
+            let end = parent_positions.partition_point(|(position, _)| *position <= at);
             use terminal_semantics::{BorrowedLoanSource, BorrowedLoanSources};
             let lender = terminal_semantics::borrowed_contents_loan_sources(
                 module,
@@ -1823,7 +1823,7 @@ fn publish_parents(
                 descriptor,
                 parent_positions[start..end]
                     .iter()
-                    .map(|&(_, idx)| &parents[idx])
+                    .map(|&(_, parent_index)| &parents[parent_index])
                     .filter(|(id, _)| *id != child)
                     .map(|(id, life)| (*id, life)),
             )

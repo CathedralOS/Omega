@@ -258,8 +258,8 @@ impl<'arena, T> Iterator for RootRowsIter<'arena, T> {
         self.row_indexes.size_hint()
     }
     #[inline]
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.rows.get(self.row_indexes.nth(n)?)
+    fn nth(&mut self, count: usize) -> Option<Self::Item> {
+        self.rows.get(self.row_indexes.nth(count)?)
     }
 }
 impl<T> DoubleEndedIterator for RootRowsIter<'_, T> {
@@ -268,8 +268,8 @@ impl<T> DoubleEndedIterator for RootRowsIter<'_, T> {
         self.rows.get(self.row_indexes.next_back()?)
     }
     #[inline]
-    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-        self.rows.get(self.row_indexes.nth_back(n)?)
+    fn nth_back(&mut self, count: usize) -> Option<Self::Item> {
+        self.rows.get(self.row_indexes.nth_back(count)?)
     }
 }
 impl<T> ExactSizeIterator for RootRowsIter<'_, T> {}

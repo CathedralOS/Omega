@@ -104,10 +104,10 @@ impl<'function> SelectedInstructionRoster<'function> {
     fn rows(&self, id: SelectedInstructionId) -> &[RosterRow<'function>] {
         if let Some(base) = self.dense_base {
             if let Some(offset) = id.0.checked_sub(base)
-                && let Some(idx) = usize::try_from(offset).ok()
-                && idx < self.rows.len()
+                && let Some(row_index) = usize::try_from(offset).ok()
+                && row_index < self.rows.len()
             {
-                return &self.rows[idx..idx + 1];
+                return &self.rows[row_index..row_index + 1];
             }
             return &[];
         }
@@ -116,7 +116,7 @@ impl<'function> SelectedInstructionRoster<'function> {
                 .rows
                 .binary_search_by_key(&id, |row| row.instruction.id)
             {
-                Ok(idx) => &self.rows[idx..idx + 1],
+                Ok(row_index) => &self.rows[row_index..row_index + 1],
                 Err(_) => &[],
             };
         }

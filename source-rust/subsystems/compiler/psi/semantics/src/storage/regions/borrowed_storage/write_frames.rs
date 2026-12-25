@@ -25,10 +25,10 @@ impl WriteFrameError {
 }
 
 impl std::fmt::Display for WriteFrameError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.detail)?;
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.detail)?;
         if let Some(machine) = self.machine {
-            write!(f, " in {machine:?}")?;
+            write!(formatter, " in {machine:?}")?;
         }
         Ok(())
     }

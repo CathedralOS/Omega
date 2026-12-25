@@ -142,7 +142,7 @@ fn summarize_direct_paths(
             for callee in block
                 .operations
                 .iter()
-                .filter_map(|op| op.kind.direct_callee())
+                .filter_map(|operation| operation.kind.direct_callee())
             {
                 record_call(callee)?;
             }

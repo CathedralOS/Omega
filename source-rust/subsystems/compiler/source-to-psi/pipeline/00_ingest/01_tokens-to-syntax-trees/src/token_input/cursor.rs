@@ -146,11 +146,11 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let Some(ends) = self.ends else {
             return true;
         };
-        let idx = self.start as usize + offset;
-        if idx + 1 >= self.end as usize {
+        let token_index = self.start as usize + offset;
+        if token_index + 1 >= self.end as usize {
             return false;
         }
-        ends[idx] == self.stream.starts()[idx + 1]
+        ends[token_index] == self.stream.starts()[token_index + 1]
     }
 
     #[inline(always)]
@@ -657,10 +657,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline]
     pub(crate) fn take_contextual(self, name: &str) -> Result<Self, ParseError> {
         if self.start < self.end {
-            let idx = self.start as usize;
-            let (byte_start, byte_end) = self.token_byte_range(idx);
+            let token_index = self.start as usize;
+            let (byte_start, byte_end) = self.token_byte_range(token_index);
             if byte_end - byte_start == name.len()
-                && self.stream.compact_kind(idx).is_identifier_or_keyword()
+                && self
+                    .stream
+                    .compact_kind(token_index)
+                    .is_identifier_or_keyword()
                 && &self.stream.source_text()[byte_start..byte_end] == name
             {
                 return Ok(self.advanced_range(self.start + 1, self.end));
@@ -1181,11 +1184,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return false;
         }
-        let idx = self.start as usize;
-        if !self.stream.compact_kind(idx).is_identifier_or_keyword() {
+        let token_index = self.start as usize;
+        if !self
+            .stream
+            .compact_kind(token_index)
+            .is_identifier_or_keyword()
+        {
             return false;
         }
-        let (byte_start, byte_end) = self.token_byte_range(idx);
+        let (byte_start, byte_end) = self.token_byte_range(token_index);
         let name_bytes = name.as_bytes();
         byte_end - byte_start == name_bytes.len()
             && &self.stream.source_text().as_bytes()[byte_start..byte_end] == name_bytes
@@ -1282,16 +1289,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         if self.start >= self.end {
             return (ReferenceAccess::Shared, self);
         }
-        let idx = self.start as usize;
-        let (byte_start, byte_end) = self.token_byte_range(idx);
+        let token_index = self.start as usize;
+        let (byte_start, byte_end) = self.token_byte_range(token_index);
         let len = byte_end - byte_start;
         let access = if len == 7
-            && self.stream.kinds_raw()[idx] == CompactTokenKind::IDENTIFIER
+            && self.stream.kinds_raw()[token_index] == CompactTokenKind::IDENTIFIER
             && &self.stream.source_text()[byte_start..byte_end] == "mutable"
         {
             ReferenceAccess::Mutable
         } else if len == 5
-            && self.stream.kinds_raw()[idx] == CompactTokenKind::IDENTIFIER
+            && self.stream.kinds_raw()[token_index] == CompactTokenKind::IDENTIFIER
             && &self.stream.source_text()[byte_start..byte_end] == "write"
         {
             ReferenceAccess::WriteOnly
@@ -1321,10 +1328,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     pub(crate) fn at_identifier_then_contextual(&self, name: &str) -> bool {
         self.at_identifier()
             && self.peek_semantic_index(1).is_some_and(|token_index| {
-                let idx = token_index as usize;
-                let (byte_start, byte_end) = self.token_byte_range(idx);
+                let semantic_index = token_index as usize;
+                let (byte_start, byte_end) = self.token_byte_range(semantic_index);
                 byte_end - byte_start == name.len()
-                    && self.stream.compact_kind(idx).is_identifier_or_keyword()
+                    && self
+                        .stream
+                        .compact_kind(semantic_index)
+                        .is_identifier_or_keyword()
                     && &self.stream.source_text()[byte_start..byte_end] == name
             })
     }

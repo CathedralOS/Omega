@@ -348,7 +348,7 @@ impl Error {
             .and_then(|block| {
                 usize::try_from(position.1)
                     .ok()
-                    .and_then(|i| block.operations.get(i))
+                    .and_then(|operation_index| block.operations.get(operation_index))
             })
             .map(|operation| operation.id)
         {
@@ -555,7 +555,7 @@ fn cyclic_birth_operation(
         selected[1..last_index]
             .binary_search_by(|(loc, _)| loc.cmp(target))
             .ok()
-            .is_some_and(|idx| selected[1 + idx].1.is_some())
+            .is_some_and(|offset| selected[1 + offset].1.is_some())
     };
     retained_inputs
         .iter()

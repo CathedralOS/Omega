@@ -410,7 +410,8 @@ impl PackagePolicyNativeBinding {
         (
             &self.method.requirement,
             &self.application,
-            self.producer().map_or("", |p| p.callable_identity.as_str()),
+            self.producer()
+                .map_or("", |producer| producer.callable_identity.as_str()),
         )
     }
     pub fn producer(&self) -> Option<&crate::record::PackagePolicyEvaluatedBindingProducer> {
@@ -453,10 +454,9 @@ impl PackagePolicyNativeBinding {
                 evaluation,
             } => {
                 let invalid_unbound_parameters = if unbound_parameters.len() <= 8 {
-                    unbound_parameters
-                        .iter()
-                        .enumerate()
-                        .any(|(i, name)| name.is_empty() || unbound_parameters[..i].contains(name))
+                    unbound_parameters.iter().enumerate().any(|(index, name)| {
+                        name.is_empty() || unbound_parameters[..index].contains(name)
+                    })
                 } else if unbound_parameters.iter().any(String::is_empty) {
                     true
                 } else if unbound_parameters.windows(2).all(|pair| pair[0] < pair[1]) {

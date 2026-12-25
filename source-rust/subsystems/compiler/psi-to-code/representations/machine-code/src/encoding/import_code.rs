@@ -83,7 +83,7 @@ impl EncodedImportProgram {
             .resolver
             .as_ref()
             .zip(other.resolver.as_ref())
-            .is_some_and(|(a, b)| a != b)
+            .is_some_and(|(left, right)| left != right)
         {
             return Err("encoded import resolver bodies disagree");
         }

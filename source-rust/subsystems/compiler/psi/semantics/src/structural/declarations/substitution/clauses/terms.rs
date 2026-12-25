@@ -328,9 +328,9 @@ pub(super) fn connective<Error: From<&'static str>>(
             let mut next_pending = Vec::new();
             let mut progress = false;
             let mut first_error = None;
-            for idx in pending {
+            for part_index in pending {
                 match substitute_clause_with_computation_names(
-                    &parts[idx],
+                    &parts[part_index],
                     bindings,
                     computation_names,
                 ) {
@@ -349,11 +349,11 @@ pub(super) fn connective<Error: From<&'static str>>(
                             let negated = negate_short_circuit_disjunct(&part);
                             total_pushed += bindings.push_implication_premise(&negated);
                         }
-                        formed[idx] = Some(part);
+                        formed[part_index] = Some(part);
                     }
                     Err(unbound) => {
                         first_error = first_error.or(Some(unbound));
-                        next_pending.push(idx);
+                        next_pending.push(part_index);
                     }
                 }
             }

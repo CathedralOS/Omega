@@ -297,7 +297,7 @@ impl Selector<'_> {
 
     pub(super) fn bitwise(
         &mut self,
-        op: BitwiseOp,
+        operation: BitwiseOp,
         integer: IntegerType,
         result: ValueId,
         left: ValueId,
@@ -305,7 +305,7 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         let bits = width(integer)?;
         if bits == 128 {
-            return self.wide_bitwise(op, result, left, right);
+            return self.wide_bitwise(operation, result, left, right);
         }
         // O(1) immediate fast paths when either operand is a known scalar constant.
         let const_operand = self
@@ -313,7 +313,7 @@ impl Selector<'_> {
             .map(|imm| (left, imm))
             .or_else(|| self.known_constant(left).map(|imm| (right, imm)));
         if let Some((variable, imm)) = const_operand {
-            match op {
+            match operation {
                 BitwiseOp::And => {
                     if imm == 0 {
                         self.code.push(Instruction::Imm(Value(result), 0));
@@ -361,13 +361,13 @@ impl Selector<'_> {
         }
         // Canonically sign- or zero-extended narrow operands already agree
         // on all upper bits, so 64-bit bitwise AND/OR/XOR preserves extension.
-        self.bitwise_regs(op, Value(result), Value(left), Value(right));
+        self.bitwise_regs(operation, Value(result), Value(left), Value(right));
         Ok(())
     }
 
     pub(super) fn bitwise_regs(
         &mut self,
-        op: BitwiseOp,
+        operation: BitwiseOp,
         destination: Register,
         left: Register,
         right: Register,
@@ -391,7 +391,7 @@ impl Selector<'_> {
                 self.code.push(Instruction::Mov(RIGHT_SCRATCH, right));
             }
         }
-        let helper = match op {
+        let helper = match operation {
             BitwiseOp::And => AlphaRuntimeHelper::BitwiseAnd,
             BitwiseOp::Or => AlphaRuntimeHelper::BitwiseOr,
             BitwiseOp::Xor => AlphaRuntimeHelper::BitwiseXor,

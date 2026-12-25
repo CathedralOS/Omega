@@ -232,7 +232,7 @@ impl<'a> PreparedEntries<'a> {
         self.occurrences
             .binary_search_by_key(&placement, |row| row.0)
             .ok()
-            .map(|i| self.occurrences[i].1)
+            .map(|occurrence_index| self.occurrences[occurrence_index].1)
             .ok_or("entry has no independently retained callback occurrence".into())
     }
 
@@ -417,13 +417,19 @@ impl FormalOrdinalsBuf {
 
     fn push(&mut self, pair: (u32, u32)) {
         match self {
-            Self::Inline { buf, len } if *len < INLINE_FORMAL_ORDINALS_CAP => {
-                buf[*len] = pair;
+            Self::Inline {
+                buf: inline_ordinals,
+                len,
+            } if *len < INLINE_FORMAL_ORDINALS_CAP => {
+                inline_ordinals[*len] = pair;
                 *len += 1;
             }
-            Self::Inline { buf, len } => {
+            Self::Inline {
+                buf: inline_ordinals,
+                len,
+            } => {
                 let mut vec = Vec::with_capacity(*len + 1);
-                vec.extend_from_slice(&buf[..*len]);
+                vec.extend_from_slice(&inline_ordinals[..*len]);
                 vec.push(pair);
                 *self = Self::Heap(vec);
             }
@@ -433,7 +439,10 @@ impl FormalOrdinalsBuf {
 
     fn as_mut_slice(&mut self) -> &mut [(u32, u32)] {
         match self {
-            Self::Inline { buf, len } => &mut buf[..*len],
+            Self::Inline {
+                buf: inline_ordinals,
+                len,
+            } => &mut inline_ordinals[..*len],
             Self::Heap(vec) => vec.as_mut_slice(),
         }
     }
@@ -464,7 +473,7 @@ impl FormalOrdinalsBuf {
                     slice
                         .binary_search_by_key(formal, |row| row.0)
                         .ok()
-                        .map(|i| slice[i].1)
+                        .map(|entry_index| slice[entry_index].1)
                         .ok_or("entry lost a canonical body's semantic formal".to_owned())
                 })
                 .collect()

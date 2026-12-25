@@ -191,12 +191,12 @@ impl<'owner> PsiProviderRecord<'owner> {
                 member: &members[delta],
             });
         }
-        let i = 1 + members[1..last_index]
-            .binary_search_by_key(&requirement, |m| m.receiving)
+        let member_index = 1 + members[1..last_index]
+            .binary_search_by_key(&requirement, |candidate| candidate.receiving)
             .ok()?;
         Some(PsiProviderMember {
             owner: self.owner,
-            member: &members[i],
+            member: &members[member_index],
         })
     }
 
@@ -286,12 +286,20 @@ impl OwnedPsiProvider {
         let left = receiver.artifact().semantic_module();
         let expected = left.service_schema(declaration, application)?;
         let right = checked.module();
-        let declaration_text = left.identities.text(declaration).filter(|s| !s.is_empty());
-        let application_text = left.identities.text(application).filter(|s| !s.is_empty());
-        let mut exports = right.interfaces.provider_exports.iter().filter(|e| {
-            declaration_text.is_some_and(|d| right.identities.text(e.schema_declaration) == Some(d))
-                && application_text
-                    .is_some_and(|a| right.identities.text(e.schema_application) == Some(a))
+        let declaration_text = left
+            .identities
+            .text(declaration)
+            .filter(|text| !text.is_empty());
+        let application_text = left
+            .identities
+            .text(application)
+            .filter(|text| !text.is_empty());
+        let mut exports = right.interfaces.provider_exports.iter().filter(|export| {
+            declaration_text.is_some_and(|declaration_name| {
+                right.identities.text(export.schema_declaration) == Some(declaration_name)
+            }) && application_text.is_some_and(|application_name| {
+                right.identities.text(export.schema_application) == Some(application_name)
+            })
         });
         let (Some(export), None) = (exports.next(), exports.next()) else {
             return Err("image does not export the requested closed provider record".into());
@@ -358,7 +366,7 @@ impl OwnedPsiProvider {
             let Some(boundary_identity_text) = right
                 .identities
                 .text(boundary.identity)
-                .filter(|s| !s.is_empty())
+                .filter(|text| !text.is_empty())
             else {
                 return Err("internal compiler error: receiver has no unique exported requirement for this export".into());
             };
@@ -605,10 +613,10 @@ impl OwnedPsiProvider {
                 entry: Some(TargetMachineCallable::Machine(machine)),
                 ..environment
             })
-            .map_err(|e| format!("exported provider entry: {e:?}"))?;
+            .map_err(|error| format!("exported provider entry: {error:?}"))?;
         if program
             .entry_installed(&supplies)
-            .map_err(|e| format!("installed provider entry: {e:?}"))?
+            .map_err(|error| format!("installed provider entry: {error:?}"))?
             .machine
             != machine
         {
@@ -616,7 +624,7 @@ impl OwnedPsiProvider {
         }
         let needs = program
             .execution_requirements(Some(&supplies))
-            .map_err(|e| format!("exported provider dependencies: {e:?}"))?;
+            .map_err(|error| format!("exported provider dependencies: {error:?}"))?;
         if !(needs.imports.is_empty()
             && needs.missing_providers.is_empty()
             && needs.external_completions.is_empty()
@@ -653,6 +661,6 @@ impl<'owner> PsiProviderMember<'owner> {
                 installation: Some(&self.member.supplies),
                 ..request
             })
-            .map_err(|e| format!("start exported provider member: {e:?}"))
+            .map_err(|error| format!("start exported provider member: {error:?}"))
     }
 }

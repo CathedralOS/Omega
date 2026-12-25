@@ -1325,8 +1325,8 @@ fn lower_single_machine(
                 .push((position, regions));
         }
     }
-    if let Some(idx) = plan.synthetic_spec
-        && let Some(spec) = context.synthetic_conformance_specs.get(idx)
+    if let Some(spec_index) = plan.synthetic_spec
+        && let Some(spec) = context.synthetic_conformance_specs.get(spec_index)
         && !spec.symbolic_const_params.is_empty()
     {
         for (offset, (const_name, _)) in spec.symbolic_const_params.iter().enumerate() {
@@ -1384,7 +1384,7 @@ fn lower_single_machine(
 
     let return_reference_access = match signature.result {
         Some(ValueType::Record(rec_id, _, _)) => {
-            match context.records.get(rec_id).map(|r| &r.shape) {
+            match context.records.get(rec_id).map(|record| &record.shape) {
                 Some(StorageShape::Reference { access, .. }) => match access {
                     terminal_psi::StructuralAccess::SharedBorrow => {
                         Some(language_core::ReferenceAccess::Shared)
@@ -1628,7 +1628,7 @@ fn lower_single_machine(
             .context
             .records
             .get(expected_record)
-            .map(|r| &r.shape)
+            .map(|record| &record.shape)
         {
             Some(StorageShape::Reference { referent, .. }) => Some(*referent),
             _ => None,

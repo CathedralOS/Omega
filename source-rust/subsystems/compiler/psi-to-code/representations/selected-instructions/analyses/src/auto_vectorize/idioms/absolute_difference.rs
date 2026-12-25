@@ -48,8 +48,8 @@ impl Operation {
     ) -> Option<(Kind, RegisterConstraintKey)> {
         let keys = constraints;
         Some(match self {
-            Self::Ordered(op) => (
-                Kind::PackedDifferenceReg { op },
+            Self::Ordered(difference_op) => (
+                Kind::PackedDifferenceReg { op: difference_op },
                 keys.packed_difference_reg?,
             ),
             Self::SignedHalfwords => (Kind::PackedAbsDiffI16x8Reg, keys.packed_abs_diff_i16x8_reg?),

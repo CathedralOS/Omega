@@ -689,7 +689,7 @@ pub fn encode_x86_64_aligned_frame_address(
     }
     let rounded_offset = offset_bytes
         .checked_add(u32::from(alignment_bytes - 1))
-        .and_then(|v| i32::try_from(v).ok())
+        .and_then(|value| i32::try_from(value).ok())
         .ok_or(X86_64FrameProtocolError::OffsetOutOfRange)?;
     let register = register_code(model, view)?;
     let mut bytes = Vec::with_capacity(if member_offset_bytes != 0 { 24 } else { 16 });

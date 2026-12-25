@@ -585,7 +585,8 @@ pub(crate) fn discharge(
                 storage.borrowed_payload_is_current(&subject, invocation, point)?
             } else {
                 (!congruence && formal.is_some())
-                    || invocation.is_some_and(|op| storage.unmodified_since(subject.root, op))
+                    || invocation
+                        .is_some_and(|operation| storage.unmodified_since(subject.root, operation))
             };
             if !fresh {
                 break;
@@ -786,7 +787,11 @@ pub(crate) fn discharge(
         if unproved.error != SearchError::NoProof || unproved.field.is_empty() {
             return kernel_error(unproved.error);
         }
-        let path: Vec<_> = unproved.field.iter().map(|&f| field_name(f)).collect();
+        let path: Vec<_> = unproved
+            .field
+            .iter()
+            .map(|&field| field_name(field))
+            .collect();
         crate::unproved(
             machine.id,
             obligation,

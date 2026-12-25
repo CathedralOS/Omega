@@ -422,8 +422,9 @@ fn validate(policy: &PackagePolicyCallingPlan) -> Result<(), &'static str> {
     ordered(&callbacks.demands)?;
     ordered(&callbacks.materializations)?;
     ordered(&callbacks.layouts)?;
-    ordered_by(&callbacks.binders, |a, b| {
-        a.static_machine_ordinal.cmp(&b.static_machine_ordinal)
+    ordered_by(&callbacks.binders, |left, right| {
+        left.static_machine_ordinal
+            .cmp(&right.static_machine_ordinal)
     })?;
     let mut scanned_static_end = 0usize;
     let mut machine_count_before_cursor = 0usize;

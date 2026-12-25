@@ -12,21 +12,21 @@ impl Prover<'_> {
             return None;
         }
         let mut fallback = None;
-        for (idx, p) in self.assumptions.iter().enumerate() {
-            if excluded.contains(&idx) {
+        for (assumption_index, proposition) in self.assumptions.iter().enumerate() {
+            if excluded.contains(&assumption_index) {
                 continue;
             }
-            let Some(arms) = first_conjunctive_disjunction(p, 6) else {
+            let Some(arms) = first_conjunctive_disjunction(proposition, 6) else {
                 continue;
             };
             if arms
                 .iter()
                 .any(|arm| prop_defines_any_value(arm, targets, 4))
             {
-                return Some(idx);
+                return Some(assumption_index);
             }
-            if fallback.is_none() && p.any_value_id(|id| targets.contains(&id)) {
-                fallback = Some(idx);
+            if fallback.is_none() && proposition.any_value_id(|id| targets.contains(&id)) {
+                fallback = Some(assumption_index);
             }
         }
         fallback
@@ -40,8 +40,8 @@ impl Prover<'_> {
         excluded: &[usize],
     ) -> Option<usize> {
         let mut vals = Vec::new();
-        let collect = |p: &Proposition, out: &mut Vec<ValueId>| {
-            p.visit_value_ids(|id| {
+        let collect = |proposition: &Proposition, out: &mut Vec<ValueId>| {
+            proposition.visit_value_ids(|id| {
                 let unwrapped = self.unwrap_value_alias(id);
                 if !out.contains(&unwrapped) {
                     out.push(unwrapped);
@@ -53,25 +53,30 @@ impl Prover<'_> {
         };
         match fail {
             GuidedFail::Goal => collect(goal, &mut vals),
-            GuidedFail::Axiom(idx) => {
-                if let Some(axiom) = self.axioms.get(idx) {
+            GuidedFail::Axiom(axiom_index) => {
+                if let Some(axiom) = self.axioms.get(axiom_index) {
                     collect(axiom, &mut vals);
                 }
             }
-            GuidedFail::Assumption(idx) => {
-                if let Some(p) = self.assumptions.original.get(idx).or_else(|| {
-                    idx.checked_sub(self.assumptions.original.len())
-                        .and_then(|offset| {
-                            self.assumptions
-                                .local
-                                .get(offset)
-                                .map(std::borrow::Cow::as_ref)
-                        })
-                }) {
-                    if !excluded.contains(&idx) && first_conjunctive_disjunction(p, 6).is_some() {
-                        return Some(idx);
+            GuidedFail::Assumption(assumption_index) => {
+                if let Some(proposition) =
+                    self.assumptions.original.get(assumption_index).or_else(|| {
+                        assumption_index
+                            .checked_sub(self.assumptions.original.len())
+                            .and_then(|offset| {
+                                self.assumptions
+                                    .local
+                                    .get(offset)
+                                    .map(std::borrow::Cow::as_ref)
+                            })
+                    })
+                {
+                    if !excluded.contains(&assumption_index)
+                        && first_conjunctive_disjunction(proposition, 6).is_some()
+                    {
+                        return Some(assumption_index);
                     }
-                    collect(p, &mut vals);
+                    collect(proposition, &mut vals);
                 }
             }
         }
@@ -80,11 +85,11 @@ impl Prover<'_> {
             while cursor < vals.len() && vals.len() < 32 {
                 let id = vals[cursor];
                 cursor += 1;
-                for &(a, b) in equal_pairs {
-                    if a == id && !vals.contains(&b) {
-                        vals.push(b);
-                    } else if b == id && !vals.contains(&a) {
-                        vals.push(a);
+                for &(first_value, second_value) in equal_pairs {
+                    if first_value == id && !vals.contains(&second_value) {
+                        vals.push(second_value);
+                    } else if second_value == id && !vals.contains(&first_value) {
+                        vals.push(first_value);
                     }
                 }
             }
@@ -103,11 +108,15 @@ impl Prover<'_> {
         weakest_upper: Option<semantic_vocabulary::IntegerValue>,
         models: &mut [Option<semantic_vocabulary::IntegerValue>; 2],
     ) {
-        let needs_low = weakest_lower.is_some_and(|c| {
-            !models[0].is_some_and(|v| integer.compare(c, v) == Some(Ordering::Greater))
+        let needs_low = weakest_lower.is_some_and(|candidate| {
+            !models[0].is_some_and(|model_value| {
+                integer.compare(candidate, model_value) == Some(Ordering::Greater)
+            })
         });
-        let needs_high = weakest_upper.is_some_and(|c| {
-            !models[1].is_some_and(|v| integer.compare(c, v) == Some(Ordering::Less))
+        let needs_high = weakest_upper.is_some_and(|candidate| {
+            !models[1].is_some_and(|model_value| {
+                integer.compare(candidate, model_value) == Some(Ordering::Less)
+            })
         });
         if !needs_low && !needs_high {
             return;
@@ -142,11 +151,14 @@ impl Prover<'_> {
         let record_model =
             |found: semantic_vocabulary::IntegerValue,
              models: &mut [Option<semantic_vocabulary::IntegerValue>; 2]| {
-                if !models[0].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Less)) {
+                if !models[0].is_some_and(|model_value| {
+                    integer.compare(found, model_value) != Some(Ordering::Less)
+                }) {
                     models[0] = Some(found);
                 }
-                if !models[1].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Greater))
-                {
+                if !models[1].is_some_and(|model_value| {
+                    integer.compare(found, model_value) != Some(Ordering::Greater)
+                }) {
                     models[1] = Some(found);
                 }
             };
@@ -186,20 +198,25 @@ impl Prover<'_> {
         let subject = ScalarTerm::value(id, ScalarType::Integer(integer));
         let mut targets: Vec<(bool, Proposition)> = Vec::with_capacity(2);
         if let Some(first) = weakest_lower
-            && !models[0].is_some_and(|v| integer.compare(first, v) == Some(Ordering::Greater))
+            && !models[0].is_some_and(|model_value| {
+                integer.compare(first, model_value) == Some(Ordering::Greater)
+            })
             && let Ok(lit) = ScalarTerm::integer(integer, first)
         {
             targets.push((false, Proposition::LessThan(subject.clone(), lit)));
         }
         if let Some(last) = weakest_upper
-            && !models[1].is_some_and(|v| integer.compare(last, v) == Some(Ordering::Less))
+            && !models[1].is_some_and(|model_value| {
+                integer.compare(last, model_value) == Some(Ordering::Less)
+            })
             && let Ok(lit) = ScalarTerm::integer(integer, last)
         {
             targets.push((true, Proposition::LessThan(lit, subject)));
         }
-        let assumption_at = |idx: usize| -> Option<&Proposition> {
-            self.assumptions.original.get(idx).or_else(|| {
-                idx.checked_sub(self.assumptions.original.len())
+        let assumption_at = |assumption_index: usize| -> Option<&Proposition> {
+            self.assumptions.original.get(assumption_index).or_else(|| {
+                assumption_index
+                    .checked_sub(self.assumptions.original.len())
                     .and_then(|offset| {
                         self.assumptions
                             .local
@@ -221,9 +238,9 @@ impl Prover<'_> {
             };
             let seed_idx = relevant_disj
                 .or_else(|| {
-                    fail.and_then(|f| {
+                    fail.and_then(|failure| {
                         self.find_disjunction_for_failure(
-                            f,
+                            failure,
                             &Proposition::Falsehood,
                             &target_hints.equal_pairs,
                             &[],
@@ -231,9 +248,9 @@ impl Prover<'_> {
                     })
                 })
                 .or_else(|| {
-                    first_fail.and_then(|f| {
+                    first_fail.and_then(|failure| {
                         self.find_disjunction_for_failure(
-                            f,
+                            failure,
                             &Proposition::Falsehood,
                             &base_hints.equal_pairs,
                             &[],
@@ -243,8 +260,8 @@ impl Prover<'_> {
             let Some(seed_idx) = seed_idx else {
                 continue;
             };
-            let Some(seed_arms) =
-                assumption_at(seed_idx).and_then(|p| first_conjunctive_disjunction(p, 6))
+            let Some(seed_arms) = assumption_at(seed_idx)
+                .and_then(|proposition| first_conjunctive_disjunction(proposition, 6))
             else {
                 continue;
             };
@@ -255,7 +272,7 @@ impl Prover<'_> {
                 }
                 if eval_prop_fast(
                     arm,
-                    &|v| target_hints.forced.get(v)?.clone(),
+                    &|value_id| target_hints.forced.get(value_id)?.clone(),
                     &[],
                     None,
                     false,
@@ -391,9 +408,10 @@ impl Prover<'_> {
         if budget == 0 {
             return false;
         }
-        let assumption_at = |idx: usize| -> Option<&Proposition> {
-            self.assumptions.original.get(idx).or_else(|| {
-                idx.checked_sub(self.assumptions.original.len())
+        let assumption_at = |assumption_index: usize| -> Option<&Proposition> {
+            self.assumptions.original.get(assumption_index).or_else(|| {
+                assumption_index
+                    .checked_sub(self.assumptions.original.len())
                     .and_then(|offset| {
                         self.assumptions
                             .local
@@ -416,18 +434,20 @@ impl Prover<'_> {
             self.find_disjunction_for_values(&goal_vals, &[])
         });
         let seed_disj = first_fail
-            .and_then(|f| self.find_disjunction_for_failure(f, goal, &base_hints.equal_pairs, &[]))
+            .and_then(|failure| {
+                self.find_disjunction_for_failure(failure, goal, &base_hints.equal_pairs, &[])
+            })
             .or_else(|| goal_disj.flatten())
             .or_else(|| {
                 self.assumptions
                     .iter()
-                    .position(|p| first_conjunctive_disjunction(p, 6).is_some())
+                    .position(|proposition| first_conjunctive_disjunction(proposition, 6).is_some())
             });
         let Some(seed_idx) = seed_disj else {
             return false;
         };
-        let Some(seed_arms) =
-            assumption_at(seed_idx).and_then(|p| first_conjunctive_disjunction(p, 6))
+        let Some(seed_arms) = assumption_at(seed_idx)
+            .and_then(|proposition| first_conjunctive_disjunction(proposition, 6))
         else {
             return false;
         };
@@ -482,12 +502,12 @@ impl Prover<'_> {
                     Ok(_) => return true,
                     Err(fail) => {
                         let next_idx = match fail {
-                            GuidedFail::Assumption(idx)
-                                if assumption_at(idx).is_some_and(|p| {
-                                    first_conjunctive_disjunction(p, 6).is_some()
+                            GuidedFail::Assumption(assumption_index)
+                                if assumption_at(assumption_index).is_some_and(|proposition| {
+                                    first_conjunctive_disjunction(proposition, 6).is_some()
                                 }) =>
                             {
-                                Some(idx)
+                                Some(assumption_index)
                             }
                             other @ GuidedFail::Goal
                             | other @ GuidedFail::Assumption(_)
@@ -535,7 +555,7 @@ impl Prover<'_> {
                             break;
                         };
                         let Some(next_arms) = assumption_at(next_idx)
-                            .and_then(|p| first_conjunctive_disjunction(p, 6))
+                            .and_then(|proposition| first_conjunctive_disjunction(proposition, 6))
                         else {
                             break;
                         };
@@ -757,15 +777,15 @@ pub(super) fn arm_compatible_with_intervals(
                     .cloned()
                     .or_else(|| TightRange::carrier(*integer));
                 if let Some(range) = range {
-                    let lo = match range {
-                        TightRange::Unsigned(_, lo, _) => {
-                            semantic_vocabulary::IntegerValue::Unsigned(lo)
+                    let lower_bound = match range {
+                        TightRange::Unsigned(_, unsigned_low, _) => {
+                            semantic_vocabulary::IntegerValue::Unsigned(unsigned_low)
                         }
-                        TightRange::Signed(_, lo, _) => {
-                            semantic_vocabulary::IntegerValue::Signed(lo)
+                        TightRange::Signed(_, signed_low, _) => {
+                            semantic_vocabulary::IntegerValue::Signed(signed_low)
                         }
                     };
-                    let incompatible = match integer.compare(lo, lit) {
+                    let incompatible = match integer.compare(lower_bound, lit) {
                         Some(Ordering::Greater) => true,
                         Some(Ordering::Equal) => strict,
                         _ => false,
@@ -790,15 +810,15 @@ pub(super) fn arm_compatible_with_intervals(
                     .cloned()
                     .or_else(|| TightRange::carrier(*integer));
                 if let Some(range) = range {
-                    let hi = match range {
-                        TightRange::Unsigned(_, _, hi) => {
-                            semantic_vocabulary::IntegerValue::Unsigned(hi)
+                    let upper_bound = match range {
+                        TightRange::Unsigned(_, _, unsigned_high) => {
+                            semantic_vocabulary::IntegerValue::Unsigned(unsigned_high)
                         }
-                        TightRange::Signed(_, _, hi) => {
-                            semantic_vocabulary::IntegerValue::Signed(hi)
+                        TightRange::Signed(_, _, signed_high) => {
+                            semantic_vocabulary::IntegerValue::Signed(signed_high)
                         }
                     };
-                    let incompatible = match integer.compare(lit, hi) {
+                    let incompatible = match integer.compare(lit, upper_bound) {
                         Some(Ordering::Greater) => true,
                         Some(Ordering::Equal) => strict,
                         _ => false,

@@ -2231,36 +2231,36 @@ fn direct_reach_excluding_parameters(
             .get(id)
             .ok_or_else(|| fault(from, "helper lost its checking rows"))?;
         let sites = crate::call_contracts::MachineCalls::new(body, rows)?;
-        let add_resolved = |ctx: &Calls<'_>,
+        let add_resolved = |calls: &Calls<'_>,
                             query: CallableValueQuery,
                             out: &mut Vec<ServiceId>|
          -> Checked<()> {
-            let possibilities = ctx.resolve(query)?;
+            let possibilities = calls.resolve(query)?;
             for descriptor_id in &possibilities.descriptors {
                 let descriptor = module
                     .execution
                     .callables
                     .descriptor(*descriptor_id)
                     .ok_or_else(|| {
-                        ctx.foreign("invoked value names no exact constructed descriptor")
+                        calls.foreign("invoked value names no exact constructed descriptor")
                     })?;
                 let target_envelope = machine_envelope(elaboration, descriptor.machine)?;
                 if let Some(reach) = target_envelope.reach() {
                     out.extend_from_slice(reach);
                 } else {
-                    return Err(ctx.exceeded(
+                    return Err(calls.exceeded(
                         Axis::Reach,
                         "open abstract service reach cannot establish a finite caller reach limit",
                     ));
                 }
             }
             for ceiling in &possibilities.unresolved_ceilings {
-                out.extend_from_slice(&ctx.contract(*ceiling)?.envelope.service_reach);
+                out.extend_from_slice(&calls.contract(*ceiling)?.envelope.service_reach);
             }
             for input in &possibilities.inputs {
-                let entry = ctx.formal(input)?;
+                let entry = calls.formal(input)?;
                 if !body_entries.is_some_and(|entries| entries.contains_entry(&entry)) {
-                    out.extend_from_slice(&ctx.contract(input.contract)?.envelope.service_reach);
+                    out.extend_from_slice(&calls.contract(input.contract)?.envelope.service_reach);
                 }
             }
             Ok(())
@@ -2304,7 +2304,7 @@ fn direct_reach_excluding_parameters(
                 | InvocationSite::Cleanup { edge, .. } => Construct::Edge(edge),
             };
             let call = sites.invocation(module, body, rows, row)?;
-            let ctx = Calls {
+            let calls = Calls {
                 module,
                 type_index: &type_index,
                 requirements,
@@ -2323,10 +2323,10 @@ fn direct_reach_excluding_parameters(
                 }
                 Callee::Selected { callable } => {
                     let contract = call.inputs.contract.ok_or_else(|| {
-                        ctx.foreign("selected invocation lost its exact contract")
+                        calls.foreign("selected invocation lost its exact contract")
                     })?;
                     add_resolved(
-                        &ctx,
+                        &calls,
                         CallableValueQuery::Scalar {
                             machine: id,
                             value: callable,
@@ -2362,8 +2362,8 @@ fn direct_reach_excluding_parameters(
                                 }
                             };
                             let (_, query) =
-                                ctx.parameter_query(position, path, row.site, &call)?;
-                            add_resolved(&ctx, query, &mut services)?;
+                                calls.parameter_query(position, path, row.site, &call)?;
+                            add_resolved(&calls, query, &mut services)?;
                         }
                     } else {
                         services.extend_from_slice(&sub_body.published_service_ceiling);
@@ -2390,7 +2390,7 @@ fn direct_reach_excluding_parameters(
                         sub_id,
                         edge,
                     )?;
-                    let ctx = Calls {
+                    let calls = Calls {
                         module,
                         type_index: &type_index,
                         requirements,
@@ -2409,8 +2409,8 @@ fn direct_reach_excluding_parameters(
                                 (*parameter, path.as_slice())
                             }
                         };
-                        let (_, query) = ctx.tail_parameter_query(position, path, &tail)?;
-                        add_resolved(&ctx, query, &mut services)?;
+                        let (_, query) = calls.tail_parameter_query(position, path, &tail)?;
+                        add_resolved(&calls, query, &mut services)?;
                     }
                 } else {
                     services.extend_from_slice(&sub_body.published_service_ceiling);

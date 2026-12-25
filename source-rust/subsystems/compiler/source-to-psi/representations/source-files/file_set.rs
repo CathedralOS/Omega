@@ -147,19 +147,19 @@ impl FileSet {
     /// `self |= other` in O(words).
     #[inline]
     pub fn union_with(&mut self, other: &Self) {
-        for (dst, &src) in self.inline_words.iter_mut().zip(&other.inline_words) {
-            *dst |= src;
+        for (destination, &source) in self.inline_words.iter_mut().zip(&other.inline_words) {
+            *destination |= source;
         }
         let other_active = other.active_spill_len();
         if other_active > 0 {
             if self.spill_words.len() < other_active {
                 self.spill_words.resize(other_active, 0);
             }
-            for (dst, &src) in self.spill_words[..other_active]
+            for (destination, &source) in self.spill_words[..other_active]
                 .iter_mut()
                 .zip(&other.spill_words[..other_active])
             {
-                *dst |= src;
+                *destination |= source;
             }
         }
     }
@@ -167,15 +167,15 @@ impl FileSet {
     /// `self &= other` in O(words).
     #[inline]
     pub fn intersect_with(&mut self, other: &Self) {
-        for (dst, &src) in self.inline_words.iter_mut().zip(&other.inline_words) {
-            *dst &= src;
+        for (destination, &source) in self.inline_words.iter_mut().zip(&other.inline_words) {
+            *destination &= source;
         }
         let shared = self.spill_words.len().min(other.spill_words.len());
-        for (dst, &src) in self.spill_words[..shared]
+        for (destination, &source) in self.spill_words[..shared]
             .iter_mut()
             .zip(&other.spill_words[..shared])
         {
-            *dst &= src;
+            *destination &= source;
         }
         if self.spill_words.len() > shared {
             self.spill_words.truncate(shared);
@@ -185,15 +185,15 @@ impl FileSet {
     /// `self &= !other` in O(words).
     #[inline]
     pub fn difference_with(&mut self, other: &Self) {
-        for (dst, &src) in self.inline_words.iter_mut().zip(&other.inline_words) {
-            *dst &= !src;
+        for (destination, &source) in self.inline_words.iter_mut().zip(&other.inline_words) {
+            *destination &= !source;
         }
         let shared = self.spill_words.len().min(other.spill_words.len());
-        for (dst, &src) in self.spill_words[..shared]
+        for (destination, &source) in self.spill_words[..shared]
             .iter_mut()
             .zip(&other.spill_words[..shared])
         {
-            *dst &= !src;
+            *destination &= !source;
         }
     }
 

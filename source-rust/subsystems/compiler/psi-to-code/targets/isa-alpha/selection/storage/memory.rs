@@ -104,26 +104,26 @@ impl Selector<'_> {
         self.code.push(Instruction::Mov(TEMP7, SCRATCH));
         match event {
             AtomicAccessEvent::Load { .. } => {
-                let dst = result_value.ok_or("missing Alpha atomic load result")?;
+                let destination = result_value.ok_or("missing Alpha atomic load result")?;
                 self.code.push(Instruction::Mov(SCRATCH, TEMP7));
-                self.load_le_bytes_to(Value(dst), byte_size, signed)?;
+                self.load_le_bytes_to(Value(destination), byte_size, signed)?;
             }
             AtomicAccessEvent::Store { value, .. } => {
                 self.code.push(Instruction::Mov(SCRATCH, TEMP7));
                 self.store_le_bytes(Value(value), byte_size)?;
             }
             AtomicAccessEvent::Swap { value, .. } => {
-                let dst = result_value.ok_or("missing Alpha atomic swap result")?;
+                let destination = result_value.ok_or("missing Alpha atomic swap result")?;
                 self.code.push(Instruction::Mov(SCRATCH, TEMP7));
                 self.load_le_bytes_to(TEMP6, byte_size, signed)?;
                 self.code.push(Instruction::Mov(SCRATCH, TEMP7));
                 self.store_le_bytes(Value(value), byte_size)?;
-                self.code.push(Instruction::Mov(Value(dst), TEMP6));
+                self.code.push(Instruction::Mov(Value(destination), TEMP6));
             }
             AtomicAccessEvent::ReadModifyWrite {
                 operation, operand, ..
             } => {
-                let dst = result_value.ok_or("missing Alpha atomic RMW result")?;
+                let destination = result_value.ok_or("missing Alpha atomic RMW result")?;
                 self.code.push(Instruction::Mov(SCRATCH, TEMP7));
                 self.load_le_bytes_to(TEMP6, byte_size, signed)?;
                 match operation {
@@ -159,14 +159,15 @@ impl Selector<'_> {
                 }
                 self.code.push(Instruction::Mov(SCRATCH, TEMP7));
                 self.store_le_bytes(TEMP5, byte_size)?;
-                self.code.push(Instruction::Mov(Value(dst), TEMP6));
+                self.code.push(Instruction::Mov(Value(destination), TEMP6));
             }
             AtomicAccessEvent::CompareExchange {
                 expected,
                 replacement,
                 ..
             } => {
-                let dst = result_value.ok_or("missing Alpha atomic compare_exchange result")?;
+                let destination =
+                    result_value.ok_or("missing Alpha atomic compare_exchange result")?;
                 let write = self.label();
                 let done = self.label();
                 self.code.push(Instruction::Mov(SCRATCH, TEMP7));
@@ -181,7 +182,7 @@ impl Selector<'_> {
                 self.store_le_bytes(Value(replacement), byte_size)?;
                 self.code.extend([
                     Instruction::Label(done),
-                    Instruction::Mov(Value(dst), TEMP6),
+                    Instruction::Mov(Value(destination), TEMP6),
                 ]);
             }
             AtomicAccessEvent::CompareExchangeOnce {
@@ -392,7 +393,9 @@ impl Selector<'_> {
                     .as_ref()
                     .ok_or("missing native geometry for Alpha AccessorScalarAccess")?
                     .shape(ty)
-                    .map_err(|err| format!("invalid Alpha accessor structural shape: {err:?}"))?;
+                    .map_err(|error| {
+                        format!("invalid Alpha accessor structural shape: {error:?}")
+                    })?;
                 if !stable_observation
                     || expected_shape != *shape
                     || result.is_some()
@@ -400,7 +403,7 @@ impl Selector<'_> {
                     || displaced.is_some() != returns_old
                     || displaced
                         .as_ref()
-                        .is_some_and(|res| res.structural_type != ty)
+                        .is_some_and(|result| result.structural_type != ty)
                 {
                     return Err("Alpha structural AccessorScalarAccess contract mismatch".into());
                 }
@@ -445,7 +448,7 @@ impl Selector<'_> {
                         .value_types
                         .binary_search_by_key(rep, |&(id, _)| id)
                         .ok()
-                        .map(|pos| self.value_types[pos].1)
+                        .map(|position| self.value_types[position].1)
                         .ok_or("missing Alpha accessor replacement value type")?;
                     if rep_type.as_checking() != scalar {
                         return Err("Alpha accessor replacement type mismatch".into());
@@ -681,7 +684,7 @@ impl Selector<'_> {
         &mut self,
         place: PlaceId,
         offset: u32,
-        dst: Register,
+        destination: Register,
     ) -> Result<(), String> {
         self.local_address(place)?;
         if offset != 0 {
@@ -690,7 +693,7 @@ impl Selector<'_> {
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }
-        self.code.push(Instruction::Load(dst, SCRATCH));
+        self.code.push(Instruction::Load(destination, SCRATCH));
         Ok(())
     }
 
@@ -698,7 +701,7 @@ impl Selector<'_> {
         &mut self,
         place: PlaceId,
         offset: u32,
-        src: Register,
+        source: Register,
     ) -> Result<(), String> {
         self.local_address(place)?;
         if offset != 0 {
@@ -707,7 +710,7 @@ impl Selector<'_> {
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }
-        self.code.push(Instruction::Store(SCRATCH, src));
+        self.code.push(Instruction::Store(SCRATCH, source));
         Ok(())
     }
 

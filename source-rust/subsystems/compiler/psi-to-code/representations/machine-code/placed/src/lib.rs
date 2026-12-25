@@ -197,7 +197,7 @@ impl PlacedBodyEvidence {
             probe
         } else {
             functions
-                .binary_search_by_key(&machine, |f| f.machine)
+                .binary_search_by_key(&machine, |function| function.machine)
                 .map_err(|_| "no installed branch check for this function")?
         };
         let checked = functions[index]

@@ -744,7 +744,7 @@ fn cached_effect_units() -> &'static MachineEffectUnits {
     static CACHE: std::sync::OnceLock<MachineEffectUnits> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
         let physical = crate::aarch64_physical_register_model_ref();
-        let u = |name: &str| {
+        let unit_slice = |name: &str| {
             physical
                 .view_named(name)
                 .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"))
@@ -752,29 +752,29 @@ fn cached_effect_units() -> &'static MachineEffectUnits {
                 .clone()
                 .into_boxed_slice()
         };
-        let v = |name: &str| {
+        let view_id = |name: &str| {
             physical
                 .view_named(name)
                 .unwrap_or_else(|| panic!("canonical AArch64 model declares {name}"))
                 .id
         };
         MachineEffectUnits {
-            sp_view: v("sp"),
-            x30_view: v("x30"),
-            fpcr: u("fpcr"),
-            nzcv: u("nzcv"),
-            pc: u("pc"),
-            sp: u("sp"),
-            x30: u("x30"),
-            q0: u("q0"),
-            q1: u("q1"),
-            q2: u("q2"),
-            q3: u("q3"),
-            q4: u("q4"),
-            q28: u("q28"),
-            q29: u("q29"),
-            q30: u("q30"),
-            q31: u("q31"),
+            sp_view: view_id("sp"),
+            x30_view: view_id("x30"),
+            fpcr: unit_slice("fpcr"),
+            nzcv: unit_slice("nzcv"),
+            pc: unit_slice("pc"),
+            sp: unit_slice("sp"),
+            x30: unit_slice("x30"),
+            q0: unit_slice("q0"),
+            q1: unit_slice("q1"),
+            q2: unit_slice("q2"),
+            q3: unit_slice("q3"),
+            q4: unit_slice("q4"),
+            q28: unit_slice("q28"),
+            q29: unit_slice("q29"),
+            q30: unit_slice("q30"),
+            q31: unit_slice("q31"),
         }
     })
 }

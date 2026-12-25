@@ -60,9 +60,9 @@ pub(crate) fn retained_fact<'a>(
     let owner = owner.into();
     let (resolved_machine, resolved_owner, resolved_obligation) = match lookup.origins {
         Some(origins) if !origins.is_empty() => match owner {
-            AcceptedObligationOwner::Operation(op) => {
+            AcceptedObligationOwner::Operation(operation) => {
                 let (origin_machine, origin_op, origin_obligation) =
-                    origins.resolve_obligation(machine, op, obligation);
+                    origins.resolve_obligation(machine, operation, obligation);
                 (
                     origin_machine,
                     AcceptedObligationOwner::Operation(origin_op),

@@ -276,8 +276,8 @@ impl TerminalExecution<'_> {
             let guard = provider_bytes
                 .read()
                 .map_err(TerminalInterpretError::ResidentStorage)?;
-            let src = guard.get(..copy_len).ok_or(malformed())?;
-            buffer[dst_offset..dst_offset + copy_len].copy_from_slice(src);
+            let source_slice = guard.get(..copy_len).ok_or(malformed())?;
+            buffer[dst_offset..dst_offset + copy_len].copy_from_slice(source_slice);
         }
         for index in overlapping_indices.into_iter().rev() {
             let removed = self.core_residents.regions.swap_remove(index);
@@ -1736,20 +1736,24 @@ impl TerminalExecution<'_> {
         };
         let residents_arg = structural_arguments.first().ok_or(malformed())?;
         let dest_arg = structural_arguments.get(1).ok_or(malformed())?;
-        let src = scalar_as_u64(self.values.get(src_id).ok_or(malformed())?)?;
-        let dst = scalar_as_u64(self.values.get(dst_id).ok_or(malformed())?)?;
+        let source_address = scalar_as_u64(self.values.get(src_id).ok_or(malformed())?)?;
+        let destination_address = scalar_as_u64(self.values.get(dst_id).ok_or(malformed())?)?;
         let byte_length = scalar_as_u64(self.values.get(byte_length_id).ok_or(malformed())?)?;
         if byte_length > 0 {
-            let src_end = src.checked_add(byte_length).ok_or(malformed())?;
-            let dst_end = dst.checked_add(byte_length).ok_or(malformed())?;
-            if src < dst_end && dst < src_end {
+            let source_end = source_address.checked_add(byte_length).ok_or(malformed())?;
+            let destination_end = destination_address
+                .checked_add(byte_length)
+                .ok_or(malformed())?;
+            if source_address < destination_end && destination_address < source_end {
                 return Err(TerminalInterpretError::ContentTransformationMismatch(
                     "core resident relocate source and destination regions overlap",
                 ));
             }
             let len_usize = usize::try_from(byte_length).map_err(|_| malformed())?;
-            let (src_alloc, src_offset) = self.ensure_core_backing_region(src, byte_length)?;
-            let (dst_alloc, dst_offset) = self.ensure_core_backing_region(dst, byte_length)?;
+            let (src_alloc, src_offset) =
+                self.ensure_core_backing_region(source_address, byte_length)?;
+            let (dst_alloc, dst_offset) =
+                self.ensure_core_backing_region(destination_address, byte_length)?;
             if src_alloc == dst_alloc {
                 let provider_bytes = self
                     .provider_storage
@@ -1803,15 +1807,15 @@ impl TerminalExecution<'_> {
                 .core_residents
                 .cells
                 .iter()
-                .any(|cell| cell.address >= dst && cell.address < dst_end)
+                .any(|cell| cell.address >= destination_address && cell.address < destination_end)
             {
                 return Err(TerminalInterpretError::ContentTransformationMismatch(
                     "core resident relocate destination already contains a live Resident",
                 ));
             }
             for cell in &mut self.core_residents.cells {
-                if cell.address >= src && cell.address < src_end {
-                    cell.address = dst + (cell.address - src);
+                if cell.address >= source_address && cell.address < source_end {
+                    cell.address = destination_address + (cell.address - source_address);
                 }
             }
         }

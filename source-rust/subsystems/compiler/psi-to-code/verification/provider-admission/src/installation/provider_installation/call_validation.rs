@@ -64,11 +64,11 @@ impl<'a, T, K: Ord + Copy> SortedKeyIndex<'a, T, K> {
         let mut entries: Vec<(K, usize)> = items
             .iter()
             .enumerate()
-            .map(|(pos, row)| (key(row), pos))
+            .map(|(row_position, row)| (key(row), row_position))
             .collect();
         if entries.len() > 1 {
-            if !entries.is_sorted_by_key(|&(id, pos)| (id, pos)) {
-                entries.sort_unstable_by_key(|&(id, pos)| (id, pos));
+            if !entries.is_sorted_by_key(|&(id, row_position)| (id, row_position)) {
+                entries.sort_unstable_by_key(|&(id, row_position)| (id, row_position));
             }
             entries.dedup_by_key(|(id, _)| *id);
         }
@@ -80,11 +80,11 @@ impl<'a, T, K: Ord + Copy> SortedKeyIndex<'a, T, K> {
             Self::Direct(items, key) => items
                 .binary_search_by_key(&target, key)
                 .ok()
-                .map(|idx| &items[idx]),
+                .map(|item_index| &items[item_index]),
             Self::Indexed { items, entries } => entries
                 .binary_search_by_key(&target, |(id, _)| *id)
                 .ok()
-                .map(|idx| &items[entries[idx].1]),
+                .map(|entry_index| &items[entries[entry_index].1]),
         }
     }
 }
@@ -110,9 +110,9 @@ impl ClaimMatchTracker {
         }
     }
 
-    fn mark_if_unseen(&mut self, idx: usize) -> bool {
-        if idx < 64 && self.overflow.is_empty() {
-            let bit = 1u64 << idx;
+    fn mark_if_unseen(&mut self, index: usize) -> bool {
+        if index < 64 && self.overflow.is_empty() {
+            let bit = 1u64 << index;
             if self.inline_mask & bit != 0 {
                 return false;
             }
@@ -120,20 +120,22 @@ impl ClaimMatchTracker {
             true
         } else {
             if self.overflow.is_empty() {
-                self.overflow.resize(idx + 1, false);
-                for i in 0..64 {
-                    if self.inline_mask & (1u64 << i) != 0 && i < self.overflow.len() {
-                        self.overflow[i] = true;
+                self.overflow.resize(index + 1, false);
+                for bit_index in 0..64 {
+                    if self.inline_mask & (1u64 << bit_index) != 0
+                        && bit_index < self.overflow.len()
+                    {
+                        self.overflow[bit_index] = true;
                     }
                 }
             }
-            if idx >= self.overflow.len() {
-                self.overflow.resize(idx + 1, false);
+            if index >= self.overflow.len() {
+                self.overflow.resize(index + 1, false);
             }
-            if self.overflow[idx] {
+            if self.overflow[index] {
                 return false;
             }
-            self.overflow[idx] = true;
+            self.overflow[index] = true;
             true
         }
     }

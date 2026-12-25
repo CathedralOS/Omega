@@ -1368,9 +1368,9 @@ impl RecastUseBuckets {
         for &(recast_index, located) in pairs {
             let slot = recast_index as usize;
             if slot < recast_count {
-                let pos = offsets[slot] as usize;
-                points[pos] = located;
-                offsets[slot] = (pos + 1) as u32;
+                let write_index = offsets[slot] as usize;
+                points[write_index] = located;
+                offsets[slot] = (write_index + 1) as u32;
             }
         }
         offsets.copy_within(0..recast_count, 1);

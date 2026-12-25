@@ -180,10 +180,10 @@ impl<'a> DescriptorDataflow<'a> {
                         }
                     };
                     if is_known {
-                        let val = Arc::new(Some(OriginSet::singleton(Origin::Incoming(
+                        let origin_value = Arc::new(Some(OriginSet::singleton(Origin::Incoming(
                             location.clone(),
                         ))));
-                        projected.push((location, val));
+                        projected.push((location, origin_value));
                     } else {
                         has_unknown_projected = true;
                         projected.push((location, Arc::clone(&none)));
@@ -228,8 +228,12 @@ impl<'a> DescriptorDataflow<'a> {
             }
         }
         debug_assert!(independent.windows(2).all(|pair| pair[0].0 < pair[1].0));
-        debug_assert!(indirect.windows(2).all(|w| w[0] < w[1]));
-        debug_assert!(unknown_projected_roots.windows(2).all(|w| w[0] < w[1]));
+        debug_assert!(indirect.windows(2).all(|pair| pair[0] < pair[1]));
+        debug_assert!(
+            unknown_projected_roots
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        );
 
         let state = State {
             slots: Arc::new(super::state::Slots {

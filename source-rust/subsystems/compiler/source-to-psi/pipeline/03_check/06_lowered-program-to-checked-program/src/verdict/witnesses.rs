@@ -103,8 +103,9 @@ fn schedule_witnesses<T: Send>(
     // peak checking memory across concurrent closures.
     const LARGE_WITNESS_BLOCKS: usize = 500;
     let witness_blocks = |witness: &Checked<Elaboration>| {
-        witness.as_ref().map_or(0, |e| {
-            e.module
+        witness.as_ref().map_or(0, |elaboration| {
+            elaboration
+                .module
                 .machines
                 .iter()
                 .map(|machine| machine.blocks.len())
@@ -345,7 +346,7 @@ pub(super) fn witnesses_from_parts<'a>(
             .iter()
             .map(|form| (form.template.arena_index(), form.template.generation()))
             .collect();
-        if templates.len() > 1 && !templates.windows(2).all(|w| w[0] < w[1]) {
+        if templates.len() > 1 && !templates.windows(2).all(|pair| pair[0] < pair[1]) {
             templates.sort_unstable();
             templates.dedup();
         }
@@ -452,7 +453,9 @@ pub(super) fn carried_from_parts<'a>(
                 .flat_map(|member| &member.instances)
                 .map(|instance| instance.machine)
                 .collect();
-            if record_instances.len() > 1 && !record_instances.windows(2).all(|w| w[0] < w[1]) {
+            if record_instances.len() > 1
+                && !record_instances.windows(2).all(|pair| pair[0] < pair[1])
+            {
                 record_instances.sort_unstable();
                 record_instances.dedup();
             }

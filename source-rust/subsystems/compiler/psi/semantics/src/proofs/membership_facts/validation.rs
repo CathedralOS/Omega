@@ -271,7 +271,7 @@ pub(super) fn validate_headers(
                 contract
                     .selected_application
                     .as_ref()
-                    .map(|s| s.realization),
+                    .map(|selection| selection.realization),
                 contract,
                 &contract.result,
             )

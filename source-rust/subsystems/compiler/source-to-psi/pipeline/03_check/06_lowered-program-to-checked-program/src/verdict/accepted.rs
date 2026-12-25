@@ -181,8 +181,8 @@ fn impossible_arms_for<'program>(
     // Schedule machines with the most branches first so tail stragglers
     // start immediately, then restore original machine order.
     let mut order: Vec<usize> = (0..machines.len()).collect();
-    order.sort_unstable_by_key(|&idx| {
-        let (machine_id, branches) = machines[idx];
+    order.sort_unstable_by_key(|&machine_index| {
+        let (machine_id, branches) = machines[machine_index];
         let blocks = elaboration
             .module
             .machine(machine_id)
@@ -192,12 +192,12 @@ fn impossible_arms_for<'program>(
     let searched: Vec<_> = order
         .into_par_iter()
         .with_max_len(1)
-        .map(|idx| (idx, search(machines[idx])))
+        .map(|machine_index| (machine_index, search(machines[machine_index])))
         .collect();
     let mut ordered: Vec<Option<(MachineId, &'program [Branch], &'program [ImpossibleArm])>> =
         vec![None; machines.len()];
-    for (idx, result) in searched {
-        ordered[idx] = result;
+    for (machine_index, result) in searched {
+        ordered[machine_index] = result;
     }
     ordered.into_iter().flatten().collect()
 }

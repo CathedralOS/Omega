@@ -15,14 +15,14 @@ fn elide_one_function(
     offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<OptimizationWorkUsage, Error> {
     let mut usage = OptimizationWorkUsage::default();
-    for i in 1..function.blocks.len() {
+    for block_index in 1..function.blocks.len() {
         charge(
             &mut usage.rule_evaluations,
             budget.rule_evaluations(),
             Axis::RuleEvaluations,
         )?;
-        let next = function.blocks[i].block;
-        let Some(row) = function.blocks[i - 1].instructions.last_mut() else {
+        let next = function.blocks[block_index].block;
+        let Some(row) = function.blocks[block_index - 1].instructions.last_mut() else {
             continue;
         };
         let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref() else {

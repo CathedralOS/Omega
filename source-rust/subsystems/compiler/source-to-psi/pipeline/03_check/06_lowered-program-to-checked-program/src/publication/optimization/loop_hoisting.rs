@@ -490,7 +490,10 @@ pub(super) fn loop_invariant_block_parameters(
     for (param_index, &(block_id, position, formal_id, _)) in param_entries.iter().enumerate() {
         let block_slot = block_index(block_id);
         let arrival_count = incoming_args.arrival_count(block_slot);
-        let expected_preds = graph.predecessors(block_id).map(|p| p.len()).unwrap_or(0);
+        let expected_preds = graph
+            .predecessors(block_id)
+            .map(|predecessors| predecessors.len())
+            .unwrap_or(0);
         let complete_arrivals = arrival_count > 0 && arrival_count == expected_preds;
         if !complete_arrivals {
             param_states[param_index] = ParamSource::Varying;

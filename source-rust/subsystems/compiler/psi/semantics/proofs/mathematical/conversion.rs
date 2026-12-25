@@ -221,8 +221,8 @@ pub fn weak_head_normalize_retaining(
                             let needed = recursor.total_args();
                             if frames.len() >= needed
                                 && levels.len() == recursor.inductive_level_arity as usize + 1
-                                && (frames.len() - needed..frames.len()).all(|i| {
-                                    let (parent, slot) = frames.get(i);
+                                && (frames.len() - needed..frames.len()).all(|frame_index| {
+                                    let (parent, slot) = frames.get(frame_index);
                                     slot == 0 && matches!(arena.node(parent), Term::Apply { .. })
                                 })
                             {
@@ -355,11 +355,11 @@ pub fn weak_head_normalize_retaining(
                     let start = frames.len() - prefix_len;
                     let mut expected_fn = current;
                     let mut chain_ok = true;
-                    for i in (start..frames.len()).rev() {
-                        if let Term::Apply { function, .. } = *arena.node(frames.get(i).0)
+                    for frame_index in (start..frames.len()).rev() {
+                        if let Term::Apply { function, .. } = *arena.node(frames.get(frame_index).0)
                             && function == expected_fn
                         {
-                            expected_fn = frames.get(i).0;
+                            expected_fn = frames.get(frame_index).0;
                         } else {
                             chain_ok = false;
                             break;

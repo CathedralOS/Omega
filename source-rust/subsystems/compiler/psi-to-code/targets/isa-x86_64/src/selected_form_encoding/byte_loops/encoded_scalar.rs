@@ -163,38 +163,42 @@ fn assemble(plan: &[Step]) -> Result<Vec<u8>, Error> {
     for &step in plan {
         offsets.push(bytes.len());
         match step {
-            Step::Zero(r) => append_self_clear(&mut bytes, r),
-            Step::Copy(dst, src) => rr64(&mut bytes, 0x89, src, dst),
-            Step::Or(dst, src) => rr64(&mut bytes, 0x09, src, dst),
-            Step::Compare(l, r) => rr64(&mut bytes, 0x39, r, l),
-            Step::ByteCount(dst, src) => {
-                let prefix = rex(false, dst, 0, src);
-                if prefix != 0x40 || src >= 4 {
+            Step::Zero(reg) => append_self_clear(&mut bytes, reg),
+            Step::Copy(destination, source) => rr64(&mut bytes, 0x89, source, destination),
+            Step::Or(destination, source) => rr64(&mut bytes, 0x09, source, destination),
+            Step::Compare(left, right) => rr64(&mut bytes, 0x39, right, left),
+            Step::ByteCount(destination, source) => {
+                let prefix = rex(false, destination, 0, source);
+                if prefix != 0x40 || source >= 4 {
                     bytes.push(prefix);
                 }
-                bytes.extend([0x0f, 0xb6, modrm(3, dst, src)]);
+                bytes.extend([0x0f, 0xb6, modrm(3, destination, source)]);
             }
-            Step::SignByte(r) => bytes.extend([rex64(r, 0, r), 0x0f, 0xbe, modrm(3, r, r)]),
-            Step::SubOne(r) => bytes.extend([rex64(0, 0, r), 0x83, modrm(3, 5, r), 1]),
-            Step::AddOne(r) => bytes.extend([rex64(0, 0, r), 0x83, modrm(3, 0, r), 1]),
-            Step::ShiftLeft8(r) => bytes.extend([rex64(0, 0, r), 0xc1, modrm(3, 4, r), 8]),
-            Step::ShiftRight8(r) => bytes.extend([rex64(0, 0, r), 0xc1, modrm(3, 5, r), 8]),
-            Step::LoadByte(dst, b, i) => append_indexed_byte_load(&mut bytes, dst, b, i, 0),
-            Step::StoreByte(src, b, i) => {
-                let prefix = rex(false, src, i, b);
-                if prefix != 0x40 || src >= 4 {
+            Step::SignByte(reg) => {
+                bytes.extend([rex64(reg, 0, reg), 0x0f, 0xbe, modrm(3, reg, reg)])
+            }
+            Step::SubOne(reg) => bytes.extend([rex64(0, 0, reg), 0x83, modrm(3, 5, reg), 1]),
+            Step::AddOne(reg) => bytes.extend([rex64(0, 0, reg), 0x83, modrm(3, 0, reg), 1]),
+            Step::ShiftLeft8(reg) => bytes.extend([rex64(0, 0, reg), 0xc1, modrm(3, 4, reg), 8]),
+            Step::ShiftRight8(reg) => bytes.extend([rex64(0, 0, reg), 0xc1, modrm(3, 5, reg), 8]),
+            Step::LoadByte(destination, base, index) => {
+                append_indexed_byte_load(&mut bytes, destination, base, index, 0)
+            }
+            Step::StoreByte(source, base, index) => {
+                let prefix = rex(false, source, index, base);
+                if prefix != 0x40 || source >= 4 {
                     bytes.push(prefix);
                 }
                 bytes.push(0x88);
-                append_indexed_displacement(&mut bytes, src, b, i, 0);
+                append_indexed_displacement(&mut bytes, source, base, index, 0);
             }
-            Step::TestSigned(r, target) => {
-                bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 0, r)]);
+            Step::TestSigned(reg, target) => {
+                bytes.extend([rex64(0, 0, reg), 0xf7, modrm(3, 0, reg)]);
                 bytes.extend(0x100u32.to_le_bytes());
                 push_jmp(&mut bytes, &mut patches, &[0x0f, CC_E], target);
             }
-            Step::ZeroBranch(r, target) => {
-                append_self_test(&mut bytes, r);
+            Step::ZeroBranch(reg, target) => {
+                append_self_test(&mut bytes, reg);
                 push_jmp(&mut bytes, &mut patches, &[0x0f, CC_E], target);
             }
             Step::LessBranch(target) => push_jmp(&mut bytes, &mut patches, &[0x0f, CC_B], target),
@@ -202,8 +206,8 @@ fn assemble(plan: &[Step]) -> Result<Vec<u8>, Error> {
         }
     }
     for (patch_offset, target) in patches {
-        let pos = *offsets.get(target).ok_or(Error::MalformedEncoding)?;
-        let disp = i32::try_from(pos as i64 - (patch_offset as i64 + 4))
+        let position = *offsets.get(target).ok_or(Error::MalformedEncoding)?;
+        let disp = i32::try_from(position as i64 - (patch_offset as i64 + 4))
             .map_err(|_| Error::MalformedEncoding)?;
         bytes[patch_offset..patch_offset + 4].copy_from_slice(&disp.to_le_bytes());
     }

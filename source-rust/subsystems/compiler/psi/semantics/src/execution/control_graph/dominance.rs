@@ -236,7 +236,11 @@ pub(super) fn dominance_forest_rpo_u32_csr(
     if count >= (UNSET - 1) as usize
         || predecessor_offsets.len() != count + 1
         || predecessor_offsets.first().copied() != Some(0)
-        || predecessor_offsets.last().copied().map(|v| v as usize) != Some(predecessors.len())
+        || predecessor_offsets
+            .last()
+            .copied()
+            .map(|offset| offset as usize)
+            != Some(predecessors.len())
         || predecessor_offsets.windows(2).any(|pair| pair[0] > pair[1])
     {
         return None;

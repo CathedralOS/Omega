@@ -102,7 +102,7 @@ fn plain(edge: &SelectedSuccessor) -> bool {
 impl Diamond {
     pub(in crate::auto_vectorize) fn recognize(
         function: &SelectedFunction,
-        cfg: &LoopCfgIndex,
+        control_flow_graph: &LoopCfgIndex,
         branch: &SelectedBlock,
         index: VirtualRegisterId,
     ) -> Option<Self> {
@@ -147,10 +147,12 @@ impl Diamond {
             return None;
         }
         let arm = |id: SelectedBlockId| {
-            if cfg.predecessors.get(id.0 as usize) != Some(&BlockPredecessor::Single(branch.id)) {
+            if control_flow_graph.predecessors.get(id.0 as usize)
+                != Some(&BlockPredecessor::Single(branch.id))
+            {
                 return None;
             }
-            let block = cfg.block(function, id)?;
+            let block = control_flow_graph.block(function, id)?;
             let SelectedTerminator::Jump { successor, .. } = &block.terminator else {
                 return None;
             };

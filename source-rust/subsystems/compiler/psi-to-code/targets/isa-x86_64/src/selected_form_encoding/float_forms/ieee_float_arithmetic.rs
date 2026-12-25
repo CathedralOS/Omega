@@ -166,8 +166,8 @@ enum Op {
     },
 }
 
-const fn op_len(op: Op) -> usize {
-    match op {
+const fn op_len(instruction: Op) -> usize {
+    match instruction {
         Op::AdjustRsp(_) => 5,
         Op::Mxcsr { disp, .. } => {
             if disp == 0 {
@@ -223,8 +223,11 @@ const fn op_len(op: Op) -> usize {
                 5
             }
         }
-        Op::Mov32 { dst, src } => {
-            if src >= 8 || dst >= 8 {
+        Op::Mov32 {
+            dst: destination,
+            src: source,
+        } => {
+            if source >= 8 || destination >= 8 {
                 3
             } else {
                 2
@@ -246,16 +249,16 @@ const fn op_len(op: Op) -> usize {
     }
 }
 
-fn emit_op(bytes: &mut Vec<u8>, op: Op) {
+fn emit_op(bytes: &mut Vec<u8>, instruction: Op) {
     let start = bytes.len();
     let mr = |reg: u8, rm: u8| 0xc0 | ((reg & 7) << 3) | (rm & 7);
-    let opt_rex = |bytes: &mut Vec<u8>, r: u8| {
-        if r != 0x40 {
-            bytes.push(r);
+    let opt_rex = |bytes: &mut Vec<u8>, rex_byte: u8| {
+        if rex_byte != 0x40 {
+            bytes.push(rex_byte);
         }
     };
-    match op {
-        Op::AdjustRsp(d) => bytes.extend([0x48, 0x8d, 0x64, 0x24, d as u8]),
+    match instruction {
+        Op::AdjustRsp(displacement) => bytes.extend([0x48, 0x8d, 0x64, 0x24, displacement as u8]),
         Op::Mxcsr { load, disp } => {
             let ext = if load { 2 } else { 3 };
             bytes.extend([
@@ -268,9 +271,9 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
                 bytes.push(disp);
             }
         }
-        Op::StoreMxcsr(val) => {
+        Op::StoreMxcsr(value) => {
             bytes.extend([0xc7, 0x44, 0x24, 4]);
-            bytes.extend(val.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
         }
         Op::Xfer {
             to_xmm,
@@ -279,16 +282,16 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             gpr,
         } => {
             // VEX.128.66.0F.W0/W1 6E/7E /r: vmovd/vmovq (avoids AVX-SSE transition stall).
-            let op = if to_xmm { 0x6e } else { 0x7e };
+            let opcode = if to_xmm { 0x6e } else { 0x7e };
             if !wide && gpr < 8 {
-                bytes.extend([0xc5, 0xf9, op, mr(xmm, gpr)]);
+                bytes.extend([0xc5, 0xf9, opcode, mr(xmm, gpr)]);
             } else {
                 let b_inv = (!(gpr >> 3) & 1) << 5;
                 bytes.extend([
                     0xc4,
                     0xc1 | b_inv,
                     (u8::from(wide) << 7) | 0x79,
-                    op,
+                    opcode,
                     mr(xmm, gpr),
                 ]);
             }
@@ -302,9 +305,12 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             let pp = if double { 3 } else { 2 };
             bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | pp, opcode, mr(dst, src)]);
         }
-        Op::CvtDq2Pd { dst, src } => {
+        Op::CvtDq2Pd {
+            dst: destination,
+            src: source,
+        } => {
             // VEX.128.F3.0F.WIG E6 /r: vvvv must be 1111 (unused); any other value raises #UD.
-            bytes.extend([0xc5, 0xfa, 0xe6, mr(dst, src)]);
+            bytes.extend([0xc5, 0xfa, 0xe6, mr(destination, source)]);
         }
         Op::AllOnes(xmm) => {
             bytes.extend([0xc5, 0x80 | ((!xmm & 0xf) << 3) | 1, 0x76, mr(xmm, xmm)]);
@@ -334,9 +340,18 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
                 count,
             ]);
         }
-        Op::XorXmm { double, dst, src } => {
+        Op::XorXmm {
+            double,
+            dst: destination,
+            src: source,
+        } => {
             let pp = u8::from(double);
-            bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | pp, 0x57, mr(dst, src)]);
+            bytes.extend([
+                0xc5,
+                0x80 | ((!destination & 0xf) << 3) | pp,
+                0x57,
+                mr(destination, source),
+            ]);
         }
         Op::IntToFloat {
             double,
@@ -359,14 +374,27 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
                 ]);
             }
         }
-        Op::Mov32 { dst, src } => {
-            opt_rex(bytes, 0x40 | ((src >> 3) << 2) | (dst >> 3));
-            bytes.extend([0x89, mr(src, dst)]);
+        Op::Mov32 {
+            dst: destination,
+            src: source,
+        } => {
+            opt_rex(bytes, 0x40 | ((source >> 3) << 2) | (destination >> 3));
+            bytes.extend([0x89, mr(source, destination)]);
         }
-        Op::Mov64 { dst, src } => {
-            bytes.extend([0x48 | ((src >> 3) << 2) | (dst >> 3), 0x89, mr(src, dst)]);
+        Op::Mov64 {
+            dst: destination,
+            src: source,
+        } => {
+            bytes.extend([
+                0x48 | ((source >> 3) << 2) | (destination >> 3),
+                0x89,
+                mr(source, destination),
+            ]);
         }
-        Op::MovA { dst, src } => bytes.extend([0xc5, 0xf9, 0x28, mr(dst, src)]),
+        Op::MovA {
+            dst: destination,
+            src: source,
+        } => bytes.extend([0xc5, 0xf9, 0x28, mr(destination, source)]),
         Op::CmpScalar {
             double,
             pred,
@@ -382,12 +410,20 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
                 pred,
             ]);
         }
-        Op::AndXmm { dst, src } => {
-            bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | 1, 0x54, mr(dst, src)]);
+        Op::AndXmm {
+            dst: destination,
+            src: source,
+        } => {
+            bytes.extend([
+                0xc5,
+                0x80 | ((!destination & 0xf) << 3) | 1,
+                0x54,
+                mr(destination, source),
+            ]);
         }
-        Op::MovImm64 { gpr, val } => {
+        Op::MovImm64 { gpr, val: value } => {
             bytes.extend([0x48 | (gpr >> 3), 0xb8 | (gpr & 7)]);
-            bytes.extend(val.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
         }
         Op::FloatToInt { wide, gpr, xmm } => {
             let r_inv = (!(gpr >> 3) & 1) << 7;
@@ -397,11 +433,24 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
                 bytes.extend([0xc4, r_inv | 0x61, 0xfb, 0x2c, mr(gpr, xmm)]);
             }
         }
-        Op::Sext32 { dst, src } => {
-            bytes.extend([0x48 | ((dst >> 3) << 2) | (src >> 3), 0x63, mr(dst, src)])
-        }
-        Op::OrXmm { dst, src } => {
-            bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | 1, 0xeb, mr(dst, src)]);
+        Op::Sext32 {
+            dst: destination,
+            src: source,
+        } => bytes.extend([
+            0x48 | ((destination >> 3) << 2) | (source >> 3),
+            0x63,
+            mr(destination, source),
+        ]),
+        Op::OrXmm {
+            dst: destination,
+            src: source,
+        } => {
+            bytes.extend([
+                0xc5,
+                0x80 | ((!destination & 0xf) << 3) | 1,
+                0xeb,
+                mr(destination, source),
+            ]);
         }
         Op::ShiftGpr32 { left, gpr, count } => {
             opt_rex(bytes, 0x40 | (gpr >> 3));
@@ -414,18 +463,18 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             count,
         ]),
         Op::RorGpr64 { gpr, count } => bytes.extend([0x48 | (gpr >> 3), 0xc1, mr(1, gpr), count]),
-        Op::CmpImm32 { gpr, val } => {
+        Op::CmpImm32 { gpr, val: value } => {
             opt_rex(bytes, 0x40 | (gpr >> 3));
             bytes.extend([0x81, mr(7, gpr)]);
-            bytes.extend(val.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
         }
-        Op::CmpImm64 { gpr, val } => {
+        Op::CmpImm64 { gpr, val: value } => {
             bytes.extend([0x48 | (gpr >> 3), 0x81, mr(7, gpr)]);
-            bytes.extend(val.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
         }
-        Op::SubImm32 { gpr, val } => {
+        Op::SubImm32 { gpr, val: value } => {
             opt_rex(bytes, 0x40 | (gpr >> 3));
-            bytes.extend([0x83, mr(5, gpr), val]);
+            bytes.extend([0x83, mr(5, gpr), value]);
         }
         Op::Setcc { cc, gpr } => {
             // Always emit REX so `spl`/`bpl`/`sil`/`dil` (regs 4..7) select low-byte
@@ -433,8 +482,8 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             bytes.extend([0x40 | (gpr >> 3), 0x0f, 0x90 | cc, mr(0, gpr)]);
         }
         Op::Movzx8(gpr) => {
-            let hi = gpr >> 3;
-            bytes.extend([0x40 | (hi << 2) | hi, 0x0f, 0xb6, mr(gpr, gpr)]);
+            let high_bit = gpr >> 3;
+            bytes.extend([0x40 | (high_bit << 2) | high_bit, 0x0f, 0xb6, mr(gpr, gpr)]);
         }
         Op::Test64(gpr) => {
             bytes.extend([0x48 | ((gpr >> 3) << 2) | (gpr >> 3), 0x85, mr(gpr, gpr)])
@@ -462,7 +511,7 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             mr(dst, add),
         ]),
     }
-    debug_assert_eq!(bytes.len() - start, op_len(op));
+    debug_assert_eq!(bytes.len() - start, op_len(instruction));
 }
 
 // Fixed-capacity stack buffer of mini-ops used to compute exact branch displacements before emitting bytes.
@@ -479,8 +528,8 @@ impl<const N: usize> OpBuf<N> {
         }
     }
 
-    fn push(&mut self, op: Op) {
-        self.ops[self.len] = op;
+    fn push(&mut self, instruction: Op) {
+        self.ops[self.len] = instruction;
         self.len += 1;
     }
 
@@ -495,12 +544,14 @@ impl<const N: usize> OpBuf<N> {
 }
 
 fn encoded_len(ops: &[Op]) -> i32 {
-    ops.iter().map(|&op| op_len(op) as i32).sum()
+    ops.iter()
+        .map(|&instruction| op_len(instruction) as i32)
+        .sum()
 }
 
 fn emit_slice(bytes: &mut Vec<u8>, ops: &[Op]) {
-    for &op in ops {
-        emit_op(bytes, op);
+    for &instruction in ops {
+        emit_op(bytes, instruction);
     }
 }
 
@@ -511,9 +562,9 @@ fn emit_choose(bytes: &mut Vec<u8>, cc: u8, taken: &[Op], not_taken: &[Op]) {
     emit_slice(bytes, taken);
 }
 
-fn load_bound(gpr: u8, val: u64) -> [Op; 2] {
+fn load_bound(gpr: u8, value: u64) -> [Op; 2] {
     [
-        Op::MovImm64 { gpr, val },
+        Op::MovImm64 { gpr, val: value },
         Op::Xfer {
             to_xmm: true,
             wide: true,
@@ -547,7 +598,7 @@ fn cmp_bound(pred: u8) -> Op {
 // x86-64 only provides signed `vcvtsi2s{s,d}`. When bit 63 is clear (`ns`), we convert directly;
 // otherwise we halve with a sticky LSB `(x >> 1) | (x & 1)`, convert as signed, and double
 // (`vadd{ss,sd} x, x`) so IEEE round-to-nearest-even matches exact `u64` conversion.
-fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, src: u8, res: u8) {
+fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, source: u8, result: u8) {
     emit_slice(
         bytes,
         &[
@@ -555,16 +606,16 @@ fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, src: u8, res: u8) {
                 to_xmm: true,
                 wide: true,
                 xmm: LEFT,
-                gpr: src,
+                gpr: source,
             },
-            Op::Test64(src),
+            Op::Test64(source),
         ],
     );
     let low = [Op::IntToFloat {
         double,
         wide: true,
         xmm: LEFT,
-        gpr: src,
+        gpr: source,
     }];
     let high = [
         Op::MovA {
@@ -596,13 +647,13 @@ fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, src: u8, res: u8) {
             to_xmm: false,
             wide: true,
             xmm: LEFT,
-            gpr: res,
+            gpr: result,
         },
         Op::IntToFloat {
             double,
             wide: true,
             xmm: LEFT,
-            gpr: res,
+            gpr: result,
         },
         Op::Scalar {
             double,
@@ -618,7 +669,7 @@ fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, src: u8, res: u8) {
             to_xmm: false,
             wide: double,
             xmm: LEFT,
-            gpr: res,
+            gpr: result,
         },
     );
 }
@@ -626,7 +677,7 @@ fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, src: u8, res: u8) {
 // Saturating float-to-`u64` truncation: zeros NaN via `vcmpsd ORD` + `vandpd`, clamps negative
 // inputs to 0, returns `u64::MAX` for values >= `2^64`, and splits `[2^63, 2^64)` by subtracting
 // `2^63`, converting via signed `vcvttsd2si`, and ORing bit 63 back in.
-fn emit_to_u64(bytes: &mut Vec<u8>, res: u8) {
+fn emit_to_u64(bytes: &mut Vec<u8>, result: u8) {
     emit_slice(
         bytes,
         &[
@@ -657,16 +708,16 @@ fn emit_to_u64(bytes: &mut Vec<u8>, res: u8) {
             },
         ],
     );
-    emit_slice(bytes, &load_bound(res, TWO_TO_64));
+    emit_slice(bytes, &load_bound(result, TWO_TO_64));
     emit_op(bytes, cmp_bound(CMP_LE));
-    emit_slice(bytes, &observe_mask(res));
+    emit_slice(bytes, &observe_mask(result));
 
     let low = [Op::FloatToInt {
         wide: true,
-        gpr: res,
+        gpr: result,
         xmm: LEFT,
     }];
-    let [hb0, hb1] = load_bound(res, TWO_TO_63);
+    let [hb0, hb1] = load_bound(result, TWO_TO_63);
     let high = [
         hb0,
         hb1,
@@ -678,14 +729,14 @@ fn emit_to_u64(bytes: &mut Vec<u8>, res: u8) {
         },
         Op::FloatToInt {
             wide: true,
-            gpr: res,
+            gpr: result,
             xmm: LEFT,
         },
         Op::Xfer {
             to_xmm: true,
             wide: true,
             xmm: LEFT,
-            gpr: res,
+            gpr: result,
         },
         Op::AllOnes(RIGHT),
         Op::ShlXmm {
@@ -701,16 +752,16 @@ fn emit_to_u64(bytes: &mut Vec<u8>, res: u8) {
             to_xmm: false,
             wide: true,
             xmm: LEFT,
-            gpr: res,
+            gpr: result,
         },
     ];
-    let [ib0, ib1] = load_bound(res, TWO_TO_63);
-    let [im0, im1] = observe_mask(res);
+    let [ib0, ib1] = load_bound(result, TWO_TO_63);
+    let [im0, im1] = observe_mask(result);
     let in_range_prefix = [ib0, ib1, cmp_bound(CMP_LE), im0, im1];
     let in_range_len =
         encoded_len(&in_range_prefix) + 6 + encoded_len(&low) + 5 + encoded_len(&high);
     let max_op = Op::MovImm64 {
-        gpr: res,
+        gpr: result,
         val: u64::MAX,
     };
 
@@ -721,7 +772,13 @@ fn emit_to_u64(bytes: &mut Vec<u8>, res: u8) {
     emit_op(bytes, max_op);
 }
 
-fn emit_trapping_trunc(bytes: &mut Vec<u8>, double: bool, target: IntCarrier, src: u8, res: u8) {
+fn emit_trapping_trunc(
+    bytes: &mut Vec<u8>,
+    double: bool,
+    target: IntCarrier,
+    source: u8,
+    result: u8,
+) {
     let (min, pred, max) = match target {
         IntCarrier::I8 => (0xc060_2000_0000_0000, CMP_LT, 0x4060_0000_0000_0000),
         IntCarrier::I16 => (0xc0e0_0020_0000_0000, CMP_LT, 0x40e0_0000_0000_0000),
@@ -738,7 +795,7 @@ fn emit_trapping_trunc(bytes: &mut Vec<u8>, double: bool, target: IntCarrier, sr
             to_xmm: true,
             wide: double,
             xmm: LEFT,
-            gpr: src,
+            gpr: source,
         },
     );
     if !double {
@@ -752,20 +809,20 @@ fn emit_trapping_trunc(bytes: &mut Vec<u8>, double: bool, target: IntCarrier, sr
             },
         );
     }
-    emit_slice(bytes, &load_bound(res, min));
+    emit_slice(bytes, &load_bound(result, min));
     emit_op(bytes, cmp_bound(pred));
-    emit_slice(bytes, &observe_mask(res));
+    emit_slice(bytes, &observe_mask(result));
     emit_slice(bytes, &[Op::Jcc(NZ_CC, 2), Op::Crash]);
-    emit_slice(bytes, &load_bound(res, max));
+    emit_slice(bytes, &load_bound(result, max));
     emit_op(bytes, cmp_bound(CMP_LE));
-    emit_slice(bytes, &observe_mask(res));
+    emit_slice(bytes, &observe_mask(result));
     emit_slice(bytes, &[Op::Jcc(ZERO_CC, 2), Op::Crash]);
-    emit_trunc_landed(bytes, target, res);
+    emit_trunc_landed(bytes, target, result);
 }
 
-fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
+fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, result: u8) {
     if target == IntCarrier::U64 {
-        emit_to_u64(bytes, res);
+        emit_to_u64(bytes, result);
         return;
     }
     emit_slice(
@@ -806,7 +863,7 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
                     src: RIGHT,
                 },
             ),
-            Some(v) => emit_slice(bytes, &load_bound(res, v)),
+            Some(bound_value) => emit_slice(bytes, &load_bound(result, bound_value)),
         }
         emit_op(
             bytes,
@@ -817,7 +874,7 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
                 src: RIGHT,
             },
         );
-        emit_slice(bytes, &load_bound(res, max));
+        emit_slice(bytes, &load_bound(result, max));
         emit_slice(
             bytes,
             &[
@@ -829,13 +886,19 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
                 },
                 Op::FloatToInt {
                     wide: target.bits() == 32,
-                    gpr: res,
+                    gpr: result,
                     xmm: LEFT,
                 },
             ],
         );
         if target.is_signed() {
-            emit_op(bytes, Op::Sext32 { dst: res, src: res });
+            emit_op(
+                bytes,
+                Op::Sext32 {
+                    dst: result,
+                    src: result,
+                },
+            );
         }
         return;
     }
@@ -846,7 +909,7 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
     let wide = target.bits() == 64;
     emit_slice(
         bytes,
-        &load_bound(res, if wide { TWO_TO_63 } else { TWO_TO_31 }),
+        &load_bound(result, if wide { TWO_TO_63 } else { TWO_TO_31 }),
     );
     emit_slice(
         bytes,
@@ -854,14 +917,14 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
             cmp_bound(CMP_LE),
             Op::FloatToInt {
                 wide,
-                gpr: res,
+                gpr: result,
                 xmm: LEFT,
             },
             Op::Xfer {
                 to_xmm: true,
                 wide,
                 xmm: LEFT,
-                gpr: res,
+                gpr: result,
             },
             Op::XorXmm {
                 double: true,
@@ -872,12 +935,18 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
                 to_xmm: false,
                 wide,
                 xmm: LEFT,
-                gpr: res,
+                gpr: result,
             },
         ],
     );
     if !wide {
-        emit_op(bytes, Op::Sext32 { dst: res, src: res });
+        emit_op(
+            bytes,
+            Op::Sext32 {
+                dst: result,
+                src: result,
+            },
+        );
     }
 }
 
@@ -887,35 +956,41 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
 // classifier state machine.
 fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
     let double = !form.is_binary32();
-    let (src, res) = (regs[0], regs[1]);
+    let (source, result) = (regs[0], regs[1]);
     let copy_in = if double {
-        Op::Mov64 { dst: res, src }
+        Op::Mov64 {
+            dst: result,
+            src: source,
+        }
     } else {
-        Op::Mov32 { dst: res, src }
+        Op::Mov32 {
+            dst: result,
+            src: source,
+        }
     };
     let shl1 = if double {
         Op::ShiftGpr64 {
             left: true,
-            gpr: res,
+            gpr: result,
             count: 1,
         }
     } else {
         Op::ShiftGpr32 {
             left: true,
-            gpr: res,
+            gpr: result,
             count: 1,
         }
     };
     let shr_exp = if double {
         Op::ShiftGpr64 {
             left: false,
-            gpr: res,
+            gpr: result,
             count: 53,
         }
     } else {
         Op::ShiftGpr32 {
             left: false,
-            gpr: res,
+            gpr: result,
             count: 24,
         }
     };
@@ -927,7 +1002,7 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                     to_xmm: true,
                     wide: double,
                     xmm: LEFT,
-                    gpr: src,
+                    gpr: source,
                 },
                 Op::CmpScalar {
                     double,
@@ -945,7 +1020,7 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                     to_xmm: false,
                     wide: double,
                     xmm: LEFT,
-                    gpr: res,
+                    gpr: result,
                 },
             ],
         ),
@@ -958,14 +1033,14 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                         shl1,
                         shr_exp,
                         Op::CmpImm32 {
-                            gpr: res,
+                            gpr: result,
                             val: 2047,
                         },
                         Op::Setcc {
                             cc: NZ_CC,
-                            gpr: res,
+                            gpr: result,
                         },
-                        Op::Movzx8(res),
+                        Op::Movzx8(result),
                     ],
                 );
             } else {
@@ -975,14 +1050,14 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                         copy_in,
                         shl1,
                         Op::CmpImm32 {
-                            gpr: res,
+                            gpr: result,
                             val: 0xff00_0000,
                         },
                         Op::Setcc {
                             cc: BELOW_CC,
-                            gpr: res,
+                            gpr: result,
                         },
-                        Op::Movzx8(res),
+                        Op::Movzx8(result),
                     ],
                 );
             }
@@ -993,16 +1068,19 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                 copy_in,
                 shl1,
                 shr_exp,
-                Op::SubImm32 { gpr: res, val: 1 },
+                Op::SubImm32 {
+                    gpr: result,
+                    val: 1,
+                },
                 Op::CmpImm32 {
-                    gpr: res,
+                    gpr: result,
                     val: if double { 2046 } else { 254 },
                 },
                 Op::Setcc {
                     cc: BELOW_CC,
-                    gpr: res,
+                    gpr: result,
                 },
-                Op::Movzx8(res),
+                Op::Movzx8(result),
             ],
         ),
         FloatOp::IsInfinite => {
@@ -1013,18 +1091,18 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                         copy_in,
                         shl1,
                         Op::RorGpr64 {
-                            gpr: res,
+                            gpr: result,
                             count: 53,
                         },
                         Op::CmpImm64 {
-                            gpr: res,
+                            gpr: result,
                             val: 2047,
                         },
                         Op::Setcc {
                             cc: ZERO_CC,
-                            gpr: res,
+                            gpr: result,
                         },
-                        Op::Movzx8(res),
+                        Op::Movzx8(result),
                     ],
                 );
             } else {
@@ -1034,14 +1112,14 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                         copy_in,
                         shl1,
                         Op::CmpImm32 {
-                            gpr: res,
+                            gpr: result,
                             val: 0xff00_0000,
                         },
                         Op::Setcc {
                             cc: ZERO_CC,
-                            gpr: res,
+                            gpr: result,
                         },
-                        Op::Movzx8(res),
+                        Op::Movzx8(result),
                     ],
                 );
             }
@@ -1051,9 +1129,9 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
                 shr_exp,
                 Op::Setcc {
                     cc: ZERO_CC,
-                    gpr: res,
+                    gpr: result,
                 },
-                Op::Movzx8(res),
+                Op::Movzx8(result),
             ];
             let skip = encoded_len(&tail) as i8;
             emit_slice(bytes, &[copy_in, shl1, Op::JccShort(ZERO_CC, skip)]);
@@ -1084,19 +1162,19 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
 // pack the sign bit into bit 32.
 fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
     let double = !form.is_binary32();
-    let res = regs[1];
+    let result = regs[1];
     let restore = Op::Xfer {
         to_xmm: false,
         wide: true,
         xmm: LEFT,
-        gpr: res,
+        gpr: result,
     };
     let out = |class: u64| Op::MovImm64 {
-        gpr: res,
+        gpr: result,
         val: class,
     };
-    let mut p = OpBuf::<32>::new();
-    p.extend_from_slice(&[
+    let mut program = OpBuf::<32>::new();
+    program.extend_from_slice(&[
         Op::Xfer {
             to_xmm: true,
             wide: double,
@@ -1106,64 +1184,70 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
         restore,
         Op::ShiftGpr64 {
             left: true,
-            gpr: res,
+            gpr: result,
             count: if double { 1 } else { 33 },
         },
         Op::ShiftGpr64 {
             left: false,
-            gpr: res,
+            gpr: result,
             count: if double { 53 } else { 56 },
         },
-        Op::CmpImm64 { gpr: res, val: 0 },
+        Op::CmpImm64 {
+            gpr: result,
+            val: 0,
+        },
         Op::Jcc(ZERO_CC, 0),
         Op::CmpImm64 {
-            gpr: res,
+            gpr: result,
             val: if double { 2047 } else { 255 },
         },
         Op::Jcc(ZERO_CC, 0),
         out(2),
         Op::Jmp(0),
     ]);
-    let subnormal = p.len;
-    p.extend_from_slice(&[
+    let subnormal = program.len;
+    program.extend_from_slice(&[
         restore,
         Op::ShiftGpr64 {
             left: true,
-            gpr: res,
+            gpr: result,
             count: if double { 1 } else { 33 },
         },
-        Op::Test64(res),
+        Op::Test64(result),
         Op::Jcc(ZERO_CC, 0),
         out(3),
         Op::Jmp(0),
     ]);
-    let zero = p.len;
-    p.extend_from_slice(&[out(4), Op::Jmp(0)]);
-    let nonfinite = p.len;
-    p.extend_from_slice(&[
+    let zero = program.len;
+    program.extend_from_slice(&[out(4), Op::Jmp(0)]);
+    let nonfinite = program.len;
+    program.extend_from_slice(&[
         restore,
         Op::ShiftGpr64 {
             left: true,
-            gpr: res,
+            gpr: result,
             count: if double { 12 } else { 41 },
         },
-        Op::Test64(res),
+        Op::Test64(result),
         Op::Jcc(ZERO_CC, 0),
         out(0),
         Op::Jmp(0),
     ]);
-    let inf = p.len;
-    p.push(out(1));
-    let end = p.len;
+    let inf = program.len;
+    program.push(out(1));
+    let end = program.len;
     if form.operation == FloatOp::Classify {
-        p.extend_from_slice(&[
-            Op::CmpImm64 { gpr: res, val: 0 },
+        program.extend_from_slice(&[
+            Op::CmpImm64 {
+                gpr: result,
+                val: 0,
+            },
             Op::Jcc(ZERO_CC, 0),
             Op::Xfer {
                 to_xmm: true,
                 wide: true,
                 xmm: RIGHT,
-                gpr: res,
+                gpr: result,
             },
             Op::ShrXmm {
                 quad: double,
@@ -1192,7 +1276,7 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
         (zero + 1, end),
         (nonfinite + 3, inf),
         (nonfinite + 5, end),
-        (end + 1, p.len),
+        (end + 1, program.len),
     ];
     let branch_count = if form.operation == FloatOp::Classify {
         9
@@ -1200,13 +1284,13 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
         8
     };
     let mut offsets = [0usize; 33];
-    for (i, &op) in p.as_slice().iter().enumerate() {
-        offsets[i + 1] = offsets[i] + op_len(op);
+    for (instruction_index, &instruction) in program.as_slice().iter().enumerate() {
+        offsets[instruction_index + 1] = offsets[instruction_index] + op_len(instruction);
     }
     for &(br, dst) in &branches[..branch_count] {
         let disp = (offsets[dst] as i64 - offsets[br + 1] as i64) as i32;
-        match &mut p.ops[br] {
-            Op::Jmp(d) | Op::Jcc(_, d) => *d = disp,
+        match &mut program.ops[br] {
+            Op::Jmp(displacement) | Op::Jcc(_, displacement) => *displacement = disp,
             Op::AdjustRsp(_)
             | Op::Mxcsr { .. }
             | Op::StoreMxcsr(_)
@@ -1241,8 +1325,8 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
             | Op::Fma { .. } => unreachable!(),
         }
     }
-    bytes.reserve(offsets[p.len]);
-    emit_slice(bytes, p.as_slice());
+    bytes.reserve(offsets[program.len]);
+    emit_slice(bytes, program.as_slice());
 }
 
 // Wraps one scalar arithmetic op in a temporary directed-rounding MXCSR state.
@@ -1281,7 +1365,7 @@ fn emit_program(
     regs: &[u8],
 ) -> Result<(), Error> {
     let double = !form.is_binary32();
-    let res = regs[form.operand_count()];
+    let result = regs[form.operand_count()];
     let mv_in = |gpr, xmm, wide| Op::Xfer {
         to_xmm: true,
         wide,
@@ -1292,10 +1376,10 @@ fn emit_program(
         to_xmm: false,
         wide: double,
         xmm: LEFT,
-        gpr: res,
+        gpr: result,
     };
-    let in_place = |d, opcode| Op::Scalar {
-        double: d,
+    let in_place = |is_double, opcode| Op::Scalar {
+        double: is_double,
         opcode,
         dst: LEFT,
         src: LEFT,
@@ -1349,8 +1433,8 @@ fn emit_program(
                 mul: RIGHT,
                 add: ADDEND,
             };
-            if let Some(r) = form.operation.rounding_direction() {
-                emit_slice(bytes, &mxcsr_envelope(r, fma));
+            if let Some(rounding) = form.operation.rounding_direction() {
+                emit_slice(bytes, &mxcsr_envelope(rounding, fma));
             } else {
                 emit_op(bytes, fma);
             }
@@ -1364,7 +1448,7 @@ fn emit_program(
         FloatOp::Classify => emit_classify_program(bytes, form, regs),
         FloatOp::Compare(cmp) => {
             use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
-            let (l, r, pred) = match cmp {
+            let (left_reg, right_reg, pred) = match cmp {
                 Rel::Equal => (regs[0], regs[1], CMP_EQ),
                 Rel::NotEqual => (regs[0], regs[1], CMP_NE),
                 Rel::Less => (regs[0], regs[1], CMP_LT),
@@ -1375,8 +1459,8 @@ fn emit_program(
             emit_slice(
                 bytes,
                 &[
-                    mv_in(l, LEFT, double),
-                    mv_in(r, RIGHT, double),
+                    mv_in(left_reg, LEFT, double),
+                    mv_in(right_reg, RIGHT, double),
                     Op::CmpScalar {
                         double,
                         pred,
@@ -1449,17 +1533,17 @@ fn emit_program(
         FloatOp::TruncateToInteger {
             target,
             domain: IeeeFloatToIntegerDomain::Trapping,
-        } => emit_trapping_trunc(bytes, double, target, regs[0], res),
+        } => emit_trapping_trunc(bytes, double, target, regs[0], result),
         FloatOp::TruncateToInteger { target, .. } => {
             emit_op(bytes, mv_in(regs[0], LEFT, double));
             if !double {
                 emit_op(bytes, in_place(false, 0x5a));
             }
-            emit_trunc_landed(bytes, target, res);
+            emit_trunc_landed(bytes, target, result);
         }
-        FloatOp::FromInteger(IntCarrier::U64) => emit_from_u64(bytes, double, regs[0], res),
-        FloatOp::FromInteger(src) if src.bits() < 32 => {
-            let shift = (32 - src.bits()) as u8;
+        FloatOp::FromInteger(IntCarrier::U64) => emit_from_u64(bytes, double, regs[0], result),
+        FloatOp::FromInteger(source_carrier) if source_carrier.bits() < 32 => {
+            let shift = (32 - source_carrier.bits()) as u8;
             emit_slice(
                 bytes,
                 &[
@@ -1471,7 +1555,7 @@ fn emit_program(
                     },
                     Op::ShrXmm {
                         quad: false,
-                        arith: src.is_signed(),
+                        arith: source_carrier.is_signed(),
                         xmm: LEFT,
                         count: shift,
                     },
@@ -1486,28 +1570,28 @@ fn emit_program(
             }
             emit_op(bytes, mv_out);
         }
-        FloatOp::FromInteger(src) if !src.is_signed() => emit_slice(
+        FloatOp::FromInteger(source_carrier) if !source_carrier.is_signed() => emit_slice(
             bytes,
             &[
                 Op::Mov32 {
-                    dst: res,
+                    dst: result,
                     src: regs[0],
                 },
                 Op::IntToFloat {
                     double,
                     wide: true,
                     xmm: LEFT,
-                    gpr: res,
+                    gpr: result,
                 },
                 mv_out,
             ],
         ),
-        FloatOp::FromInteger(src) => emit_slice(
+        FloatOp::FromInteger(source_carrier) => emit_slice(
             bytes,
             &[
                 Op::IntToFloat {
                     double,
-                    wide: src.bits() == 64,
+                    wide: source_carrier.bits() == 64,
                     xmm: LEFT,
                     gpr: regs[0],
                 },
@@ -1633,9 +1717,9 @@ pub(crate) fn encode(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (r, count) = regs(physical, form, alternative, operands)?;
+    let (registers, count) = regs(physical, form, alternative, operands)?;
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes: canonical(form, &r[..count])?,
+        bytes: canonical(form, &registers[..count])?,
         footprint: footprint(form, operands),
     })
 }
@@ -1647,8 +1731,8 @@ pub(crate) fn validate(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (r, count) = regs(physical, form, alternative, operands)?;
-    if bytes != canonical(form, &r[..count])? {
+    let (registers, count) = regs(physical, form, alternative, operands)?;
+    if bytes != canonical(form, &registers[..count])? {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {

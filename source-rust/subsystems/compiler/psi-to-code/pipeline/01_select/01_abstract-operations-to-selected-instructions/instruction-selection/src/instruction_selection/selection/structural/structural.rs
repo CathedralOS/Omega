@@ -206,13 +206,13 @@ impl Transport {
             self.slot_index.clear();
             self.slot_index.resize(new_len, u32::MAX);
             let mask = new_len - 1;
-            for (pos, existing) in self.slots.iter().enumerate() {
+            for (slot_index, existing) in self.slots.iter().enumerate() {
                 let mut bucket = (hash_outgoing_slot_id(existing.id) as usize) & mask;
                 while self.slot_index[bucket] != u32::MAX {
                     bucket = (bucket + 1) & mask;
                 }
                 self.slot_index[bucket] =
-                    u32::try_from(pos).expect("outgoing slot index fits in u32");
+                    u32::try_from(slot_index).expect("outgoing slot index fits in u32");
             }
             return;
         }

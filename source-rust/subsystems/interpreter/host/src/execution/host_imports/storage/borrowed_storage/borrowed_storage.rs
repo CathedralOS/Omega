@@ -119,10 +119,10 @@ impl FlatCoordSpans {
         };
         if !self
             .spans
-            .is_sorted_by(|a, b| span_slice(a) <= span_slice(b))
+            .is_sorted_by(|left, right| span_slice(left) <= span_slice(right))
         {
             self.spans
-                .sort_unstable_by(|a, b| span_slice(a).cmp(span_slice(b)));
+                .sort_unstable_by(|left, right| span_slice(left).cmp(span_slice(right)));
         }
     }
 
@@ -303,7 +303,7 @@ impl<'layout> CapturedStorage<'layout> {
             return Err(invalid_operands());
         };
         let compact_array = layout.and_then(CompactScalarArray::from_layout);
-        if let Some(arr) = compact_array {
+        if let Some(array_spec) = compact_array {
             let TerminalBoundaryStorageBuffer::Structural(buffer) = buffer else {
                 return Err(invalid_operands());
             };
@@ -332,7 +332,7 @@ impl<'layout> CapturedStorage<'layout> {
                     return Err(invalid_operands());
                 };
                 let index = usize::try_from(*raw_index).map_err(|_| invalid_operands())?;
-                if index >= arr.length {
+                if index >= array_spec.length {
                     return Err(invalid_operands());
                 }
                 let TerminalStorageContents::Scalar {
@@ -342,14 +342,15 @@ impl<'layout> CapturedStorage<'layout> {
                 else {
                     return Err(invalid_operands());
                 };
-                if stored_scalar != arr.stored_scalar || scalar.scalar_type() != arr.logical_scalar
+                if stored_scalar != array_spec.stored_scalar
+                    || scalar.scalar_type() != array_spec.logical_scalar
                 {
                     return Err(invalid_operands());
                 }
-                let offset = index * arr.elem_bytes;
-                let end = offset + arr.elem_bytes;
+                let offset = index * array_spec.elem_bytes;
+                let end = offset + array_spec.elem_bytes;
                 let raw = encode(scalar.clone(), stored_scalar)?;
-                bytes[offset..end].copy_from_slice(&raw[..arr.elem_bytes]);
+                bytes[offset..end].copy_from_slice(&raw[..array_spec.elem_bytes]);
                 covered.push((offset, end));
             }
             if !covered.is_sorted() {
@@ -371,7 +372,7 @@ impl<'layout> CapturedStorage<'layout> {
                 covered,
                 cells: Vec::new(),
                 layout,
-                compact_array: Some(arr),
+                compact_array: Some(array_spec),
                 captured_paths: FlatCoordSpans::default(),
                 primitive_byte_root: false,
             });
@@ -558,11 +559,11 @@ impl<'layout> CapturedStorage<'layout> {
         if self.primitive_byte_root && offset == 0 {
             return Ok(Vec::new());
         }
-        if let Some(arr) = self.compact_array {
-            if arr.elem_bytes == 1
-                && arr.logical_scalar == arr.stored_scalar
-                && matches!(arr.logical_scalar, ScalarType::Integer(word) if word.bits() == Some(8) && !word.is_address())
-                && offset < arr.length
+        if let Some(array_spec) = self.compact_array {
+            if array_spec.elem_bytes == 1
+                && array_spec.logical_scalar == array_spec.stored_scalar
+                && matches!(array_spec.logical_scalar, ScalarType::Integer(word) if word.bits() == Some(8) && !word.is_address())
+                && offset < array_spec.length
                 && covered_range_coalesced(&self.covered, offset, offset + 1)
             {
                 return Ok(vec![Path::FixedIndex(offset as u64)]);
@@ -608,26 +609,26 @@ impl<'layout> CapturedStorage<'layout> {
         let TerminalBoundaryStorageBuffer::Structural(buffer) = buffer else {
             return Err(invalid_operands());
         };
-        if let Some(arr) = self.compact_array {
-            let total_bytes = arr.length * arr.elem_bytes;
+        if let Some(array_spec) = self.compact_array {
+            let total_bytes = array_spec.length * array_spec.elem_bytes;
             if !covered_range_coalesced_with_prefix(&self.covered, written, 0, total_bytes) {
                 return Err(TerminalEffectRejection::new(
                     "new active case has bytes neither supplied nor validly retained",
                 ));
             }
-            let mut values = Vec::with_capacity(arr.length);
-            for index in 0..arr.length {
-                let offset = index * arr.elem_bytes;
-                let end = offset + arr.elem_bytes;
+            let mut values = Vec::with_capacity(array_spec.length);
+            for index in 0..array_spec.length {
+                let offset = index * array_spec.elem_bytes;
+                let end = offset + array_spec.elem_bytes;
                 values.push(TerminalBoundaryStorageValue {
                     path: vec![Path::FixedIndex(index as u64)],
                     contents: TerminalStorageContents::Scalar {
                         value: decode(
                             self.bytes.get(offset..end).ok_or_else(invalid_operands)?,
-                            arr.stored_scalar,
-                            arr.logical_scalar,
+                            array_spec.stored_scalar,
+                            array_spec.logical_scalar,
                         )?,
-                        stored_scalar: arr.stored_scalar,
+                        stored_scalar: array_spec.stored_scalar,
                     },
                 });
             }

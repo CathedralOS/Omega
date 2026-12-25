@@ -10,7 +10,7 @@ fn text(module: &TerminalModule, id: TerminalIdentityIndex) -> Report<&str> {
     module
         .identities
         .text(id)
-        .filter(|s| !s.is_empty())
+        .filter(|text| !text.is_empty())
         .ok_or("activation has an absent type or declaration identity")
 }
 
@@ -63,11 +63,11 @@ fn signature(
                 false,
             ),
             BoundaryParameterKind::Structural => {
-                let p = structural.next().ok_or("worker lost a structural input")?;
+                let parameter = structural.next().ok_or("worker lost a structural input")?;
                 (
-                    TerminalTaskValueType::Structural(p.structural_type),
+                    TerminalTaskValueType::Structural(parameter.structural_type),
                     matches!(
-                        p.access,
+                        parameter.access,
                         StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
                     ),
                 )
@@ -178,8 +178,8 @@ pub fn caller_demand(
         .ok_or("prepared worker has no checked body header")?;
     let prepare = module
         .boundary_machine(entry.preparation)
-        .and_then(|b| b.declaration.as_ref())
-        .and_then(|d| d.source.specialization.as_ref())
+        .and_then(|boundary| boundary.declaration.as_ref())
+        .and_then(|declaration| declaration.source.specialization.as_ref())
         .ok_or("preparation has no closed application")?;
     let (signature_arguments, signature_outcome) = signature(root)?;
     let root_frame = frame_id(module, root)?;
@@ -215,10 +215,10 @@ pub fn caller_demand(
         // without shifting the vector.
         let mut frontiers = vec![Vec::new()];
         for block in &body.blocks {
-            for op in &block.operations {
-                if let Some(call) = op.declared_invocation() {
+            for operation in &block.operations {
+                if let Some(call) = operation.declared_invocation() {
                     child(module, call.callee, &mut children)?;
-                } else if let OperationKind::CallMachine { contract, .. } = op.kind {
+                } else if let OperationKind::CallMachine { contract, .. } = operation.kind {
                     // Every actual machine value must resolve to a descriptor in
                     // this closed catalog under this exact contract. Size for
                     // all constructible alternatives, even when the argument
@@ -235,13 +235,13 @@ pub fn caller_demand(
                         );
                     }
                 }
-                let Some(crossing) = op.suspension_crossing else {
+                let Some(crossing) = operation.suspension_crossing else {
                     continue;
                 };
-                let key = (op.id, crossing);
+                let key = (operation.id, crossing);
                 let plans = &module.execution.suspension_call_plans;
                 let index = plans
-                    .binary_search_by_key(&key, |p| (p.operation, p.crossing))
+                    .binary_search_by_key(&key, |plan| (plan.operation, plan.crossing))
                     .map_err(|_| "prepared frame lost its suspension plan")?;
                 let plan = &plans[index];
                 report.bytes(&suspension_frontier_commitment(&module.identities, plan));
@@ -302,18 +302,18 @@ pub fn caller_demand(
         frontiers[0] = if id == root.id {
             signature_arguments
                 .iter()
-                .map(|v| TerminalTaskResidentValue {
-                    value_type: v.value_type,
-                    normalized_identity: v.normalized_identity,
+                .map(|value| TerminalTaskResidentValue {
+                    value_type: value.value_type,
+                    normalized_identity: value.normalized_identity,
                 })
                 .collect()
         } else {
             let (inputs, _) = signature(body)?;
             inputs
                 .into_iter()
-                .map(|v| TerminalTaskResidentValue {
-                    value_type: v.value_type,
-                    normalized_identity: v.normalized_identity,
+                .map(|value| TerminalTaskResidentValue {
+                    value_type: value.value_type,
+                    normalized_identity: value.normalized_identity,
                 })
                 .collect()
         };
@@ -341,8 +341,11 @@ pub fn caller_demand(
     {
         return Err("prepared frames repeat a frame identity");
     }
-    crossings.sort_unstable_by_key(|c| c.identity);
-    if crossings.windows(2).any(|c| c[0].identity == c[1].identity) {
+    crossings.sort_unstable_by_key(|crossing| crossing.identity);
+    if crossings
+        .windows(2)
+        .any(|pair| pair[0].identity == pair[1].identity)
+    {
         return Err("prepared frames repeat a suspension occurrence");
     }
     Ok(TerminalTaskActivationDemand {

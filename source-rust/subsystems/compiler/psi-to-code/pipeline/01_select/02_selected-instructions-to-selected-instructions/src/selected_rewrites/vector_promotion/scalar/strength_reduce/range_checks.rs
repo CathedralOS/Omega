@@ -91,54 +91,63 @@ pub(super) const fn stay_bound_for_cmp_branch(
 ) -> Option<BoundKind> {
     match (signed, shared_is_less) {
         (false, true) => match integer_value_to_u64(immediate) {
-            Some(v) => Some(BoundKind::UnsignedLo(v)),
+            Some(bound) => Some(BoundKind::UnsignedLo(bound)),
             None => None,
         },
         (false, false) => match integer_value_to_u64(immediate) {
-            Some(v) => Some(BoundKind::UnsignedHiExcl(v)),
+            Some(bound) => Some(BoundKind::UnsignedHiExcl(bound)),
             None => None,
         },
         (true, true) => match integer_value_to_i64(immediate) {
-            Some(v) => Some(BoundKind::SignedLo(v)),
+            Some(bound) => Some(BoundKind::SignedLo(bound)),
             None => None,
         },
         (true, false) => match integer_value_to_i64(immediate) {
-            Some(v) => Some(BoundKind::SignedHiExcl(v)),
+            Some(bound) => Some(BoundKind::SignedHiExcl(bound)),
             None => None,
         },
     }
 }
 
-pub(super) fn same_edge_bindings(a: &[SelectedValueBinding], b: &[SelectedValueBinding]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b.iter()).all(|(x, y)| {
-            x.transport == y.transport
-                && x.semantic.parameter == y.semantic.parameter
-                && x.semantic.scalar_type == y.semantic.scalar_type
-        })
+pub(super) fn same_edge_bindings(
+    left: &[SelectedValueBinding],
+    right: &[SelectedValueBinding],
+) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right.iter())
+            .all(|(left_binding, right_binding)| {
+                left_binding.transport == right_binding.transport
+                    && left_binding.semantic.parameter == right_binding.semantic.parameter
+                    && left_binding.semantic.scalar_type == right_binding.semantic.scalar_type
+            })
 }
 
 /// Combines two range bounds into `(lo, width)` representing `lo <= x < lo + width`,
 /// verifiable as `(x.wrapping_sub(lo)) < width` unsigned, when `lo` and `width`
 /// both fit in `1..=4095`.
-pub(super) const fn combine_half_open_range(a: BoundKind, b: BoundKind) -> Option<(u64, u64)> {
-    match (a, b) {
-        (BoundKind::UnsignedLo(lo), BoundKind::UnsignedHiExcl(hi))
-        | (BoundKind::UnsignedHiExcl(hi), BoundKind::UnsignedLo(lo)) => {
-            if lo >= 1 && lo <= 4095 && hi > lo {
-                let width = hi - lo;
+pub(super) const fn combine_half_open_range(
+    first: BoundKind,
+    second: BoundKind,
+) -> Option<(u64, u64)> {
+    match (first, second) {
+        (BoundKind::UnsignedLo(lower), BoundKind::UnsignedHiExcl(upper))
+        | (BoundKind::UnsignedHiExcl(upper), BoundKind::UnsignedLo(lower)) => {
+            if lower >= 1 && lower <= 4095 && upper > lower {
+                let width = upper - lower;
                 if width >= 1 && width <= 4095 {
-                    return Some((lo, width));
+                    return Some((lower, width));
                 }
             }
             None
         }
-        (BoundKind::SignedLo(lo), BoundKind::SignedHiExcl(hi))
-        | (BoundKind::SignedHiExcl(hi), BoundKind::SignedLo(lo)) => {
-            if lo >= 1 && lo <= 4095 && hi > lo {
-                let width = (hi as u64) - (lo as u64);
+        (BoundKind::SignedLo(lower), BoundKind::SignedHiExcl(upper))
+        | (BoundKind::SignedHiExcl(upper), BoundKind::SignedLo(lower)) => {
+            if lower >= 1 && lower <= 4095 && upper > lower {
+                let width = (upper as u64) - (lower as u64);
                 if width >= 1 && width <= 4095 {
-                    return Some((lo as u64, width));
+                    return Some((lower as u64, width));
                 }
             }
             None
@@ -217,14 +226,14 @@ pub(super) fn can_assign_folded_fallthrough(
         if cursor == NO_FALLTHROUGH {
             return true;
         }
-        let cur = cursor as usize;
-        if cur == b1_idx {
+        let current_index = cursor as usize;
+        if current_index == b1_idx {
             return false;
         }
-        if cur == b2_idx {
+        if current_index == b2_idx {
             return true;
         }
-        cursor = fallthrough_next[cur];
+        cursor = fallthrough_next[current_index];
     }
     false
 }
@@ -258,7 +267,10 @@ pub(super) fn fold_branch_range_checks(
     if function.blocks.len() < 2
         || !function.blocks.iter().any(|block| {
             matches!(
-                block.instructions.last().map(|i| &i.kind),
+                block
+                    .instructions
+                    .last()
+                    .map(|instruction| &instruction.kind),
                 Some(SelectedInstructionKind::CompareI64Immediate { .. })
             ) && decompose_cmp_branch(&block.terminator).is_some()
         })
@@ -309,7 +321,7 @@ pub(super) fn fold_branch_range_checks(
                 positions
                     .binary_search_by_key(&id, |(block_id, _)| *block_id)
                     .ok()
-                    .map(|pos| positions[pos].1)
+                    .map(|position| positions[position].1)
             } else {
                 let mut low = 0usize;
                 let mut high = blocks.len();
@@ -332,7 +344,7 @@ pub(super) fn fold_branch_range_checks(
         let mut pred_counts = vec![0usize; block_count];
         let mut fallthrough_next: Vec<u32> = vec![NO_FALLTHROUGH; block_count];
         let mut fallthrough_pred_counts = vec![0usize; block_count];
-        for (idx, block) in function.blocks.iter().enumerate() {
+        for (block_index, block) in function.blocks.iter().enumerate() {
             for succ in terminator_successors(&block.terminator) {
                 if let Some(succ_idx) =
                     lookup_block_pos(&function.blocks, sorted_positions.as_deref(), succ.block)
@@ -346,7 +358,7 @@ pub(super) fn fold_branch_range_checks(
                 && let Ok(ft_u32) = u32::try_from(ft_idx)
                 && ft_u32 != NO_FALLTHROUGH
             {
-                fallthrough_next[idx] = ft_u32;
+                fallthrough_next[block_index] = ft_u32;
                 fallthrough_pred_counts[ft_idx] += 1;
             }
         }
@@ -380,7 +392,7 @@ pub(super) fn fold_branch_range_checks(
             {
                 continue;
             }
-            let x = cmp1.operands[0].virtual_register;
+            let tested_register = cmp1.operands[0].virtual_register;
             let Some(v1) = decompose_cmp_branch(&function.blocks[b1_idx].terminator) else {
                 continue;
             };
@@ -425,7 +437,7 @@ pub(super) fn fold_branch_range_checks(
                 };
                 if cmp2.operands.len() != 1
                     || cmp2.operands[0].access != RegisterOperandAccess::Use
-                    || cmp2.operands[0].virtual_register != x
+                    || cmp2.operands[0].virtual_register != tested_register
                     || cmp2.operands[0].fixed_view.is_some()
                     || cmp2.operands[0].tied_to.is_some()
                     || cmp2.operands[0].early_clobber
@@ -473,7 +485,7 @@ pub(super) fn fold_branch_range_checks(
                     else {
                         continue;
                     };
-                    let Some((lo, width)) = combine_half_open_range(bound1, bound2) else {
+                    let Some((lower, width)) = combine_half_open_range(bound1, bound2) else {
                         continue;
                     };
                     let mut candidate_cmp_prov = cmp1.provenance.clone();
@@ -497,9 +509,13 @@ pub(super) fn fold_branch_range_checks(
                                 data.edges.push(edge);
                             }
                         }
-                        for w in fall1.work.iter().chain(shared2.work.iter()) {
-                            if !data.work.iter().any(|existing| existing.site == w.site) {
-                                data.work.push(*w);
+                        for work_item in fall1.work.iter().chain(shared2.work.iter()) {
+                            if !data
+                                .work
+                                .iter()
+                                .any(|existing| existing.site == work_item.site)
+                            {
+                                data.work.push(*work_item);
                             }
                         }
                         data.edges.sort();
@@ -548,7 +564,7 @@ pub(super) fn fold_branch_range_checks(
                         b2_idx,
                         shared_was_taken,
                         new_ft_idx,
-                        lo,
+                        lower,
                         width,
                         shared1.clone(),
                         other2.clone(),
@@ -566,7 +582,7 @@ pub(super) fn fold_branch_range_checks(
                 b2_idx,
                 shared_was_taken,
                 new_ft_idx,
-                lo,
+                lower,
                 width,
                 shared_succ,
                 other_succ,
@@ -589,10 +605,10 @@ pub(super) fn fold_branch_range_checks(
                 .push(SelectedInstruction {
                     id: sub_id,
                     kind: SelectedInstructionKind::WrappingSubtractI64Immediate {
-                        immediate: IntegerValue::Unsigned(u128::from(lo)),
+                        immediate: IntegerValue::Unsigned(u128::from(lower)),
                     },
                     constraint: keys.subtract_i64_immediate,
-                    operands: make_operands(sub_row, &[x, tmp_vreg]).into(),
+                    operands: make_operands(sub_row, &[tested_register, tmp_vreg]).into(),
                     implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
                     implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
                     clobbers: (sub_row.clobbers.as_slice()).into(),
@@ -663,7 +679,7 @@ pub(super) fn fold_branch_range_checks(
             .blocks
             .iter()
             .enumerate()
-            .filter(|&(idx, _)| !dead_blocks[idx])
+            .filter(|&(block_index, _)| !dead_blocks[block_index])
             .map(|(_, block)| block.clone())
             .collect();
         function.blocks = SelectedBlocks::from(kept);
@@ -683,29 +699,29 @@ pub(super) fn true_bound_for_select_cond(
             Some(BoundKind::UnsignedLo(integer_value_to_u64(immediate)?))
         }
         SelectI64Condition::U64GreaterThan => {
-            let v = integer_value_to_u64(immediate)?.checked_add(1)?;
-            Some(BoundKind::UnsignedLo(v))
+            let bound = integer_value_to_u64(immediate)?.checked_add(1)?;
+            Some(BoundKind::UnsignedLo(bound))
         }
         SelectI64Condition::U64LessThan => {
             Some(BoundKind::UnsignedHiExcl(integer_value_to_u64(immediate)?))
         }
         SelectI64Condition::U64LessOrEqual => {
-            let v = integer_value_to_u64(immediate)?.checked_add(1)?;
-            Some(BoundKind::UnsignedHiExcl(v))
+            let bound = integer_value_to_u64(immediate)?.checked_add(1)?;
+            Some(BoundKind::UnsignedHiExcl(bound))
         }
         SelectI64Condition::I64GreaterOrEqual => {
             Some(BoundKind::SignedLo(integer_value_to_i64(immediate)?))
         }
         SelectI64Condition::I64GreaterThan => {
-            let v = integer_value_to_i64(immediate)?.checked_add(1)?;
-            Some(BoundKind::SignedLo(v))
+            let bound = integer_value_to_i64(immediate)?.checked_add(1)?;
+            Some(BoundKind::SignedLo(bound))
         }
         SelectI64Condition::I64LessThan => {
             Some(BoundKind::SignedHiExcl(integer_value_to_i64(immediate)?))
         }
         SelectI64Condition::I64LessOrEqual => {
-            let v = integer_value_to_i64(immediate)?.checked_add(1)?;
-            Some(BoundKind::SignedHiExcl(v))
+            let bound = integer_value_to_i64(immediate)?.checked_add(1)?;
+            Some(BoundKind::SignedHiExcl(bound))
         }
         SelectI64Condition::Equal | SelectI64Condition::NotEqual => None,
     }
@@ -796,34 +812,34 @@ pub(super) fn fold_select_range_checks(
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) && (op.virtual_register.0 as usize) < use_counts.len()
+                ) && (operand.virtual_register.0 as usize) < use_counts.len()
                 {
-                    use_counts[op.virtual_register.0 as usize] += 1;
+                    use_counts[operand.virtual_register.0 as usize] += 1;
                 }
             }
         }
         let term_inst = terminator_instruction(&block.terminator);
-        for op in &term_inst.operands {
+        for operand in &term_inst.operands {
             if matches!(
-                op.access,
+                operand.access,
                 RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-            ) && (op.virtual_register.0 as usize) < use_counts.len()
+            ) && (operand.virtual_register.0 as usize) < use_counts.len()
             {
-                use_counts[op.virtual_register.0 as usize] += 1;
+                use_counts[operand.virtual_register.0 as usize] += 1;
             }
         }
         for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, v| {
+            successor_registers(succ, |role, register| {
                 if matches!(
                     role,
                     EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                ) && (v.0 as usize) < use_counts.len()
+                ) && (register.0 as usize) < use_counts.len()
                 {
-                    use_counts[v.0 as usize] += 1;
+                    use_counts[register.0 as usize] += 1;
                 }
             });
         }
@@ -876,14 +892,15 @@ pub(super) fn fold_select_range_checks(
             BoundKind,
         )> = None;
 
-        for i in 0..len {
-            let inst = &function.blocks[block_idx].instructions[i];
+        for inst_index in 0..len {
+            let inst = &function.blocks[block_idx].instructions[inst_index];
             let simple = (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && !inst.provenance.has_any_obligations()
-                && inst
-                    .operands
-                    .iter()
-                    .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber);
+                && inst.operands.iter().all(|operand| {
+                    operand.fixed_view.is_none()
+                        && operand.tied_to.is_none()
+                        && !operand.early_clobber
+                });
 
             if let SelectedInstructionKind::CompareI64Immediate { immediate } = inst.kind
                 && simple
@@ -891,10 +908,13 @@ pub(super) fn fold_select_range_checks(
                 && inst.operands[0].access == RegisterOperandAccess::Use
                 && inst.implicit_uses.is_empty()
                 && inst.implicit_defs == cmp_row.implicit_defs
-                && cmp_row.clobbers.iter().all(|u| inst.clobbers.contains(u))
+                && cmp_row
+                    .clobbers
+                    .iter()
+                    .all(|unit| inst.clobbers.contains(unit))
                 && inst.provenance.edges.is_empty()
             {
-                last_cmp = Some((i, inst.operands[0].virtual_register, immediate));
+                last_cmp = Some((inst_index, inst.operands[0].virtual_register, immediate));
                 continue;
             }
 
@@ -905,18 +925,18 @@ pub(super) fn fold_select_range_checks(
                 && inst_reads_flags(inst, flag_units)
                 && inst.implicit_defs.is_empty()
                 && inst.clobbers.is_empty()
-                && let Some((cmp_idx, x, imm)) = last_cmp
+                && let Some((cmp_idx, tested_register, imm)) = last_cmp
                 && let Some(bound) = true_bound_for_select_cond(cond, imm)
             {
                 let b_reg = inst.operands[0].virtual_register;
                 local_consts.remove(b_reg.0);
-                if b_reg == x || inst_writes_flags(inst, flag_units) {
+                if b_reg == tested_register || inst_writes_flags(inst, flag_units) {
                     last_cmp = None;
                 }
                 if use_counts.get(b_reg.0 as usize).copied().unwrap_or(0) == 1
                     && inst.provenance.edges.is_empty()
                 {
-                    active_bool = Some((cmp_idx, i, b_reg, x, bound));
+                    active_bool = Some((cmp_idx, inst_index, b_reg, tested_register, bound));
                 } else {
                     active_bool = None;
                 }
@@ -940,11 +960,11 @@ pub(super) fn fold_select_range_checks(
                 && x1 == x2
                 && cmp1_idx < mat1_idx
                 && mat1_idx < cmp2_idx
-                && cmp2_idx < i
+                && cmp2_idx < inst_index
                 && flags_dead_after(
                     &function.blocks[block_idx].instructions,
                     &function.blocks[block_idx].terminator,
-                    i,
+                    inst_index,
                     flag_units,
                     &flags_live_on_entry,
                 )
@@ -963,33 +983,34 @@ pub(super) fn fold_select_range_checks(
                     .provenance
                     .work
                     .is_empty();
-                let x_unchanged = (cmp1_idx + 1..i).all(|k| {
-                    let mid = &function.blocks[block_idx].instructions[k];
-                    let bad_flag_read =
-                        k != mat1_idx && k != cmp2_idx && inst_reads_flags(mid, flag_units);
-                    let bad_work_barrier = ((cmp1_has_work && k < cmp2_idx)
-                        || (mat1_has_work && k > mat1_idx))
+                let x_unchanged = (cmp1_idx + 1..inst_index).all(|between_index| {
+                    let mid = &function.blocks[block_idx].instructions[between_index];
+                    let bad_flag_read = between_index != mat1_idx
+                        && between_index != cmp2_idx
+                        && inst_reads_flags(mid, flag_units);
+                    let bad_work_barrier = ((cmp1_has_work && between_index < cmp2_idx)
+                        || (mat1_has_work && between_index > mat1_idx))
                         && (mid.kind.is_call_or_barrier()
                             || mid.kind.effect().may_trap
                             || mid.provenance.has_any_obligations());
-                    let bad_def = mid.operands.iter().any(|op| {
+                    let bad_def = mid.operands.iter().any(|operand| {
                         matches!(
-                            op.access,
+                            operand.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) && (op.virtual_register == x1
-                            || (k > mat1_idx && op.virtual_register == b1_reg))
+                        ) && (operand.virtual_register == x1
+                            || (between_index > mat1_idx && operand.virtual_register == b1_reg))
                     });
                     !bad_flag_read && !bad_work_barrier && !bad_def
                 });
                 if x_unchanged {
                     let t_val = inst.operands[0].virtual_register;
                     let f_val = inst.operands[1].virtual_register;
-                    let dst = inst.operands[2].virtual_register;
-                    let lookup_const = |v: VirtualRegisterId| {
+                    let destination = inst.operands[2].virtual_register;
+                    let lookup_const = |register: VirtualRegisterId| {
                         local_consts
-                            .get(v.0)
+                            .get(register.0)
                             .copied()
-                            .or_else(|| global_consts.get(v.0 as usize).copied().flatten())
+                            .or_else(|| global_consts.get(register.0 as usize).copied().flatten())
                     };
                     // AND forms returning 1 iff (cond2_for_b1 && bound1):
                     //   Select(cond, b1, 0) -> cond && b1
@@ -1003,7 +1024,7 @@ pub(super) fn fold_select_range_checks(
                     };
                     if let Some(c2) = cond2_for_b1
                         && let Some(bound2) = true_bound_for_select_cond(c2, imm2)
-                        && let Some((lo, width)) = combine_half_open_range(bound1, bound2)
+                        && let Some((lower, width)) = combine_half_open_range(bound1, bound2)
                     {
                         let mut merged_cmp2_prov = function.blocks[block_idx].instructions
                             [cmp2_idx]
@@ -1015,7 +1036,8 @@ pub(super) fn fold_select_range_checks(
                                 .provenance
                                 .clone(),
                         );
-                        let mut merged_sel_prov = function.blocks[block_idx].instructions[i]
+                        let mut merged_sel_prov = function.blocks[block_idx].instructions
+                            [inst_index]
                             .provenance
                             .clone();
                         merge_provenance_into(
@@ -1044,7 +1066,7 @@ pub(super) fn fold_select_range_checks(
                             let sub_inst = SelectedInstruction {
                                 id: sub_id,
                                 kind: SelectedInstructionKind::WrappingSubtractI64Immediate {
-                                    immediate: IntegerValue::Unsigned(u128::from(lo)),
+                                    immediate: IntegerValue::Unsigned(u128::from(lower)),
                                 },
                                 constraint: keys.subtract_i64_immediate,
                                 operands: make_operands(sub_row, &[x1, tmp_vreg]).into(),
@@ -1065,12 +1087,12 @@ pub(super) fn fold_select_range_checks(
                             cmp2_inst.clobbers = (cmp_row.clobbers.as_slice()).into();
                             cmp2_inst.provenance = merged_cmp2_prov;
 
-                            let sel_inst = &mut function.blocks[block_idx].instructions[i];
+                            let sel_inst = &mut function.blocks[block_idx].instructions[inst_index];
                             let sel_id = sel_inst.id;
                             sel_inst.kind =
                                 SelectedInstructionKind::MaterializeBooleanU64LessOrEqual;
                             sel_inst.constraint = keys.materialize_boolean;
-                            sel_inst.operands = make_operands(mat_bool_row, &[dst]).into();
+                            sel_inst.operands = make_operands(mat_bool_row, &[destination]).into();
                             sel_inst.implicit_uses = (mat_bool_row.implicit_uses.as_slice()).into();
                             sel_inst.implicit_defs = (mat_bool_row.implicit_defs.as_slice()).into();
                             sel_inst.clobbers = (mat_bool_row.clobbers.as_slice()).into();
@@ -1079,8 +1101,8 @@ pub(super) fn fold_select_range_checks(
                             deleted[cmp1_idx] = true;
                             deleted[mat1_idx] = true;
                             insertions.push((cmp2_idx, sub_inst));
-                            rehomed_to_op0.push((sel_id, dst));
-                            local_consts.remove(dst.0);
+                            rehomed_to_op0.push((sel_id, destination));
+                            local_consts.remove(destination.0);
                             last_cmp = None;
                             active_bool = None;
                             block_changed = true;
@@ -1094,20 +1116,20 @@ pub(super) fn fold_select_range_checks(
             if inst_writes_flags(inst, flag_units) {
                 last_cmp = None;
             }
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    let def = op.virtual_register;
+                    let def = operand.virtual_register;
                     local_consts.remove(def.0);
-                    if let Some((_, _, _, x, _)) = active_bool
-                        && def == x
+                    if let Some((_, _, _, tested_register, _)) = active_bool
+                        && def == tested_register
                     {
                         active_bool = None;
                     }
-                    if let Some((_, x, _)) = last_cmp
-                        && def == x
+                    if let Some((_, tested_register, _)) = last_cmp
+                        && def == tested_register
                     {
                         last_cmp = None;
                     }
@@ -1116,9 +1138,9 @@ pub(super) fn fold_select_range_checks(
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
                 && inst.operands[0].access == RegisterOperandAccess::Def
-                && let Some(c) = integer_value_to_u64(value)
+                && let Some(constant) = integer_value_to_u64(value)
             {
-                local_consts.insert(inst.operands[0].virtual_register.0, c);
+                local_consts.insert(inst.operands[0].virtual_register.0, constant);
             }
         }
 
@@ -1126,11 +1148,11 @@ pub(super) fn fold_select_range_checks(
             let old = std::mem::take(&mut function.blocks[block_idx].instructions);
             let mut out = Vec::with_capacity(old.len() + insertions.len());
             let mut ins_iter = insertions.drain(..).peekable();
-            for (idx, inst) in old.into_iter().enumerate() {
-                while ins_iter.peek().is_some_and(|(at, _)| *at == idx) {
+            for (inst_index, inst) in old.into_iter().enumerate() {
+                while ins_iter.peek().is_some_and(|(at, _)| *at == inst_index) {
                     out.push(ins_iter.next().expect("peeked").1);
                 }
-                if !deleted[idx] {
+                if !deleted[inst_index] {
                     out.push(inst);
                 }
             }
@@ -1167,7 +1189,7 @@ pub(crate) fn fold_range_checks(
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
 ) -> bool {
-    let a = fold_branch_range_checks(function, environment, keys, gpr64_class);
-    let b = fold_select_range_checks(function, environment, keys, gpr64_class);
-    a || b
+    let branch_changed = fold_branch_range_checks(function, environment, keys, gpr64_class);
+    let select_changed = fold_select_range_checks(function, environment, keys, gpr64_class);
+    branch_changed || select_changed
 }

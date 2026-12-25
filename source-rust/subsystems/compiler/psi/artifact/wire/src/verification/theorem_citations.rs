@@ -75,11 +75,11 @@ impl<'a> CarrierLookup<'a> {
         type_identity: terminal_psi::TerminalIdentityIndex,
     ) -> Option<&'a terminal_psi::TerminalMathematicalCarrier> {
         if self.sorted {
-            let pos = self
+            let carrier_index = self
                 .carriers
                 .partition_point(|row| row.type_identity < type_identity);
             self.carriers
-                .get(pos)
+                .get(carrier_index)
                 .filter(|row| row.type_identity == type_identity)
         } else {
             self.carriers

@@ -728,9 +728,9 @@ fn dominators_from_finished(
         for &target_slot in indexed.targets_of(slot) {
             let target_position = rpo_of_slot[target_slot];
             if target_position != u32::MAX {
-                let pos = predecessor_offsets[target_position as usize] as usize;
-                predecessors[pos] = source_position;
-                predecessor_offsets[target_position as usize] = (pos + 1) as u32;
+                let insert_position = predecessor_offsets[target_position as usize] as usize;
+                predecessors[insert_position] = source_position;
+                predecessor_offsets[target_position as usize] = (insert_position + 1) as u32;
             }
         }
     }

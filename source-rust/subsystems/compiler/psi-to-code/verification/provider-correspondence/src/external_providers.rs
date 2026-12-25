@@ -85,7 +85,7 @@ impl<'a> ExternalProviderIndex<'a> {
     ) -> Self {
         let mut sealed_by_callable = Vec::new();
         let mut numeric_by_req_callable = Vec::new();
-        for (pos, candidate) in providers.iter().enumerate() {
+        for (candidate_position, candidate) in providers.iter().enumerate() {
             if candidate.binding != semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
             {
                 continue;
@@ -94,23 +94,33 @@ impl<'a> ExternalProviderIndex<'a> {
                 continue;
             };
             if candidate.sealed_intrinsic.is_some() {
-                sealed_by_callable.push((callable, pos, candidate));
+                sealed_by_callable.push((callable, candidate_position, candidate));
             }
             if candidate.numeric_intrinsic.is_some()
                 && let Some(requirement) = identities.text(candidate.requirement.identity())
             {
-                numeric_by_req_callable.push(((requirement, callable), pos, candidate));
+                numeric_by_req_callable.push((
+                    (requirement, callable),
+                    candidate_position,
+                    candidate,
+                ));
             }
         }
         if sealed_by_callable.len() > 1
-            && !sealed_by_callable.is_sorted_by_key(|&(callable, pos, _)| (callable, pos))
+            && !sealed_by_callable.is_sorted_by_key(|&(callable, candidate_position, _)| {
+                (callable, candidate_position)
+            })
         {
-            sealed_by_callable.sort_unstable_by_key(|&(callable, pos, _)| (callable, pos));
+            sealed_by_callable.sort_unstable_by_key(|&(callable, candidate_position, _)| {
+                (callable, candidate_position)
+            });
         }
         if numeric_by_req_callable.len() > 1
-            && !numeric_by_req_callable.is_sorted_by_key(|&(key, pos, _)| (key, pos))
+            && !numeric_by_req_callable
+                .is_sorted_by_key(|&(key, candidate_position, _)| (key, candidate_position))
         {
-            numeric_by_req_callable.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
+            numeric_by_req_callable
+                .sort_unstable_by_key(|&(key, candidate_position, _)| (key, candidate_position));
         }
         Self {
             sealed_by_callable,

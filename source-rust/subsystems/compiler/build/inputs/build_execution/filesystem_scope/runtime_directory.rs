@@ -133,7 +133,7 @@ impl BuildDirectory {
         let result = match &self.0 {
             Backing::Live(directory) => directory
                 .open_write(path)
-                .and_then(|mut f| f.write_all(bytes)),
+                .and_then(|mut file| file.write_all(bytes)),
             Backing::Staging { scope, directory } => scope
                 .runtime_at(directory.clone(), account.clone())
                 .write_staged_file(path, bytes)?

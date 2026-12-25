@@ -366,10 +366,10 @@ pub(crate) fn merge_static_branch_provenance(
         if !compare_provenance.operations.contains(&not_row.operation) {
             compare_provenance.operations.push(not_row.operation);
         }
-        if let Some(res) = not_row.result
-            && !compare_provenance.values.contains(&res.value)
+        if let Some(result_info) = not_row.result
+            && !compare_provenance.values.contains(&result_info.value)
         {
-            compare_provenance.values.push(res.value);
+            compare_provenance.values.push(result_info.value);
         }
         for &settlement in &not_row.work {
             if let Some(existing) = compare_provenance
@@ -570,16 +570,16 @@ mod tests {
 
     #[test]
     fn merge_static_branch_provenance_preserves_inlined_metadata() {
-        let op = OperationId::new(1).unwrap();
+        let operation = OperationId::new(1).unwrap();
         let cond = ValueId::new(2).unwrap();
         let machine = MachineId::new(7).unwrap();
         let obl = ObligationId::new(8).unwrap();
 
         let mut cmp_prov =
             SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                operations: vec![op],
+                operations: vec![operation],
                 work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(op),
+                    site: PsiProvenance::Operation(operation),
                     units: 1,
                 }],
                 ..Default::default()

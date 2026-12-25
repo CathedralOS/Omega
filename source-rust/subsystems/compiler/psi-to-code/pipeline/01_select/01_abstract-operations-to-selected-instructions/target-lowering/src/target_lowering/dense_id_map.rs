@@ -647,63 +647,66 @@ mod tests {
 
     #[test]
     fn dense_id_map_handles_forward_backward_insert_remove_and_canonical_eq() {
-        let mut a = DenseIdMap::new();
-        assert!(a.is_empty());
-        assert_eq!(a.insert(place(5), "five"), None);
-        assert_eq!(a.insert(place(2), "two"), None);
-        assert_eq!(a.insert(place(7), "seven"), None);
-        assert_eq!(a.insert(place(5), "FIVE"), Some("five"));
-        assert_eq!(a.get(&place(2)), Some(&"two"));
-        assert_eq!(a.get(&place(5)), Some(&"FIVE"));
-        assert_eq!(a.get(&place(3)), None);
+        let mut first_map = DenseIdMap::new();
+        assert!(first_map.is_empty());
+        assert_eq!(first_map.insert(place(5), "five"), None);
+        assert_eq!(first_map.insert(place(2), "two"), None);
+        assert_eq!(first_map.insert(place(7), "seven"), None);
+        assert_eq!(first_map.insert(place(5), "FIVE"), Some("five"));
+        assert_eq!(first_map.get(&place(2)), Some(&"two"));
+        assert_eq!(first_map.get(&place(5)), Some(&"FIVE"));
+        assert_eq!(first_map.get(&place(3)), None);
         assert_eq!(
-            a.iter().map(|(k, v)| (k, *v)).collect::<Vec<_>>(),
+            first_map
+                .iter()
+                .map(|(key, value)| (key, *value))
+                .collect::<Vec<_>>(),
             vec![(place(2), "two"), (place(5), "FIVE"), (place(7), "seven")]
         );
-        assert_eq!(a.remove(&place(2)), Some("two"));
+        assert_eq!(first_map.remove(&place(2)), Some("two"));
 
-        let mut b = DenseIdMap::new();
-        b.insert(place(5), "FIVE");
-        b.insert(place(7), "seven");
-        assert_eq!(a, b);
+        let mut second_map = DenseIdMap::new();
+        second_map.insert(place(5), "FIVE");
+        second_map.insert(place(7), "seven");
+        assert_eq!(first_map, second_map);
     }
 
     #[test]
     fn dense_id_set_intersection_keeps_canonical_equality() {
-        let mut a = DenseIdSet::new();
-        assert!(a.insert(place(1)));
-        assert!(a.insert(place(70)));
-        let mut b = DenseIdSet::new();
-        b.insert(place(1));
-        b.insert(place(130));
-        a.intersect_with(&b);
-        assert!(a.contains(&place(1)));
-        assert!(!a.contains(&place(70)));
+        let mut first_set = DenseIdSet::new();
+        assert!(first_set.insert(place(1)));
+        assert!(first_set.insert(place(70)));
+        let mut second_set = DenseIdSet::new();
+        second_set.insert(place(1));
+        second_set.insert(place(130));
+        first_set.intersect_with(&second_set);
+        assert!(first_set.contains(&place(1)));
+        assert!(!first_set.contains(&place(70)));
 
         let mut expected = DenseIdSet::new();
         expected.insert(place(1));
-        assert_eq!(a, expected);
+        assert_eq!(first_set, expected);
     }
 
     #[test]
     fn sorted_map_preserves_order_lookup_and_last_wins_from_unsorted() {
-        let mut m = SortedMap::new();
-        assert_eq!(m.insert((2u32, 1u32), "b"), None);
-        assert_eq!(m.insert((1u32, 0u32), "a"), None);
-        assert_eq!(m.insert((2u32, 1u32), "B"), Some("b"));
-        assert_eq!(m.get(&(1u32, 0u32)), Some(&"a"));
-        assert_eq!(m.get(&(2u32, 1u32)), Some(&"B"));
-        assert!(!m.contains_key(&(3u32, 0u32)));
+        let mut sorted_map = SortedMap::new();
+        assert_eq!(sorted_map.insert((2u32, 1u32), "b"), None);
+        assert_eq!(sorted_map.insert((1u32, 0u32), "a"), None);
+        assert_eq!(sorted_map.insert((2u32, 1u32), "B"), Some("b"));
+        assert_eq!(sorted_map.get(&(1u32, 0u32)), Some(&"a"));
+        assert_eq!(sorted_map.get(&(2u32, 1u32)), Some(&"B"));
+        assert!(!sorted_map.contains_key(&(3u32, 0u32)));
         let built = SortedMap::from_unsorted(vec![
             ((2u32, 1u32), "b"),
             ((1u32, 0u32), "a"),
             ((2u32, 1u32), "B"),
         ]);
-        assert_eq!(m, built);
+        assert_eq!(sorted_map, built);
 
         let strictly_sorted =
             SortedMap::from_unsorted(vec![((1u32, 0u32), "a"), ((2u32, 1u32), "B")]);
-        assert_eq!(m, strictly_sorted);
+        assert_eq!(sorted_map, strictly_sorted);
     }
 
     #[test]

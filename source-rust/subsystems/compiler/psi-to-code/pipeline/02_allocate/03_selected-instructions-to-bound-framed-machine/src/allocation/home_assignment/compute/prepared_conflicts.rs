@@ -49,7 +49,7 @@ impl CachedPhysicalConflicts {
                 .views
                 .iter()
                 .enumerate()
-                .all(|(idx, view)| usize::from(view.id.0) == idx)
+                .all(|(view_index, view)| usize::from(view.id.0) == view_index)
         {
             return None;
         }
@@ -60,8 +60,8 @@ impl CachedPhysicalConflicts {
             .max()
             .unwrap_or(0);
         let mut class_masks = vec![RegisterMask::EMPTY; max_class + 1];
-        for (idx, view) in model.views.iter().enumerate() {
-            class_masks[usize::from(view.class.0)].set(idx);
+        for (view_index, view) in model.views.iter().enumerate() {
+            class_masks[usize::from(view.class.0)].set(view_index);
         }
         let mut conflict_masks = vec![[RegisterMask::EMPTY; 8]; view_count];
         let mut any_conflict_mask = vec![RegisterMask::EMPTY; view_count];
@@ -77,7 +77,7 @@ impl CachedPhysicalConflicts {
                 RegisterMask::EMPTY,
                 RegisterMask::EMPTY,
             ); RegisterMask::CAPACITY];
-            for (idx, view) in model.views.iter().enumerate() {
+            for (view_index, view) in model.views.iter().enumerate() {
                 let mut read_units = RegisterMask::EMPTY;
                 for &unit in &view.units {
                     read_units.set(usize::from(unit.0));
@@ -86,7 +86,7 @@ impl CachedPhysicalConflicts {
                 for &unit in &view.write_units {
                     write_units.set(usize::from(unit.0));
                 }
-                view_masks[idx] = (read_units, write_units, read_units | write_units);
+                view_masks[view_index] = (read_units, write_units, read_units | write_units);
             }
             for left_idx in 0..view_count {
                 let (left_reads, left_writes, left_all) = view_masks[left_idx];
@@ -138,12 +138,12 @@ impl CachedPhysicalConflicts {
                 any_conflict_mask[left_idx] = any_mask;
             }
         }
-        for m in &mut conflict_masks {
-            let (m1, m2, m4) = (m[1], m[2], m[4]);
-            m[3] = m1 | m2;
-            m[5] = m1 | m4;
-            m[6] = m2 | m4;
-            m[7] = m1 | m2 | m4;
+        for masks in &mut conflict_masks {
+            let (m1, m2, m4) = (masks[1], masks[2], masks[4]);
+            masks[3] = m1 | m2;
+            masks[5] = m1 | m4;
+            masks[6] = m2 | m4;
+            masks[7] = m1 | m2 | m4;
         }
         Some(Self {
             class_masks,
@@ -414,8 +414,8 @@ impl PreparedConflicts {
             domain_of
                 .get(id.0 as usize)
                 .copied()
-                .filter(|&d| d != u32::MAX)
-                .map(|d| d as usize)
+                .filter(|&domain_index| domain_index != u32::MAX)
+                .map(|domain_index| domain_index as usize)
         };
         let domain_count = domains.len();
         assert!(
@@ -448,8 +448,9 @@ impl PreparedConflicts {
         }
         self.offsets.clear();
         self.offsets.resize(domain_count + 1, 0);
-        for i in 0..domain_count {
-            self.offsets[i + 1] = self.offsets[i] + scratch.counts[i];
+        for domain_index in 0..domain_count {
+            self.offsets[domain_index + 1] =
+                self.offsets[domain_index] + scratch.counts[domain_index];
         }
         self.row_ends.clear();
         self.row_ends.extend_from_slice(&self.offsets);
@@ -459,8 +460,10 @@ impl PreparedConflicts {
             PreparedNeighbor::default(),
         );
         let mut neighbors_strictly_sorted = ranges.early_clobbers.is_empty()
-            && domains.iter().all(|d| d.extra_members.is_empty())
-            && domains.windows(2).all(|w| w[0].leader() < w[1].leader());
+            && domains.iter().all(|domain| domain.extra_members.is_empty())
+            && domains
+                .windows(2)
+                .all(|pair| pair[0].leader() < pair[1].leader());
         scratch.row_unsorted.clear();
         if !neighbors_strictly_sorted {
             scratch.row_unsorted.resize(domain_count, false);
@@ -576,14 +579,14 @@ impl PreparedConflicts {
                 let new_len = if len <= 32 {
                     row.sort_unstable();
                     let mut kept = 0usize;
-                    for idx in 1..len {
-                        if row[kept].neighbor() == row[idx].neighbor() {
-                            let duplicate = row[idx];
+                    for row_index in 1..len {
+                        if row[kept].neighbor() == row[row_index].neighbor() {
+                            let duplicate = row[row_index];
                             row[kept].merge(duplicate);
                         } else {
                             kept += 1;
-                            if kept != idx {
-                                row[kept] = row[idx];
+                            if kept != row_index {
+                                row[kept] = row[row_index];
                             }
                         }
                     }
@@ -643,10 +646,11 @@ impl PreparedConflicts {
             let mut max_any = 0usize;
             let mut first_used_count = None::<usize>;
             let mut uniform = true;
-            for idx in used_views_mask.iter_ones().map(usize::from) {
-                let c = (cached.any_conflict_mask[idx] & used_views_mask).count_ones() as u16;
-                counts[idx] = c;
-                let c_usize = c as usize;
+            for view_index in used_views_mask.iter_ones().map(usize::from) {
+                let conflict_count =
+                    (cached.any_conflict_mask[view_index] & used_views_mask).count_ones() as u16;
+                counts[view_index] = conflict_count;
+                let c_usize = conflict_count as usize;
                 max_any = max_any.max(c_usize);
                 if let Some(first) = first_used_count {
                     if c_usize != first {
@@ -672,7 +676,7 @@ impl PreparedConflicts {
                     .views
                     .iter()
                     .enumerate()
-                    .all(|(idx, view)| usize::from(view.id.0) == idx);
+                    .all(|(view_index, view)| usize::from(view.id.0) == view_index);
             if dense_view_ids {
                 let max_class = model
                     .views
@@ -681,8 +685,10 @@ impl PreparedConflicts {
                     .max()
                     .unwrap_or(0);
                 let mut class_masks = vec![RegisterMask::EMPTY; max_class + 1];
-                for (idx, view) in model.views.iter().enumerate().take(RegisterMask::CAPACITY) {
-                    class_masks[usize::from(view.class.0)].set(idx);
+                for (view_index, view) in
+                    model.views.iter().enumerate().take(RegisterMask::CAPACITY)
+                {
+                    class_masks[usize::from(view.class.0)].set(view_index);
                 }
                 let mut used_views_mask = RegisterMask::EMPTY;
                 for domain in domains {
@@ -712,12 +718,12 @@ impl PreparedConflicts {
                         }
                     }
                 }
-                for (idx, slot) in used_views
+                for (view_index, slot) in used_views
                     .iter_mut()
                     .enumerate()
                     .take(RegisterMask::CAPACITY)
                 {
-                    *slot = used_views_mask.contains(idx);
+                    *slot = used_views_mask.contains(view_index);
                 }
             } else {
                 for domain in domains {
@@ -755,7 +761,7 @@ impl PreparedConflicts {
                 && used_views
                     .iter()
                     .enumerate()
-                    .all(|(idx, &used)| !used || idx < RegisterMask::CAPACITY);
+                    .all(|(view_index, &used)| !used || view_index < RegisterMask::CAPACITY);
             let mut physical_matrix = if use_conflict_masks {
                 Vec::new()
             } else {
@@ -767,8 +773,8 @@ impl PreparedConflicts {
                 Vec::new()
             };
             let can_use_unit_masks = model.views.iter().all(|view| {
-                let idx = usize::from(view.id.0);
-                !used_views.get(idx).copied().unwrap_or(false)
+                let view_index = usize::from(view.id.0);
+                !used_views.get(view_index).copied().unwrap_or(false)
                     || view
                         .units
                         .iter()
@@ -803,8 +809,8 @@ impl PreparedConflicts {
                 ];
                 let mut active_indices = Vec::with_capacity(view_count);
                 for view in &model.views {
-                    let idx = usize::from(view.id.0);
-                    if !used_views[idx] {
+                    let view_index = usize::from(view.id.0);
+                    if !used_views[view_index] {
                         continue;
                     }
                     let mut read_units = RegisterMask::EMPTY;
@@ -815,8 +821,8 @@ impl PreparedConflicts {
                     for &unit in &view.write_units {
                         write_units.set(usize::from(unit.0));
                     }
-                    view_masks[idx] = (read_units, write_units, read_units | write_units);
-                    active_indices.push(idx);
+                    view_masks[view_index] = (read_units, write_units, read_units | write_units);
+                    active_indices.push(view_index);
                 }
                 if use_conflict_masks {
                     for &left_idx in &active_indices {
@@ -845,12 +851,12 @@ impl PreparedConflicts {
                         physical_counts[left_idx] = count;
                     }
                     for &right_idx in &active_indices {
-                        let m = &mut conflict_masks[right_idx];
-                        let (m1, m2, m4) = (m[1], m[2], m[4]);
-                        m[3] = m1 | m2;
-                        m[5] = m1 | m4;
-                        m[6] = m2 | m4;
-                        m[7] = m1 | m2 | m4;
+                        let masks = &mut conflict_masks[right_idx];
+                        let (m1, m2, m4) = (masks[1], masks[2], masks[4]);
+                        masks[3] = m1 | m2;
+                        masks[5] = m1 | m4;
+                        masks[6] = m2 | m4;
+                        masks[7] = m1 | m2 | m4;
                     }
                 } else {
                     for &left_idx in &active_indices {
@@ -897,16 +903,16 @@ impl PreparedConflicts {
             let mut max_any_physical_conflicts = 0usize;
             let mut first_used_count = None::<usize>;
             let mut uniform_physical_conflicts = true;
-            for (idx, &used) in used_views.iter().enumerate() {
+            for (view_index, &used) in used_views.iter().enumerate() {
                 if used {
-                    let c = physical_counts[idx] as usize;
-                    max_any_physical_conflicts = max_any_physical_conflicts.max(c);
+                    let conflict_count = physical_counts[view_index] as usize;
+                    max_any_physical_conflicts = max_any_physical_conflicts.max(conflict_count);
                     if let Some(first) = first_used_count {
-                        if c != first {
+                        if conflict_count != first {
                             uniform_physical_conflicts = false;
                         }
                     } else {
-                        first_used_count = Some(c);
+                        first_used_count = Some(conflict_count);
                     }
                 }
             }
@@ -933,20 +939,21 @@ impl PreparedConflicts {
             scratch.aff_counts.clear();
             scratch.aff_counts.resize(domain_count, 0);
             scratch.active_affinity_domains.clear();
-            for v in 0..domain_count {
-                if affinities.get_domain_affinities(v).is_empty() {
+            for domain_index in 0..domain_count {
+                if affinities.get_domain_affinities(domain_index).is_empty() {
                     continue;
                 }
-                scratch.active_affinity_domains.push(v);
-                let start = self.offsets[v] as usize;
-                let end = self.row_ends[v] as usize;
+                scratch.active_affinity_domains.push(domain_index);
+                let start = self.offsets[domain_index] as usize;
+                let end = self.row_ends[domain_index] as usize;
                 for entry in &self.entries[start..end] {
                     scratch.aff_counts[entry.neighbor() as usize] += 1;
                 }
             }
             self.affinity_offsets.resize(domain_count + 1, 0);
-            for i in 0..domain_count {
-                self.affinity_offsets[i + 1] = self.affinity_offsets[i] + scratch.aff_counts[i];
+            for domain_index in 0..domain_count {
+                self.affinity_offsets[domain_index + 1] =
+                    self.affinity_offsets[domain_index] + scratch.aff_counts[domain_index];
             }
             let total_aff = self.affinity_offsets[domain_count] as usize;
             if total_aff > 0 {
@@ -956,16 +963,17 @@ impl PreparedConflicts {
                     .extend_from_slice(&self.affinity_offsets);
                 self.affinity_entries
                     .resize(total_aff, PreparedNeighbor::default());
-                for &v in &scratch.active_affinity_domains {
-                    let start = self.offsets[v] as usize;
-                    let end = self.row_ends[v] as usize;
-                    let v_shifted = (v as u32) << 3;
+                for &domain_index in &scratch.active_affinity_domains {
+                    let start = self.offsets[domain_index] as usize;
+                    let end = self.row_ends[domain_index] as usize;
+                    let domain_shifted = (domain_index as u32) << 3;
                     for entry in &self.entries[start..end] {
-                        let u = entry.neighbor() as usize;
-                        let pos = scratch.aff_cursors[u] as usize;
-                        self.affinity_entries[pos] =
-                            PreparedNeighbor(v_shifted | u32::from(entry.rev_relations_mask()));
-                        scratch.aff_cursors[u] = (pos + 1) as u32;
+                        let neighbor_index = entry.neighbor() as usize;
+                        let entry_position = scratch.aff_cursors[neighbor_index] as usize;
+                        self.affinity_entries[entry_position] = PreparedNeighbor(
+                            domain_shifted | u32::from(entry.rev_relations_mask()),
+                        );
+                        scratch.aff_cursors[neighbor_index] = (entry_position + 1) as u32;
                     }
                 }
             } else {
@@ -1295,7 +1303,14 @@ mod tests {
         // Domain 0 defines against domain 1 (early clobber) and interferes with both 1 and 2.
         let d0: Vec<_> = conflicts
             .get_constrained_neighbors_with_pair(0)
-            .map(|(n, p)| (n, p.interferes, p.left_defines, p.right_defines))
+            .map(|(neighbor, pair)| {
+                (
+                    neighbor,
+                    pair.interferes,
+                    pair.left_defines,
+                    pair.right_defines,
+                )
+            })
             .collect();
         assert_eq!(d0, vec![(1, true, true, false), (2, true, false, false)]);
 
@@ -1303,14 +1318,28 @@ mod tests {
         // affinity edge back to domain 1 except domain 2 is not constrained with domain 1.
         let d1: Vec<_> = conflicts
             .get_constrained_neighbors_with_pair(1)
-            .map(|(n, p)| (n, p.interferes, p.left_defines, p.right_defines))
+            .map(|(neighbor, pair)| {
+                (
+                    neighbor,
+                    pair.interferes,
+                    pair.left_defines,
+                    pair.right_defines,
+                )
+            })
             .collect();
         assert_eq!(d1, vec![(0, true, false, true)]);
 
         // Affinity neighbors of domain 0 must match domains 1 and 2 with exact directed flags.
         let aff0: Vec<_> = conflicts
             .get_affinity_neighbors_with_pair(0)
-            .map(|(n, p)| (n, p.interferes, p.left_defines, p.right_defines))
+            .map(|(neighbor, pair)| {
+                (
+                    neighbor,
+                    pair.interferes,
+                    pair.left_defines,
+                    pair.right_defines,
+                )
+            })
             .collect();
         assert_eq!(aff0, vec![(1, true, true, false), (2, true, false, false)]);
         assert!(!conflicts.has_affinity_neighbor(1));

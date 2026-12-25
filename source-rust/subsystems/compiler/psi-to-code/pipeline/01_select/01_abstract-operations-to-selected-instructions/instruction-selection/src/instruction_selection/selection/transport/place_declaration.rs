@@ -87,7 +87,7 @@ fn are_places_unique(iter: impl Iterator<Item = PlaceId>, expected_len: usize) -
     let mut strictly_ascending = true;
     let mut prev: Option<PlaceId> = None;
     for id in iter {
-        if prev.is_some_and(|p| id <= p) {
+        if prev.is_some_and(|previous| id <= previous) {
             strictly_ascending = false;
         }
         prev = Some(id);

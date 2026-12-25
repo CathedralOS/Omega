@@ -81,18 +81,29 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let pos_bit_len = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(bin.bin_pos), b.c0(bin.bin_pos)),
-        |b| {
-            let p = b.c0(bin.bin_pos);
-            let prec = b.c_level(bin.pos_rec, 0);
-            b.lam("x", p, |b| {
-                let m = b.lam("_", p, |_| p);
-                let step = |b: &Builder<'_>| {
-                    b.lam("_r", p, |b| {
-                        b.lam("ih", p, |b| b.app1(arith.pos_succ, b.var("ih")))
+        |builder| builder.arrow(builder.c0(bin.bin_pos), builder.c0(bin.bin_pos)),
+        |builder| {
+            let pos_type = builder.c0(bin.bin_pos);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            builder.lam("x", pos_type, |builder| {
+                let motive = builder.lam("_", pos_type, |_| pos_type);
+                let step = |builder: &Builder<'_>| {
+                    builder.lam("_r", pos_type, |builder| {
+                        builder.lam("ih", pos_type, |builder| {
+                            builder.app1(arith.pos_succ, builder.var("ih"))
+                        })
                     })
                 };
-                b.apps(prec, &[m, b.c0(bin.pos_one), step(b), step(b), b.var("x")])
+                builder.apps(
+                    prec,
+                    &[
+                        motive,
+                        builder.c0(bin.pos_one),
+                        step(builder),
+                        step(builder),
+                        builder.var("x"),
+                    ],
+                )
             })
         },
     )?;
@@ -101,18 +112,24 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let count_double = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(basic.count), b.c0(basic.count)),
-        |b| {
-            let ct = b.c0(basic.count);
-            let crec = b.c_level(basic.count_rec, 0);
-            b.lam("c", ct, |b| {
-                let m = b.lam("_", ct, |_| ct);
-                let cs = b.lam("_k", ct, |b| {
-                    b.lam("ih", ct, |b| {
-                        b.app1(basic.count_s, b.app1(basic.count_s, b.var("ih")))
+        |builder| builder.arrow(builder.c0(basic.count), builder.c0(basic.count)),
+        |builder| {
+            let ct = builder.c0(basic.count);
+            let crec = builder.c_level(basic.count_rec, 0);
+            builder.lam("c", ct, |builder| {
+                let motive = builder.lam("_", ct, |_| ct);
+                let cs = builder.lam("_k", ct, |builder| {
+                    builder.lam("ih", ct, |builder| {
+                        builder.app1(
+                            basic.count_s,
+                            builder.app1(basic.count_s, builder.var("ih")),
+                        )
                     })
                 });
-                b.apps(crec, &[m, b.c0(basic.count_z), cs, b.var("c")])
+                builder.apps(
+                    crec,
+                    &[motive, builder.c0(basic.count_z), cs, builder.var("c")],
+                )
             })
         },
     )?;
@@ -120,23 +137,25 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let pos_to_count = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(bin.bin_pos), b.c0(basic.count)),
-        |b| {
-            let p = b.c0(bin.bin_pos);
-            let ct = b.c0(basic.count);
-            let prec = b.c_level(bin.pos_rec, 0);
-            b.lam("n", p, |b| {
-                let m = b.lam("_", p, |_| ct);
-                let c1 = b.app1(basic.count_s, b.c0(basic.count_z));
-                let c0 = b.lam("_r", p, |b| {
-                    b.lam("ih", ct, |b| b.app1(count_double, b.var("ih")))
-                });
-                let c1s = b.lam("_r", p, |b| {
-                    b.lam("ih", ct, |b| {
-                        b.app1(basic.count_s, b.app1(count_double, b.var("ih")))
+        |builder| builder.arrow(builder.c0(bin.bin_pos), builder.c0(basic.count)),
+        |builder| {
+            let pos_type = builder.c0(bin.bin_pos);
+            let ct = builder.c0(basic.count);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            builder.lam("n", pos_type, |builder| {
+                let motive = builder.lam("_", pos_type, |_| ct);
+                let c1 = builder.app1(basic.count_s, builder.c0(basic.count_z));
+                let c0 = builder.lam("_r", pos_type, |builder| {
+                    builder.lam("ih", ct, |builder| {
+                        builder.app1(count_double, builder.var("ih"))
                     })
                 });
-                b.apps(prec, &[m, c1, c0, c1s, b.var("n")])
+                let c1s = builder.lam("_r", pos_type, |builder| {
+                    builder.lam("ih", ct, |builder| {
+                        builder.app1(basic.count_s, builder.app1(count_double, builder.var("ih")))
+                    })
+                });
+                builder.apps(prec, &[motive, c1, c0, c1s, builder.var("n")])
             })
         },
     )?;
@@ -146,84 +165,94 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let shr_loop = push_def(
         arena,
         declarations,
-        |b| {
-            let ct = b.c0(basic.count);
-            let bi = b.c0(bin.bin_int);
-            let two = b.two();
-            let shr = b.c0(shr_ty);
-            b.arrow(ct, b.arrow(bi, b.arrow(two, b.arrow(two, shr))))
+        |builder| {
+            let ct = builder.c0(basic.count);
+            let bi = builder.c0(bin.bin_int);
+            let two = builder.two();
+            let shr = builder.c0(shr_ty);
+            builder.arrow(
+                ct,
+                builder.arrow(bi, builder.arrow(two, builder.arrow(two, shr))),
+            )
         },
-        |b| {
-            let ct = b.c0(basic.count);
-            let bi = b.c0(bin.bin_int);
-            let p = b.c0(bin.bin_pos);
-            let two = b.two();
-            let shr = b.c0(shr_ty);
-            let crec = b.c_level(basic.count_rec, 0);
-            let brec = b.c_level(bin.bin_int_rec, 0);
-            let prec = b.c_level(bin.pos_rec, 0);
-            let fn_ty = b.arrow(bi, b.arrow(two, b.arrow(two, shr)));
-            b.lam("n", ct, |b| {
-                let m = b.lam("_", ct, |_| fn_ty);
-                let cz = bind_lams(b, &[("q", bi), ("h", two), ("s", two)], |b| {
-                    b.apps(b.c0(shr_mk), &[b.var("q"), b.var("h"), b.var("s")])
+        |builder| {
+            let ct = builder.c0(basic.count);
+            let bi = builder.c0(bin.bin_int);
+            let pos_type = builder.c0(bin.bin_pos);
+            let two = builder.two();
+            let shr = builder.c0(shr_ty);
+            let crec = builder.c_level(basic.count_rec, 0);
+            let brec = builder.c_level(bin.bin_int_rec, 0);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            let fn_ty = builder.arrow(bi, builder.arrow(two, builder.arrow(two, shr)));
+            builder.lam("n", ct, |builder| {
+                let motive = builder.lam("_", ct, |_| fn_ty);
+                let cz = bind_lams(builder, &[("q", bi), ("h", two), ("s", two)], |builder| {
+                    builder.apps(
+                        builder.c0(shr_mk),
+                        &[builder.var("q"), builder.var("h"), builder.var("s")],
+                    )
                 });
-                let p_step = |b: &Builder<'_>, bit: TermHandle| {
-                    bind_lams(b, &[("r", p), ("_ihp", shr)], |b| {
-                        b.apps(
-                            b.var("ih"),
+                let p_step = |builder: &Builder<'_>, bit: TermHandle| {
+                    bind_lams(builder, &[("r", pos_type), ("_ihp", shr)], |builder| {
+                        builder.apps(
+                            builder.var("ih"),
                             &[
-                                b.app1(bin.bin_pos_ctor, b.var("r")),
+                                builder.app1(bin.bin_pos_ctor, builder.var("r")),
                                 bit,
-                                two_or(b, b.var("h"), b.var("s")),
+                                two_or(builder, builder.var("h"), builder.var("s")),
                             ],
                         )
                     })
                 };
                 let cs = bind_lams(
-                    b,
+                    builder,
                     &[("_k", ct), ("ih", fn_ty), ("q", bi), ("h", two), ("s", two)],
-                    |b| {
-                        let mb = b.lam("_", bi, |_| shr);
-                        let b0 = b.apps(
-                            b.var("ih"),
+                    |builder| {
+                        let mb = builder.lam("_", bi, |_| shr);
+                        let b0 = builder.apps(
+                            builder.var("ih"),
                             &[
-                                b.c0(bin.bin_zero),
-                                b.two_zero(),
-                                two_or(b, b.var("h"), b.var("s")),
+                                builder.c0(bin.bin_zero),
+                                builder.two_zero(),
+                                two_or(builder, builder.var("h"), builder.var("s")),
                             ],
                         );
-                        let bp = b.lam("a", p, |b| {
-                            let mp = b.lam("_", p, |_| shr);
-                            let p1 = b.apps(
-                                b.var("ih"),
+                        let bp = builder.lam("a", pos_type, |builder| {
+                            let mp = builder.lam("_", pos_type, |_| shr);
+                            let p1 = builder.apps(
+                                builder.var("ih"),
                                 &[
-                                    b.c0(bin.bin_zero),
-                                    b.two_one(),
-                                    two_or(b, b.var("h"), b.var("s")),
+                                    builder.c0(bin.bin_zero),
+                                    builder.two_one(),
+                                    two_or(builder, builder.var("h"), builder.var("s")),
                                 ],
                             );
-                            b.apps(
+                            builder.apps(
                                 prec,
                                 &[
                                     mp,
                                     p1,
-                                    p_step(b, b.two_zero()),
-                                    p_step(b, b.two_one()),
-                                    b.var("a"),
+                                    p_step(builder, builder.two_zero()),
+                                    p_step(builder, builder.two_one()),
+                                    builder.var("a"),
                                 ],
                             )
                         });
-                        let bn = b.lam("_a", p, |b| {
-                            b.apps(
-                                b.c0(shr_mk),
-                                &[b.c0(bin.bin_zero), b.two_zero(), b.two_one()],
+                        let bn = builder.lam("_a", pos_type, |builder| {
+                            builder.apps(
+                                builder.c0(shr_mk),
+                                &[
+                                    builder.c0(bin.bin_zero),
+                                    builder.two_zero(),
+                                    builder.two_one(),
+                                ],
                             )
                         });
-                        b.apps(brec, &[mb, b0, bp, bn, b.var("q")])
+                        builder.apps(brec, &[mb, b0, bp, bn, builder.var("q")])
                     },
                 );
-                b.apps(crec, &[m, cz, cs, b.var("n")])
+                builder.apps(crec, &[motive, cz, cs, builder.var("n")])
             })
         },
     )?;
@@ -233,44 +262,64 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let ieee_decode = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(fmt_ty), b.arrow(b.c0(bin.bin_pos), b.c0(dec_ty))),
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let p = b.c0(bin.bin_pos);
-            let sb = b.c0(basic.split_bits_ty);
-            let bl = b.c0(basic.bit_list);
-            let dt = b.c0(dec_ty);
-            let frec = b.c_level(fmt_rec, 0);
-            let srec = b.c_level(basic.split_bits_rec, 0);
-            let decode_fmt = |b: &Builder<'_>, frac_bits: u32, emin_abs: u128, bias_pm1: u128| {
-                let c_fb = count_lit(b, basic.count_z, basic.count_s, frac_bits);
-                let emin = bi_lit(b, bin, true, emin_abs);
-                let bias = bi_lit(b, bin, false, bias_pm1);
-                let ms = b.lam("_", sb, |_| dt);
-                let br_s = b.lam("q", p, |b| b.app2(dec_mk, b.var("q"), emin));
-                let br_f = b.lam("eb", p, |b| {
-                    b.lam("frac", bl, |b| {
-                        let sig = b.app2(basic.prepend_bits, b.var("frac"), b.c0(bin.pos_one));
-                        let exp =
-                            b.app2(arith.bin_sub, b.app1(bin.bin_pos_ctor, b.var("eb")), bias);
-                        b.app2(dec_mk, sig, exp)
-                    })
-                });
-                b.apps(
-                    srec,
-                    &[ms, br_s, br_f, b.app2(basic.split_bits, c_fb, b.var("mag"))],
-                )
-            };
-            b.lam("fmt", ft, |b| {
-                b.lam("mag", p, |b| {
-                    let mf = b.lam("_", ft, |_| dt);
-                    b.apps(
+        |builder| {
+            builder.arrow(
+                builder.c0(fmt_ty),
+                builder.arrow(builder.c0(bin.bin_pos), builder.c0(dec_ty)),
+            )
+        },
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let pos_type = builder.c0(bin.bin_pos);
+            let sb = builder.c0(basic.split_bits_ty);
+            let bl = builder.c0(basic.bit_list);
+            let dt = builder.c0(dec_ty);
+            let frec = builder.c_level(fmt_rec, 0);
+            let srec = builder.c_level(basic.split_bits_rec, 0);
+            let decode_fmt =
+                |builder: &Builder<'_>, frac_bits: u32, emin_abs: u128, bias_pm1: u128| {
+                    let c_fb = count_lit(builder, basic.count_z, basic.count_s, frac_bits);
+                    let emin = bi_lit(builder, bin, true, emin_abs);
+                    let bias = bi_lit(builder, bin, false, bias_pm1);
+                    let ms = builder.lam("_", sb, |_| dt);
+                    let br_s = builder.lam("q", pos_type, |builder| {
+                        builder.app2(dec_mk, builder.var("q"), emin)
+                    });
+                    let br_f = builder.lam("eb", pos_type, |builder| {
+                        builder.lam("frac", bl, |builder| {
+                            let sig = builder.app2(
+                                basic.prepend_bits,
+                                builder.var("frac"),
+                                builder.c0(bin.pos_one),
+                            );
+                            let exp = builder.app2(
+                                arith.bin_sub,
+                                builder.app1(bin.bin_pos_ctor, builder.var("eb")),
+                                bias,
+                            );
+                            builder.app2(dec_mk, sig, exp)
+                        })
+                    });
+                    builder.apps(
+                        srec,
+                        &[
+                            ms,
+                            br_s,
+                            br_f,
+                            builder.app2(basic.split_bits, c_fb, builder.var("mag")),
+                        ],
+                    )
+                };
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("mag", pos_type, |builder| {
+                    let mf = builder.lam("_", ft, |_| dt);
+                    builder.apps(
                         frec,
                         &[
                             mf,
-                            decode_fmt(b, 23, 149, 150),
-                            decode_fmt(b, 52, 1074, 1075),
-                            b.var("fmt"),
+                            decode_fmt(builder, 23, 149, 150),
+                            decode_fmt(builder, 52, 1074, 1075),
+                            builder.var("fmt"),
                         ],
                     )
                 })
@@ -283,34 +332,39 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let dir_round_up = push_def(
         arena,
         declarations,
-        |b| {
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            b.arrow(
+        |builder| {
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            builder.arrow(
                 dt,
-                b.arrow(two, b.arrow(two, b.arrow(two, b.arrow(two, two)))),
+                builder.arrow(
+                    two,
+                    builder.arrow(two, builder.arrow(two, builder.arrow(two, two))),
+                ),
             )
         },
-        |b| {
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let drec = b.c_level(dir_rec, 0);
-            b.lam("dir", dt, |b| {
-                b.lam("neg", two, |b| {
-                    b.lam("q_odd", two, |b| {
-                        b.lam("half", two, |b| {
-                            b.lam("sticky", two, |b| {
-                                let md = b.lam("_", dt, |_| two);
-                                let inexact = two_or(b, b.var("half"), b.var("sticky"));
+        |builder| {
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let drec = builder.c_level(dir_rec, 0);
+            builder.lam("dir", dt, |builder| {
+                builder.lam("neg", two, |builder| {
+                    builder.lam("q_odd", two, |builder| {
+                        builder.lam("half", two, |builder| {
+                            builder.lam("sticky", two, |builder| {
+                                let md = builder.lam("_", dt, |_| two);
+                                let inexact =
+                                    two_or(builder, builder.var("half"), builder.var("sticky"));
                                 let rne = two_and(
-                                    b,
-                                    b.var("half"),
-                                    two_or(b, b.var("sticky"), b.var("q_odd")),
+                                    builder,
+                                    builder.var("half"),
+                                    two_or(builder, builder.var("sticky"), builder.var("q_odd")),
                                 );
-                                let rtz = b.two_zero();
-                                let rtp = two_and(b, two_not(b, b.var("neg")), inexact);
-                                let rtn = two_and(b, b.var("neg"), inexact);
-                                b.apps(drec, &[md, rne, rtz, rtp, rtn, b.var("dir")])
+                                let rtz = builder.two_zero();
+                                let rtp =
+                                    two_and(builder, two_not(builder, builder.var("neg")), inexact);
+                                let rtn = two_and(builder, builder.var("neg"), inexact);
+                                builder.apps(drec, &[md, rne, rtz, rtp, rtn, builder.var("dir")])
                             })
                         })
                     })
@@ -324,49 +378,67 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let dir_overflow = push_def(
         arena,
         declarations,
-        |b| {
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(dt, b.arrow(two, b.arrow(p, m)))
+        |builder| {
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
+                dt,
+                builder.arrow(two, builder.arrow(pos_type, meaning_type)),
+            )
         },
-        |b| {
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let m = b.c0(ieee.ieee_meaning);
-            let drec = b.c_level(dir_rec, 0);
-            b.lam("dir", dt, |b| {
-                b.lam("neg", two, |b| {
-                    b.lam("max_mag", p, |b| {
-                        let md = b.lam("_", dt, |_| m);
-                        let cm = b.lam("_", two, |_| m);
-                        let signed_inf = b.case_two(
+        |builder| {
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let drec = builder.c_level(dir_rec, 0);
+            builder.lam("dir", dt, |builder| {
+                builder.lam("neg", two, |builder| {
+                    builder.lam("max_mag", pos_type, |builder| {
+                        let md = builder.lam("_", dt, |_| meaning_type);
+                        let cm = builder.lam("_", two, |_| meaning_type);
+                        let signed_inf = builder.case_two(
                             cm,
-                            b.c0(ieee.ieee_pos_inf),
-                            b.c0(ieee.ieee_neg_inf),
-                            b.var("neg"),
+                            builder.c0(ieee.ieee_pos_inf),
+                            builder.c0(ieee.ieee_neg_inf),
+                            builder.var("neg"),
                         );
-                        let signed_max = b.case_two(
+                        let signed_max = builder.case_two(
                             cm,
-                            b.app1(ieee.ieee_finite, b.app1(bin.bin_pos_ctor, b.var("max_mag"))),
-                            b.app1(ieee.ieee_finite, b.app1(bin.bin_neg_ctor, b.var("max_mag"))),
-                            b.var("neg"),
+                            builder.app1(
+                                ieee.ieee_finite,
+                                builder.app1(bin.bin_pos_ctor, builder.var("max_mag")),
+                            ),
+                            builder.app1(
+                                ieee.ieee_finite,
+                                builder.app1(bin.bin_neg_ctor, builder.var("max_mag")),
+                            ),
+                            builder.var("neg"),
                         );
-                        let rtp = b.case_two(
+                        let rtp = builder.case_two(
                             cm,
-                            b.c0(ieee.ieee_pos_inf),
-                            b.app1(ieee.ieee_finite, b.app1(bin.bin_neg_ctor, b.var("max_mag"))),
-                            b.var("neg"),
+                            builder.c0(ieee.ieee_pos_inf),
+                            builder.app1(
+                                ieee.ieee_finite,
+                                builder.app1(bin.bin_neg_ctor, builder.var("max_mag")),
+                            ),
+                            builder.var("neg"),
                         );
-                        let rtn = b.case_two(
+                        let rtn = builder.case_two(
                             cm,
-                            b.app1(ieee.ieee_finite, b.app1(bin.bin_pos_ctor, b.var("max_mag"))),
-                            b.c0(ieee.ieee_neg_inf),
-                            b.var("neg"),
+                            builder.app1(
+                                ieee.ieee_finite,
+                                builder.app1(bin.bin_pos_ctor, builder.var("max_mag")),
+                            ),
+                            builder.c0(ieee.ieee_neg_inf),
+                            builder.var("neg"),
                         );
-                        b.apps(drec, &[md, signed_inf, signed_max, rtp, rtn, b.var("dir")])
+                        builder.apps(
+                            drec,
+                            &[md, signed_inf, signed_max, rtp, rtn, builder.var("dir")],
+                        )
                     })
                 })
             })
@@ -397,17 +469,22 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let count_to_bin = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(basic.count), b.c0(bin.bin_int)),
-        |b| {
-            let ct = b.c0(basic.count);
-            let bi = b.c0(bin.bin_int);
-            let crec = b.c_level(basic.count_rec, 0);
-            b.lam("c", ct, |b| {
-                let m = b.lam("_", ct, |_| bi);
-                let cs = b.lam("_k", ct, |b| {
-                    b.lam("ih", bi, |b| b.app1(arith.bin_succ, b.var("ih")))
+        |builder| builder.arrow(builder.c0(basic.count), builder.c0(bin.bin_int)),
+        |builder| {
+            let ct = builder.c0(basic.count);
+            let bi = builder.c0(bin.bin_int);
+            let crec = builder.c_level(basic.count_rec, 0);
+            builder.lam("c", ct, |builder| {
+                let meaning_type = builder.lam("_", ct, |_| bi);
+                let cs = builder.lam("_k", ct, |builder| {
+                    builder.lam("ih", bi, |builder| {
+                        builder.app1(arith.bin_succ, builder.var("ih"))
+                    })
                 });
-                b.apps(crec, &[m, b.c0(bin.bin_zero), cs, b.var("c")])
+                builder.apps(
+                    crec,
+                    &[meaning_type, builder.c0(bin.bin_zero), cs, builder.var("c")],
+                )
             })
         },
     )?;
@@ -418,102 +495,130 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let scan_sig = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(basic.count), b.arrow(b.c0(bin.bin_pos), b.c0(scan_ty))),
-        |b| {
-            let ct = b.c0(basic.count);
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let two = b.two();
-            let sc = b.c0(scan_ty);
-            let prec = b.c_level(bin.pos_rec, 0);
-            let screc = b.c_level(scan_rec, 0);
-            let crec = b.c_level(basic.count_rec, 0);
-            let brec = b.c_level(bin.bin_int_rec, 0);
-            let step_rem_zero = |b: &Builder<'_>, is_one: bool| {
-                let mb = b.lam("_", bi, |_| sc);
-                let d_z = b.apps(
-                    b.c0(scan_mk),
+        |builder| {
+            builder.arrow(
+                builder.c0(basic.count),
+                builder.arrow(builder.c0(bin.bin_pos), builder.c0(scan_ty)),
+            )
+        },
+        |builder| {
+            let ct = builder.c0(basic.count);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let two = builder.two();
+            let sc = builder.c0(scan_ty);
+            let prec = builder.c_level(bin.pos_rec, 0);
+            let screc = builder.c_level(scan_rec, 0);
+            let crec = builder.c_level(basic.count_rec, 0);
+            let brec = builder.c_level(bin.bin_int_rec, 0);
+            let step_rem_zero = |builder: &Builder<'_>, is_one: bool| {
+                let mb = builder.lam("_", bi, |_| sc);
+                let d_z = builder.apps(
+                    builder.c0(scan_mk),
                     &[
-                        b.c0(basic.count_z),
-                        b.var("q"),
-                        if is_one { b.two_one() } else { b.two_zero() },
-                        b.two_zero(),
-                        b.app1(bin.bin_pos_ctor, b.c0(bin.pos_one)),
+                        builder.c0(basic.count_z),
+                        builder.var("q"),
+                        if is_one {
+                            builder.two_one()
+                        } else {
+                            builder.two_zero()
+                        },
+                        builder.two_zero(),
+                        builder.app1(bin.bin_pos_ctor, builder.c0(bin.pos_one)),
                     ],
                 );
-                let d_p = b.lam("d", p, |b| {
-                    b.apps(
-                        b.c0(scan_mk),
+                let d_p = builder.lam("d", pos_type, |builder| {
+                    builder.apps(
+                        builder.c0(scan_mk),
                         &[
-                            b.c0(basic.count_z),
-                            b.var("q"),
-                            b.var("h"),
-                            if is_one { b.two_one() } else { b.var("s") },
-                            b.app1(bin.bin_pos_ctor, b.app1(arith.pos_succ, b.var("d"))),
+                            builder.c0(basic.count_z),
+                            builder.var("q"),
+                            builder.var("h"),
+                            if is_one {
+                                builder.two_one()
+                            } else {
+                                builder.var("s")
+                            },
+                            builder.app1(
+                                bin.bin_pos_ctor,
+                                builder.app1(arith.pos_succ, builder.var("d")),
+                            ),
                         ],
                     )
                 });
-                let d_n = b.lam("_", p, |b| {
-                    b.apps(
-                        b.c0(scan_mk),
+                let d_n = builder.lam("_", pos_type, |builder| {
+                    builder.apps(
+                        builder.c0(scan_mk),
                         &[
-                            b.c0(basic.count_z),
-                            b.var("q"),
-                            b.var("h"),
-                            b.var("s"),
-                            b.var("dr"),
+                            builder.c0(basic.count_z),
+                            builder.var("q"),
+                            builder.var("h"),
+                            builder.var("s"),
+                            builder.var("dr"),
                         ],
                     )
                 });
-                b.apps(brec, &[mb, d_z, d_p, d_n, b.var("dr")])
+                builder.apps(brec, &[mb, d_z, d_p, d_n, builder.var("dr")])
             };
-            let step_rem_succ = |b: &Builder<'_>, is_one: bool| {
-                bind_lams(b, &[("k", ct), ("_ihc", sc)], |b| {
+            let step_rem_succ = |builder: &Builder<'_>, is_one: bool| {
+                bind_lams(builder, &[("k", ct), ("_ihc", sc)], |builder| {
                     let ctor = if is_one { bin.pos_x1 } else { bin.pos_x0 };
-                    let next_q = b.app1(ctor, b.var("q"));
-                    b.apps(
-                        b.c0(scan_mk),
+                    let next_q = builder.app1(ctor, builder.var("q"));
+                    builder.apps(
+                        builder.c0(scan_mk),
                         &[
-                            b.var("k"),
+                            builder.var("k"),
                             next_q,
-                            b.two_zero(),
-                            b.two_zero(),
-                            b.c0(bin.bin_zero),
+                            builder.two_zero(),
+                            builder.two_zero(),
+                            builder.c0(bin.bin_zero),
                         ],
                     )
                 })
             };
-            let step = |b: &Builder<'_>, is_one: bool| {
-                bind_lams(b, &[("_r", p), ("ih", sc)], |b| {
-                    let msc = b.lam("_", sc, |_| sc);
+            let step = |builder: &Builder<'_>, is_one: bool| {
+                bind_lams(builder, &[("_r", pos_type), ("ih", sc)], |builder| {
+                    let msc = builder.lam("_", sc, |_| sc);
                     let br = bind_lams(
-                        b,
-                        &[("rem", ct), ("q", p), ("h", two), ("s", two), ("dr", bi)],
-                        |b| {
-                            let mc = b.lam("_", ct, |_| sc);
-                            let c_z = step_rem_zero(b, is_one);
-                            let c_s = step_rem_succ(b, is_one);
-                            b.apps(crec, &[mc, c_z, c_s, b.var("rem")])
+                        builder,
+                        &[
+                            ("rem", ct),
+                            ("q", pos_type),
+                            ("h", two),
+                            ("s", two),
+                            ("dr", bi),
+                        ],
+                        |builder| {
+                            let mc = builder.lam("_", ct, |_| sc);
+                            let c_z = step_rem_zero(builder, is_one);
+                            let c_s = step_rem_succ(builder, is_one);
+                            builder.apps(crec, &[mc, c_z, c_s, builder.var("rem")])
                         },
                     );
-                    b.apps(screc, &[msc, br, b.var("ih")])
+                    builder.apps(screc, &[msc, br, builder.var("ih")])
                 })
             };
-            bind_lams(b, &[("pm1", ct), ("sig", p)], |b| {
-                let mp = b.lam("_", p, |_| sc);
-                let base = b.apps(
-                    b.c0(scan_mk),
+            bind_lams(builder, &[("pm1", ct), ("sig", pos_type)], |builder| {
+                let mp = builder.lam("_", pos_type, |_| sc);
+                let base = builder.apps(
+                    builder.c0(scan_mk),
                     &[
-                        b.var("pm1"),
-                        b.c0(bin.pos_one),
-                        b.two_zero(),
-                        b.two_zero(),
-                        b.c0(bin.bin_zero),
+                        builder.var("pm1"),
+                        builder.c0(bin.pos_one),
+                        builder.two_zero(),
+                        builder.two_zero(),
+                        builder.c0(bin.bin_zero),
                     ],
                 );
-                b.apps(
+                builder.apps(
                     prec,
-                    &[mp, base, step(b, false), step(b, true), b.var("sig")],
+                    &[
+                        mp,
+                        base,
+                        step(builder, false),
+                        step(builder, true),
+                        builder.var("sig"),
+                    ],
                 )
             })
         },
@@ -521,309 +626,402 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
 
     // 12. ieee_round_dyadic_fmt : (per-format helper)
     //     Round `(-1)^neg * (sig + eps) * 2^exp` in ONE single pass over `sig`.
-    let round_dyadic_for = |b: &Builder<'_>,
+    #[rustfmt::skip]
+    let round_dyadic_for = |builder: &Builder<'_>,
                             p_bits: u128,
                             frac_bits: u32,
                             emin_sub_abs: u128,
                             emax_unbiased: u128,
                             bias_pm1: u128,
                             max_fin_mag: u128| {
-        let p = b.c0(bin.bin_pos);
-        let bi = b.c0(bin.bin_int);
-        let ct = b.c0(basic.count);
-        let two = b.two();
-        let m = b.c0(ieee.ieee_meaning);
-        let shr = b.c0(shr_ty);
-        let sc = b.c0(scan_ty);
-        let sb = b.c0(basic.split_bits_ty);
-        let bl_ty = b.c0(basic.bit_list);
-        let brec = b.c_level(bin.bin_int_rec, 0);
-        let prec = b.c_level(bin.pos_rec, 0);
-        let shrec = b.c_level(shr_rec, 0);
-        let screc = b.c_level(scan_rec, 0);
-        let crec = b.c_level(basic.count_rec, 0);
-        let srec = b.c_level(basic.split_bits_rec, 0);
+        let pos_type = builder.c0(bin.bin_pos);
+        let bi = builder.c0(bin.bin_int);
+        let ct = builder.c0(basic.count);
+        let two = builder.two();
+        let meaning_type = builder.c0(ieee.ieee_meaning);
+        let shr = builder.c0(shr_ty);
+        let sc = builder.c0(scan_ty);
+        let sb = builder.c0(basic.split_bits_ty);
+        let bl_ty = builder.c0(basic.bit_list);
+        let brec = builder.c_level(bin.bin_int_rec, 0);
+        let prec = builder.c_level(bin.pos_rec, 0);
+        let shrec = builder.c_level(shr_rec, 0);
+        let screc = builder.c_level(scan_rec, 0);
+        let crec = builder.c_level(basic.count_rec, 0);
+        let srec = builder.c_level(basic.split_bits_rec, 0);
 
-        let p_pos = pos_lit(b, bin, p_bits);
-        let emin = bi_lit(b, bin, true, emin_sub_abs);
-        let emax = bi_lit(b, bin, false, emax_unbiased);
-        let bias = bi_lit(b, bin, false, bias_pm1);
-        let two_p = pos_lit(b, bin, 1u128 << p_bits);
-        let two_pm1 = pos_lit(b, bin, 1u128 << (p_bits - 1));
-        let max_mag = pos_lit(b, bin, max_fin_mag);
-        let c_fb = count_lit(b, basic.count_z, basic.count_s, frac_bits);
+        let p_pos = pos_lit(builder, bin, p_bits);
+        let emin = bi_lit(builder, bin, true, emin_sub_abs);
+        let emax = bi_lit(builder, bin, false, emax_unbiased);
+        let bias = bi_lit(builder, bin, false, bias_pm1);
+        let two_p = pos_lit(builder, bin, 1u128 << p_bits);
+        let two_pm1 = pos_lit(builder, bin, 1u128 << (p_bits - 1));
+        let max_mag = pos_lit(builder, bin, max_fin_mag);
+        let c_fb = count_lit(builder, basic.count_z, basic.count_s, frac_bits);
 
         // Emit an already-normalized `(qf, ef)` (with `qf < 2^p`).
-        let emit_in_range_or_ov = |b: &Builder<'_>, qf: TermHandle, ef: TermHandle| {
-            let ov = b.app2(bin.bin_lt, emax, ef);
-            let ov_res = b.apps(b.c0(dir_overflow), &[b.var("dir"), b.var("neg"), max_mag]);
+        let emit_in_range_or_ov = |builder: &Builder<'_>, qf: TermHandle, ef: TermHandle| {
+            let ov = builder.app2(bin.bin_lt, emax, ef);
+            let ov_res = builder.apps(
+                builder.c0(dir_overflow),
+                &[builder.var("dir"), builder.var("neg"), max_mag],
+            );
             let in_range = {
-                let is_sub = b.app2(bin.pos_lt, qf, two_pm1);
+                let is_sub = builder.app2(bin.pos_lt, qf, two_pm1);
                 let norm_mag = {
-                    let biased = b.app2(arith.bin_add, ef, bias);
-                    let mb2 = b.lam("_", bi, |_| p);
-                    let bp2 = b.lam("be", p, |b| {
-                        let ms = b.lam("_", sb, |_| p);
-                        let qf1 = b.shift(qf, 0, 1);
-                        b.apps(
+                    let biased = builder.app2(arith.bin_add, ef, bias);
+                    let mb2 = builder.lam("_", bi, |_| pos_type);
+                    let bp2 = builder.lam("be", pos_type, |builder| {
+                        let ms = builder.lam("_", sb, |_| pos_type);
+                        let qf1 = builder.shift(qf, 0, 1);
+                        builder.apps(
                             srec,
                             &[
                                 ms,
-                                b.lam("x", p, |b| b.var("x")),
-                                b.lam("_h", p, |b| {
-                                    b.lam("fr", bl_ty, |b| {
-                                        b.app2(basic.prepend_bits, b.var("fr"), b.var("be"))
+                                builder.lam("x", pos_type, |builder| builder.var("x")),
+                                builder.lam("_h", pos_type, |builder| {
+                                    builder.lam("fr", bl_ty, |builder| {
+                                        builder.app2(
+                                            basic.prepend_bits,
+                                            builder.var("fr"),
+                                            builder.var("be"),
+                                        )
                                     })
                                 }),
-                                b.app2(basic.split_bits, c_fb, qf1),
+                                builder.app2(basic.split_bits, c_fb, qf1),
                             ],
                         )
                     });
-                    b.apps(
+                    builder.apps(
                         brec,
-                        &[mb2, qf, bp2, b.lam("_", p, |b| b.shift(qf, 0, 1)), biased],
+                        &[
+                            mb2,
+                            qf,
+                            bp2,
+                            builder.lam("_", pos_type, |builder| builder.shift(qf, 0, 1)),
+                            biased,
+                        ],
                     )
                 };
-                let mag = b.case_two(b.lam("_", two, |_| p), norm_mag, qf, is_sub);
-                let signed_fin = b.lam("mag_", p, |b| {
-                    let cm = b.lam("_", two, |_| m);
-                    b.case_two(
+                let mag =
+                    builder.case_two(builder.lam("_", two, |_| pos_type), norm_mag, qf, is_sub);
+                let signed_fin = builder.lam("mag_", pos_type, |builder| {
+                    let cm = builder.lam("_", two, |_| meaning_type);
+                    builder.case_two(
                         cm,
-                        b.app1(ieee.ieee_finite, b.app1(bin.bin_pos_ctor, b.var("mag_"))),
-                        b.app1(ieee.ieee_finite, b.app1(bin.bin_neg_ctor, b.var("mag_"))),
-                        b.var("neg"),
+                        builder.app1(
+                            ieee.ieee_finite,
+                            builder.app1(bin.bin_pos_ctor, builder.var("mag_")),
+                        ),
+                        builder.app1(
+                            ieee.ieee_finite,
+                            builder.app1(bin.bin_neg_ctor, builder.var("mag_")),
+                        ),
+                        builder.var("neg"),
                     )
                 });
-                b.apps(signed_fin, &[mag])
+                builder.apps(signed_fin, &[mag])
             };
-            let cm = b.lam("_", two, |_| m);
-            b.case_two(cm, in_range, ov_res, ov)
+            let cm = builder.lam("_", two, |_| meaning_type);
+            builder.case_two(cm, in_range, ov_res, ov)
         };
 
         // Round `(q_opt, half, sticky)` at `target_exp`.
-        let finalize_pos = |b: &Builder<'_>,
+        let finalize_pos = |builder: &Builder<'_>,
                             q: TermHandle,
                             target_exp: TermHandle,
                             half: TermHandle,
                             sticky: TermHandle| {
-            let q_odd = b.apps(
+            let q_odd = builder.apps(
                 prec,
                 &[
-                    b.lam("_", p, |_| two),
-                    b.two_one(),
-                    b.lam("_", p, |b| b.lam("_", two, |b| b.two_zero())),
-                    b.lam("_", p, |b| b.lam("_", two, |b| b.two_one())),
+                    builder.lam("_", pos_type, |_| two),
+                    builder.two_one(),
+                    builder.lam("_", pos_type, |builder| {
+                        builder.lam("_", two, |builder| builder.two_zero())
+                    }),
+                    builder.lam("_", pos_type, |builder| {
+                        builder.lam("_", two, |builder| builder.two_one())
+                    }),
                     q,
                 ],
             );
-            let rup = b.apps(
-                b.c0(dir_round_up),
-                &[b.var("dir"), b.var("neg"), q_odd, half, sticky],
+            let rup = builder.apps(
+                builder.c0(dir_round_up),
+                &[builder.var("dir"), builder.var("neg"), q_odd, half, sticky],
             );
-            let br_no = emit_in_range_or_ov(b, q, target_exp);
+            let br_no = emit_in_range_or_ov(builder, q, target_exp);
             let br_up = {
-                let q1_lam = b.lam("q1", p, |b| {
-                    let te1 = b.shift(target_exp, 0, 1);
-                    let carry = b.app2(bin.pos_eq, b.var("q1"), two_p);
-                    let cm = b.lam("_", two, |_| m);
-                    b.case_two(
+                let q1_lam = builder.lam("q1", pos_type, |builder| {
+                    let te1 = builder.shift(target_exp, 0, 1);
+                    let carry = builder.app2(bin.pos_eq, builder.var("q1"), two_p);
+                    let cm = builder.lam("_", two, |_| meaning_type);
+                    builder.case_two(
                         cm,
-                        emit_in_range_or_ov(b, b.var("q1"), te1),
-                        emit_in_range_or_ov(b, two_pm1, b.app1(arith.bin_succ, te1)),
+                        emit_in_range_or_ov(builder, builder.var("q1"), te1),
+                        emit_in_range_or_ov(builder, two_pm1, builder.app1(arith.bin_succ, te1)),
                         carry,
                     )
                 });
-                b.apps(q1_lam, &[b.app1(arith.pos_succ, q)])
+                builder.apps(q1_lam, &[builder.app1(arith.pos_succ, q)])
             };
-            let cm = b.lam("_", two, |_| m);
-            b.case_two(cm, br_no, br_up, rup)
+            let cm = builder.lam("_", two, |_| meaning_type);
+            builder.case_two(cm, br_no, br_up, rup)
         };
 
-        let msc = b.lam("_", sc, |_| m);
-        let br_scan = b.lam("rem", ct, |b| {
-            b.lam("q", p, |b| {
-                b.lam("h", two, |b| {
-                    b.lam("s", two, |b| {
-                        b.lam("dr", bi, |b| {
+        let msc = builder.lam("_", sc, |_| meaning_type);
+        let br_scan = builder.lam("rem", ct, |builder| {
+            builder.lam("q", pos_type, |builder| {
+                builder.lam("h", two, |builder| {
+                    builder.lam("s", two, |builder| {
+                        builder.lam("dr", bi, |builder| {
                             // exp_q = exp + dr
-                            let exp_q = b.app2(arith.bin_add, b.var("exp"), b.var("dr"));
-                            let diff = b.app2(arith.bin_sub, exp_q, emin);
-                            let mb = b.lam("_", bi, |_| m);
+                            let exp_q =
+                                builder.app2(arith.bin_add, builder.var("exp"), builder.var("dr"));
+                            let diff = builder.app2(arith.bin_sub, exp_q, emin);
+                            let mb = builder.lam("_", bi, |_| meaning_type);
                             // exp_q == emin:
                             let d_zero = finalize_pos(
-                                b,
-                                b.var("q"),
+                                builder,
+                                builder.var("q"),
                                 emin,
-                                b.var("h"),
-                                two_or(b, b.var("s"), b.var("in_sticky")),
+                                builder.var("h"),
+                                two_or(builder, builder.var("s"), builder.var("in_sticky")),
                             );
                             // exp_q > emin (avail = exp_q - emin > 0):
-                            let d_pos = b.lam("avail", p, |b| {
-                                let exp_q_1 = b.app2(arith.bin_add, b.var("exp"), b.var("dr"));
-                                let mc = b.lam("_", ct, |_| m);
-                                let rem_z = finalize_pos(
-                                    b,
-                                    b.var("q"),
-                                    exp_q_1,
-                                    b.var("h"),
-                                    two_or(b, b.var("s"), b.var("in_sticky")),
+                            let d_pos = builder.lam("avail", pos_type, |builder| {
+                                let exp_q_1 = builder.app2(
+                                    arith.bin_add,
+                                    builder.var("exp"),
+                                    builder.var("dr"),
                                 );
-                                let rem_s = b.lam("_k", ct, |b| {
-                                    b.lam("_ihc", m, |b| {
-                                        let rem_bi = b.app1(count_to_bin, b.var("rem"));
-                                        let avail_bi = b.app1(bin.bin_pos_ctor, b.var("avail"));
-                                        let exp_q_2 =
-                                            b.app2(arith.bin_add, b.var("exp"), b.var("dr"));
-                                        let cm = b.lam("_", two, |_| m);
+                                let mc = builder.lam("_", ct, |_| meaning_type);
+                                let rem_z = finalize_pos(
+                                    builder,
+                                    builder.var("q"),
+                                    exp_q_1,
+                                    builder.var("h"),
+                                    two_or(builder, builder.var("s"), builder.var("in_sticky")),
+                                );
+                                let rem_s = builder.lam("_k", ct, |builder| {
+                                    builder.lam("_ihc", meaning_type, |builder| {
+                                        let rem_bi = builder.app1(count_to_bin, builder.var("rem"));
+                                        let avail_bi =
+                                            builder.app1(bin.bin_pos_ctor, builder.var("avail"));
+                                        let exp_q_2 = builder.app2(
+                                            arith.bin_add,
+                                            builder.var("exp"),
+                                            builder.var("dr"),
+                                        );
+                                        let cm = builder.lam("_", two, |_| meaning_type);
                                         let use_avail = finalize_pos(
-                                            b,
-                                            b.app2(
+                                            builder,
+                                            builder.app2(
                                                 basic.prepend_zeros,
-                                                b.app1(pos_to_count, b.var("avail")),
-                                                b.var("q"),
+                                                builder.app1(pos_to_count, builder.var("avail")),
+                                                builder.var("q"),
                                             ),
                                             emin,
-                                            b.var("h"),
-                                            two_or(b, b.var("s"), b.var("in_sticky")),
+                                            builder.var("h"),
+                                            two_or(
+                                                builder,
+                                                builder.var("s"),
+                                                builder.var("in_sticky"),
+                                            ),
                                         );
                                         let use_rem = finalize_pos(
-                                            b,
-                                            b.app2(basic.prepend_zeros, b.var("rem"), b.var("q")),
-                                            b.app2(arith.bin_sub, exp_q_2, rem_bi),
-                                            b.var("h"),
-                                            two_or(b, b.var("s"), b.var("in_sticky")),
+                                            builder,
+                                            builder.app2(
+                                                basic.prepend_zeros,
+                                                builder.var("rem"),
+                                                builder.var("q"),
+                                            ),
+                                            builder.app2(arith.bin_sub, exp_q_2, rem_bi),
+                                            builder.var("h"),
+                                            two_or(
+                                                builder,
+                                                builder.var("s"),
+                                                builder.var("in_sticky"),
+                                            ),
                                         );
-                                        b.case_two(
+                                        builder.case_two(
                                             cm,
                                             use_rem,
                                             use_avail,
-                                            b.app2(bin.bin_lt, avail_bi, rem_bi),
+                                            builder.app2(bin.bin_lt, avail_bi, rem_bi),
                                         )
                                     })
                                 });
-                                b.apps(crec, &[mc, rem_z, rem_s, b.var("rem")])
+                                builder.apps(crec, &[mc, rem_z, rem_s, builder.var("rem")])
                             });
                             // exp_q < emin (subnormal right shift by rsh = emin - exp_q > 0):
-                            let d_neg = b.lam("rsh", p, |b| {
-                                let too_far = b.app2(bin.pos_lt, p_pos, b.var("rsh"));
-                                let ms = b.lam("_", two, |_| shr);
-                                let far = b.apps(
-                                    b.c0(shr_mk),
-                                    &[b.c0(bin.bin_zero), b.two_zero(), b.two_one()],
-                                );
-                                let near = b.apps(
-                                    b.c0(shr_loop),
+                            let d_neg = builder.lam("rsh", pos_type, |builder| {
+                                let too_far = builder.app2(bin.pos_lt, p_pos, builder.var("rsh"));
+                                let ms = builder.lam("_", two, |_| shr);
+                                let far = builder.apps(
+                                    builder.c0(shr_mk),
                                     &[
-                                        b.app1(pos_to_count, b.var("rsh")),
-                                        b.app1(bin.bin_pos_ctor, b.var("q")),
-                                        b.two_zero(),
+                                        builder.c0(bin.bin_zero),
+                                        builder.two_zero(),
+                                        builder.two_one(),
+                                    ],
+                                );
+                                let near = builder.apps(
+                                    builder.c0(shr_loop),
+                                    &[
+                                        builder.app1(pos_to_count, builder.var("rsh")),
+                                        builder.app1(bin.bin_pos_ctor, builder.var("q")),
+                                        builder.two_zero(),
                                         two_or(
-                                            b,
-                                            b.var("h"),
-                                            two_or(b, b.var("s"), b.var("in_sticky")),
+                                            builder,
+                                            builder.var("h"),
+                                            two_or(
+                                                builder,
+                                                builder.var("s"),
+                                                builder.var("in_sticky"),
+                                            ),
                                         ),
                                     ],
                                 );
-                                let shr_res = b.case_two(ms, near, far, too_far);
-                                let msh = b.lam("_", shr, |_| m);
-                                let finish_sub = b.lam("q_opt", bi, |b| {
-                                    b.lam("half", two, |b| {
-                                        b.lam("sticky", two, |b| {
-                                            let cm = b.lam("_", two, |_| m);
-                                            let signed_zero = b.case_two(
+                                let shr_res = builder.case_two(ms, near, far, too_far);
+                                let msh = builder.lam("_", shr, |_| meaning_type);
+                                let finish_sub = builder.lam("q_opt", bi, |builder| {
+                                    builder.lam("half", two, |builder| {
+                                        builder.lam("sticky", two, |builder| {
+                                            let cm = builder.lam("_", two, |_| meaning_type);
+                                            let signed_zero = builder.case_two(
                                                 cm,
-                                                b.app1(ieee.ieee_finite, b.c0(bin.bin_zero)),
-                                                b.c0(ieee.ieee_neg_zero),
-                                                b.var("neg"),
+                                                builder.app1(
+                                                    ieee.ieee_finite,
+                                                    builder.c0(bin.bin_zero),
+                                                ),
+                                                builder.c0(ieee.ieee_neg_zero),
+                                                builder.var("neg"),
                                             );
-                                            let min_sub = b.case_two(
+                                            let min_sub = builder.case_two(
                                                 cm,
-                                                b.app1(
+                                                builder.app1(
                                                     ieee.ieee_finite,
-                                                    b.app1(bin.bin_pos_ctor, b.c0(bin.pos_one)),
+                                                    builder.app1(
+                                                        bin.bin_pos_ctor,
+                                                        builder.c0(bin.pos_one),
+                                                    ),
                                                 ),
-                                                b.app1(
+                                                builder.app1(
                                                     ieee.ieee_finite,
-                                                    b.app1(bin.bin_neg_ctor, b.c0(bin.pos_one)),
+                                                    builder.app1(
+                                                        bin.bin_neg_ctor,
+                                                        builder.c0(bin.pos_one),
+                                                    ),
                                                 ),
-                                                b.var("neg"),
+                                                builder.var("neg"),
                                             );
-                                            let mb2 = b.lam("_", bi, |_| m);
+                                            let mb2 = builder.lam("_", bi, |_| meaning_type);
                                             let b_z = {
-                                                let rup = b.apps(
-                                                    b.c0(dir_round_up),
+                                                let rup = builder.apps(
+                                                    builder.c0(dir_round_up),
                                                     &[
-                                                        b.var("dir"),
-                                                        b.var("neg"),
-                                                        b.two_zero(),
-                                                        b.var("half"),
-                                                        b.var("sticky"),
+                                                        builder.var("dir"),
+                                                        builder.var("neg"),
+                                                        builder.two_zero(),
+                                                        builder.var("half"),
+                                                        builder.var("sticky"),
                                                     ],
                                                 );
-                                                b.case_two(cm, signed_zero, min_sub, rup)
+                                                builder.case_two(cm, signed_zero, min_sub, rup)
                                             };
-                                            let b_p = b.lam("qs", p, |b| {
+                                            let b_p = builder.lam("qs", pos_type, |builder| {
                                                 finalize_pos(
-                                                    b,
-                                                    b.var("qs"),
+                                                    builder,
+                                                    builder.var("qs"),
                                                     emin,
-                                                    b.var("half"),
-                                                    b.var("sticky"),
+                                                    builder.var("half"),
+                                                    builder.var("sticky"),
                                                 )
                                             });
-                                            let b_n = b.lam("_", p, |b| b.c0(ieee.ieee_nan));
-                                            b.apps(brec, &[mb2, b_z, b_p, b_n, b.var("q_opt")])
+                                            let b_n = builder.lam("_", pos_type, |builder| {
+                                                builder.c0(ieee.ieee_nan)
+                                            });
+                                            builder.apps(
+                                                brec,
+                                                &[mb2, b_z, b_p, b_n, builder.var("q_opt")],
+                                            )
                                         })
                                     })
                                 });
-                                b.apps(shrec, &[msh, finish_sub, shr_res])
+                                builder.apps(shrec, &[msh, finish_sub, shr_res])
                             });
-                            b.apps(brec, &[mb, d_zero, d_pos, d_neg, diff])
+                            builder.apps(brec, &[mb, d_zero, d_pos, d_neg, diff])
                         })
                     })
                 })
             })
         });
-        b.apps(screc, &[msc, br_scan, b.app2(scan_sig, c_fb, b.var("sig"))])
+        builder.apps(
+            screc,
+            &[
+                msc,
+                br_scan,
+                builder.app2(scan_sig, c_fb, builder.var("sig")),
+            ],
+        )
     };
 
+    #[rustfmt::skip]
     let ieee_round_dyadic = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
                 ft,
-                b.arrow(dt, b.arrow(two, b.arrow(p, b.arrow(bi, b.arrow(two, m))))),
+                builder.arrow(
+                    dt,
+                    builder.arrow(
+                        two,
+                        builder.arrow(
+                            pos_type,
+                            builder.arrow(bi, builder.arrow(two, meaning_type)),
+                        ),
+                    ),
+                ),
             )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let m = b.c0(ieee.ieee_meaning);
-            let frec = b.c_level(fmt_rec, 0);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("neg", two, |b| {
-                        b.lam("sig", p, |b| {
-                            b.lam("exp", bi, |b| {
-                                b.lam("in_sticky", two, |b| {
-                                    let mf = b.lam("_", ft, |_| m);
-                                    b.apps(
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let frec = builder.c_level(fmt_rec, 0);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("neg", two, |builder| {
+                        builder.lam("sig", pos_type, |builder| {
+                            builder.lam("exp", bi, |builder| {
+                                builder.lam("in_sticky", two, |builder| {
+                                    let mf = builder.lam("_", ft, |_| meaning_type);
+                                    builder.apps(
                                         frec,
                                         &[
                                             mf,
-                                            round_dyadic_for(b, 24, 23, 149, 104, 150, 0x7f7f_ffff),
                                             round_dyadic_for(
-                                                b,
+                                                builder,
+                                                24,
+                                                23,
+                                                149,
+                                                104,
+                                                150,
+                                                0x7f7f_ffff,
+                                            ),
+                                            round_dyadic_for(
+                                                builder,
                                                 53,
                                                 52,
                                                 1074,
@@ -831,7 +1029,7 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
                                                 1075,
                                                 0x7fef_ffff_ffff_ffff,
                                             ),
-                                            b.var("fmt"),
+                                            builder.var("fmt"),
                                         ],
                                     )
                                 })
@@ -848,17 +1046,24 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let cancel_zero = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(dir_ty), b.c0(ieee.ieee_meaning)),
-        |b| {
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            let drec = b.c_level(dir_rec, 0);
-            let pz = b.app1(ieee.ieee_finite, b.c0(bin.bin_zero));
-            b.lam("dir", dt, |b| {
-                let md = b.lam("_", dt, |_| m);
-                b.apps(
+        |builder| builder.arrow(builder.c0(dir_ty), builder.c0(ieee.ieee_meaning)),
+        |builder| {
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let drec = builder.c_level(dir_rec, 0);
+            let pz = builder.app1(ieee.ieee_finite, builder.c0(bin.bin_zero));
+            builder.lam("dir", dt, |builder| {
+                let md = builder.lam("_", dt, |_| meaning_type);
+                builder.apps(
                     drec,
-                    &[md, pz, pz, pz, b.c0(ieee.ieee_neg_zero), b.var("dir")],
+                    &[
+                        md,
+                        pz,
+                        pz,
+                        pz,
+                        builder.c0(ieee.ieee_neg_zero),
+                        builder.var("dir"),
+                    ],
                 )
             })
         },
@@ -867,190 +1072,233 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     // 14. add_dyadic_ordered :
     //     (fmt, dir, neg1, sig1, exp1, neg2, sig2, exp2) -> IeeeMeaning
     //     Assumes `exp1 >= exp2`!
+    #[rustfmt::skip]
     let add_dyadic_ordered = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
                 ft,
-                b.arrow(
+                builder.arrow(
                     dt,
-                    b.arrow(
+                    builder.arrow(
                         two,
-                        b.arrow(p, b.arrow(bi, b.arrow(two, b.arrow(p, b.arrow(bi, m))))),
+                        builder.arrow(
+                            pos_type,
+                            builder.arrow(
+                                bi,
+                                builder.arrow(
+                                    two,
+                                    builder.arrow(pos_type, builder.arrow(bi, meaning_type)),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
             )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let m = b.c0(ieee.ieee_meaning);
-            let frec = b.c_level(fmt_rec, 0);
-            let brec = b.c_level(bin.bin_int_rec, 0);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("neg1", two, |b| {
-                        b.lam("sig1", p, |b| {
-                            b.lam("exp1", bi, |b| {
-                                b.lam("neg2", two, |b| {
-                                    b.lam("sig2", p, |b| {
-                                        b.lam("exp2", bi, |b| {
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let frec = builder.c_level(fmt_rec, 0);
+            let brec = builder.c_level(bin.bin_int_rec, 0);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("neg1", two, |builder| {
+                        builder.lam("sig1", pos_type, |builder| {
+                            builder.lam("exp1", bi, |builder| {
+                                builder.lam("neg2", two, |builder| {
+                                    builder.lam("sig2", pos_type, |builder| {
+                                        builder.lam("exp2", bi, |builder| {
                                             let combine_exact =
-                                                |b: &Builder<'_>, s1: TermHandle| {
+                                                |builder: &Builder<'_>, s1: TermHandle| {
                                                     let same = two_not(
-                                                        b,
-                                                        two_xor(b, b.var("neg1"), b.var("neg2")),
+                                                        builder,
+                                                        two_xor(
+                                                            builder,
+                                                            builder.var("neg1"),
+                                                            builder.var("neg2"),
+                                                        ),
                                                     );
-                                                    let cm = b.lam("_", two, |_| m);
-                                                    let br_same = b.apps(
-                                                        b.c0(ieee_round_dyadic),
+                                                    let cm =
+                                                        builder.lam("_", two, |_| meaning_type);
+                                                    let br_same = builder.apps(
+                                                        builder.c0(ieee_round_dyadic),
                                                         &[
-                                                            b.var("fmt"),
-                                                            b.var("dir"),
-                                                            b.var("neg1"),
-                                                            b.app2(
+                                                            builder.var("fmt"),
+                                                            builder.var("dir"),
+                                                            builder.var("neg1"),
+                                                            builder.app2(
                                                                 arith.pos_add,
                                                                 s1,
-                                                                b.var("sig2"),
+                                                                builder.var("sig2"),
                                                             ),
-                                                            b.var("exp2"),
-                                                            b.two_zero(),
+                                                            builder.var("exp2"),
+                                                            builder.two_zero(),
                                                         ],
                                                     );
                                                     let br_opp = {
-                                                        let diff = b.app2(
+                                                        let diff = builder.app2(
                                                             arith.pos_sub_int,
                                                             s1,
-                                                            b.var("sig2"),
+                                                            builder.var("sig2"),
                                                         );
-                                                        let mb = b.lam("_", bi, |_| m);
-                                                        let b0 = b.app1(cancel_zero, b.var("dir"));
-                                                        let bp = b.lam("r", p, |b| {
-                                                            b.apps(
-                                                                b.c0(ieee_round_dyadic),
-                                                                &[
-                                                                    b.var("fmt"),
-                                                                    b.var("dir"),
-                                                                    b.var("neg1"),
-                                                                    b.var("r"),
-                                                                    b.var("exp2"),
-                                                                    b.two_zero(),
-                                                                ],
-                                                            )
-                                                        });
-                                                        let bn = b.lam("r", p, |b| {
-                                                            b.apps(
-                                                                b.c0(ieee_round_dyadic),
-                                                                &[
-                                                                    b.var("fmt"),
-                                                                    b.var("dir"),
-                                                                    b.var("neg2"),
-                                                                    b.var("r"),
-                                                                    b.var("exp2"),
-                                                                    b.two_zero(),
-                                                                ],
-                                                            )
-                                                        });
-                                                        b.apps(brec, &[mb, b0, bp, bn, diff])
+                                                        let mb =
+                                                            builder.lam("_", bi, |_| meaning_type);
+                                                        let b0 = builder
+                                                            .app1(cancel_zero, builder.var("dir"));
+                                                        let bp =
+                                                            builder.lam("r", pos_type, |builder| {
+                                                                builder.apps(
+                                                                    builder.c0(ieee_round_dyadic),
+                                                                    &[
+                                                                        builder.var("fmt"),
+                                                                        builder.var("dir"),
+                                                                        builder.var("neg1"),
+                                                                        builder.var("r"),
+                                                                        builder.var("exp2"),
+                                                                        builder.two_zero(),
+                                                                    ],
+                                                                )
+                                                            });
+                                                        let bn =
+                                                            builder.lam("r", pos_type, |builder| {
+                                                                builder.apps(
+                                                                    builder.c0(ieee_round_dyadic),
+                                                                    &[
+                                                                        builder.var("fmt"),
+                                                                        builder.var("dir"),
+                                                                        builder.var("neg2"),
+                                                                        builder.var("r"),
+                                                                        builder.var("exp2"),
+                                                                        builder.two_zero(),
+                                                                    ],
+                                                                )
+                                                            });
+                                                        builder.apps(brec, &[mb, b0, bp, bn, diff])
                                                     };
-                                                    b.case_two(cm, br_opp, br_same, same)
+                                                    builder.case_two(cm, br_opp, br_same, same)
                                                 };
-                                            let diff_exp =
-                                                b.app2(arith.bin_sub, b.var("exp1"), b.var("exp2"));
-                                            let mb = b.lam("_", bi, |_| m);
-                                            let d_zero = combine_exact(b, b.var("sig1"));
-                                            let d_pos = b.lam("d", p, |b| {
-                                                let pad_p = b.apps(
+                                            let diff_exp = builder.app2(
+                                                arith.bin_sub,
+                                                builder.var("exp1"),
+                                                builder.var("exp2"),
+                                            );
+                                            let mb = builder.lam("_", bi, |_| meaning_type);
+                                            let d_zero =
+                                                combine_exact(builder, builder.var("sig1"));
+                                            let d_pos = builder.lam("d", pos_type, |builder| {
+                                                let pad_p = builder.apps(
                                                     frec,
                                                     &[
-                                                        b.lam("_", ft, |_| p),
-                                                        pos_lit(b, bin, 27),
-                                                        pos_lit(b, bin, 56),
-                                                        b.var("fmt"),
+                                                        builder.lam("_", ft, |_| pos_type),
+                                                        pos_lit(builder, bin, 27),
+                                                        pos_lit(builder, bin, 56),
+                                                        builder.var("fmt"),
                                                     ],
                                                 );
-                                                let max_d = b.app2(
+                                                let max_d = builder.app2(
                                                     arith.pos_add,
-                                                    b.app1(pos_bit_len, b.var("sig2")),
+                                                    builder.app1(pos_bit_len, builder.var("sig2")),
                                                     pad_p,
                                                 );
-                                                let is_far = b.app2(bin.pos_lt, max_d, b.var("d"));
+                                                let is_far = builder.app2(
+                                                    bin.pos_lt,
+                                                    max_d,
+                                                    builder.var("d"),
+                                                );
                                                 let br_near = combine_exact(
-                                                    b,
-                                                    b.app2(
+                                                    builder,
+                                                    builder.app2(
                                                         basic.prepend_zeros,
-                                                        b.app1(pos_to_count, b.var("d")),
-                                                        b.var("sig1"),
+                                                        builder
+                                                            .app1(pos_to_count, builder.var("d")),
+                                                        builder.var("sig1"),
                                                     ),
                                                 );
                                                 let br_far = {
-                                                    let pad_ct = b.apps(
+                                                    let pad_ct = builder.apps(
                                                         frec,
                                                         &[
-                                                            b.lam("_", ft, |_| b.c0(basic.count)),
+                                                            builder.lam("_", ft, |_| {
+                                                                builder.c0(basic.count)
+                                                            }),
                                                             count_lit(
-                                                                b,
+                                                                builder,
                                                                 basic.count_z,
                                                                 basic.count_s,
                                                                 27,
                                                             ),
                                                             count_lit(
-                                                                b,
+                                                                builder,
                                                                 basic.count_z,
                                                                 basic.count_s,
                                                                 56,
                                                             ),
-                                                            b.var("fmt"),
+                                                            builder.var("fmt"),
                                                         ],
                                                     );
-                                                    let pad_bi = b.apps(
+                                                    let pad_bi = builder.apps(
                                                         frec,
                                                         &[
-                                                            b.lam("_", ft, |_| bi),
-                                                            bi_lit(b, bin, false, 27),
-                                                            bi_lit(b, bin, false, 56),
-                                                            b.var("fmt"),
+                                                            builder.lam("_", ft, |_| bi),
+                                                            bi_lit(builder, bin, false, 27),
+                                                            bi_lit(builder, bin, false, 56),
+                                                            builder.var("fmt"),
                                                         ],
                                                     );
-                                                    let s1_hi = b.app2(
+                                                    let s1_hi = builder.app2(
                                                         basic.prepend_zeros,
                                                         pad_ct,
-                                                        b.var("sig1"),
+                                                        builder.var("sig1"),
                                                     );
-                                                    let e_grid = b.app2(
+                                                    let e_grid = builder.app2(
                                                         arith.bin_sub,
-                                                        b.var("exp1"),
+                                                        builder.var("exp1"),
                                                         pad_bi,
                                                     );
                                                     let same = two_not(
-                                                        b,
-                                                        two_xor(b, b.var("neg1"), b.var("neg2")),
+                                                        builder,
+                                                        two_xor(
+                                                            builder,
+                                                            builder.var("neg1"),
+                                                            builder.var("neg2"),
+                                                        ),
                                                     );
-                                                    let s1_adj = b.case_two(
-                                                        b.lam("_", two, |_| p),
+                                                    let s1_adj = builder.case_two(
+                                                        builder.lam("_", two, |_| pos_type),
                                                         {
                                                             // s1_hi - 1 (>= 2^27 - 1 > 0)
-                                                            let pred =
-                                                                b.app1(arith.pos_pred_int, s1_hi);
-                                                            b.apps(
+                                                            let pred = builder
+                                                                .app1(arith.pos_pred_int, s1_hi);
+                                                            builder.apps(
                                                                 brec,
                                                                 &[
-                                                                    b.lam("_", bi, |_| p),
-                                                                    b.c0(bin.pos_one),
-                                                                    b.lam("r", p, |b| b.var("r")),
-                                                                    b.lam("_", p, |b| {
-                                                                        b.c0(bin.pos_one)
-                                                                    }),
+                                                                    builder
+                                                                        .lam("_", bi, |_| pos_type),
+                                                                    builder.c0(bin.pos_one),
+                                                                    builder.lam(
+                                                                        "r",
+                                                                        pos_type,
+                                                                        |builder| builder.var("r"),
+                                                                    ),
+                                                                    builder.lam(
+                                                                        "_",
+                                                                        pos_type,
+                                                                        |builder| {
+                                                                            builder.c0(bin.pos_one)
+                                                                        },
+                                                                    ),
                                                                     pred,
                                                                 ],
                                                             )
@@ -1058,23 +1306,26 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
                                                         s1_hi,
                                                         same,
                                                     );
-                                                    b.apps(
-                                                        b.c0(ieee_round_dyadic),
+                                                    builder.apps(
+                                                        builder.c0(ieee_round_dyadic),
                                                         &[
-                                                            b.var("fmt"),
-                                                            b.var("dir"),
-                                                            b.var("neg1"),
+                                                            builder.var("fmt"),
+                                                            builder.var("dir"),
+                                                            builder.var("neg1"),
                                                             s1_adj,
                                                             e_grid,
-                                                            b.two_one(),
+                                                            builder.two_one(),
                                                         ],
                                                     )
                                                 };
-                                                let cm = b.lam("_", two, |_| m);
-                                                b.case_two(cm, br_near, br_far, is_far)
+                                                let cm = builder.lam("_", two, |_| meaning_type);
+                                                builder.case_two(cm, br_near, br_far, is_far)
                                             });
-                                            let d_neg = b.lam("_", p, |b| b.c0(ieee.ieee_nan));
-                                            b.apps(brec, &[mb, d_zero, d_pos, d_neg, diff_exp])
+                                            let d_neg = builder.lam("_", pos_type, |builder| {
+                                                builder.c0(ieee.ieee_nan)
+                                            });
+                                            builder
+                                                .apps(brec, &[mb, d_zero, d_pos, d_neg, diff_exp])
                                         })
                                     })
                                 })
@@ -1087,74 +1338,88 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     )?;
 
     // 15. add_dyadic : swaps if `exp1 < exp2`, then calls `add_dyadic_ordered`.
+    #[rustfmt::skip]
     let add_dyadic = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
                 ft,
-                b.arrow(
+                builder.arrow(
                     dt,
-                    b.arrow(
+                    builder.arrow(
                         two,
-                        b.arrow(p, b.arrow(bi, b.arrow(two, b.arrow(p, b.arrow(bi, m))))),
+                        builder.arrow(
+                            pos_type,
+                            builder.arrow(
+                                bi,
+                                builder.arrow(
+                                    two,
+                                    builder.arrow(pos_type, builder.arrow(bi, meaning_type)),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
             )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let two = b.two();
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let m = b.c0(ieee.ieee_meaning);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("neg1", two, |b| {
-                        b.lam("sig1", p, |b| {
-                            b.lam("exp1", bi, |b| {
-                                b.lam("neg2", two, |b| {
-                                    b.lam("sig2", p, |b| {
-                                        b.lam("exp2", bi, |b| {
-                                            let cm = b.lam("_", two, |_| m);
-                                            let no_swap = b.apps(
-                                                b.c0(add_dyadic_ordered),
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let two = builder.two();
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("neg1", two, |builder| {
+                        builder.lam("sig1", pos_type, |builder| {
+                            builder.lam("exp1", bi, |builder| {
+                                builder.lam("neg2", two, |builder| {
+                                    builder.lam("sig2", pos_type, |builder| {
+                                        builder.lam("exp2", bi, |builder| {
+                                            let cm = builder.lam("_", two, |_| meaning_type);
+                                            let no_swap = builder.apps(
+                                                builder.c0(add_dyadic_ordered),
                                                 &[
-                                                    b.var("fmt"),
-                                                    b.var("dir"),
-                                                    b.var("neg1"),
-                                                    b.var("sig1"),
-                                                    b.var("exp1"),
-                                                    b.var("neg2"),
-                                                    b.var("sig2"),
-                                                    b.var("exp2"),
+                                                    builder.var("fmt"),
+                                                    builder.var("dir"),
+                                                    builder.var("neg1"),
+                                                    builder.var("sig1"),
+                                                    builder.var("exp1"),
+                                                    builder.var("neg2"),
+                                                    builder.var("sig2"),
+                                                    builder.var("exp2"),
                                                 ],
                                             );
-                                            let swap = b.apps(
-                                                b.c0(add_dyadic_ordered),
+                                            let swap = builder.apps(
+                                                builder.c0(add_dyadic_ordered),
                                                 &[
-                                                    b.var("fmt"),
-                                                    b.var("dir"),
-                                                    b.var("neg2"),
-                                                    b.var("sig2"),
-                                                    b.var("exp2"),
-                                                    b.var("neg1"),
-                                                    b.var("sig1"),
-                                                    b.var("exp1"),
+                                                    builder.var("fmt"),
+                                                    builder.var("dir"),
+                                                    builder.var("neg2"),
+                                                    builder.var("sig2"),
+                                                    builder.var("exp2"),
+                                                    builder.var("neg1"),
+                                                    builder.var("sig1"),
+                                                    builder.var("exp1"),
                                                 ],
                                             );
-                                            b.case_two(
+                                            builder.case_two(
                                                 cm,
                                                 no_swap,
                                                 swap,
-                                                b.app2(bin.bin_lt, b.var("exp1"), b.var("exp2")),
+                                                builder.app2(
+                                                    bin.bin_lt,
+                                                    builder.var("exp1"),
+                                                    builder.var("exp2"),
+                                                ),
                                             )
                                         })
                                     })
@@ -1172,199 +1437,223 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let ieee_add_ep = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let ep = b.c0(ep_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(ft, b.arrow(dt, b.arrow(ep, b.arrow(m, m))))
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let ep = builder.c0(ep_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
+                ft,
+                builder.arrow(
+                    dt,
+                    builder.arrow(ep, builder.arrow(meaning_type, meaning_type)),
+                ),
+            )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let ep = b.c0(ep_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            let bi = b.c0(bin.bin_int);
-            let p = b.c0(bin.bin_pos);
-            let dec = b.c0(dec_ty);
-            let two = b.two();
-            let eprec = b.c_level(ep_rec, 0);
-            let irec = b.c_level(ieee.ieee_meaning_rec, 0);
-            let brec = b.c_level(bin.bin_int_rec, 0);
-            let drec = b.c_level(dec_rec, 0);
-            let build_c_inf = |b: &Builder<'_>| {
-                b.lam("np", two, |b| {
-                    let mi = b.lam("_", m, |_| m);
-                    let cm = b.lam("_", two, |_| m);
-                    let same_inf = b.case_two(
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let ep = builder.c0(ep_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let bi = builder.c0(bin.bin_int);
+            let pos_type = builder.c0(bin.bin_pos);
+            let dec = builder.c0(dec_ty);
+            let two = builder.two();
+            let eprec = builder.c_level(ep_rec, 0);
+            let irec = builder.c_level(ieee.ieee_meaning_rec, 0);
+            let brec = builder.c_level(bin.bin_int_rec, 0);
+            let drec = builder.c_level(dec_rec, 0);
+            let build_c_inf = |builder: &Builder<'_>| {
+                builder.lam("np", two, |builder| {
+                    let mi = builder.lam("_", meaning_type, |_| meaning_type);
+                    let cm = builder.lam("_", two, |_| meaning_type);
+                    let same_inf = builder.case_two(
                         cm,
-                        b.c0(ieee.ieee_pos_inf),
-                        b.c0(ieee.ieee_neg_inf),
-                        b.var("np"),
+                        builder.c0(ieee.ieee_pos_inf),
+                        builder.c0(ieee.ieee_neg_inf),
+                        builder.var("np"),
                     );
-                    let r_ninf = b.case_two(
+                    let r_ninf = builder.case_two(
                         cm,
-                        b.c0(ieee.ieee_nan),
-                        b.c0(ieee.ieee_neg_inf),
-                        b.var("np"),
+                        builder.c0(ieee.ieee_nan),
+                        builder.c0(ieee.ieee_neg_inf),
+                        builder.var("np"),
                     );
-                    let r_pinf = b.case_two(
+                    let r_pinf = builder.case_two(
                         cm,
-                        b.c0(ieee.ieee_pos_inf),
-                        b.c0(ieee.ieee_nan),
-                        b.var("np"),
+                        builder.c0(ieee.ieee_pos_inf),
+                        builder.c0(ieee.ieee_nan),
+                        builder.var("np"),
                     );
-                    let r_fin = b.lam("_q", bi, |b| {
-                        let cm = b.lam("_", two, |_| m);
-                        b.case_two(
+                    let r_fin = builder.lam("_q", bi, |builder| {
+                        let cm = builder.lam("_", two, |_| meaning_type);
+                        builder.case_two(
                             cm,
-                            b.c0(ieee.ieee_pos_inf),
-                            b.c0(ieee.ieee_neg_inf),
-                            b.var("np"),
+                            builder.c0(ieee.ieee_pos_inf),
+                            builder.c0(ieee.ieee_neg_inf),
+                            builder.var("np"),
                         )
                     });
-                    b.apps(
+                    builder.apps(
                         irec,
                         &[
                             mi,
-                            b.c0(ieee.ieee_nan),
+                            builder.c0(ieee.ieee_nan),
                             r_ninf,
                             r_pinf,
                             same_inf,
                             r_fin,
-                            b.var("rhs"),
+                            builder.var("rhs"),
                         ],
                     )
                 })
             };
-            let build_c_zero = |b: &Builder<'_>| {
-                b.lam("np", two, |b| {
-                    let mi = b.lam("_", m, |_| m);
-                    let cm = b.lam("_", two, |_| m);
-                    let r_nz = b.case_two(
+            let build_c_zero = |builder: &Builder<'_>| {
+                builder.lam("np", two, |builder| {
+                    let mi = builder.lam("_", meaning_type, |_| meaning_type);
+                    let cm = builder.lam("_", two, |_| meaning_type);
+                    let r_nz = builder.case_two(
                         cm,
-                        b.app1(cancel_zero, b.var("dir")),
-                        b.c0(ieee.ieee_neg_zero),
-                        b.var("np"),
+                        builder.app1(cancel_zero, builder.var("dir")),
+                        builder.c0(ieee.ieee_neg_zero),
+                        builder.var("np"),
                     );
-                    let r_fin = b.lam("q", bi, |b| {
-                        let mb = b.lam("_", bi, |_| m);
-                        let cm = b.lam("_", two, |_| m);
-                        let pz = b.app1(ieee.ieee_finite, b.c0(bin.bin_zero));
-                        let q_z =
-                            b.case_two(cm, pz, b.app1(cancel_zero, b.var("dir")), b.var("np"));
-                        let q_p = b.lam("a", p, |b| {
-                            b.app1(ieee.ieee_finite, b.app1(bin.bin_pos_ctor, b.var("a")))
+                    let r_fin = builder.lam("q", bi, |builder| {
+                        let mb = builder.lam("_", bi, |_| meaning_type);
+                        let cm = builder.lam("_", two, |_| meaning_type);
+                        let pz = builder.app1(ieee.ieee_finite, builder.c0(bin.bin_zero));
+                        let q_z = builder.case_two(
+                            cm,
+                            pz,
+                            builder.app1(cancel_zero, builder.var("dir")),
+                            builder.var("np"),
+                        );
+                        let q_p = builder.lam("a", pos_type, |builder| {
+                            builder.app1(
+                                ieee.ieee_finite,
+                                builder.app1(bin.bin_pos_ctor, builder.var("a")),
+                            )
                         });
-                        let q_n = b.lam("a", p, |b| {
-                            b.app1(ieee.ieee_finite, b.app1(bin.bin_neg_ctor, b.var("a")))
+                        let q_n = builder.lam("a", pos_type, |builder| {
+                            builder.app1(
+                                ieee.ieee_finite,
+                                builder.app1(bin.bin_neg_ctor, builder.var("a")),
+                            )
                         });
-                        b.apps(brec, &[mb, q_z, q_p, q_n, b.var("q")])
+                        builder.apps(brec, &[mb, q_z, q_p, q_n, builder.var("q")])
                     });
-                    b.apps(
+                    builder.apps(
                         irec,
                         &[
                             mi,
-                            b.c0(ieee.ieee_nan),
-                            b.c0(ieee.ieee_neg_inf),
-                            b.c0(ieee.ieee_pos_inf),
+                            builder.c0(ieee.ieee_nan),
+                            builder.c0(ieee.ieee_neg_inf),
+                            builder.c0(ieee.ieee_pos_inf),
                             r_nz,
                             r_fin,
-                            b.var("rhs"),
+                            builder.var("rhs"),
                         ],
                     )
                 })
             };
-            let build_add_mag = |b: &Builder<'_>, r_neg: TermHandle| {
-                b.lam("a", p, |b| {
-                    let md = b.lam("_", dec, |_| m);
-                    let br = bind_lams(b, &[("sr", p), ("er", bi)], |b| {
-                        b.apps(
-                            b.c0(add_dyadic),
+            let build_add_mag = |builder: &Builder<'_>, r_neg: TermHandle| {
+                builder.lam("a", pos_type, |builder| {
+                    let md = builder.lam("_", dec, |_| meaning_type);
+                    let br = bind_lams(builder, &[("sr", pos_type), ("er", bi)], |builder| {
+                        builder.apps(
+                            builder.c0(add_dyadic),
                             &[
-                                b.var("fmt"),
-                                b.var("dir"),
-                                b.var("np"),
-                                b.var("sp"),
-                                b.var("ep_"),
+                                builder.var("fmt"),
+                                builder.var("dir"),
+                                builder.var("np"),
+                                builder.var("sp"),
+                                builder.var("ep_"),
                                 r_neg,
-                                b.var("sr"),
-                                b.var("er"),
+                                builder.var("sr"),
+                                builder.var("er"),
                             ],
                         )
                     });
-                    b.apps(
+                    builder.apps(
                         drec,
-                        &[md, br, b.app2(ieee_decode, b.var("fmt"), b.var("a"))],
+                        &[
+                            md,
+                            br,
+                            builder.app2(ieee_decode, builder.var("fmt"), builder.var("a")),
+                        ],
                     )
                 })
             };
-            let build_c_fin = |b: &Builder<'_>| {
-                bind_lams(b, &[("np", two), ("sp", p), ("ep_", bi)], |b| {
-                    let round_lhs = b.apps(
-                        b.c0(ieee_round_dyadic),
-                        &[
-                            b.var("fmt"),
-                            b.var("dir"),
-                            b.var("np"),
-                            b.var("sp"),
-                            b.var("ep_"),
-                            b.two_zero(),
-                        ],
-                    );
-                    let mi = b.lam("_", m, |_| m);
-                    let r_fin = b.lam("q", bi, |b| {
-                        let mb = b.lam("_", bi, |_| m);
-                        let q_z = b.apps(
-                            b.c0(ieee_round_dyadic),
+            let build_c_fin = |builder: &Builder<'_>| {
+                bind_lams(
+                    builder,
+                    &[("np", two), ("sp", pos_type), ("ep_", bi)],
+                    |builder| {
+                        let round_lhs = builder.apps(
+                            builder.c0(ieee_round_dyadic),
                             &[
-                                b.var("fmt"),
-                                b.var("dir"),
-                                b.var("np"),
-                                b.var("sp"),
-                                b.var("ep_"),
-                                b.two_zero(),
+                                builder.var("fmt"),
+                                builder.var("dir"),
+                                builder.var("np"),
+                                builder.var("sp"),
+                                builder.var("ep_"),
+                                builder.two_zero(),
                             ],
                         );
-                        b.apps(
-                            brec,
+                        let mi = builder.lam("_", meaning_type, |_| meaning_type);
+                        let r_fin = builder.lam("q", bi, |builder| {
+                            let mb = builder.lam("_", bi, |_| meaning_type);
+                            let q_z = builder.apps(
+                                builder.c0(ieee_round_dyadic),
+                                &[
+                                    builder.var("fmt"),
+                                    builder.var("dir"),
+                                    builder.var("np"),
+                                    builder.var("sp"),
+                                    builder.var("ep_"),
+                                    builder.two_zero(),
+                                ],
+                            );
+                            builder.apps(
+                                brec,
+                                &[
+                                    mb,
+                                    q_z,
+                                    build_add_mag(builder, builder.two_zero()),
+                                    build_add_mag(builder, builder.two_one()),
+                                    builder.var("q"),
+                                ],
+                            )
+                        });
+                        builder.apps(
+                            irec,
                             &[
-                                mb,
-                                q_z,
-                                build_add_mag(b, b.two_zero()),
-                                build_add_mag(b, b.two_one()),
-                                b.var("q"),
+                                mi,
+                                builder.c0(ieee.ieee_nan),
+                                builder.c0(ieee.ieee_neg_inf),
+                                builder.c0(ieee.ieee_pos_inf),
+                                round_lhs,
+                                r_fin,
+                                builder.var("rhs"),
                             ],
                         )
-                    });
-                    b.apps(
-                        irec,
-                        &[
-                            mi,
-                            b.c0(ieee.ieee_nan),
-                            b.c0(ieee.ieee_neg_inf),
-                            b.c0(ieee.ieee_pos_inf),
-                            round_lhs,
-                            r_fin,
-                            b.var("rhs"),
-                        ],
-                    )
-                })
+                    },
+                )
             };
             bind_lams(
-                b,
-                &[("fmt", ft), ("dir", dt), ("lhs", ep), ("rhs", m)],
-                |b| {
-                    let mep = b.lam("_", ep, |_| m);
-                    b.apps(
+                builder,
+                &[("fmt", ft), ("dir", dt), ("lhs", ep), ("rhs", meaning_type)],
+                |builder| {
+                    let mep = builder.lam("_", ep, |_| meaning_type);
+                    builder.apps(
                         eprec,
                         &[
                             mep,
-                            b.c0(ieee.ieee_nan),
-                            build_c_inf(b),
-                            build_c_zero(b),
-                            build_c_fin(b),
-                            b.var("lhs"),
+                            builder.c0(ieee.ieee_nan),
+                            build_c_inf(builder),
+                            build_c_zero(builder),
+                            build_c_fin(builder),
+                            builder.var("lhs"),
                         ],
                     )
                 },
@@ -1373,60 +1662,77 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     )?;
 
     // 17. meaning_to_ep : IeeeFormat -> IeeeMeaning -> ExactProd
+    #[rustfmt::skip]
     let meaning_to_ep = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(fmt_ty), b.arrow(b.c0(ieee.ieee_meaning), b.c0(ep_ty))),
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            let bi = b.c0(bin.bin_int);
-            let p = b.c0(bin.bin_pos);
-            let dec = b.c0(dec_ty);
-            let ep = b.c0(ep_ty);
-            let irec = b.c_level(ieee.ieee_meaning_rec, 0);
-            let brec = b.c_level(bin.bin_int_rec, 0);
-            let drec = b.c_level(dec_rec, 0);
-            b.lam("fmt", ft, |b| {
-                b.lam("x", m, |b| {
-                    let mi = b.lam("_", m, |_| ep);
-                    let c_fin = b.lam("q", bi, |b| {
-                        let mb = b.lam("_", bi, |_| ep);
-                        let mk = |b: &Builder<'_>, neg: TermHandle| {
-                            b.lam("a", p, |b| {
-                                let md = b.lam("_", dec, |_| ep);
-                                let br = b.lam("s", p, |b| {
-                                    b.lam("e", bi, |b| {
-                                        b.apps(b.c0(ep_fin), &[neg, b.var("s"), b.var("e")])
+        |builder| {
+            builder.arrow(
+                builder.c0(fmt_ty),
+                builder.arrow(builder.c0(ieee.ieee_meaning), builder.c0(ep_ty)),
+            )
+        },
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let bi = builder.c0(bin.bin_int);
+            let pos_type = builder.c0(bin.bin_pos);
+            let dec = builder.c0(dec_ty);
+            let ep = builder.c0(ep_ty);
+            let irec = builder.c_level(ieee.ieee_meaning_rec, 0);
+            let brec = builder.c_level(bin.bin_int_rec, 0);
+            let drec = builder.c_level(dec_rec, 0);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("x", meaning_type, |builder| {
+                    let mi = builder.lam("_", meaning_type, |_| ep);
+                    let c_fin = builder.lam("q", bi, |builder| {
+                        let mb = builder.lam("_", bi, |_| ep);
+                        let mk = |builder: &Builder<'_>, neg: TermHandle| {
+                            builder.lam("a", pos_type, |builder| {
+                                let md = builder.lam("_", dec, |_| ep);
+                                let br = builder.lam("s", pos_type, |builder| {
+                                    builder.lam("e", bi, |builder| {
+                                        builder.apps(
+                                            builder.c0(ep_fin),
+                                            &[neg, builder.var("s"), builder.var("e")],
+                                        )
                                     })
                                 });
-                                b.apps(
+                                builder.apps(
                                     drec,
-                                    &[md, br, b.app2(ieee_decode, b.var("fmt"), b.var("a"))],
+                                    &[
+                                        md,
+                                        br,
+                                        builder.app2(
+                                            ieee_decode,
+                                            builder.var("fmt"),
+                                            builder.var("a"),
+                                        ),
+                                    ],
                                 )
                             })
                         };
-                        b.apps(
+                        builder.apps(
                             brec,
                             &[
                                 mb,
-                                b.app1(ep_zero, b.two_zero()),
-                                mk(b, b.two_zero()),
-                                mk(b, b.two_one()),
-                                b.var("q"),
+                                builder.app1(ep_zero, builder.two_zero()),
+                                mk(builder, builder.two_zero()),
+                                mk(builder, builder.two_one()),
+                                builder.var("q"),
                             ],
                         )
                     });
-                    b.apps(
+                    builder.apps(
                         irec,
                         &[
                             mi,
-                            b.c0(ep_nan),
-                            b.app1(ep_inf, b.two_one()),
-                            b.app1(ep_inf, b.two_zero()),
-                            b.app1(ep_zero, b.two_one()),
+                            builder.c0(ep_nan),
+                            builder.app1(ep_inf, builder.two_one()),
+                            builder.app1(ep_inf, builder.two_zero()),
+                            builder.app1(ep_zero, builder.two_one()),
                             c_fin,
-                            b.var("x"),
+                            builder.var("x"),
                         ],
                     )
                 })
@@ -1438,93 +1744,163 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let exact_mul_ep = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            let ep = b.c0(ep_ty);
-            b.arrow(ft, b.arrow(m, b.arrow(m, ep)))
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let ep = builder.c0(ep_ty);
+            builder.arrow(
+                ft,
+                builder.arrow(meaning_type, builder.arrow(meaning_type, ep)),
+            )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let two = b.two();
-            let ep = b.c0(ep_ty);
-            let eprec = b.c_level(ep_rec, 0);
-            let build_a_inf = |b: &Builder<'_>, mep: TermHandle| {
-                b.lam("na", two, |b| {
-                    let b_inf = b.lam("nb", two, |b| {
-                        b.app1(ep_inf, two_xor(b, b.var("na"), b.var("nb")))
-                    });
-                    let b_zero = b.lam("_nb", two, |b| b.c0(ep_nan));
-                    let b_fin = bind_lams(b, &[("nb", two), ("_sb", p), ("_eb", bi)], |b| {
-                        b.app1(ep_inf, two_xor(b, b.var("na"), b.var("nb")))
-                    });
-                    b.apps(
-                        eprec,
-                        &[mep, b.c0(ep_nan), b_inf, b_zero, b_fin, b.var("lb")],
-                    )
-                })
-            };
-            let build_a_zero = |b: &Builder<'_>, mep: TermHandle| {
-                b.lam("na", two, |b| {
-                    let b_inf = b.lam("_nb", two, |b| b.c0(ep_nan));
-                    let b_zero = b.lam("nb", two, |b| {
-                        b.app1(ep_zero, two_xor(b, b.var("na"), b.var("nb")))
-                    });
-                    let b_fin = bind_lams(b, &[("nb", two), ("_sb", p), ("_eb", bi)], |b| {
-                        b.app1(ep_zero, two_xor(b, b.var("na"), b.var("nb")))
-                    });
-                    b.apps(
-                        eprec,
-                        &[mep, b.c0(ep_nan), b_inf, b_zero, b_fin, b.var("lb")],
-                    )
-                })
-            };
-            let build_a_fin = |b: &Builder<'_>, mep: TermHandle| {
-                bind_lams(b, &[("na", two), ("sa", p), ("ea_", bi)], |b| {
-                    let b_inf = b.lam("nb", two, |b| {
-                        b.app1(ep_inf, two_xor(b, b.var("na"), b.var("nb")))
-                    });
-                    let b_zero = b.lam("nb", two, |b| {
-                        b.app1(ep_zero, two_xor(b, b.var("na"), b.var("nb")))
-                    });
-                    let b_fin = bind_lams(b, &[("nb", two), ("sb", p), ("eb_", bi)], |b| {
-                        b.apps(
-                            b.c0(ep_fin),
-                            &[
-                                two_xor(b, b.var("na"), b.var("nb")),
-                                b.app2(arith.pos_mul, b.var("sa"), b.var("sb")),
-                                b.app2(arith.bin_add, b.var("ea_"), b.var("eb_")),
-                            ],
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let two = builder.two();
+            let ep = builder.c0(ep_ty);
+            let eprec = builder.c_level(ep_rec, 0);
+            let build_a_inf = |builder: &Builder<'_>, mep: TermHandle| {
+                builder.lam("na", two, |builder| {
+                    let b_inf = builder.lam("nb", two, |builder| {
+                        builder.app1(
+                            ep_inf,
+                            two_xor(builder, builder.var("na"), builder.var("nb")),
                         )
                     });
-                    b.apps(
-                        eprec,
-                        &[mep, b.c0(ep_nan), b_inf, b_zero, b_fin, b.var("lb")],
-                    )
-                })
-            };
-            bind_lams(b, &[("fmt", ft), ("a", m), ("b_", m)], |b| {
-                let ea = b.app2(meaning_to_ep, b.var("fmt"), b.var("a"));
-                let eb = b.app2(meaning_to_ep, b.var("fmt"), b.var("b_"));
-                let comb = bind_lams(b, &[("la", ep), ("lb", ep)], |b| {
-                    let mep = b.lam("_", ep, |_| ep);
-                    b.apps(
+                    let b_zero = builder.lam("_nb", two, |builder| builder.c0(ep_nan));
+                    let b_fin = bind_lams(
+                        builder,
+                        &[("nb", two), ("_sb", pos_type), ("_eb", bi)],
+                        |builder| {
+                            builder.app1(
+                                ep_inf,
+                                two_xor(builder, builder.var("na"), builder.var("nb")),
+                            )
+                        },
+                    );
+                    builder.apps(
                         eprec,
                         &[
                             mep,
-                            b.c0(ep_nan),
-                            build_a_inf(b, mep),
-                            build_a_zero(b, mep),
-                            build_a_fin(b, mep),
-                            b.var("la"),
+                            builder.c0(ep_nan),
+                            b_inf,
+                            b_zero,
+                            b_fin,
+                            builder.var("lb"),
                         ],
                     )
-                });
-                b.apps(comb, &[ea, eb])
-            })
+                })
+            };
+            let build_a_zero = |builder: &Builder<'_>, mep: TermHandle| {
+                builder.lam("na", two, |builder| {
+                    let b_inf = builder.lam("_nb", two, |builder| builder.c0(ep_nan));
+                    let b_zero = builder.lam("nb", two, |builder| {
+                        builder.app1(
+                            ep_zero,
+                            two_xor(builder, builder.var("na"), builder.var("nb")),
+                        )
+                    });
+                    let b_fin = bind_lams(
+                        builder,
+                        &[("nb", two), ("_sb", pos_type), ("_eb", bi)],
+                        |builder| {
+                            builder.app1(
+                                ep_zero,
+                                two_xor(builder, builder.var("na"), builder.var("nb")),
+                            )
+                        },
+                    );
+                    builder.apps(
+                        eprec,
+                        &[
+                            mep,
+                            builder.c0(ep_nan),
+                            b_inf,
+                            b_zero,
+                            b_fin,
+                            builder.var("lb"),
+                        ],
+                    )
+                })
+            };
+            let build_a_fin = |builder: &Builder<'_>, mep: TermHandle| {
+                bind_lams(
+                    builder,
+                    &[("na", two), ("sa", pos_type), ("ea_", bi)],
+                    |builder| {
+                        let b_inf = builder.lam("nb", two, |builder| {
+                            builder.app1(
+                                ep_inf,
+                                two_xor(builder, builder.var("na"), builder.var("nb")),
+                            )
+                        });
+                        let b_zero = builder.lam("nb", two, |builder| {
+                            builder.app1(
+                                ep_zero,
+                                two_xor(builder, builder.var("na"), builder.var("nb")),
+                            )
+                        });
+                        let b_fin = bind_lams(
+                            builder,
+                            &[("nb", two), ("sb", pos_type), ("eb_", bi)],
+                            |builder| {
+                                builder.apps(
+                                    builder.c0(ep_fin),
+                                    &[
+                                        two_xor(builder, builder.var("na"), builder.var("nb")),
+                                        builder.app2(
+                                            arith.pos_mul,
+                                            builder.var("sa"),
+                                            builder.var("sb"),
+                                        ),
+                                        builder.app2(
+                                            arith.bin_add,
+                                            builder.var("ea_"),
+                                            builder.var("eb_"),
+                                        ),
+                                    ],
+                                )
+                            },
+                        );
+                        builder.apps(
+                            eprec,
+                            &[
+                                mep,
+                                builder.c0(ep_nan),
+                                b_inf,
+                                b_zero,
+                                b_fin,
+                                builder.var("lb"),
+                            ],
+                        )
+                    },
+                )
+            };
+            bind_lams(
+                builder,
+                &[("fmt", ft), ("a", meaning_type), ("b_", meaning_type)],
+                |builder| {
+                    let ea = builder.app2(meaning_to_ep, builder.var("fmt"), builder.var("a"));
+                    let eb = builder.app2(meaning_to_ep, builder.var("fmt"), builder.var("b_"));
+                    let comb = bind_lams(builder, &[("la", ep), ("lb", ep)], |builder| {
+                        let mep = builder.lam("_", ep, |_| ep);
+                        builder.apps(
+                            eprec,
+                            &[
+                                mep,
+                                builder.c0(ep_nan),
+                                build_a_inf(builder, mep),
+                                build_a_zero(builder, mep),
+                                build_a_fin(builder, mep),
+                                builder.var("la"),
+                            ],
+                        )
+                    });
+                    builder.apps(comb, &[ea, eb])
+                },
+            )
         },
     )?;
 
@@ -1532,27 +1908,37 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let ieee_add = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(ft, b.arrow(dt, b.arrow(m, b.arrow(m, m))))
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
+                ft,
+                builder.arrow(
+                    dt,
+                    builder.arrow(meaning_type, builder.arrow(meaning_type, meaning_type)),
+                ),
+            )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("a", m, |b| {
-                        b.lam("b_", m, |b| {
-                            b.apps(
-                                b.c0(ieee_add_ep),
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("a", meaning_type, |builder| {
+                        builder.lam("b_", meaning_type, |builder| {
+                            builder.apps(
+                                builder.c0(ieee_add_ep),
                                 &[
-                                    b.var("fmt"),
-                                    b.var("dir"),
-                                    b.app2(meaning_to_ep, b.var("fmt"), b.var("a")),
-                                    b.var("b_"),
+                                    builder.var("fmt"),
+                                    builder.var("dir"),
+                                    builder.app2(
+                                        meaning_to_ep,
+                                        builder.var("fmt"),
+                                        builder.var("a"),
+                                    ),
+                                    builder.var("b_"),
                                 ],
                             )
                         })
@@ -1566,27 +1952,33 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let ieee_sub = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(ft, b.arrow(dt, b.arrow(m, b.arrow(m, m))))
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
+                ft,
+                builder.arrow(
+                    dt,
+                    builder.arrow(meaning_type, builder.arrow(meaning_type, meaning_type)),
+                ),
+            )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("a", m, |b| {
-                        b.lam("b_", m, |b| {
-                            b.apps(
-                                b.c0(ieee_add),
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("a", meaning_type, |builder| {
+                        builder.lam("b_", meaning_type, |builder| {
+                            builder.apps(
+                                builder.c0(ieee_add),
                                 &[
-                                    b.var("fmt"),
-                                    b.var("dir"),
-                                    b.var("a"),
-                                    b.app1(basic.ieee_negate, b.var("b_")),
+                                    builder.var("fmt"),
+                                    builder.var("dir"),
+                                    builder.var("a"),
+                                    builder.app1(basic.ieee_negate, builder.var("b_")),
                                 ],
                             )
                         })
@@ -1597,74 +1989,81 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     )?;
 
     // 21. ieee_mul : IeeeFormat -> IeeeRoundDir -> IeeeMeaning -> IeeeMeaning -> IeeeMeaning
+    #[rustfmt::skip]
     let ieee_mul = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(ft, b.arrow(dt, b.arrow(m, b.arrow(m, m))))
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
+                ft,
+                builder.arrow(
+                    dt,
+                    builder.arrow(meaning_type, builder.arrow(meaning_type, meaning_type)),
+                ),
+            )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            let p = b.c0(bin.bin_pos);
-            let bi = b.c0(bin.bin_int);
-            let two = b.two();
-            let ep = b.c0(ep_ty);
-            let eprec = b.c_level(ep_rec, 0);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("a", m, |b| {
-                        b.lam("b_", m, |b| {
-                            let mep = b.lam("_", ep, |_| m);
-                            let cm = b.lam("_", two, |_| m);
-                            let c_inf = b.lam("n", two, |b| {
-                                b.case_two(
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let pos_type = builder.c0(bin.bin_pos);
+            let bi = builder.c0(bin.bin_int);
+            let two = builder.two();
+            let ep = builder.c0(ep_ty);
+            let eprec = builder.c_level(ep_rec, 0);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("a", meaning_type, |builder| {
+                        builder.lam("b_", meaning_type, |builder| {
+                            let mep = builder.lam("_", ep, |_| meaning_type);
+                            let cm = builder.lam("_", two, |_| meaning_type);
+                            let c_inf = builder.lam("n", two, |builder| {
+                                builder.case_two(
                                     cm,
-                                    b.c0(ieee.ieee_pos_inf),
-                                    b.c0(ieee.ieee_neg_inf),
-                                    b.var("n"),
+                                    builder.c0(ieee.ieee_pos_inf),
+                                    builder.c0(ieee.ieee_neg_inf),
+                                    builder.var("n"),
                                 )
                             });
-                            let c_zero = b.lam("n", two, |b| {
-                                b.case_two(
+                            let c_zero = builder.lam("n", two, |builder| {
+                                builder.case_two(
                                     cm,
-                                    b.app1(ieee.ieee_finite, b.c0(bin.bin_zero)),
-                                    b.c0(ieee.ieee_neg_zero),
-                                    b.var("n"),
+                                    builder.app1(ieee.ieee_finite, builder.c0(bin.bin_zero)),
+                                    builder.c0(ieee.ieee_neg_zero),
+                                    builder.var("n"),
                                 )
                             });
-                            let c_fin = b.lam("n", two, |b| {
-                                b.lam("s", p, |b| {
-                                    b.lam("e", bi, |b| {
-                                        b.apps(
-                                            b.c0(ieee_round_dyadic),
+                            let c_fin = builder.lam("n", two, |builder| {
+                                builder.lam("s", pos_type, |builder| {
+                                    builder.lam("e", bi, |builder| {
+                                        builder.apps(
+                                            builder.c0(ieee_round_dyadic),
                                             &[
-                                                b.var("fmt"),
-                                                b.var("dir"),
-                                                b.var("n"),
-                                                b.var("s"),
-                                                b.var("e"),
-                                                b.two_zero(),
+                                                builder.var("fmt"),
+                                                builder.var("dir"),
+                                                builder.var("n"),
+                                                builder.var("s"),
+                                                builder.var("e"),
+                                                builder.two_zero(),
                                             ],
                                         )
                                     })
                                 })
                             });
-                            b.apps(
+                            builder.apps(
                                 eprec,
                                 &[
                                     mep,
-                                    b.c0(ieee.ieee_nan),
+                                    builder.c0(ieee.ieee_nan),
                                     c_inf,
                                     c_zero,
                                     c_fin,
-                                    b.apps(
-                                        b.c0(exact_mul_ep),
-                                        &[b.var("fmt"), b.var("a"), b.var("b_")],
+                                    builder.apps(
+                                        builder.c0(exact_mul_ep),
+                                        &[builder.var("fmt"), builder.var("a"), builder.var("b_")],
                                     ),
                                 ],
                             )
@@ -1679,31 +2078,44 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let ieee_fma = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(ft, b.arrow(dt, b.arrow(m, b.arrow(m, b.arrow(m, m)))))
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(
+                ft,
+                builder.arrow(
+                    dt,
+                    builder.arrow(
+                        meaning_type,
+                        builder.arrow(meaning_type, builder.arrow(meaning_type, meaning_type)),
+                    ),
+                ),
+            )
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let m = b.c0(ieee.ieee_meaning);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("a", m, |b| {
-                        b.lam("b_", m, |b| {
-                            b.lam("c", m, |b| {
-                                b.apps(
-                                    b.c0(ieee_add_ep),
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("a", meaning_type, |builder| {
+                        builder.lam("b_", meaning_type, |builder| {
+                            builder.lam("c", meaning_type, |builder| {
+                                builder.apps(
+                                    builder.c0(ieee_add_ep),
                                     &[
-                                        b.var("fmt"),
-                                        b.var("dir"),
-                                        b.apps(
-                                            b.c0(exact_mul_ep),
-                                            &[b.var("fmt"), b.var("a"), b.var("b_")],
+                                        builder.var("fmt"),
+                                        builder.var("dir"),
+                                        builder.apps(
+                                            builder.c0(exact_mul_ep),
+                                            &[
+                                                builder.var("fmt"),
+                                                builder.var("a"),
+                                                builder.var("b_"),
+                                            ],
                                         ),
-                                        b.var("c"),
+                                        builder.var("c"),
                                     ],
                                 )
                             })
@@ -1718,52 +2130,52 @@ pub(in crate::arithmetic) fn emit_ieee_arith_ops(
     let ieee_from_bin_int = push_def(
         arena,
         declarations,
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let bi = b.c0(bin.bin_int);
-            let m = b.c0(ieee.ieee_meaning);
-            b.arrow(ft, b.arrow(dt, b.arrow(bi, m)))
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let bi = builder.c0(bin.bin_int);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            builder.arrow(ft, builder.arrow(dt, builder.arrow(bi, meaning_type)))
         },
-        |b| {
-            let ft = b.c0(fmt_ty);
-            let dt = b.c0(dir_ty);
-            let bi = b.c0(bin.bin_int);
-            let p = b.c0(bin.bin_pos);
-            let m = b.c0(ieee.ieee_meaning);
-            let brec = b.c_level(bin.bin_int_rec, 0);
-            b.lam("fmt", ft, |b| {
-                b.lam("dir", dt, |b| {
-                    b.lam("n", bi, |b| {
-                        let mb = b.lam("_", bi, |_| m);
-                        let bz = b.app1(ieee.ieee_finite, b.c0(bin.bin_zero));
-                        let bp = b.lam("a", p, |b| {
-                            b.apps(
-                                b.c0(ieee_round_dyadic),
+        |builder| {
+            let ft = builder.c0(fmt_ty);
+            let dt = builder.c0(dir_ty);
+            let bi = builder.c0(bin.bin_int);
+            let pos_type = builder.c0(bin.bin_pos);
+            let meaning_type = builder.c0(ieee.ieee_meaning);
+            let brec = builder.c_level(bin.bin_int_rec, 0);
+            builder.lam("fmt", ft, |builder| {
+                builder.lam("dir", dt, |builder| {
+                    builder.lam("n", bi, |builder| {
+                        let mb = builder.lam("_", bi, |_| meaning_type);
+                        let bz = builder.app1(ieee.ieee_finite, builder.c0(bin.bin_zero));
+                        let bp = builder.lam("a", pos_type, |builder| {
+                            builder.apps(
+                                builder.c0(ieee_round_dyadic),
                                 &[
-                                    b.var("fmt"),
-                                    b.var("dir"),
-                                    b.two_zero(),
-                                    b.var("a"),
-                                    b.c0(bin.bin_zero),
-                                    b.two_zero(),
+                                    builder.var("fmt"),
+                                    builder.var("dir"),
+                                    builder.two_zero(),
+                                    builder.var("a"),
+                                    builder.c0(bin.bin_zero),
+                                    builder.two_zero(),
                                 ],
                             )
                         });
-                        let bn = b.lam("a", p, |b| {
-                            b.apps(
-                                b.c0(ieee_round_dyadic),
+                        let bn = builder.lam("a", pos_type, |builder| {
+                            builder.apps(
+                                builder.c0(ieee_round_dyadic),
                                 &[
-                                    b.var("fmt"),
-                                    b.var("dir"),
-                                    b.two_one(),
-                                    b.var("a"),
-                                    b.c0(bin.bin_zero),
-                                    b.two_zero(),
+                                    builder.var("fmt"),
+                                    builder.var("dir"),
+                                    builder.two_one(),
+                                    builder.var("a"),
+                                    builder.c0(bin.bin_zero),
+                                    builder.two_zero(),
                                 ],
                             )
                         });
-                        b.apps(brec, &[mb, bz, bp, bn, b.var("n")])
+                        builder.apps(brec, &[mb, bz, bp, bn, builder.var("n")])
                     })
                 })
             })

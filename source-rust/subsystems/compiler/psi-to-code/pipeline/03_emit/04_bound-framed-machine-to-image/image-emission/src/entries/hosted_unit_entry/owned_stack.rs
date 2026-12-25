@@ -149,7 +149,7 @@ fn validate_x86_64(
         .ok_or_else(invalid)?;
     let stack_top = bss
         .checked_add(partitions.stack_offset)
-        .and_then(|v| v.checked_add(partitions.stack_byte_count))
+        .and_then(|value| value.checked_add(partitions.stack_byte_count))
         .ok_or_else(invalid)?;
     let mut cursor = 0;
     read_pointer(
@@ -204,7 +204,7 @@ fn read_pointer(
     *cursor = end;
     if address
         .checked_add(*cursor as u64)
-        .and_then(|v| v.checked_add_signed(i64::from(displacement)))
+        .and_then(|value| value.checked_add_signed(i64::from(displacement)))
         != Some(expected)
     {
         return Err(invalid());

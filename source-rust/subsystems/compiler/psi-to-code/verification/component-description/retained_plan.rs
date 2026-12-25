@@ -399,14 +399,20 @@ fn cmp_borrowed_sync_entry(
 ) -> std::cmp::Ordering {
     use BorrowedSyncEntry as Entry;
     match (left.0, right.0) {
-        (Entry::Parameter(a), Entry::Parameter(b)) => a.cmp(&b),
+        (Entry::Parameter(left_param), Entry::Parameter(right_param)) => {
+            left_param.cmp(&right_param)
+        }
         (Entry::Parameter(_), _) => std::cmp::Ordering::Less,
         (_, Entry::Parameter(_)) => std::cmp::Ordering::Greater,
-        (Entry::Service(a), Entry::Service(b)) => a.cmp(b),
+        (Entry::Service(left_service), Entry::Service(right_service)) => {
+            left_service.cmp(right_service)
+        }
         (Entry::Service(_), Entry::ProjectedParameter(_)) => std::cmp::Ordering::Less,
         (Entry::ProjectedParameter(_), Entry::Service(_)) => std::cmp::Ordering::Greater,
-        (Entry::ProjectedParameter(a), Entry::ProjectedParameter(b)) => {
-            a.cmp(&b).then_with(|| left.1.cmp(right.1))
+        (Entry::ProjectedParameter(left_projected), Entry::ProjectedParameter(right_projected)) => {
+            left_projected
+                .cmp(&right_projected)
+                .then_with(|| left.1.cmp(right.1))
         }
     }
 }
@@ -643,8 +649,8 @@ impl<'a> Reader<'a> {
         if unordered {
             return Err("synchronous invocations are unordered or repeated");
         }
-        if let Some(err) = first_param_error {
-            return Err(err);
+        if let Some(error) = first_param_error {
+            return Err(error);
         }
         Ok(())
     }

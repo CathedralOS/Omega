@@ -291,7 +291,7 @@ pub(super) fn walk(
         {
             has_partial_construction = fields
                 .iter()
-                .any(|f| f.value == terminal_psi::RecordFieldValue::Uninitialized);
+                .any(|field| field.value == terminal_psi::RecordFieldValue::Uninitialized);
         }
         if let terminal_psi::OperationKind::MoveStructuralField { path, .. } = &operation.kind {
             has_borrowed_windows = true;
@@ -586,12 +586,12 @@ pub(super) fn walk(
                 &contracts,
                 target,
                 arguments,
-                walks.map(|w| {
+                walks.map(|walk| {
                     (
                         crate::calls::NominalTailCalls {
-                            module: w.module,
+                            module: walk.module,
                             caller: machine,
-                            rows: w.nominal_calls,
+                            rows: walk.nominal_calls,
                         },
                         &block.terminator,
                     )
@@ -883,18 +883,22 @@ pub(super) fn walk(
     let straight_line = machine
         .blocks
         .first()
-        .is_some_and(|b| b.id == machine.entry)
+        .is_some_and(|first_block| first_block.id == machine.entry)
         && machine.block_structural_parameters().next().is_none()
-        && machine.blocks.iter().enumerate().all(|(i, block)| {
-            block.id.get() == i as u64 + 1
-                && match (&block.terminator, machine.blocks.get(i + 1)) {
-                    (terminal_psi::Terminator::Jump { target, .. }, Some(next)) => {
-                        *target == next.id
+        && machine
+            .blocks
+            .iter()
+            .enumerate()
+            .all(|(block_index, block)| {
+                block.id.get() == block_index as u64 + 1
+                    && match (&block.terminator, machine.blocks.get(block_index + 1)) {
+                        (terminal_psi::Terminator::Jump { target, .. }, Some(next)) => {
+                            *target == next.id
+                        }
+                        (_, None) => block.terminator.successor_edge_iter().next().is_none(),
+                        _ => false,
                     }
-                    (_, None) => block.terminator.successor_edge_iter().next().is_none(),
-                    _ => false,
-                }
-        });
+            });
     let block_count = machine.blocks.len();
     // Reverse postorder (RPO) worklist for `FindJoins` so diamond/branch joins
     // visit each block once in acyclic CFGs instead of re-walking unconverged
@@ -1182,9 +1186,9 @@ fn compute_must_execute_completion_effect(
     let mut has_effect = Vec::with_capacity(count);
     let mut any_effect = false;
     for block in &machine.blocks {
-        let block_has_effect = block.operations.iter().any(|op| {
+        let block_has_effect = block.operations.iter().any(|operation| {
             matches!(
-                op.kind,
+                operation.kind,
                 terminal_psi::OperationKind::PortWrite { .. }
                     | terminal_psi::OperationKind::RegisterAccess {
                         event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
@@ -1240,23 +1244,27 @@ fn compute_must_execute_completion_effect(
     let mut must_in = vec![true; count];
     must_in[entry] = false;
     let mut must_out: Vec<bool> = (0..count)
-        .map(|b| reachable[b] && (must_in[b] || has_effect[b]))
+        .map(|block_index| {
+            reachable[block_index] && (must_in[block_index] || has_effect[block_index])
+        })
         .collect();
     worklist.clear();
-    for b in 0..count {
-        if reachable[b] && !must_out[b] {
-            worklist.push_back(b);
+    for block_index in 0..count {
+        if reachable[block_index] && !must_out[block_index] {
+            worklist.push_back(block_index);
         }
     }
-    while let Some(b) = worklist.pop_front() {
-        for &s in &succ_targets[succ_offsets[b]..succ_offsets[b + 1]] {
-            if must_in[s] {
-                must_in[s] = false;
-                let next_out = has_effect[s];
-                if must_out[s] != next_out {
-                    must_out[s] = next_out;
+    while let Some(block_index) = worklist.pop_front() {
+        for &successor_index in
+            &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]]
+        {
+            if must_in[successor_index] {
+                must_in[successor_index] = false;
+                let next_out = has_effect[successor_index];
+                if must_out[successor_index] != next_out {
+                    must_out[successor_index] = next_out;
                     if !next_out {
-                        worklist.push_back(s);
+                        worklist.push_back(successor_index);
                     }
                 }
             }

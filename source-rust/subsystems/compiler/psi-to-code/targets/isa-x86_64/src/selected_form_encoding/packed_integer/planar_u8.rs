@@ -76,23 +76,29 @@ const RAX_R10_XMM0_TO_7: &[MachineRegister] = &[
 
 // Materializes a 128-bit shuffle mask inline through a scratch GPR so the
 // encoded sequence stays self-contained with no read-only constant pool entry.
-fn load_xmm_const_via_gpr(insns: &mut Vec<Insn>, scratch_gpr: u8, dst: u8, lo: u64, hi: u64) {
+fn load_xmm_const_via_gpr(
+    insns: &mut Vec<Insn>,
+    scratch_gpr: u8,
+    destination: u8,
+    low: u64,
+    high: u64,
+) {
     insns.extend([
         Insn::MovabsGprImm64 {
             destination_gpr: scratch_gpr,
-            immediate: lo,
+            immediate: low,
         },
         Insn::VmovqFromGpr {
-            destination_xmm: dst,
+            destination_xmm: destination,
             source_gpr: scratch_gpr,
         },
         Insn::MovabsGprImm64 {
             destination_gpr: scratch_gpr,
-            immediate: hi,
+            immediate: high,
         },
         Insn::Vpinsrq {
-            destination_xmm: dst,
-            source_xmm: dst,
+            destination_xmm: destination,
+            source_xmm: destination,
             source_gpr: scratch_gpr,
             lane: 1,
         },
@@ -288,7 +294,7 @@ pub(super) fn spec(
     #[allow(clippy::wildcard_enum_match_arm)]
     match kind {
         Kind::PackedConcatU8x8 => {
-            let [left, right, dst] = byte_loop_registers::<3>(
+            let [left, right, destination] = byte_loop_registers::<3>(
                 physical,
                 alternative,
                 Family::PackedConcatU8x8,
@@ -313,7 +319,7 @@ pub(super) fn spec(
                         right_xmm: 1,
                     },
                     Insn::VmovdquStore {
-                        base: dst,
+                        base: destination,
                         disp: 0,
                         source_xmm: 0,
                     },
@@ -334,7 +340,7 @@ pub(super) fn spec(
                 Kind::PackedWidenAddHighU8x16ToI16x8 => Family::PackedWidenAddHighU8x16ToI16x8,
                 _ => unreachable!(),
             };
-            let [left, right, dst] =
+            let [left, right, destination] =
                 byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
             let mut insns = Vec::with_capacity(if kind == Kind::PackedWidenAddHighU8x16ToI16x8 {
                 8
@@ -422,7 +428,7 @@ pub(super) fn spec(
                 right_xmm: 1,
             });
             insns.push(Insn::VmovdquStore {
-                base: dst,
+                base: destination,
                 disp: 0,
                 source_xmm: 0,
             });
@@ -451,7 +457,7 @@ pub(super) fn spec(
             if outs[0] == outs[1] || outs[0] == outs[2] || outs[1] == outs[2] {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut scratches = (0_u8..8).filter(|r| !outs.contains(r));
+            let mut scratches = (0_u8..8).filter(|reg| !outs.contains(reg));
             let shuf = scratches.next().expect("eight minus three leaves five");
             let p0 = scratches.next().expect("five scratches");
             let p1 = scratches.next().expect("five scratches");
@@ -460,9 +466,9 @@ pub(super) fn spec(
             let mut insns = Vec::with_capacity(34);
             // Load from `base` before loading the shuffle constant through `rax`,
             // because the allocator may place `base` in `rax`.
-            for (chunk, p) in [p0, p1, p2].into_iter().enumerate() {
+            for (chunk, plane_reg) in [p0, p1, p2].into_iter().enumerate() {
                 insns.push(Insn::VmovdquLoad {
-                    destination_xmm: p,
+                    destination_xmm: plane_reg,
                     base,
                     disp: (chunk as i32) * 16,
                 });
@@ -474,10 +480,10 @@ pub(super) fn spec(
                 DEINTERLEAVE3_SHUF_LO,
                 DEINTERLEAVE3_SHUF_HI,
             );
-            for p in [p0, p1, p2] {
+            for plane_reg in [p0, p1, p2] {
                 insns.push(Insn::Vpshufb {
-                    destination_xmm: p,
-                    left_xmm: p,
+                    destination_xmm: plane_reg,
+                    left_xmm: plane_reg,
                     right_xmm: shuf,
                 });
             }
@@ -497,7 +503,7 @@ pub(super) fn spec(
             })
         }
         Kind::PackedDeinterleave3U8x16 => {
-            let [src, dst] = byte_loop_registers::<2>(
+            let [source, destination] = byte_loop_registers::<2>(
                 physical,
                 alternative,
                 Family::PackedDeinterleave3U8x16,
@@ -506,12 +512,12 @@ pub(super) fn spec(
             )?;
             // Load from `src` before loading the shuffle constant, and pick a
             // scratch GPR that does not alias `dst` (which is still live for stores).
-            let scratch_gpr = if dst == 0 { 10 } else { 0 };
+            let scratch_gpr = if destination == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(37);
             for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
                 insns.push(Insn::VmovdquLoad {
                     destination_xmm: reg,
-                    base: src,
+                    base: source,
                     disp: (chunk as i32) * 16,
                 });
             }
@@ -532,7 +538,7 @@ pub(super) fn spec(
             deinterleave3_channels(&mut insns, [0, 1, 2], [4, 6, 7], 5);
             for (chunk, reg) in [4_u8, 6, 7].into_iter().enumerate() {
                 insns.push(Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: (chunk as i32) * 16,
                     source_xmm: reg,
                 });
@@ -549,12 +555,12 @@ pub(super) fn spec(
                 return Err(Error::OperandCountMismatch);
             };
             let base = resolve_gpr(physical, base_id)?;
-            let [r, g, b] = [
+            let [red, green, blue] = [
                 resolve_xmm(physical, r_id)?,
                 resolve_xmm(physical, g_id)?,
                 resolve_xmm(physical, b_id)?,
             ];
-            let mut scratches = (0_u8..6).filter(|reg| ![r, g, b].contains(reg));
+            let mut scratches = (0_u8..6).filter(|reg| ![red, green, blue].contains(reg));
             let interleave_mask_xmm = scratches.next().expect("six minus three leaves three");
             let accumulator_xmm = scratches.next().expect("three scratches");
             let scratch_xmm = scratches.next().expect("three scratches");
@@ -569,7 +575,7 @@ pub(super) fn spec(
             );
             interleave3_chunk(
                 &mut insns,
-                [r, g, b],
+                [red, green, blue],
                 [0, 0, 0],
                 interleave_mask_xmm,
                 accumulator_xmm,
@@ -582,7 +588,7 @@ pub(super) fn spec(
             });
             interleave3_chunk(
                 &mut insns,
-                [g, b, r],
+                [green, blue, red],
                 [5, 5, 6],
                 interleave_mask_xmm,
                 accumulator_xmm,
@@ -595,7 +601,7 @@ pub(super) fn spec(
             });
             interleave3_chunk(
                 &mut insns,
-                [b, r, g],
+                [blue, red, green],
                 [10, 11, 11],
                 interleave_mask_xmm,
                 accumulator_xmm,
@@ -621,19 +627,19 @@ pub(super) fn spec(
             })
         }
         Kind::PackedInterleave3U8x16 => {
-            let [src, dst] = byte_loop_registers::<2>(
+            let [source, destination] = byte_loop_registers::<2>(
                 physical,
                 alternative,
                 Family::PackedInterleave3U8x16,
                 operands,
                 2,
             )?;
-            let scratch_gpr = if dst == 0 { 10 } else { 0 };
+            let scratch_gpr = if destination == 0 { 10 } else { 0 };
             let mut insns = Vec::with_capacity(25);
             for (chunk, reg) in [0_u8, 1, 2].into_iter().enumerate() {
                 insns.push(Insn::VmovdquLoad {
                     destination_xmm: reg,
-                    base: src,
+                    base: source,
                     disp: (chunk as i32) * 16,
                 });
             }
@@ -649,7 +655,7 @@ pub(super) fn spec(
             interleave3_chunk(&mut insns, [2, 0, 1], [10, 11, 11], 3, 4, 5);
             for (chunk, reg) in [6_u8, 7, 4].into_iter().enumerate() {
                 insns.push(Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: (chunk as i32) * 16,
                     source_xmm: reg,
                 });
@@ -676,7 +682,7 @@ pub(super) fn spec(
             if o0 == o1 || o0 == o2 || o0 == o3 || o1 == o2 || o1 == o3 || o2 == o3 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let mut scratches = (0_u8..6).filter(|r| !outs.contains(r));
+            let mut scratches = (0_u8..6).filter(|reg| !outs.contains(reg));
             let t0 = scratches.next().expect("six minus four leaves two");
             let t1 = scratches.next().expect("two scratches");
             let insns = vec![
@@ -804,7 +810,7 @@ pub(super) fn spec(
             })
         }
         Kind::PackedDeinterleave4U8x16 => {
-            let [src, dst] = byte_loop_registers::<2>(
+            let [source, destination] = byte_loop_registers::<2>(
                 physical,
                 alternative,
                 Family::PackedDeinterleave4U8x16,
@@ -814,22 +820,22 @@ pub(super) fn spec(
             let insns = vec![
                 Insn::VmovdquLoad {
                     destination_xmm: 0,
-                    base: src,
+                    base: source,
                     disp: 0,
                 },
                 Insn::VmovdquLoad {
                     destination_xmm: 1,
-                    base: src,
+                    base: source,
                     disp: 16,
                 },
                 Insn::VmovdquLoad {
                     destination_xmm: 2,
-                    base: src,
+                    base: source,
                     disp: 32,
                 },
                 Insn::VmovdquLoad {
                     destination_xmm: 3,
-                    base: src,
+                    base: source,
                     disp: 48,
                 },
                 Insn::Vpunpcklbw {
@@ -898,7 +904,7 @@ pub(super) fn spec(
                     right_xmm: 0,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 0,
                     source_xmm: 2,
                 },
@@ -908,7 +914,7 @@ pub(super) fn spec(
                     right_xmm: 0,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 16,
                     source_xmm: 2,
                 },
@@ -918,7 +924,7 @@ pub(super) fn spec(
                     right_xmm: 1,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 32,
                     source_xmm: 2,
                 },
@@ -928,7 +934,7 @@ pub(super) fn spec(
                     right_xmm: 1,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 48,
                     source_xmm: 2,
                 },
@@ -953,7 +959,7 @@ pub(super) fn spec(
                 resolve_xmm(physical, b_id)?,
                 resolve_xmm(physical, a_id)?,
             ];
-            let [r, g, b, a] = ins;
+            let [red, green, blue, alpha] = ins;
             let mut scratches = (0_u8..7).filter(|reg| !ins.contains(reg));
             let t0 = scratches.next().expect("seven minus four leaves three");
             let t1 = scratches.next().expect("three scratches");
@@ -962,13 +968,13 @@ pub(super) fn spec(
             insns.extend([
                 Insn::Vpunpcklbw {
                     destination_xmm: t0,
-                    left_xmm: r,
-                    right_xmm: b,
+                    left_xmm: red,
+                    right_xmm: blue,
                 },
                 Insn::Vpunpcklbw {
                     destination_xmm: t1,
-                    left_xmm: g,
-                    right_xmm: a,
+                    left_xmm: green,
+                    right_xmm: alpha,
                 },
                 Insn::Vpunpcklbw {
                     destination_xmm: t2,
@@ -995,13 +1001,13 @@ pub(super) fn spec(
                 insns.extend([
                     Insn::Vpunpckhbw {
                         destination_xmm: t0,
-                        left_xmm: r,
-                        right_xmm: b,
+                        left_xmm: red,
+                        right_xmm: blue,
                     },
                     Insn::Vpunpckhbw {
                         destination_xmm: t1,
-                        left_xmm: g,
-                        right_xmm: a,
+                        left_xmm: green,
+                        right_xmm: alpha,
                     },
                     Insn::Vpunpcklbw {
                         destination_xmm: t2,
@@ -1040,7 +1046,7 @@ pub(super) fn spec(
             })
         }
         Kind::PackedInterleave4U8x16 => {
-            let [src, dst] = byte_loop_registers::<2>(
+            let [source, destination] = byte_loop_registers::<2>(
                 physical,
                 alternative,
                 Family::PackedInterleave4U8x16,
@@ -1050,22 +1056,22 @@ pub(super) fn spec(
             let insns = vec![
                 Insn::VmovdquLoad {
                     destination_xmm: 0,
-                    base: src,
+                    base: source,
                     disp: 0,
                 },
                 Insn::VmovdquLoad {
                     destination_xmm: 1,
-                    base: src,
+                    base: source,
                     disp: 16,
                 },
                 Insn::VmovdquLoad {
                     destination_xmm: 2,
-                    base: src,
+                    base: source,
                     disp: 32,
                 },
                 Insn::VmovdquLoad {
                     destination_xmm: 3,
-                    base: src,
+                    base: source,
                     disp: 48,
                 },
                 Insn::Vpunpcklbw {
@@ -1109,22 +1115,22 @@ pub(super) fn spec(
                     right_xmm: 1,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 0,
                     source_xmm: 2,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 16,
                     source_xmm: 3,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 32,
                     source_xmm: 4,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 48,
                     source_xmm: 5,
                 },
@@ -1132,7 +1138,7 @@ pub(super) fn spec(
             Ok(mem_spec(insns, operands, XMM0_TO_5, UNARY_16_16))
         }
         Kind::PackedInterleave4U8x8 => {
-            let [src, dst] = byte_loop_registers::<2>(
+            let [source, destination] = byte_loop_registers::<2>(
                 physical,
                 alternative,
                 Family::PackedInterleave4U8x8,
@@ -1142,22 +1148,22 @@ pub(super) fn spec(
             let insns = vec![
                 Insn::VmovqLoad {
                     destination_xmm: 0,
-                    base: src,
+                    base: source,
                     disp: 0,
                 },
                 Insn::VmovqLoad {
                     destination_xmm: 1,
-                    base: src,
+                    base: source,
                     disp: 8,
                 },
                 Insn::VmovqLoad {
                     destination_xmm: 2,
-                    base: src,
+                    base: source,
                     disp: 16,
                 },
                 Insn::VmovqLoad {
                     destination_xmm: 3,
-                    base: src,
+                    base: source,
                     disp: 24,
                 },
                 Insn::Vpunpcklbw {
@@ -1181,12 +1187,12 @@ pub(super) fn spec(
                     right_xmm: 5,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 0,
                     source_xmm: 0,
                 },
                 Insn::VmovdquStore {
-                    base: dst,
+                    base: destination,
                     disp: 16,
                     source_xmm: 1,
                 },

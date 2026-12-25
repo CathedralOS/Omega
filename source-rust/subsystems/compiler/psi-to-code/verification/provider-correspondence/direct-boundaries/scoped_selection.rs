@@ -38,7 +38,7 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
             let name = module
                 .identities
                 .text(boundary.identity)
-                .filter(|s| !s.is_empty())
+                .filter(|text| !text.is_empty())
                 .ok_or_else(|| {
                     vec![
                         Diagnostic::error("native execution boundary has no exact identity")
@@ -70,8 +70,8 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
         })?;
         let direct = nominees
             .iter()
-            .map(|&i| {
-                let leaf = &leaves[i];
+            .map(|&leaf_index| {
+                let leaf = &leaves[leaf_index];
                 leaf.validate_bound_calling_custody(module)
                     .map_err(|reason| {
                         vec![Diagnostic::error(reason).with_refusal_kind(

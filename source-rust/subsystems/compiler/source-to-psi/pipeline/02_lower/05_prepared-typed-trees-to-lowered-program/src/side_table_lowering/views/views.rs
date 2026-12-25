@@ -241,25 +241,30 @@ pub(super) fn placed(
             .find(|field| field.identity.as_ref() == entry.field())
             .ok_or_else(fail)?;
         let array_element = match field.value_type {
-            ValueType::Record(owner, ..) => match context.records.get(owner).map(|r| &r.shape) {
-                Some(StorageShape::FixedArray {
-                    element,
-                    qualification,
-                    length,
-                }) => {
-                    let elem_value_type = match context.records.get(*element).map(|r| &r.shape) {
-                        Some(StorageShape::PrimitiveScalar {
-                            scalar_type,
-                            qualification: elem_qual,
-                        }) => ValueType::Scalar(*scalar_type, *elem_qual),
-                        _ => {
-                            ValueType::Record(*element, *qualification, crate::body::Regions::NONE)
-                        }
-                    };
-                    Some((elem_value_type, *length))
+            ValueType::Record(owner, ..) => {
+                match context.records.get(owner).map(|record| &record.shape) {
+                    Some(StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        length,
+                    }) => {
+                        let elem_value_type =
+                            match context.records.get(*element).map(|record| &record.shape) {
+                                Some(StorageShape::PrimitiveScalar {
+                                    scalar_type,
+                                    qualification: elem_qual,
+                                }) => ValueType::Scalar(*scalar_type, *elem_qual),
+                                _ => ValueType::Record(
+                                    *element,
+                                    *qualification,
+                                    crate::body::Regions::NONE,
+                                ),
+                            };
+                        Some((elem_value_type, *length))
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             _ => None,
         };
         let (accessor, accessor_leaf, leaf_value_type) =
@@ -275,7 +280,7 @@ pub(super) fn placed(
                     case_names: Vec::new(),
                     case_field_names: Default::default(),
                 });
-                let arr = context.records.push(RecordType {
+                let accessor_array = context.records.push(RecordType {
                     declaration_identity: crate::body::RecordIdentity::Structural,
                     identity: std::sync::Arc::from(format!(
                         "{view_identity}::accessor::{}",
@@ -293,7 +298,7 @@ pub(super) fn placed(
                     has_erased_lifetimes: false,
                     erased: Vec::new(),
                 });
-                (arr, leaf, element)
+                (accessor_array, leaf, element)
             } else {
                 let leaf = record(
                     context,
@@ -452,7 +457,10 @@ impl BodyLowerer<'_, '_> {
                 ExpressionKind::Referent(inner) => {
                     if let Some(ValueType::Record(ref_rec, ..)) = inner.result
                         && matches!(
-                            self.context.records.get(ref_rec).map(|r| &r.shape),
+                            self.context
+                                .records
+                                .get(ref_rec)
+                                .map(|record| &record.shape),
                             Some(StorageShape::Reference {
                                 access: StructuralAccess::SharedBorrow,
                                 ..
@@ -482,7 +490,10 @@ impl BodyLowerer<'_, '_> {
                     }
                     if let Some(ValueType::Record(ref_rec, ..)) = cursor.result
                         && matches!(
-                            self.context.records.get(ref_rec).map(|r| &r.shape),
+                            self.context
+                                .records
+                                .get(ref_rec)
+                                .map(|record| &record.shape),
                             Some(StorageShape::Reference {
                                 access: StructuralAccess::SharedBorrow,
                                 ..
@@ -500,7 +511,10 @@ impl BodyLowerer<'_, '_> {
                 _ => {
                     if let Some(ValueType::Record(ref_rec, ..)) = cursor.result
                         && matches!(
-                            self.context.records.get(ref_rec).map(|r| &r.shape),
+                            self.context
+                                .records
+                                .get(ref_rec)
+                                .map(|record| &record.shape),
                             Some(StorageShape::Reference {
                                 access: StructuralAccess::SharedBorrow,
                                 ..
@@ -599,7 +613,11 @@ impl BodyLowerer<'_, '_> {
                     let Some(StorageShape::Reference {
                         access: StructuralAccess::MutableBorrow,
                         referent,
-                    }) = self.context.records.get(ref_rec).map(|r| &r.shape)
+                    }) = self
+                        .context
+                        .records
+                        .get(ref_rec)
+                        .map(|record| &record.shape)
                     else {
                         return Err(fail());
                     };

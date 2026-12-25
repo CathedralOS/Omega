@@ -51,17 +51,17 @@ fn append_overlaps(
     stack[0] = (0, intervals.len() as u32);
     while sp > 0 {
         sp -= 1;
-        let (lo, hi) = stack[sp];
-        let lo = lo as usize;
-        let hi = hi as usize;
-        let middle = lo + (hi - lo) / 2;
+        let (low, high) = stack[sp];
+        let low = low as usize;
+        let high = high as usize;
+        let middle = low + (high - low) / 2;
         let node = &intervals[middle];
         if node.max_end <= frag_start {
             continue;
         }
         if node.start < frag_end {
-            if middle + 1 < hi {
-                stack[sp] = ((middle + 1) as u32, hi as u32);
+            if middle + 1 < high {
+                stack[sp] = ((middle + 1) as u32, high as u32);
                 sp += 1;
             }
             let higher_row = node.row as usize;
@@ -74,8 +74,8 @@ fn append_overlaps(
                 });
             }
         }
-        if lo < middle {
-            stack[sp] = (lo as u32, middle as u32);
+        if low < middle {
+            stack[sp] = (low as u32, middle as u32);
             sp += 1;
         }
     }
@@ -98,30 +98,30 @@ fn append_overlaps_to_bits(
     stack[0] = (0, intervals.len() as u32);
     while sp > 0 {
         sp -= 1;
-        let (lo, hi) = stack[sp];
-        let lo = lo as usize;
-        let hi = hi as usize;
-        let middle = lo + (hi - lo) / 2;
+        let (low, high) = stack[sp];
+        let low = low as usize;
+        let high = high as usize;
+        let middle = low + (high - low) / 2;
         let node = &intervals[middle];
         if node.max_end <= frag_start {
             continue;
         }
         if node.start < frag_end {
-            if middle + 1 < hi {
-                stack[sp] = ((middle + 1) as u32, hi as u32);
+            if middle + 1 < high {
+                stack[sp] = ((middle + 1) as u32, high as u32);
                 sp += 1;
             }
             let higher_row = node.row as usize;
             if lower_row < higher_row && frag_start < node.end {
-                let w = higher_row >> 6;
-                interf_bits[w] |= 1u64 << (higher_row & 63);
-                if w + 1 > *dirty_hi {
-                    *dirty_hi = w + 1;
+                let word_index = higher_row >> 6;
+                interf_bits[word_index] |= 1u64 << (higher_row & 63);
+                if word_index + 1 > *dirty_hi {
+                    *dirty_hi = word_index + 1;
                 }
             }
         }
-        if lo < middle {
-            stack[sp] = (lo as u32, middle as u32);
+        if low < middle {
+            stack[sp] = (low as u32, middle as u32);
             sp += 1;
         }
     }
@@ -235,18 +235,18 @@ pub(super) fn interference_with_domains_scratch(
         let mut total_partials = 0usize;
         let mut any_interval = false;
         for (row, range) in rows.iter().enumerate() {
-            let w = (row >> 6) as u32;
+            let word_index = (row >> 6) as u32;
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     any_interval = true;
                     let bid = fragment.block.0 as usize;
                     let (b_start, b_end) = block_bounds[bid];
                     if b_start < b_end && fragment.start.0 <= b_start && fragment.end.0 >= b_end {
-                        if w < full_lo[bid] {
-                            full_lo[bid] = w;
+                        if word_index < full_lo[bid] {
+                            full_lo[bid] = word_index;
                         }
-                        if w + 1 > full_hi[bid] {
-                            full_hi[bid] = w + 1;
+                        if word_index + 1 > full_hi[bid] {
+                            full_hi[bid] = word_index + 1;
                         }
                     } else {
                         partial_counts[bid] += 1;
@@ -302,7 +302,7 @@ pub(super) fn interference_with_domains_scratch(
 
             for (row, range) in rows.iter().enumerate() {
                 let row_u32 = row as u32;
-                let w = (row >> 6) as u32;
+                let word_index = (row >> 6) as u32;
                 let bit = 1u64 << (row & 63);
                 for fragment in &virtual_fragments[range.fragments.as_range()] {
                     if fragment.start < fragment.end {
@@ -310,17 +310,18 @@ pub(super) fn interference_with_domains_scratch(
                         let (b_start, b_end) = block_bounds[bid];
                         if b_start < b_end && fragment.start.0 <= b_start && fragment.end.0 >= b_end
                         {
-                            let idx = full_offsets[bid] as usize + (w - full_lo[bid]) as usize;
-                            full_bits[idx] |= bit;
+                            let bit_index =
+                                full_offsets[bid] as usize + (word_index - full_lo[bid]) as usize;
+                            full_bits[bit_index] |= bit;
                         } else {
-                            let pos = partial_cursors[bid] as usize;
-                            partial_intervals[pos] = Interval {
+                            let write_position = partial_cursors[bid] as usize;
+                            partial_intervals[write_position] = Interval {
                                 start: fragment.start.0,
                                 end: fragment.end.0,
                                 row: row_u32,
                                 max_end: 0,
                             };
-                            partial_cursors[bid] = (pos + 1) as u32;
+                            partial_cursors[bid] = (write_position + 1) as u32;
                         }
                     }
                 }
@@ -328,11 +329,11 @@ pub(super) fn interference_with_domains_scratch(
 
             const LINEAR_SCAN_LIMIT: usize = 32;
             for bid in 0..num_slots {
-                let lo = partial_offsets[bid] as usize;
-                let hi = partial_offsets[bid + 1] as usize;
-                let len = hi - lo;
+                let low = partial_offsets[bid] as usize;
+                let high = partial_offsets[bid + 1] as usize;
+                let len = high - low;
                 if len > 1 {
-                    let slice = &mut partial_intervals[lo..hi];
+                    let slice = &mut partial_intervals[low..high];
                     if !slice.is_sorted_by_key(|node| (node.start, node.row)) {
                         slice.sort_unstable_by_key(|node| (node.start, node.row));
                     }
@@ -366,10 +367,10 @@ pub(super) fn interference_with_domains_scratch(
                     let w_lo = f_lo.max(start_word);
                     if w_lo < f_hi {
                         let base = full_offsets[bid] as usize + (w_lo - f_lo);
-                        let src = &full_bits[base..base + (f_hi - w_lo)];
-                        let dst = &mut interf_bits[w_lo..f_hi];
-                        for (d, &s) in dst.iter_mut().zip(src) {
-                            *d |= s;
+                        let source = &full_bits[base..base + (f_hi - w_lo)];
+                        let destination = &mut interf_bits[w_lo..f_hi];
+                        for (dest_word, &src_word) in destination.iter_mut().zip(source) {
+                            *dest_word |= src_word;
                         }
                         if f_hi > dirty_hi {
                             dirty_hi = f_hi;
@@ -384,29 +385,29 @@ pub(super) fn interference_with_domains_scratch(
                             && fragment.end.0 >= b_end;
                         let p_slice = &partial_intervals[p_lo..p_hi];
                         if is_full {
-                            for p in p_slice {
-                                let higher_row = p.row as usize;
+                            for partial in p_slice {
+                                let higher_row = partial.row as usize;
                                 if higher_row > row {
-                                    let w = higher_row >> 6;
-                                    interf_bits[w] |= 1u64 << (higher_row & 63);
-                                    if w + 1 > dirty_hi {
-                                        dirty_hi = w + 1;
+                                    let word_index = higher_row >> 6;
+                                    interf_bits[word_index] |= 1u64 << (higher_row & 63);
+                                    if word_index + 1 > dirty_hi {
+                                        dirty_hi = word_index + 1;
                                     }
                                 }
                             }
                         } else if p_slice.len() <= LINEAR_SCAN_LIMIT {
                             let frag_start = fragment.start.0;
                             let frag_end = fragment.end.0;
-                            for p in p_slice {
-                                if p.start >= frag_end {
+                            for partial in p_slice {
+                                if partial.start >= frag_end {
                                     break;
                                 }
-                                let higher_row = p.row as usize;
-                                if higher_row > row && frag_start < p.end {
-                                    let w = higher_row >> 6;
-                                    interf_bits[w] |= 1u64 << (higher_row & 63);
-                                    if w + 1 > dirty_hi {
-                                        dirty_hi = w + 1;
+                                let higher_row = partial.row as usize;
+                                if higher_row > row && frag_start < partial.end {
+                                    let word_index = higher_row >> 6;
+                                    interf_bits[word_index] |= 1u64 << (higher_row & 63);
+                                    if word_index + 1 > dirty_hi {
+                                        dirty_hi = word_index + 1;
                                     }
                                 }
                             }
@@ -439,9 +440,9 @@ pub(super) fn interference_with_domains_scratch(
                         *word = 0;
                         let base_row = (start_word + offset) << 6;
                         while bits != 0 {
-                            let b = bits.trailing_zeros() as usize;
+                            let bit_index = bits.trailing_zeros() as usize;
                             bits &= bits - 1;
-                            row_highers.push(rows[base_row + b].virtual_register);
+                            row_highers.push(rows[base_row + bit_index].virtual_register);
                         }
                     }
                     if !row_highers.is_empty() {
@@ -499,8 +500,8 @@ pub(super) fn interference_with_domains_scratch(
         scratch.offsets.clear();
         scratch.offsets.resize(num_slots + 1, 0u32);
         let offsets = &mut scratch.offsets;
-        for i in 0..num_slots {
-            offsets[i + 1] = offsets[i] + counts[i];
+        for slot_index in 0..num_slots {
+            offsets[slot_index + 1] = offsets[slot_index] + counts[slot_index];
         }
         scratch.cursors.clear();
         scratch.cursors.extend_from_slice(&offsets[..num_slots]);
@@ -522,22 +523,22 @@ pub(super) fn interference_with_domains_scratch(
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     let bid = fragment.block.0 as usize;
-                    let pos = cursors[bid] as usize;
-                    intervals[pos] = Interval {
+                    let write_position = cursors[bid] as usize;
+                    intervals[write_position] = Interval {
                         start: fragment.start.0,
                         end: fragment.end.0,
                         row: row_u32,
                         max_end: 0,
                     };
-                    cursors[bid] = (pos + 1) as u32;
+                    cursors[bid] = (write_position + 1) as u32;
                 }
             }
         }
-        for i in 0..num_slots {
-            let lo = offsets[i] as usize;
-            let hi = offsets[i + 1] as usize;
-            if lo < hi {
-                let slice = &mut intervals[lo..hi];
+        for slot_index in 0..num_slots {
+            let low = offsets[slot_index] as usize;
+            let high = offsets[slot_index + 1] as usize;
+            if low < high {
+                let slice = &mut intervals[low..high];
                 if slice.len() > 1 && !slice.is_sorted_by_key(|node| (node.start, node.row)) {
                     slice.sort_unstable_by_key(|node| (node.start, node.row));
                 }
@@ -550,10 +551,10 @@ pub(super) fn interference_with_domains_scratch(
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
                     let bid = fragment.block.0 as usize;
-                    let lo = offsets[bid] as usize;
-                    let hi = offsets[bid + 1] as usize;
+                    let low = offsets[bid] as usize;
+                    let high = offsets[bid + 1] as usize;
                     append_overlaps(
-                        &intervals[lo..hi],
+                        &intervals[low..high],
                         fragment.start.0,
                         fragment.end.0,
                         row,
@@ -608,10 +609,10 @@ pub(super) fn interference_with_domains_scratch(
             let lower_reg = range.virtual_register;
             for fragment in &virtual_fragments[range.fragments.as_range()] {
                 if fragment.start < fragment.end {
-                    let pos = block_ranges
-                        .binary_search_by_key(&fragment.block, |&(b, _, _)| b)
+                    let range_position = block_ranges
+                        .binary_search_by_key(&fragment.block, |&(entry_block, _, _)| entry_block)
                         .expect("fragment block indexed in block_ranges");
-                    let (_, start, end) = block_ranges[pos];
+                    let (_, start, end) = block_ranges[range_position];
                     append_overlaps(
                         &intervals[start..end],
                         fragment.start.0,
@@ -1009,8 +1010,8 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
     };
 
     let mut filtered = VirtualInterferences::new();
-    for (idx, edge) in interference.iter().enumerate() {
-        if idx < first_removed || (idx > first_removed && should_keep(edge)) {
+    for (edge_index, edge) in interference.iter().enumerate() {
+        if edge_index < first_removed || (edge_index > first_removed && should_keep(edge)) {
             filtered.push(edge);
         }
     }

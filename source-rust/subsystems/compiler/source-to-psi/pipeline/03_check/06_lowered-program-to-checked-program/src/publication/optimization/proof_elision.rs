@@ -188,11 +188,17 @@ pub(super) fn elide_proof_checks(
                         };
                     negated_operand.map(|operand| {
                         match int_ord_defs.get(operand).copied().flatten() {
-                            Some((true, a, b)) => {
-                                OperationKind::IntegerLessOrEqual { left: b, right: a }
+                            Some((true, left_operand, right_operand)) => {
+                                OperationKind::IntegerLessOrEqual {
+                                    left: right_operand,
+                                    right: left_operand,
+                                }
                             }
-                            Some((false, a, b)) => {
-                                OperationKind::IntegerLessThan { left: b, right: a }
+                            Some((false, left_operand, right_operand)) => {
+                                OperationKind::IntegerLessThan {
+                                    left: right_operand,
+                                    right: left_operand,
+                                }
                             }
                             None => OperationKind::BooleanNot { operand },
                         }

@@ -31,8 +31,8 @@ fn chains_to(goal: &Proposition, premises: &[ProofNode]) -> bool {
     previous == end && (strict || !goal_strict)
 }
 
-fn lifted(p: &Proposition) -> Proposition {
-    proof_admission::lift_fixed_integer_relation(p).unwrap_or_else(|| p.clone())
+fn lifted(proposition: &Proposition) -> Proposition {
+    proof_admission::lift_fixed_integer_relation(proposition).unwrap_or_else(|| proposition.clone())
 }
 
 // Normalized weak-order segment proving `left + distance <= right` over
@@ -56,10 +56,10 @@ impl Prover<'_> {
         let proof = if chains_to(&math_goal, &premises) {
             let mut proof = balanced(&mut premises.into_iter().map(Some), count, &chain_math)?;
             if matches!(math_goal, Proposition::IntegerMathLessOrEqual(..))
-                && let Some((true, l, r)) = math_order(&proof.conclusion)
+                && let Some((true, left, right)) = math_order(&proof.conclusion)
             {
                 proof = node(
-                    weak(l.clone(), r.clone()),
+                    weak(left.clone(), right.clone()),
                     ProofRule::IntegerOrderWeakening {
                         relation: Arc::new(proof),
                     },
@@ -69,20 +69,20 @@ impl Prover<'_> {
         } else {
             let span = self.shifted_span(premises)?;
             let edge = Edge::of(&math_goal)?;
-            let (strict, l, r) = math_order(&math_goal)?;
+            let (strict, left, right) = math_order(&math_goal)?;
             let middle = span.left.shifted(&span.distance.add(&edge.right.offset));
             let ending = self.align(
                 span.proof,
                 &edge.right.offset,
-                weak(middle.clone(), r.clone()),
+                weak(middle.clone(), right.clone()),
             )?;
             if ending.conclusion == math_goal {
                 ending
             } else {
                 let front = if strict {
-                    Proposition::IntegerMathLessThan(l.clone(), middle)
+                    Proposition::IntegerMathLessThan(left.clone(), middle)
                 } else {
-                    weak(l.clone(), middle)
+                    weak(left.clone(), middle)
                 };
                 chain_math(self.closed(front)?, ending)?
             }
@@ -124,12 +124,14 @@ impl Prover<'_> {
     fn shifted_span(&self, premises: Vec<ProofNode>) -> Option<Segment> {
         let count = premises.len();
         let mut edges = premises.into_iter().map(|proof| self.normalize_edge(proof));
-        balanced(&mut edges, count, &|a, b| self.join_bounds(a, b))
+        balanced(&mut edges, count, &|left, right| {
+            self.join_bounds(left, right)
+        })
     }
 
     fn order_premise(&self, step: &Step) -> Option<ProofNode> {
         let bound;
-        let (p, mut proof) = match step.premise {
+        let (proposition, mut proof) = match step.premise {
             Premise::Fact(index) => {
                 let fact = &self.facts[index];
                 (fact.proposition(), fact.proof(&self.facts))
@@ -141,11 +143,11 @@ impl Prover<'_> {
                 (&bound, super::super::super::primitive(bound.clone(), rule))
             }
         };
-        if let Some(math) = proof_admission::lift_fixed_integer_relation(p) {
+        if let Some(math) = proof_admission::lift_fixed_integer_relation(proposition) {
             proof = proof_admission::restate_integer_relation(math, proof, self.assumptions.len());
         }
-        if let Proposition::IntegerMathEqual(l, r) = &proof.conclusion {
-            let original = Edge::of(p)?;
+        if let Proposition::IntegerMathEqual(left, right) = &proof.conclusion {
+            let original = Edge::of(proposition)?;
             let source = if step.reverse {
                 &original.right
             } else {
@@ -154,9 +156,9 @@ impl Prover<'_> {
             let edge = Edge::of(&proof.conclusion)?;
             let (from, to) =
                 if edge.left.subject == source.subject && edge.left.offset == source.offset {
-                    (l, r)
+                    (left, right)
                 } else {
-                    (r, l)
+                    (right, left)
                 };
             let (from, to) = (from.clone(), to.clone());
             proof = self.order_from_math_equality(proof, from, to)?;
@@ -185,13 +187,13 @@ impl Prover<'_> {
         let edge = Edge::of(&proof.conclusion)?;
         let distance = edge.required();
         if edge.relation == Relation::LessThan {
-            let (_, l, r) = math_order(&proof.conclusion)?;
+            let (_, left, right) = math_order(&proof.conclusion)?;
             let successor = Term::Add(
-                Box::new(l.clone()),
+                Box::new(left.clone()),
                 Box::new(Term::literal(IntegerValue::Unsigned(1))),
             );
             proof = node(
-                weak(successor, r.clone()),
+                weak(successor, right.clone()),
                 ProofRule::IntegerOrderDiscreteness {
                     relation: Arc::new(proof),
                 },

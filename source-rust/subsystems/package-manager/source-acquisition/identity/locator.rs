@@ -17,7 +17,11 @@ pub(super) struct ParsedGitLocator<'a> {
 
 impl<'a> ParsedGitLocator<'a> {
     pub(super) fn parse(locator: &'a str) -> Result<Self, IdentityError> {
-        if locator.as_bytes().iter().any(|&b| b == b'?' || b == b'#') {
+        if locator
+            .as_bytes()
+            .iter()
+            .any(|&byte| byte == b'?' || byte == b'#')
+        {
             return Err(IdentityError::QueryOrFragmentNotAllowed);
         }
 
@@ -47,7 +51,10 @@ impl<'a> ParsedGitLocator<'a> {
         let (user, host_and_port) = match authority.rsplit_once('@') {
             Some((user_info, host)) => {
                 if user_info.is_empty()
-                    || user_info.as_bytes().iter().any(|&b| b == b':' || b == b'@')
+                    || user_info
+                        .as_bytes()
+                        .iter()
+                        .any(|&byte| byte == b':' || byte == b'@')
                 {
                     return Err(IdentityError::CredentialsNotAllowed);
                 }

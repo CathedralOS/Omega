@@ -187,12 +187,13 @@ pub(crate) fn establish(
                 }) =>
             {
                 function.blocks.iter().find_map(|block| {
-                    block.instructions.iter().find_map(|op| {
-                        (op.operation == producer)
-                            .then(|| op.kind.get_structural_result())
+                    block.instructions.iter().find_map(|instruction| {
+                        (instruction.operation == producer)
+                            .then(|| instruction.kind.get_structural_result())
                             .flatten()
-                            .filter(|res| {
-                                res.place == source.place && res.structural_type == structural_type
+                            .filter(|result_info| {
+                                result_info.place == source.place
+                                    && result_info.structural_type == structural_type
                             })
                             .map(local_home_root)
                     })

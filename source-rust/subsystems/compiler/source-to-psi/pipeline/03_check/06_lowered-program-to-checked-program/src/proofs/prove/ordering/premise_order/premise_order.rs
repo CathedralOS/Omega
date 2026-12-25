@@ -64,15 +64,15 @@ impl Subject {
         };
         if let Some(max) = ty.maximum_value() {
             match max {
-                IntegerValue::Unsigned(v) => {
-                    if let Ok(signed) = i128::try_from(v)
+                IntegerValue::Unsigned(unsigned) => {
+                    if let Ok(signed) = i128::try_from(unsigned)
                         && let Some(neg) = signed.checked_neg()
                     {
                         return Some(Weight::Small(neg));
                     }
                 }
-                IntegerValue::Signed(v) => {
-                    if let Some(neg) = v.checked_neg() {
+                IntegerValue::Signed(signed) => {
+                    if let Some(neg) = signed.checked_neg() {
                         return Some(Weight::Small(neg));
                     }
                 }
@@ -88,12 +88,12 @@ impl Subject {
         };
         if let Some(min) = ty.minimum_value() {
             match min {
-                IntegerValue::Unsigned(v) => {
-                    if let Ok(signed) = i128::try_from(v) {
+                IntegerValue::Unsigned(unsigned) => {
+                    if let Ok(signed) = i128::try_from(unsigned) {
                         return Some(Weight::Small(signed));
                     }
                 }
-                IntegerValue::Signed(v) => return Some(Weight::Small(v)),
+                IntegerValue::Signed(signed) => return Some(Weight::Small(signed)),
             }
         }
         Some(Weight::from_big(ty.minimum_big()?))
@@ -121,28 +121,32 @@ impl Weight {
 
     fn to_big(&self) -> BigInt {
         match self {
-            Self::Small(v) => BigInt::from_i128(*v),
-            Self::Big(b) => b.clone(),
+            Self::Small(small) => BigInt::from_i128(*small),
+            Self::Big(big) => big.clone(),
         }
     }
 
     fn add(&self, other: &Self) -> Self {
         match (self, other) {
-            (Self::Small(a), Self::Small(b)) => match a.checked_add(*b) {
-                Some(sum) => Self::Small(sum),
-                None => Self::from_big(BigInt::from_i128(*a).add(&BigInt::from_i128(*b))),
-            },
+            (Self::Small(left_small), Self::Small(right_small)) => {
+                match left_small.checked_add(*right_small) {
+                    Some(sum) => Self::Small(sum),
+                    None => Self::from_big(
+                        BigInt::from_i128(*left_small).add(&BigInt::from_i128(*right_small)),
+                    ),
+                }
+            }
             _ => Self::from_big(self.to_big().add(&other.to_big())),
         }
     }
 
     fn negate(&self) -> Self {
         match self {
-            Self::Small(v) => match v.checked_neg() {
+            Self::Small(small) => match small.checked_neg() {
                 Some(neg) => Self::Small(neg),
-                None => Self::Big(BigInt::from_i128(*v).negate()),
+                None => Self::Big(BigInt::from_i128(*small).negate()),
             },
-            Self::Big(b) => Self::from_big(b.negate()),
+            Self::Big(big) => Self::from_big(big.negate()),
         }
     }
 }
@@ -156,7 +160,7 @@ impl PartialOrd for Weight {
 impl Ord for Weight {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
-            (Self::Small(a), Self::Small(b)) => a.cmp(b),
+            (Self::Small(left_small), Self::Small(right_small)) => left_small.cmp(right_small),
             _ => self.to_big().cmp(&other.to_big()),
         }
     }
@@ -612,10 +616,10 @@ impl Prover<'_> {
     pub(in crate::proofs::prove) fn premise_order(&self, goal: &Proposition) -> Option<ProofNode> {
         match goal {
             Proposition::IntegerMathLessThan(..) | Proposition::IntegerMathLessOrEqual(..) => {}
-            Proposition::LessThan(l, r) | Proposition::LessOrEqual(l, r) => {
+            Proposition::LessThan(left, right) | Proposition::LessOrEqual(left, right) => {
                 if !self.bound_facts().has_mixed_or_shifted_order
                     && matches!(
-                        (l, r),
+                        (left, right),
                         (
                             semantic_vocabulary::ScalarTerm::Value { .. },
                             semantic_vocabulary::ScalarTerm::Value { .. }
@@ -750,10 +754,10 @@ impl Prover<'_> {
         match (from, to) {
             (Subject::Zero, Subject::Zero) => Search::Unreachable,
             (Subject::Zero, target) => match backward_search(graph, target, with_carriers) {
-                BackwardOutcome::Cycle(c) => Search::Cycle(c),
+                BackwardOutcome::Cycle(cycle) => Search::Cycle(cycle),
                 BackwardOutcome::Done {
-                    zero: Some((dist, p)),
-                } if dist >= required => Search::Path(p),
+                    zero: Some((dist, steps)),
+                } if dist >= required => Search::Path(steps),
                 BackwardOutcome::Done { .. } => Search::Unreachable,
             },
             (start, Subject::Zero) => {
@@ -764,11 +768,11 @@ impl Prover<'_> {
                     false,
                     with_carriers,
                 ) {
-                    ForwardOutcome::Hit(p) => Search::Path(p),
-                    ForwardOutcome::Cycle(c) => Search::Cycle(c),
+                    ForwardOutcome::Hit(steps) => Search::Path(steps),
+                    ForwardOutcome::Cycle(cycle) => Search::Cycle(cycle),
                     ForwardOutcome::Done {
-                        zero: Some((dist, p)),
-                    } if dist >= required => Search::Path(p),
+                        zero: Some((dist, steps)),
+                    } if dist >= required => Search::Path(steps),
                     ForwardOutcome::NeedsOffsets | ForwardOutcome::Done { .. } => {
                         Search::Unreachable
                     }
@@ -793,12 +797,12 @@ impl Prover<'_> {
                     );
                 }
                 match outcome {
-                    ForwardOutcome::Hit(p) => Search::Path(p),
-                    ForwardOutcome::Cycle(c) => Search::Cycle(c),
+                    ForwardOutcome::Hit(steps) => Search::Path(steps),
+                    ForwardOutcome::Cycle(cycle) => Search::Cycle(cycle),
                     ForwardOutcome::Done {
                         zero: Some((w1, mut p1)),
                     } => match backward_search(graph, target, with_carriers) {
-                        BackwardOutcome::Cycle(c) => Search::Cycle(c),
+                        BackwardOutcome::Cycle(cycle) => Search::Cycle(cycle),
                         BackwardOutcome::Done {
                             zero: Some((w2, p2)),
                         } if w1.add(&w2) >= required => {
@@ -858,8 +862,8 @@ impl Prover<'_> {
                              subject: Subject,
                              label: Label| {
                 if let Some(slot) = next_slot.get_mut(subject) {
-                    if let Some(idx) = *slot {
-                        next[idx].1 = label;
+                    if let Some(slot_index) = *slot {
+                        next[slot_index].1 = label;
                     } else {
                         *slot = Some(next.len());
                         next.push((subject, label));
@@ -1001,14 +1005,14 @@ impl SmallSteps {
     #[inline]
     fn push(&mut self, step: Step) -> usize {
         if self.overflow.is_empty() && self.inline_len < INLINE_STEPS {
-            let idx = self.inline_len;
-            self.inline[idx] = step;
+            let step_index = self.inline_len;
+            self.inline[step_index] = step;
             self.inline_len += 1;
-            idx
+            step_index
         } else {
-            let idx = self.inline_len + self.overflow.len();
+            let step_index = self.inline_len + self.overflow.len();
             self.overflow.push(step);
-            idx
+            step_index
         }
     }
 
@@ -1250,7 +1254,7 @@ fn forward_search(
     }
 
     ForwardOutcome::Done {
-        zero: zero_best.map(|(dist, idx)| (dist, steps.forward_path(idx))),
+        zero: zero_best.map(|(dist, step_index)| (dist, steps.forward_path(step_index))),
     }
 }
 
@@ -1345,7 +1349,7 @@ fn backward_search(graph: &OrderGraph, target: Subject, with_carriers: bool) -> 
     }
 
     BackwardOutcome::Done {
-        zero: zero_best.map(|(dist, idx)| (dist, steps.backward_path(idx))),
+        zero: zero_best.map(|(dist, step_index)| (dist, steps.backward_path(step_index))),
     }
 }
 

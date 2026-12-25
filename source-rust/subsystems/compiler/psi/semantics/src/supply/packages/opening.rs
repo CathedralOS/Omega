@@ -141,11 +141,11 @@ pub(super) fn subject_reference(
     let (StructuralPathSegment::Referent, stored) = arg.path.split_last()? else {
         return None;
     };
-    for (i, segment) in stored.iter().enumerate() {
+    for (segment_index, segment) in stored.iter().enumerate() {
         let StructuralPathSegment::Field(id) = segment else {
             continue;
         };
-        let prefix = &stored[..i];
+        let prefix = &stored[..segment_index];
         let same =
             subjects::same_storage_at(module, machine, operation, opening, arg.place, prefix);
         if !(same
@@ -164,7 +164,7 @@ pub(super) fn subject_reference(
         let reference = crate::inline_descriptor_type(
             type_index,
             field.field_type.as_structural()?,
-            &stored[i + 1..],
+            &stored[segment_index + 1..],
         )?;
         if let StructuralTypeShape::Reference { referent, access } = reference.shape {
             return Some((referent, access));
@@ -241,7 +241,7 @@ pub(super) fn invocation(
         return Err("package call differs from its projected callable");
     }
     let schema = schema(module, opened.record)?;
-    for (i, (formal, arg)) in interface
+    for (parameter_index, (formal, arg)) in interface
         .structural_parameters
         .iter()
         .zip(structural_arguments)
@@ -274,7 +274,7 @@ pub(super) fn invocation(
                     );
                 }
                 checked.arguments.insert(
-                    (machine.id, operation.id, i),
+                    (machine.id, operation.id, parameter_index),
                     (formal.structural_type, StructuralAccess::Owned),
                 );
                 continue;
@@ -294,7 +294,7 @@ pub(super) fn invocation(
                     );
                 }
                 checked.arguments.insert(
-                    (machine.id, operation.id, i),
+                    (machine.id, operation.id, parameter_index),
                     (formal.structural_type, formal.access),
                 );
                 continue;
@@ -328,9 +328,10 @@ pub(super) fn invocation(
             ) {
                 return Err("package borrowed owner argument differs from its opened parameter");
             }
-            checked
-                .arguments
-                .insert((machine.id, operation.id, i), (public, formal.access));
+            checked.arguments.insert(
+                (machine.id, operation.id, parameter_index),
+                (public, formal.access),
+            );
             continue;
         }
         let Some(position) = opened
@@ -356,9 +357,10 @@ pub(super) fn invocation(
         {
             return Err("package argument differs from its opened parameter");
         }
-        checked
-            .arguments
-            .insert((machine.id, operation.id, i), (referent, formal.access));
+        checked.arguments.insert(
+            (machine.id, operation.id, parameter_index),
+            (referent, formal.access),
+        );
     }
     Ok(*contract)
 }

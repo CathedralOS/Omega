@@ -880,11 +880,21 @@ macro_rules! visit_structural_paths {
                 $visit(left.path.$as());
                 $visit(right.path.$as());
             }
-            AbstractOperation::PackedIntegerTernary { a, b, c, .. }
-            | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
-                $visit(a.path.$as());
-                $visit(b.path.$as());
-                $visit(c.path.$as());
+            AbstractOperation::PackedIntegerTernary {
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
+                ..
+            }
+            | AbstractOperation::PackedFloatTernary {
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
+                ..
+            } => {
+                $visit(first_operand.path.$as());
+                $visit(second_operand.path.$as());
+                $visit(third_operand.path.$as());
             }
             AbstractOperation::EliminateEmpty { path, .. }
             | AbstractOperation::ObserveStorageLocation { path, .. }

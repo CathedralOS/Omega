@@ -660,12 +660,15 @@ fn encode_scalar32(operation: Scalar32Operation, bytes: &mut Vec<u8>) -> Result<
         } => {
             bytes.extend_from_slice(&[0x09, 0xc0 | register(source)? << 3 | register(destination)?])
         }
-        S::And { register: r, value } => {
-            let r = register(r)?;
-            if r == 0 {
+        S::And {
+            register: reg,
+            value,
+        } => {
+            let register_code = register(reg)?;
+            if register_code == 0 {
                 bytes.push(0x25);
             } else {
-                bytes.extend_from_slice(&[0x81, 0xe0 | r]);
+                bytes.extend_from_slice(&[0x81, 0xe0 | register_code]);
             }
             bytes.extend_from_slice(&value.to_le_bytes());
         }

@@ -53,7 +53,7 @@ impl From<IeeeFloatRoundingDirection> for AlphaRounding {
 impl Selector<'_> {
     pub(super) fn emit_split_ieee_float(
         &mut self,
-        src: Register,
+        source: Register,
         format: IeeeFloatFormat,
         sign_dst: Register,
         abs_dst: Register,
@@ -67,7 +67,7 @@ impl Selector<'_> {
                 // Alpha's `Mod` is signed and keeps the dividend's sign, so
                 // adding 2^63 clears bit 63 first without changing bits 0..31.
                 self.code.extend([
-                    Instruction::Mov(SCRATCH, src),
+                    Instruction::Mov(SCRATCH, source),
                     Instruction::Imm(AUXILIARY, 0),
                     Instruction::JumpLess(SCRATCH, AUXILIARY, fix_neg),
                     Instruction::Jump(nonneg),
@@ -95,13 +95,13 @@ impl Selector<'_> {
                 let is_neg = self.label();
                 let split_done = self.label();
                 if let Some(masked) = masked_dst {
-                    self.code.push(Instruction::Mov(masked, src));
+                    self.code.push(Instruction::Mov(masked, source));
                 }
                 self.code.extend([
                     Instruction::Imm(sign_dst, 0),
-                    Instruction::Mov(abs_dst, src),
+                    Instruction::Mov(abs_dst, source),
                     Instruction::Imm(AUXILIARY, 0),
-                    Instruction::JumpLess(src, AUXILIARY, is_neg),
+                    Instruction::JumpLess(source, AUXILIARY, is_neg),
                     Instruction::Jump(split_done),
                     Instruction::Label(is_neg),
                     Instruction::Imm(sign_dst, 1),
@@ -113,25 +113,30 @@ impl Selector<'_> {
         }
     }
 
-    // IEEE 754 round-to-nearest-even increment on non-negative `dst`, given
-    // non-negative `rem` and positive `half`. Clobbers only `SCRATCH` and
+    // IEEE 754 round-to-nearest-even increment on non-negative `destination`, given
+    // non-negative `remainder` and positive `half`. Clobbers only `SCRATCH` and
     // `RIGHT_SCRATCH`.
-    fn emit_round_nearest_even(&mut self, dst: Register, rem: Register, half: Register) {
+    fn emit_round_nearest_even(
+        &mut self,
+        destination: Register,
+        remainder: Register,
+        half: Register,
+    ) {
         let tie = self.label();
         let round_up = self.label();
         let done = self.label();
         self.code.extend([
-            Instruction::JumpLess(half, rem, round_up),
-            Instruction::JumpEqual(rem, half, tie),
+            Instruction::JumpLess(half, remainder, round_up),
+            Instruction::JumpEqual(remainder, half, tie),
             Instruction::Jump(done),
             Instruction::Label(tie),
-            Instruction::Mov(SCRATCH, dst),
+            Instruction::Mov(SCRATCH, destination),
             Instruction::Imm(RIGHT_SCRATCH, 2),
             Instruction::Mod(SCRATCH, RIGHT_SCRATCH),
             Instruction::JumpZero(SCRATCH, done),
             Instruction::Label(round_up),
             Instruction::Imm(SCRATCH, 1),
-            Instruction::Add(dst, SCRATCH),
+            Instruction::Add(destination, SCRATCH),
             Instruction::Label(done),
         ]);
     }
@@ -254,18 +259,18 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         let expected_float = ClosedScalarType::IeeeFloat(format);
         for operand in [left, right] {
-            if let Ok(idx) = self
+            if let Ok(type_index) = self
                 .value_types
                 .binary_search_by_key(&operand, |&(id, _)| id)
-                && self.value_types[idx].1 != expected_float
+                && self.value_types[type_index].1 != expected_float
             {
                 return Err("Alpha IeeeFloatCompare operand type mismatch".into());
             }
         }
-        if let Ok(idx) = self
+        if let Ok(type_index) = self
             .value_types
             .binary_search_by_key(&destination, |&(id, _)| id)
-            && self.value_types[idx].1 != ClosedScalarType::Boolean
+            && self.value_types[type_index].1 != ClosedScalarType::Boolean
         {
             return Err("Alpha IeeeFloatCompare result must be Boolean".into());
         }
@@ -354,15 +359,15 @@ impl Selector<'_> {
         if let Some(resolver) = self.resolver.as_ref() {
             let decl = resolver
                 .declaration(result_type)
-                .map_err(|err| format!("unknown Alpha IeeeFloatClassify type: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha IeeeFloatClassify type: {error:?}"))?;
             if target_vocabulary::conventional_float_class_layout(decl).as_ref() != Some(layout) {
                 return Err("Alpha IeeeFloatClassify declaration does not match FloatClass".into());
             }
         }
-        if let Ok(idx) = self
+        if let Ok(type_index) = self
             .value_types
             .binary_search_by_key(&argument, |&(id, _)| id)
-            && self.value_types[idx].1 != ClosedScalarType::IeeeFloat(format)
+            && self.value_types[type_index].1 != ClosedScalarType::IeeeFloat(format)
         {
             return Err("Alpha IeeeFloatClassify argument type mismatch".into());
         }
@@ -379,8 +384,8 @@ impl Selector<'_> {
         let expected_float = ClosedScalarType::IeeeFloat(format);
         let raw_result = policy.raw_result();
         for value in [raw_result, destination] {
-            if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
-                && self.value_types[idx].1 != expected_float
+            if let Ok(type_index) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
+                && self.value_types[type_index].1 != expected_float
             {
                 return Err("Alpha FloatResultPolicy float operand/result type mismatch".into());
             }
@@ -403,10 +408,10 @@ impl Selector<'_> {
                 ]);
             }
             terminal_psi::FloatResultPolicy::Saturating { eligible, .. } => {
-                if let Ok(idx) = self
+                if let Ok(type_index) = self
                     .value_types
                     .binary_search_by_key(&eligible, |&(id, _)| id)
-                    && self.value_types[idx].1 != ClosedScalarType::Boolean
+                    && self.value_types[type_index].1 != ClosedScalarType::Boolean
                 {
                     return Err(
                         "Alpha FloatResultPolicy saturating eligibility must be Boolean".into(),
@@ -438,8 +443,8 @@ impl Selector<'_> {
         expected: ClosedScalarType,
         msg: &str,
     ) -> Result<(), String> {
-        if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
-            && self.value_types[idx].1 != expected
+        if let Ok(type_index) = self.value_types.binary_search_by_key(&value, |&(id, _)| id)
+            && self.value_types[type_index].1 != expected
         {
             return Err(msg.to_string());
         }
@@ -457,9 +462,9 @@ impl Selector<'_> {
         } else {
             IntegerSign::Unsigned
         };
-        if let Ok(idx) = self.value_types.binary_search_by_key(&value, |&(id, _)| id) {
+        if let Ok(type_index) = self.value_types.binary_search_by_key(&value, |&(id, _)| id) {
             let matches = matches!(
-                self.value_types[idx].1,
+                self.value_types[type_index].1,
                 ClosedScalarType::Integer(int)
                     if int.sign() == expected_sign && int.bits() == carrier.bits()
             );
@@ -1106,37 +1111,37 @@ impl Selector<'_> {
         }
     }
 
-    // Loads the IEEE 754 finite-overflow magnitude into `dst` (either `inf` or
+    // Loads the IEEE 754 finite-overflow magnitude into `destination` (either `inf` or
     // `MAX_FINITE = inf - 1`) according to `rounding` and `sign_reg`.
     fn emit_load_overflow_magnitude(
         &mut self,
-        dst: Register,
+        destination: Register,
         sign_reg: Register,
         inf: u64,
         rounding: AlphaRounding,
     ) {
         match rounding {
             AlphaRounding::NearestEven => {
-                self.code.push(Instruction::Imm(dst, inf));
+                self.code.push(Instruction::Imm(destination, inf));
             }
             AlphaRounding::TowardZero => {
-                self.code.push(Instruction::Imm(dst, inf - 1));
+                self.code.push(Instruction::Imm(destination, inf - 1));
             }
             AlphaRounding::TowardPositive => {
                 let done = self.label();
                 self.code.extend([
-                    Instruction::Imm(dst, inf),
+                    Instruction::Imm(destination, inf),
                     Instruction::JumpZero(sign_reg, done),
-                    Instruction::Imm(dst, inf - 1),
+                    Instruction::Imm(destination, inf - 1),
                     Instruction::Label(done),
                 ]);
             }
             AlphaRounding::TowardNegative => {
                 let done = self.label();
                 self.code.extend([
-                    Instruction::Imm(dst, inf - 1),
+                    Instruction::Imm(destination, inf - 1),
                     Instruction::JumpZero(sign_reg, done),
-                    Instruction::Imm(dst, inf),
+                    Instruction::Imm(destination, inf),
                     Instruction::Label(done),
                 ]);
             }
@@ -1145,12 +1150,12 @@ impl Selector<'_> {
 
     // Rounds and packs `(sign_reg = TEMP1, exp_reg = TEMP5, sig_reg = TEMP2)`
     // with `sig_reg` in `[8 * implicit, 16 * implicit - 1]` (exact G, R, S bits
-    // in bits 2..0) into IEEE 754 `dst`, handling subnormal underflow with
+    // in bits 2..0) into IEEE 754 `destination`, handling subnormal underflow with
     // sticky preservation, rounding under `rounding`, carry propagation, and
     // directed overflow handling.
     fn emit_pack_rounded_float(
         &mut self,
-        dst: Register,
+        destination: Register,
         format: IeeeFloatFormat,
         rounding: AlphaRounding,
     ) {
@@ -1233,10 +1238,10 @@ impl Selector<'_> {
         self.emit_load_overflow_magnitude(TEMP5, TEMP1, inf, rounding);
         self.code.extend([
             Instruction::Label(apply_sign),
-            Instruction::Mov(dst, TEMP5),
+            Instruction::Mov(destination, TEMP5),
             Instruction::JumpZero(TEMP1, done),
             Instruction::Imm(SCRATCH, sign_bit),
-            Instruction::Add(dst, SCRATCH),
+            Instruction::Add(destination, SCRATCH),
             Instruction::Label(done),
         ]);
     }

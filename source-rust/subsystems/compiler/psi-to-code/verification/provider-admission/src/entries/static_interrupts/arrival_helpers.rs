@@ -48,32 +48,32 @@ impl InvocationVisitedSet {
     const LINEAR_THRESHOLD: usize = 8;
 
     fn hash_invocation(invocation: &Invocation) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        let mix = |acc: &mut u64, value: u64| {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mix = |accumulator: &mut u64, value: u64| {
             for byte in value.to_le_bytes() {
-                *acc ^= u64::from(byte);
-                *acc = acc.wrapping_mul(0x0000_0100_0000_01b3);
+                *accumulator ^= u64::from(byte);
+                *accumulator = accumulator.wrapping_mul(0x0000_0100_0000_01b3);
             }
         };
-        mix(&mut h, invocation.machine.get());
-        mix(&mut h, invocation.parameters.len() as u64);
+        mix(&mut hash, invocation.machine.get());
+        mix(&mut hash, invocation.parameters.len() as u64);
         for &(param, token) in &invocation.parameters {
-            mix(&mut h, param as u64);
+            mix(&mut hash, param as u64);
             match token {
-                Token::Acknowledgement => mix(&mut h, 1),
+                Token::Acknowledgement => mix(&mut hash, 1),
                 Token::Permit {
                     machine,
                     begin,
                     completed,
                 } => {
-                    mix(&mut h, 2);
-                    mix(&mut h, machine.get());
-                    mix(&mut h, begin.get());
-                    mix(&mut h, u64::from(completed));
+                    mix(&mut hash, 2);
+                    mix(&mut hash, machine.get());
+                    mix(&mut hash, begin.get());
+                    mix(&mut hash, u64::from(completed));
                 }
             }
         }
-        h
+        hash
     }
 
     fn rebuild(&mut self, capacity: usize) {
@@ -167,8 +167,10 @@ pub(super) fn validate(
         .iter()
         .map(|occurrence| (occurrence.application_index(), occurrence))
         .collect();
-    if occurrences.len() > 1 && !occurrences.is_sorted_by_key(|(idx, _)| *idx) {
-        occurrences.sort_by_key(|(idx, _)| *idx);
+    if occurrences.len() > 1
+        && !occurrences.is_sorted_by_key(|(application_index, _)| *application_index)
+    {
+        occurrences.sort_by_key(|(application_index, _)| *application_index);
     }
     let mut write = 0;
     for read in 0..occurrences.len() {
@@ -182,9 +184,9 @@ pub(super) fn validate(
     occurrences.truncate(write);
     let lookup_occurrence = |application_index: u32| {
         occurrences
-            .binary_search_by_key(&application_index, |(idx, _)| *idx)
+            .binary_search_by_key(&application_index, |(entry_index, _)| *entry_index)
             .ok()
-            .map(|pos| occurrences[pos].1)
+            .map(|entry_position| occurrences[entry_position].1)
     };
     let registrations: Vec<_> = module
         .interfaces
@@ -768,7 +770,7 @@ impl<'a> ExecutionOrder<'a> {
         self.positions
             .binary_search_by_key(&site, |(existing, _)| *existing)
             .ok()
-            .map(|idx| self.positions[idx].1)
+            .map(|entry_index| self.positions[entry_index].1)
     }
 
     fn precedes(&self, first: InvocationSite, second: InvocationSite) -> bool {

@@ -603,19 +603,19 @@ fn eq_proof_term_iterative(left: &ProofTerm, right: &ProofTerm) -> bool {
                     false
                 } else {
                     let mut names_match = true;
-                    for (a, b) in f1.iter().zip(f2).rev() {
-                        if a.field_identity != b.field_identity {
+                    for (left_field, right_field) in f1.iter().zip(f2).rev() {
+                        if left_field.field_identity != right_field.field_identity {
                             names_match = false;
                             break;
                         }
-                        pending.push((&a.term, &b.term));
+                        pending.push((&left_field.term, &right_field.term));
                     }
                     names_match
                 }
             }
             (Formal { position: p1 }, Formal { position: p2 })
             | (InvocationFormal { position: p1 }, InvocationFormal { position: p2 }) => p1 == p2,
-            (Scalar(a), Scalar(b)) => a == b,
+            (Scalar(left_scalar), Scalar(right_scalar)) => left_scalar == right_scalar,
             (
                 Projection {
                     type_identity: t1,
@@ -689,10 +689,9 @@ fn eq_proof_term_bounded(left: &ProofTerm, right: &ProofTerm, depth: u8) -> bool
         ) => {
             t1 == t2
                 && e1.len() == e2.len()
-                && e1
-                    .iter()
-                    .zip(e2)
-                    .all(|(x, y)| eq_proof_term_bounded(x, y, next_depth))
+                && e1.iter().zip(e2).all(|(left_element, right_element)| {
+                    eq_proof_term_bounded(left_element, right_element, next_depth)
+                })
         }
         (
             Construction {
@@ -709,14 +708,14 @@ fn eq_proof_term_bounded(left: &ProofTerm, right: &ProofTerm, depth: u8) -> bool
             t1 == t2
                 && c1 == c2
                 && f1.len() == f2.len()
-                && f1.iter().zip(f2).all(|(a, b)| {
-                    a.field_identity == b.field_identity
-                        && eq_proof_term_bounded(&a.term, &b.term, next_depth)
+                && f1.iter().zip(f2).all(|(left_field, right_field)| {
+                    left_field.field_identity == right_field.field_identity
+                        && eq_proof_term_bounded(&left_field.term, &right_field.term, next_depth)
                 })
         }
         (Formal { position: p1 }, Formal { position: p2 })
         | (InvocationFormal { position: p1 }, InvocationFormal { position: p2 }) => p1 == p2,
-        (Scalar(a), Scalar(b)) => a == b,
+        (Scalar(left_scalar), Scalar(right_scalar)) => left_scalar == right_scalar,
         (
             Projection {
                 type_identity: t1,
@@ -834,7 +833,9 @@ fn cmp_proof_term_iterative(left: &ProofTerm, right: &ProofTerm) -> std::cmp::Or
                         e1.iter()
                             .zip(e2)
                             .rev()
-                            .map(|(x, y)| ProofCmpStep::Term(x, y)),
+                            .map(|(left_element, right_element)| {
+                                ProofCmpStep::Term(left_element, right_element)
+                            }),
                     );
                     Ordering::Equal
                 }
@@ -856,16 +857,18 @@ fn cmp_proof_term_iterative(left: &ProofTerm, right: &ProofTerm) -> std::cmp::Or
                     head
                 } else {
                     pending.push(ProofCmpStep::Order(f1.len().cmp(&f2.len())));
-                    for (a, b) in f1.iter().zip(f2).rev() {
-                        pending.push(ProofCmpStep::Term(&a.term, &b.term));
-                        pending.push(ProofCmpStep::Order(a.field_identity.cmp(&b.field_identity)));
+                    for (left_field, right_field) in f1.iter().zip(f2).rev() {
+                        pending.push(ProofCmpStep::Term(&left_field.term, &right_field.term));
+                        pending.push(ProofCmpStep::Order(
+                            left_field.field_identity.cmp(&right_field.field_identity),
+                        ));
                     }
                     Ordering::Equal
                 }
             }
             (Formal { position: p1 }, Formal { position: p2 })
             | (InvocationFormal { position: p1 }, InvocationFormal { position: p2 }) => p1.cmp(p2),
-            (Scalar(a), Scalar(b)) => a.cmp(b),
+            (Scalar(left_scalar), Scalar(right_scalar)) => left_scalar.cmp(right_scalar),
             (
                 Projection {
                     type_identity: t1,
@@ -947,8 +950,8 @@ fn cmp_proof_term_bounded(left: &ProofTerm, right: &ProofTerm, depth: u8) -> std
             if head != Ordering::Equal {
                 return head;
             }
-            for (x, y) in e1.iter().zip(e2) {
-                let order = cmp_proof_term_bounded(x, y, next_depth);
+            for (left_element, right_element) in e1.iter().zip(e2) {
+                let order = cmp_proof_term_bounded(left_element, right_element, next_depth);
                 if order != Ordering::Equal {
                     return order;
                 }
@@ -971,12 +974,13 @@ fn cmp_proof_term_bounded(left: &ProofTerm, right: &ProofTerm, depth: u8) -> std
             if head != Ordering::Equal {
                 return head;
             }
-            for (a, b) in f1.iter().zip(f2) {
-                let name_order = a.field_identity.cmp(&b.field_identity);
+            for (left_field, right_field) in f1.iter().zip(f2) {
+                let name_order = left_field.field_identity.cmp(&right_field.field_identity);
                 if name_order != Ordering::Equal {
                     return name_order;
                 }
-                let term_order = cmp_proof_term_bounded(&a.term, &b.term, next_depth);
+                let term_order =
+                    cmp_proof_term_bounded(&left_field.term, &right_field.term, next_depth);
                 if term_order != Ordering::Equal {
                     return term_order;
                 }
@@ -985,7 +989,7 @@ fn cmp_proof_term_bounded(left: &ProofTerm, right: &ProofTerm, depth: u8) -> std
         }
         (Formal { position: p1 }, Formal { position: p2 })
         | (InvocationFormal { position: p1 }, InvocationFormal { position: p2 }) => p1.cmp(p2),
-        (Scalar(a), Scalar(b)) => a.cmp(b),
+        (Scalar(left_scalar), Scalar(right_scalar)) => left_scalar.cmp(right_scalar),
         (
             Projection {
                 type_identity: t1,

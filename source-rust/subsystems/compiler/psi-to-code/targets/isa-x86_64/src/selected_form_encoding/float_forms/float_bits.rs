@@ -66,8 +66,8 @@ pub(in super::super) fn encode(
     values: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (float, bits, to_bits, wide) = operands(physical, kind, alternative, values)?;
-    let (buf, len) = encode_bytes(float, bits, to_bits, wide);
-    Ok(finish(values, buf[..len].to_vec()))
+    let (buffer, len) = encode_bytes(float, bits, to_bits, wide);
+    Ok(finish(values, buffer[..len].to_vec()))
 }
 
 pub(in super::super) fn validate(
@@ -78,11 +78,11 @@ pub(in super::super) fn validate(
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     let (float, bits, to_bits, wide) = operands(physical, kind, alternative, values)?;
-    let (buf, len) = encode_bytes(float, bits, to_bits, wide);
+    let (buffer, len) = encode_bytes(float, bits, to_bits, wide);
     if bytes.first() != Some(&0x66) {
         return Err(Error::MalformedEncoding);
     }
-    if bytes != &buf[..len] {
+    if bytes != &buffer[..len] {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(finish(values, bytes.to_vec()))

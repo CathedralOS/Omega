@@ -32,8 +32,8 @@ fn helpers_match(module: &TerminalModule) -> bool {
     helpers.sort_unstable_by_key(key);
     let mut matched = 0;
     for machine in &module.machines {
-        for op in machine.operations() {
-            let OperationKind::BoundaryCall { boundary, .. } = op.kind else {
+        for operation in machine.operations() {
+            let OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
                 continue;
             };
             // A missing application at an unrelated registrar must remain
@@ -45,7 +45,10 @@ fn helpers_match(module: &TerminalModule) -> bool {
                     .interfaces
                     .installed_interrupt_registrations
                     .iter()
-                    .any(|r| r.registrar_boundary == boundary || r.installer == boundary)
+                    .any(|registration| {
+                        registration.registrar_boundary == boundary
+                            || registration.installer == boundary
+                    })
             {
                 return false;
             }
@@ -77,10 +80,12 @@ fn helpers_match(module: &TerminalModule) -> bool {
                 | CheckedBoundaryExecution::AlphaConsoleWriteByte => continue,
             };
             for ordinal in ordinals {
-                let Ok(i) = helpers.binary_search_by_key(&(machine.id, op.id, ordinal), key) else {
+                let Ok(helper_index) =
+                    helpers.binary_search_by_key(&(machine.id, operation.id, ordinal), key)
+                else {
                     return false;
                 };
-                let helper = helpers[i];
+                let helper = helpers[helper_index];
                 if helper.entry_admitted
                     || helper.boundary.is_some()
                     || !selections(callable)
@@ -107,14 +112,17 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
     let mut bodies: Vec<_> = module
         .machines
         .iter()
-        .filter_map(|m| m.declaration.as_ref().map(|decl| (decl, m)))
+        .filter_map(|machine| machine.declaration.as_ref().map(|decl| (decl, machine)))
         .collect();
     bodies.sort_unstable_by_key(|&(decl, _)| decl);
     let local = |cb: &TerminalCallbackApplication| {
-        let i = bodies.partition_point(|&(decl, _)| decl < &cb.body);
-        let &(decl, body) = bodies.get(i)?;
-        (decl == &cb.body && !bodies.get(i + 1).is_some_and(|&(next, _)| next == decl))
-            .then_some(body)
+        let body_index = bodies.partition_point(|&(decl, _)| decl < &cb.body);
+        let &(decl, body) = bodies.get(body_index)?;
+        (decl == &cb.body
+            && !bodies
+                .get(body_index + 1)
+                .is_some_and(|&(next, _)| next == decl))
+        .then_some(body)
     };
     for helper in &module.interfaces.callback_applications {
         let Some(body) = local(helper) else {

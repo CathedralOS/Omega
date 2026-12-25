@@ -196,42 +196,44 @@ fn same_carrier_shape(left: &StructuralTypeShape, right: &StructuralTypeShape) -
     use terminal_psi::StructuralTypeShape as S;
     fn fields(left: &[StructuralFieldDeclaration], right: &[StructuralFieldDeclaration]) -> bool {
         left.len() == right.len()
-            && left.iter().zip(right).all(|(a, b)| {
-                a.identity == b.identity
-                    && a.relevance == b.relevance
-                    && a.storage == b.storage
-                    && a.field_type == b.field_type
+            && left.iter().zip(right).all(|(left_field, right_field)| {
+                left_field.identity == right_field.identity
+                    && left_field.relevance == right_field.relevance
+                    && left_field.storage == right_field.storage
+                    && left_field.field_type == right_field.field_type
             })
     }
     fn cases(left: &[StructuralCaseDeclaration], right: &[StructuralCaseDeclaration]) -> bool {
         left.len() == right.len()
-            && left
-                .iter()
-                .zip(right)
-                .all(|(a, b)| a.identity == b.identity && fields(&a.fields, &b.fields))
+            && left.iter().zip(right).all(|(left_case, right_case)| {
+                left_case.identity == right_case.identity
+                    && fields(&left_case.fields, &right_case.fields)
+            })
     }
     match (left, right) {
         (
             S::Record {
-                fields: a,
-                storage: sa,
+                fields: left_fields,
+                storage: left_storage,
             },
             S::Record {
-                fields: b,
-                storage: sb,
+                fields: right_fields,
+                storage: right_storage,
             },
-        ) => sa == sb && fields(a, b),
-        (S::Sum { cases: a }, S::Sum { cases: b }) => cases(a, b),
+        ) => left_storage == right_storage && fields(left_fields, right_fields),
+        (S::Sum { cases: left_cases }, S::Sum { cases: right_cases }) => {
+            cases(left_cases, right_cases)
+        }
         (
             S::Mixed {
-                fields: af,
-                cases: ac,
+                fields: left_fields,
+                cases: left_cases,
             },
             S::Mixed {
-                fields: bf,
-                cases: bc,
+                fields: right_fields,
+                cases: right_cases,
             },
-        ) => fields(af, bf) && cases(ac, bc),
+        ) => fields(left_fields, right_fields) && cases(left_cases, right_cases),
         _ => left == right,
     }
 }

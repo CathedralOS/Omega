@@ -265,7 +265,7 @@ impl Qualifications {
         if let Some(index) = id
             .get()
             .checked_sub(1)
-            .and_then(|v| usize::try_from(v).ok())
+            .and_then(|raw_index| usize::try_from(raw_index).ok())
             && let Some(row) = self.catalog.domains.get(index)
             && row.id == id
         {
@@ -285,7 +285,7 @@ impl Qualifications {
         if let Some(index) = id
             .get()
             .checked_sub(1)
-            .and_then(|v| usize::try_from(v).ok())
+            .and_then(|raw_index| usize::try_from(raw_index).ok())
             && let Some(row) = self.structural.get(index)
             && row.id == id
         {
@@ -301,7 +301,7 @@ impl Qualifications {
         if let Some(index) = set
             .get()
             .checked_sub(1)
-            .and_then(|v| usize::try_from(v).ok())
+            .and_then(|raw_index| usize::try_from(raw_index).ok())
             && let Some(row) = self.catalog.sets.get(index)
             && row.id == set
         {
@@ -1005,7 +1005,9 @@ impl Qualifications {
                         });
                         consumers.dedup_by(|left, right| {
                             left.len() == right.len()
-                                && left.iter().zip(right.iter()).all(|(a, b)| a.0 == b.0)
+                                && left.iter().zip(right.iter()).all(
+                                    |(left_caller, right_caller)| left_caller.0 == right_caller.0,
+                                )
                         });
                         let auto_cleanup = domain
                             .auto_cleanup
@@ -1229,7 +1231,7 @@ impl Qualifications {
                                         let case_decl = self
                                             .identities
                                             .text(case.declaration_identity)
-                                            .filter(|s| !s.is_empty())
+                                            .filter(|name| !name.is_empty())
                                             .unwrap_or(&case_name)
                                             .to_owned();
                                         let payload = case
@@ -1244,7 +1246,7 @@ impl Qualifications {
                                                 let fdecl = self
                                                     .identities
                                                     .text(field.declaration_identity)
-                                                    .filter(|s| !s.is_empty())
+                                                    .filter(|name| !name.is_empty())
                                                     .unwrap_or(&fname)
                                                     .to_owned();
                                                 (field.identity, fname, fdecl)
@@ -1357,7 +1359,11 @@ impl Qualifications {
                             rows.dedup_by(|left, right| {
                                 left.0.0 == right.0.0
                                     && left.1.len() == right.1.len()
-                                    && left.1.iter().zip(&right.1).all(|(a, b)| a.0 == b.0)
+                                    && left.1.iter().zip(&right.1).all(
+                                        |(left_caller, right_caller)| {
+                                            left_caller.0 == right_caller.0
+                                        },
+                                    )
                             });
                             Ok(rows)
                         };
@@ -1381,7 +1387,9 @@ impl Qualifications {
                         });
                         consumers.dedup_by(|left, right| {
                             left.len() == right.len()
-                                && left.iter().zip(right.iter()).all(|(a, b)| a.0 == b.0)
+                                && left.iter().zip(right.iter()).all(
+                                    |(left_caller, right_caller)| left_caller.0 == right_caller.0,
+                                )
                         });
                         let auto_cleanup = domain
                             .auto_cleanup
@@ -2164,9 +2172,13 @@ impl Qualifications {
                     self.structural_domains
                         .push((instance, carrier_id, struct_id));
                     let entries = &self.structural_domains;
-                    ensure_open_slots(&mut self.structural_domain_slots, entries.len(), |i| {
-                        qualification_hash(&(entries[i].0, entries[i].1))
-                    });
+                    ensure_open_slots(
+                        &mut self.structural_domain_slots,
+                        entries.len(),
+                        |entry_index| {
+                            qualification_hash(&(entries[entry_index].0, entries[entry_index].1))
+                        },
+                    );
                     let mirrored_issuers: Vec<_> = self
                         .issuers
                         .iter()

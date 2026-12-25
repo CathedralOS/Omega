@@ -1234,8 +1234,12 @@ pub(super) fn transform_loop(
                 )?);
                 dag_vregs.push(vector);
             }
-            VecDagNode::Binary { op, lhs, rhs } => {
-                if memory.x86 && x86::is_u8_sad(lp, *op) {
+            VecDagNode::Binary {
+                op: binary_op,
+                lhs,
+                rhs,
+            } => {
+                if memory.x86 && x86::is_u8_sad(lp, *binary_op) {
                     let (kind, key) = if memory.wide() {
                         (
                             SelectedInstructionKind::PackedSadU8x32Reg,
@@ -1255,7 +1259,7 @@ pub(super) fn transform_loop(
                         )
                     };
                     let (left, right, copy) = if !memory.wide() {
-                        x86::destructive_inputs(lp, &last_use, position, *op, *lhs, *rhs)
+                        x86::destructive_inputs(lp, &last_use, position, *binary_op, *lhs, *rhs)
                     } else {
                         (*lhs, *rhs, false)
                     };
@@ -1290,7 +1294,7 @@ pub(super) fn transform_loop(
                     continue;
                 }
                 if memory.x86
-                    && let VectorBinaryOp::Difference { operation, .. } = *op
+                    && let VectorBinaryOp::Difference { operation, .. } = *binary_op
                     && let Some(((max_kind, max_key), (min_kind, min_key), (sub_kind, sub_key))) =
                         x86::ordered_difference_ops(operation, memory.width, constraints)
                 {
@@ -1298,16 +1302,16 @@ pub(super) fn transform_loop(
                     let vrhs = dag_vregs[*rhs];
                     let max_val = if memory.wide() {
                         let id = alloc_inst(next_inst_id);
-                        let res = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             max_kind,
                             max_key,
-                            &[vlhs, vrhs, res],
+                            &[vlhs, vrhs, result],
                             catalog,
                             op_prov.clone(),
                         )?);
-                        res
+                        result
                     } else {
                         let copy_id = alloc_inst(next_inst_id);
                         let copy_reg = push_vreg(function, vector_class, vector_ty, copy_id, 1)?;
@@ -1322,29 +1326,29 @@ pub(super) fn transform_loop(
                             op_prov.clone(),
                         )?);
                         let id = alloc_inst(next_inst_id);
-                        let res = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             max_kind,
                             max_key,
-                            &[copy_reg, vrhs, res],
+                            &[copy_reg, vrhs, result],
                             catalog,
                             op_prov.clone(),
                         )?);
-                        res
+                        result
                     };
                     let min_val = if memory.wide() {
                         let id = alloc_inst(next_inst_id);
-                        let res = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             min_kind,
                             min_key,
-                            &[vlhs, vrhs, res],
+                            &[vlhs, vrhs, result],
                             catalog,
                             op_prov.clone(),
                         )?);
-                        res
+                        result
                     } else {
                         let copy_id = alloc_inst(next_inst_id);
                         let copy_reg = push_vreg(function, vector_class, vector_ty, copy_id, 1)?;
@@ -1359,16 +1363,16 @@ pub(super) fn transform_loop(
                             op_prov.clone(),
                         )?);
                         let id = alloc_inst(next_inst_id);
-                        let res = push_vreg(function, vector_class, vector_ty, id, 2)?;
+                        let result = push_vreg(function, vector_class, vector_ty, id, 2)?;
                         body_insts.push(build_inst(
                             id,
                             min_kind,
                             min_key,
-                            &[copy_reg, vrhs, res],
+                            &[copy_reg, vrhs, result],
                             catalog,
                             op_prov.clone(),
                         )?);
-                        res
+                        result
                     };
                     let sub_id = alloc_inst(next_inst_id);
                     let vres = push_vreg(function, vector_class, vector_ty, sub_id, 2)?;
@@ -1384,11 +1388,11 @@ pub(super) fn transform_loop(
                     continue;
                 }
                 let (kind, key) = memory
-                    .binary(*op, constraints)
+                    .binary(*binary_op, constraints)
                     .ok_or(VectorizationError::MalformedLoop)?;
                 let (left, right, copy) =
                     if matches!(kind, SelectedInstructionKind::PackedSseBinary128Reg { .. }) {
-                        x86::destructive_inputs(lp, &last_use, position, *op, *lhs, *rhs)
+                        x86::destructive_inputs(lp, &last_use, position, *binary_op, *lhs, *rhs)
                     } else {
                         (*lhs, *rhs, false)
                     };
@@ -1427,7 +1431,7 @@ pub(super) fn transform_loop(
                     next_id: next_inst_id,
                     provenance: op_prov.clone(),
                 };
-                dag_vregs.push(emit.finish_binary(*op, vres, memory, &mut body_insts)?);
+                dag_vregs.push(emit.finish_binary(*binary_op, vres, memory, &mut body_insts)?);
             }
             VecDagNode::Select {
                 compare,

@@ -20,9 +20,9 @@ fn write_locations(
     at: DescriptorPosition,
     origins: &ProjectedOrigins,
 ) -> Vec<(DescriptorLocation, (DescriptorPosition, Source))> {
-    let Some(op) = machine
+    let Some(operation) = machine
         .block(&at.0)
-        .and_then(|b| b.operations.get(at.1 as usize))
+        .and_then(|block| block.operations.get(at.1 as usize))
     else {
         return Vec::new();
     };
@@ -31,10 +31,10 @@ fn write_locations(
             .structural_place_type(destination)
             .map(|_| (DescriptorLocation::whole(destination), (at, source)))
     };
-    if let Some(result) = op.result.structural()
+    if let Some(result) = operation.result.structural()
         && let Some(&(opening, producer)) =
             origins.get(&(machine.id, Projected::Owner(result.place)))
-        && producer == op.id
+        && producer == operation.id
     {
         return entry(result.place, Source::Opening(opening, producer))
             .into_iter()
@@ -46,7 +46,7 @@ fn write_locations(
     if let OperationKind::CallMachine {
         structural_arguments,
         ..
-    } = &op.kind
+    } = &operation.kind
     {
         return structural_arguments
             .iter()
@@ -54,9 +54,9 @@ fn write_locations(
             .filter_map(|arg| entry(arg.place, Source::Move(arg.place)))
             .collect();
     }
-    let (destination, input) = match &op.kind {
+    let (destination, input) = match &operation.kind {
         OperationKind::MoveStructuralValue { source } => {
-            let Some(result) = op.result.structural() else {
+            let Some(result) = operation.result.structural() else {
                 return Vec::new();
             };
             (result.place, source)
@@ -70,8 +70,8 @@ fn write_locations(
         } if path.is_empty()
             && machine
                 .producing_operation(*destination)
-                .is_some_and(|(p, _)| {
-                    matches!(p.kind, OperationKind::EstablishStructuralLocal {})
+                .is_some_and(|(producer, _)| {
+                    matches!(producer.kind, OperationKind::EstablishStructuralLocal {})
                 }) =>
         {
             (*destination, value)
@@ -106,7 +106,10 @@ pub(super) fn origin(
         return None;
     }
     let mut cut = machine.blocks.iter().find_map(|block| {
-        let index = block.operations.iter().position(|op| op.id == use_site)?;
+        let index = block
+            .operations
+            .iter()
+            .position(|operation| operation.id == use_site)?;
         Some((block.id, u32::try_from(index).ok()?))
     })?;
     let location = |root| {

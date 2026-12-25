@@ -45,11 +45,14 @@ impl OverlayFields {
         };
         let mut coordinates = Vec::new();
         let mut fields = Vec::new();
-        for group in members.chunk_by(|a, b| a.group == b.group) {
+        for group in members.chunk_by(|left, right| left.group == right.group) {
             coordinates.clear();
             fields.clear();
             for member in group {
-                let mut field_matches = record.shape.fields().filter(|f| f.id == member.field);
+                let mut field_matches = record
+                    .shape
+                    .fields()
+                    .filter(|field_decl| field_decl.id == member.field);
                 let field = field_matches.next().ok_or("missing overlay field")?;
                 if field_matches.next().is_some() {
                     return Err("duplicate overlay field declaration");
@@ -94,21 +97,22 @@ impl OverlayFields {
                         }
                         AuthoredFieldStorage::Fragmented(recipe) => {
                             // Installation has translated big-endian fragments to physical bytes.
-                            let mut matches = recipe.fragments().iter().filter(|f| {
-                                bit.checked_sub(f.source_lsb).is_some_and(|i| i < f.width)
+                            let mut matches = recipe.fragments().iter().filter(|fragment| {
+                                bit.checked_sub(fragment.source_lsb)
+                                    .is_some_and(|offset| offset < fragment.width)
                             });
-                            let f = matches
+                            let fragment = matches
                                 .next()
                                 .ok_or("overlay field has an unmapped source bit")?;
                             if matches.next().is_some() {
                                 return Err("overlay field has overlapping source bit fragments");
                             }
-                            let destination = f
+                            let destination = fragment
                                 .destination_lsb
-                                .checked_add(bit - f.source_lsb)
+                                .checked_add(bit - fragment.source_lsb)
                                 .ok_or("overlay bit offset overflows")?;
                             (
-                                f.container_byte_offset.checked_add(destination / 8),
+                                fragment.container_byte_offset.checked_add(destination / 8),
                                 destination % 8,
                             )
                         }
@@ -185,11 +189,11 @@ impl OverlayFields {
     }
 
     pub fn finish(&mut self) -> Result<(), &'static str> {
-        if self.members.len() > 1 && !self.members.windows(2).all(|p| p[0].0 < p[1].0) {
+        if self.members.len() > 1 && !self.members.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             if !self.members.is_sorted() {
                 self.members.sort_unstable();
             }
-            if self.members.windows(2).any(|p| p[0].0 == p[1].0) {
+            if self.members.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err("overlay field belongs to multiple groups");
             }
         }
@@ -221,7 +225,7 @@ impl OverlayFields {
                 uses.sort_unstable();
             }
             for owners in uses
-                .chunk_by(|a, b| a.0 == b.0)
+                .chunk_by(|left, right| left.0 == right.0)
                 .filter(|owners| owners.len() > 1)
             {
                 let mut expected = None;
@@ -265,7 +269,7 @@ impl OverlayFields {
             return None;
         }
         let offset = self.members[1..last_index]
-            .binary_search_by_key(&key, |m| m.0)
+            .binary_search_by_key(&key, |member| member.0)
             .ok()?;
         Some(&self.groups[self.members[1 + offset].1])
     }

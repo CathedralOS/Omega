@@ -174,7 +174,9 @@ pub(crate) fn install_import_thunks(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
                 }
                 let digest = locator.identity_digest();
-                match normalized_imports.binary_search_by_key(&digest, |&(d, _, _)| d) {
+                match normalized_imports
+                    .binary_search_by_key(&digest, |&(candidate_digest, _, _)| candidate_digest)
+                {
                     Ok(existing_index) => {
                         let (_, earlier_handle, earlier_locator) =
                             normalized_imports[existing_index];

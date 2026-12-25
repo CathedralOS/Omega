@@ -205,14 +205,14 @@ impl Identifier {
                 source_generation, ..
             } => HeapIdentifierText::SourceBacked(Handle::from_parts(1, *source_generation)),
             IdentifierRepr::InlineGenerated { length, bytes } => {
-                let s = std::str::from_utf8(&bytes[..usize::from(*length)])
+                let text = std::str::from_utf8(&bytes[..usize::from(*length)])
                     .expect("inline identifier bytes are valid UTF-8");
-                HeapIdentifierText::Owned(Box::<str>::from(s))
+                HeapIdentifierText::Owned(Box::<str>::from(text))
             }
             IdentifierRepr::InlineSpanned { length, bytes, .. } => {
-                let s = std::str::from_utf8(&bytes[..usize::from(*length)])
+                let text = std::str::from_utf8(&bytes[..usize::from(*length)])
                     .expect("inline identifier bytes are valid UTF-8");
-                HeapIdentifierText::Owned(Box::<str>::from(s))
+                HeapIdentifierText::Owned(Box::<str>::from(text))
             }
             IdentifierRepr::Heap(_) => unreachable!(),
         };

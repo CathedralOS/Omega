@@ -54,10 +54,12 @@ pub enum EntryRequestError {
 }
 use EntryRequestError as Error;
 impl std::fmt::Display for EntryRequestError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Mismatch(reason) | Self::Unsupported(reason) => f.write_str(reason),
-            Self::Overflow => f.write_str("shared object coordinate exceeds supported size"),
+            Self::Mismatch(reason) | Self::Unsupported(reason) => formatter.write_str(reason),
+            Self::Overflow => {
+                formatter.write_str("shared object coordinate exceeds supported size")
+            }
         }
     }
 }

@@ -245,12 +245,12 @@ impl Sum {
                 prove(arena, context, premise, citations, 65_536, budget)
             };
             let left_member = match membership(left) {
-                Ok(p) => p,
+                Ok(proof) => proof,
                 Err(SearchError::NoProof) => continue,
                 Err(error) => return Err(error),
             };
             let right_member = match membership(right) {
-                Ok(p) => p,
+                Ok(proof) => proof,
                 Err(SearchError::NoProof) => continue,
                 Err(error) => return Err(error),
             };

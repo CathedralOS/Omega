@@ -8,7 +8,7 @@ use super::scalar::{checked_width, emit_trap_if_true, integer_to_val_type};
 use crate::wasm::codec::{Instruction, ValType};
 
 pub(super) struct Arithmetic {
-    op: Op,
+    operator: Op,
     left: u32,  // Normalized Wasm local holding left operand.
     right: u32, // Normalized Wasm local holding right operand.
     signed: bool,
@@ -19,7 +19,7 @@ pub(super) struct Arithmetic {
 
 impl Arithmetic {
     pub(super) fn new(
-        op: Op,
+        operator: Op,
         ty: IntegerType,
         memory64: bool,
         left: u32,
@@ -34,7 +34,7 @@ impl Arithmetic {
             (0, ((top - 1) | top) as i64)
         };
         Ok(Self {
-            op,
+            operator,
             left,
             right,
             signed,
@@ -60,12 +60,12 @@ impl Arithmetic {
     fn toward_min(&self, out: &mut Vec<Instruction>) {
         use Instruction::*;
         self.load(self.right, out);
-        if self.op == Op::Multiply {
+        if self.operator == Op::Multiply {
             self.load(self.left, out);
             out.push(I64Xor);
         }
         out.extend([I64Const(0), I64LtS]);
-        if self.op == Op::Subtract {
+        if self.operator == Op::Subtract {
             out.push(I32Eqz);
         }
     }
@@ -82,7 +82,7 @@ impl Arithmetic {
             self.toward_min(out);
             out.push(Select);
         } else {
-            out.push(I64Const(if self.op == Op::Subtract {
+            out.push(I64Const(if self.operator == Op::Subtract {
                 0
             } else {
                 self.high
@@ -106,7 +106,7 @@ impl Arithmetic {
 
     fn overflow(&self, out: &mut Vec<Instruction>) {
         use Instruction::*;
-        match self.op {
+        match self.operator {
             Op::Multiply => {
                 // A zero multiplier gives a representable product. Use
                 // one as the divisor only in the overflow comparison.
@@ -164,7 +164,7 @@ impl Arithmetic {
     pub(super) fn emit_trapping(&self, out: &mut Vec<Instruction>) {
         // The trapping policy also traps on MIN % -1. Wasm rem_s
         // itself defines this case and would silently return zero.
-        if self.op == Op::Remainder && self.signed {
+        if self.operator == Op::Remainder && self.signed {
             self.overflow(out);
             emit_trap_if_true(out);
         }
@@ -173,11 +173,11 @@ impl Arithmetic {
 
     pub(super) fn emit(&self, policy: Policy, out: &mut Vec<Instruction>) {
         use Instruction::*;
-        let division = matches!(self.op, Op::Divide | Op::Remainder);
+        let division = matches!(self.operator, Op::Divide | Op::Remainder);
         let clamp = policy == Policy::Saturating && !division;
         // Keep the existing checked execution of exact operations. The
         // mathematical remainder of MIN and -1 is zero.
-        if policy == Policy::Exact && (!division || (self.signed && self.op == Op::Divide)) {
+        if policy == Policy::Exact && (!division || (self.signed && self.operator == Op::Divide)) {
             self.overflow(out);
             emit_trap_if_true(out);
         }
@@ -185,7 +185,7 @@ impl Arithmetic {
             self.endpoint(false, out);
         }
         let wide = !self.small || clamp || division;
-        if self.signed && self.op == Op::Divide && policy != Policy::Exact {
+        if self.signed && self.operator == Op::Divide && policy != Policy::Exact {
             self.divisor_pair(policy == Policy::Saturating, out);
         } else if wide {
             self.load(self.left, out);
@@ -193,7 +193,7 @@ impl Arithmetic {
         } else {
             out.extend([LocalGet(self.left), LocalGet(self.right)]);
         }
-        out.push(match self.op {
+        out.push(match self.operator {
             Op::Add if !wide => I32Add,
             Op::Subtract if !wide => I32Sub,
             Op::Multiply if !wide => I32Mul,

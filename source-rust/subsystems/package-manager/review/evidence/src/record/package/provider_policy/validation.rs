@@ -140,7 +140,9 @@ impl PackagePolicySelectedProviders {
                 &plan.schema_declaration,
                 self.target,
             )?;
-            ordered_by(&plan.rows, |a, b| a.requirement.cmp(&b.requirement))?;
+            ordered_by(&plan.rows, |left, right| {
+                left.requirement.cmp(&right.requirement)
+            })?;
             if methods_strictly_ascending {
                 for (method, row) in plan.methods.iter().zip(&plan.rows) {
                     if row.requirement != method.requirement {
@@ -236,20 +238,20 @@ impl PackagePolicySelectedProviders {
         if self.families.is_empty() {
             return Ok(());
         }
-        ordered_by(&self.families, |a, b| {
+        ordered_by(&self.families, |left, right| {
             (
-                &a.family_identity,
-                &a.provider_type_declaration,
-                a.target.target_name(),
-                a.authority,
-                a.coverage,
+                &left.family_identity,
+                &left.provider_type_declaration,
+                left.target.target_name(),
+                left.authority,
+                left.coverage,
             )
                 .cmp(&(
-                    &b.family_identity,
-                    &b.provider_type_declaration,
-                    b.target.target_name(),
-                    b.authority,
-                    b.coverage,
+                    &right.family_identity,
+                    &right.provider_type_declaration,
+                    right.target.target_name(),
+                    right.authority,
+                    right.coverage,
                 ))
         })?;
         // When a package has more than 4 plans, build a sorted index keyed by
@@ -287,9 +289,9 @@ impl PackagePolicySelectedProviders {
                     "internal compiler error: provider family has an invalid target or ID order",
                 );
             }
-            ordered_by(&family.coordinates, |a, b| {
-                (&a.requirement_identity, &a.operator_declaration)
-                    .cmp(&(&b.requirement_identity, &b.operator_declaration))
+            ordered_by(&family.coordinates, |left, right| {
+                (&left.requirement_identity, &left.operator_declaration)
+                    .cmp(&(&right.requirement_identity, &right.operator_declaration))
             })?;
             for coordinate in &family.coordinates {
                 coordinate.operator_declaration.validate_resolved()?;

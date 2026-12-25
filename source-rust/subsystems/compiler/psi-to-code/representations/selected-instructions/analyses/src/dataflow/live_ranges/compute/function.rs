@@ -66,10 +66,10 @@ pub(crate) fn compute_function(
         .max()
         .unwrap_or(0);
     let mut register_index = vec![u32::MAX; max_reg_id + 1];
-    for (idx, register) in selected.virtual_registers.iter().enumerate() {
+    for (register_slot, register) in selected.virtual_registers.iter().enumerate() {
         let slot = &mut register_index[register.id.0 as usize];
         if *slot == u32::MAX {
-            *slot = idx as u32;
+            *slot = register_slot as u32;
         }
     }
     let fragment_rows =
@@ -79,28 +79,32 @@ pub(crate) fn compute_function(
     let operand_slice = liveness.operand_positions.storage_slice();
     let mut operand_offsets = vec![0u32; register_count + 1];
     for row in operand_slice {
-        if let Some(&idx) = register_index.get(row.virtual_register.0 as usize)
-            && idx != u32::MAX
+        if let Some(&canonical_index) = register_index.get(row.virtual_register.0 as usize)
+            && canonical_index != u32::MAX
         {
-            operand_offsets[idx as usize + 1] += 1;
+            operand_offsets[canonical_index as usize + 1] += 1;
         }
     }
-    for i in 0..register_count {
-        operand_offsets[i + 1] += operand_offsets[i];
+    for slot_index in 0..register_count {
+        operand_offsets[slot_index + 1] += operand_offsets[slot_index];
     }
     let mut operand_indices = vec![0u32; operand_offsets[register_count] as usize];
     for (row_idx, row) in operand_slice.iter().enumerate() {
-        if let Some(&idx) = register_index.get(row.virtual_register.0 as usize)
-            && idx != u32::MAX
+        if let Some(&canonical_index) = register_index.get(row.virtual_register.0 as usize)
+            && canonical_index != u32::MAX
         {
-            let pos = operand_offsets[idx as usize] as usize;
-            operand_indices[pos] = row_idx as u32;
-            operand_offsets[idx as usize] = (pos + 1) as u32;
+            let write_position = operand_offsets[canonical_index as usize] as usize;
+            operand_indices[write_position] = row_idx as u32;
+            operand_offsets[canonical_index as usize] = (write_position + 1) as u32;
         }
     }
     operand_offsets.copy_within(0..register_count, 1);
     operand_offsets[0] = 0;
-    let total_cfg_edges: usize = liveness.blocks.iter().map(|b| b.successors.len()).sum();
+    let total_cfg_edges: usize = liveness
+        .blocks
+        .iter()
+        .map(|block| block.successors.len())
+        .sum();
     let mut edge_connectors_catalog = Vec::with_capacity(total_cfg_edges);
     let mut edge_offsets = Vec::new();
     let mut edge_connector_indices = Vec::new();
@@ -115,16 +119,16 @@ pub(crate) fn compute_function(
                         continue;
                     }
                     prev = Some(register);
-                    if let Some(&idx) = register_index.get(register.0 as usize)
-                        && idx != u32::MAX
+                    if let Some(&canonical_index) = register_index.get(register.0 as usize)
+                        && canonical_index != u32::MAX
                     {
-                        edge_offsets[idx as usize + 1] += 1;
+                        edge_offsets[canonical_index as usize + 1] += 1;
                     }
                 }
             }
         }
-        for i in 0..register_count {
-            edge_offsets[i + 1] += edge_offsets[i];
+        for slot_index in 0..register_count {
+            edge_offsets[slot_index + 1] += edge_offsets[slot_index];
         }
         let total_edge_entries = edge_offsets[register_count] as usize;
         if total_edge_entries > 0 {
@@ -138,12 +142,12 @@ pub(crate) fn compute_function(
                             continue;
                         }
                         prev = Some(register);
-                        if let Some(&idx) = register_index.get(register.0 as usize)
-                            && idx != u32::MAX
+                        if let Some(&canonical_index) = register_index.get(register.0 as usize)
+                            && canonical_index != u32::MAX
                         {
-                            let pos = edge_offsets[idx as usize] as usize;
-                            edge_connector_indices[pos] = edge_catalog_idx;
-                            edge_offsets[idx as usize] = (pos + 1) as u32;
+                            let write_position = edge_offsets[canonical_index as usize] as usize;
+                            edge_connector_indices[write_position] = edge_catalog_idx;
+                            edge_offsets[canonical_index as usize] = (write_position + 1) as u32;
                         }
                     }
                     edge_catalog_idx += 1;
@@ -166,7 +170,7 @@ pub(crate) fn compute_function(
     let mut virtual_fixed_constraints = Vec::new();
     let mut virtual_fragments = Vec::new();
     let mut virtual_edge_connectors = Vec::new();
-    for (pos, register) in selected.virtual_registers.iter().enumerate() {
+    for (register_position, register) in selected.virtual_registers.iter().enumerate() {
         let canonical_idx = register_index[register.id.0 as usize] as usize;
         let row_start = operand_offsets[canonical_idx] as usize;
         let row_end = operand_offsets[canonical_idx + 1] as usize;
@@ -251,7 +255,7 @@ pub(crate) fn compute_function(
             virtual_fixed_constraints.len() - fix_start,
         );
         let frag_start = virtual_fragments.len();
-        if pos == canonical_idx {
+        if register_position == canonical_idx {
             virtual_fragments.extend_from_slice(fragment_rows.slice(canonical_idx));
         }
         let frag_slice = selected_instructions::LiveRangeSlice::from_parts(

@@ -691,18 +691,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                 })
             }
-            CallTarget::Selected { contract, .. } => {
-                self.context.callables.contracts.get(*contract).map(|c| {
+            CallTarget::Selected { contract, .. } => self
+                .context
+                .callables
+                .contracts
+                .get(*contract)
+                .map(|contract_entry| {
                     (
-                        c.signature.parameters.clone(),
-                        c.signature
+                        contract_entry.signature.parameters.clone(),
+                        contract_entry
+                            .signature
                             .borrowed
                             .iter()
                             .map(|item| (item.position, item.access))
                             .collect(),
                     )
-                })
-            }
+                }),
         };
 
         let mut arguments = Vec::new();
@@ -1016,13 +1020,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .get(contract.get())
                         .copied()
                         .map(|sig_handle| {
-                            let ret = self
+                            let return_type = self
                                 .context
                                 .syntax
                                 .items
                                 .state_signature(sig_handle)
                                 .return_type;
-                            self.context.semantic_domain_for_type_reference(ret)
+                            self.context.semantic_domain_for_type_reference(return_type)
                         }),
                     _ => None,
                 };
@@ -1053,7 +1057,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .callables
                 .contracts
                 .get(*contract)
-                .and_then(|c| c.signature.result),
+                .and_then(|contract_entry| contract_entry.signature.result),
         };
         // Append runtime `TypeParameterKind::Value` arguments (e.g. `read_at::<count>(items)`,
         // `read_at::<held.count>(items)`, or `selected::<width>(source)`) matching the

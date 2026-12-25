@@ -207,13 +207,18 @@ pub(super) fn spec(
             let &[left_id, right_id, xor_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, x, d) = (
+            let (left, right, third, destination) = (
                 resolve_xmm(physical, left_id)?,
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, xor_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut scratches = (0_u8..6).filter(|&s| s != l && s != r && s != x && s != d);
+            let mut scratches = (0_u8..6).filter(|&candidate| {
+                candidate != left
+                    && candidate != right
+                    && candidate != third
+                    && candidate != destination
+            });
             let s0 = scratches
                 .next()
                 .expect("six candidates minus at most four operands");
@@ -223,14 +228,14 @@ pub(super) fn spec(
             let insns = vec![
                 Insn::Vpclmulqdq {
                     destination_xmm: s0,
-                    left_xmm: l,
-                    right_xmm: r,
+                    left_xmm: left,
+                    right_xmm: right,
                     high: false,
                 },
                 Insn::Vpclmulqdq {
                     destination_xmm: s1,
-                    left_xmm: l,
-                    right_xmm: r,
+                    left_xmm: left,
+                    right_xmm: right,
                     high: true,
                 },
                 Insn::Vpxor {
@@ -239,9 +244,9 @@ pub(super) fn spec(
                     right_xmm: s1,
                 },
                 Insn::Vpxor {
-                    destination_xmm: d,
+                    destination_xmm: destination,
                     left_xmm: s0,
-                    right_xmm: x,
+                    right_xmm: third,
                 },
             ];
             let mut spec = pure_spec(insns, operands, 3);
@@ -260,30 +265,35 @@ pub(super) fn spec(
             let &[mask_id, if_true_id, if_false_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (m, t, f, d) = (
+            let (mask, when_true, when_false, destination) = (
                 resolve_xmm(physical, mask_id)?,
                 resolve_xmm(physical, if_true_id)?,
                 resolve_xmm(physical, if_false_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
             let scratch = (0_u8..5)
-                .find(|&s| s != m && s != t && s != f && s != d)
+                .find(|&candidate| {
+                    candidate != mask
+                        && candidate != when_true
+                        && candidate != when_false
+                        && candidate != destination
+                })
                 .expect("five candidates minus at most four operands");
             let insns = vec![
                 Insn::Vpand {
                     destination_xmm: scratch,
-                    left_xmm: m,
-                    right_xmm: t,
+                    left_xmm: mask,
+                    right_xmm: when_true,
                 },
                 Insn::Vpandn {
-                    destination_xmm: d,
-                    left_xmm: m,
-                    right_xmm: f,
+                    destination_xmm: destination,
+                    left_xmm: mask,
+                    right_xmm: when_false,
                 },
                 Insn::Vpor {
-                    destination_xmm: d,
+                    destination_xmm: destination,
                     left_xmm: scratch,
-                    right_xmm: d,
+                    right_xmm: destination,
                 },
             ];
             let mut spec = pure_spec(insns, operands, 3);
@@ -304,19 +314,19 @@ pub(super) fn spec(
             let &[in0_id, in1_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (in0, in1, d) = (
+            let (in0, in1, destination) = (
                 resolve_xmm(physical, in0_id)?,
                 resolve_xmm(physical, in1_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            if d == in0 || d == in1 {
+            if destination == in0 || destination == in1 {
                 return Err(Error::EncodedFormMismatch);
             }
             let mut insns = Vec::with_capacity(17);
             insns.push(Insn::Vpxor {
-                destination_xmm: d,
-                left_xmm: d,
-                right_xmm: d,
+                destination_xmm: destination,
+                left_xmm: destination,
+                right_xmm: destination,
             });
             for (dst_lane, &src_lane) in lanes.iter().enumerate() {
                 insns.push(Insn::Vpextrw {
@@ -325,8 +335,8 @@ pub(super) fn spec(
                     lane: src_lane & 7,
                 });
                 insns.push(Insn::Vpinsrw {
-                    destination_xmm: d,
-                    source_xmm: d,
+                    destination_xmm: destination,
+                    source_xmm: destination,
                     source_gpr: 0,
                     lane: dst_lane as u8,
                 });
@@ -348,18 +358,24 @@ pub(super) fn spec(
         }
         Kind::PackedAbsDiffI16x8Reg => {
             check_alt(physical, alternative, Family::PackedAbsDiffI16x8Reg)?;
-            let &[l, r, d] = operands else {
+            let &[left, right, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, d) = (
-                resolve_xmm(physical, l)?,
-                resolve_xmm(physical, r)?,
-                resolve_xmm(physical, d)?,
+            let (left, right, destination) = (
+                resolve_xmm(physical, left)?,
+                resolve_xmm(physical, right)?,
+                resolve_xmm(physical, destination)?,
             );
             let scratch = (0..4)
-                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .find(|&candidate| {
+                    candidate != left && candidate != right && candidate != destination
+                })
                 .expect("four candidates minus at most three operands");
-            let mut spec = pure_spec(signed_word_distance(l, r, d, scratch).to_vec(), operands, 2);
+            let mut spec = pure_spec(
+                signed_word_distance(left, right, destination, scratch).to_vec(),
+                operands,
+                2,
+            );
             spec.clobbers = &[
                 MachineRegister::X86Xmm(0),
                 MachineRegister::X86Xmm(1),
@@ -379,22 +395,24 @@ pub(super) fn spec(
                     Family::PackedWidenAddU8x8ToI16x8Reg
                 },
             )?;
-            let &[l, r, d] = operands else {
+            let &[left, right, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, d) = (
-                resolve_xmm(physical, l)?,
-                resolve_xmm(physical, r)?,
-                resolve_xmm(physical, d)?,
+            let (left, right, destination) = (
+                resolve_xmm(physical, left)?,
+                resolve_xmm(physical, right)?,
+                resolve_xmm(physical, destination)?,
             );
             let scratch = (0..4)
-                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .find(|&candidate| {
+                    candidate != left && candidate != right && candidate != destination
+                })
                 .expect("four candidates minus at most three operands");
             let mut insns = Vec::with_capacity(if is_high { 5 } else { 3 });
-            let (first_dst, first_src, second_dst, second_src) = if d != r {
-                (d, l, scratch, r)
+            let (first_dst, first_src, second_dst, second_src) = if destination != right {
+                (destination, left, scratch, right)
             } else {
-                (scratch, l, d, r)
+                (scratch, left, destination, right)
             };
             if is_high {
                 insns.push(Insn::Vpunpckhqdq {
@@ -426,7 +444,7 @@ pub(super) fn spec(
                 });
             }
             insns.push(Insn::Vpaddw {
-                destination_xmm: d,
+                destination_xmm: destination,
                 left_xmm: first_dst,
                 right_xmm: second_dst,
             });
@@ -441,18 +459,20 @@ pub(super) fn spec(
         }
         Kind::PackedWidenMulU8x8ToU16x8Reg => {
             check_alt(physical, alternative, Family::PackedWidenMulU8x8ToU16x8Reg)?;
-            let &[l, r, d] = operands else {
+            let &[left, right, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, d) = (
-                resolve_xmm(physical, l)?,
-                resolve_xmm(physical, r)?,
-                resolve_xmm(physical, d)?,
+            let (left, right, destination) = (
+                resolve_xmm(physical, left)?,
+                resolve_xmm(physical, right)?,
+                resolve_xmm(physical, destination)?,
             );
             let zero = (0..4)
-                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .find(|&candidate| {
+                    candidate != left && candidate != right && candidate != destination
+                })
                 .expect("four candidates minus at most three operands");
-            let insns = if l == r {
+            let insns = if left == right {
                 vec![
                     Insn::Vpxor {
                         destination_xmm: zero,
@@ -460,18 +480,22 @@ pub(super) fn spec(
                         right_xmm: zero,
                     },
                     Insn::Vpunpcklbw {
-                        destination_xmm: d,
-                        left_xmm: l,
+                        destination_xmm: destination,
+                        left_xmm: left,
                         right_xmm: zero,
                     },
                     Insn::Vpmullw {
-                        destination_xmm: d,
-                        left_xmm: d,
-                        right_xmm: d,
+                        destination_xmm: destination,
+                        left_xmm: destination,
+                        right_xmm: destination,
                     },
                 ]
             } else {
-                let (first_src, second_src) = if d != r { (l, r) } else { (r, l) };
+                let (first_src, second_src) = if destination != right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
                 vec![
                     Insn::Vpxor {
                         destination_xmm: zero,
@@ -479,7 +503,7 @@ pub(super) fn spec(
                         right_xmm: zero,
                     },
                     Insn::Vpunpcklbw {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: first_src,
                         right_xmm: zero,
                     },
@@ -489,8 +513,8 @@ pub(super) fn spec(
                         right_xmm: zero,
                     },
                     Insn::Vpmullw {
-                        destination_xmm: d,
-                        left_xmm: d,
+                        destination_xmm: destination,
+                        left_xmm: destination,
                         right_xmm: zero,
                     },
                 ]
@@ -513,15 +537,15 @@ pub(super) fn spec(
             let &[a_id, b_id, c_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (a, b, c, d) = (
+            let (first, second, third, destination) = (
                 resolve_xmm(physical, a_id)?,
                 resolve_xmm(physical, b_id)?,
                 resolve_xmm(physical, c_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let insns = if a == b {
+            let insns = if first == second {
                 let zero = (0..4)
-                    .find(|&cand| cand != a && cand != c)
+                    .find(|&cand| cand != first && cand != third)
                     .expect("four candidates minus at most two distinct regs");
                 vec![
                     Insn::Vpxor {
@@ -531,7 +555,7 @@ pub(super) fn spec(
                     },
                     Insn::Vpunpcklbw {
                         destination_xmm: zero,
-                        left_xmm: a,
+                        left_xmm: first,
                         right_xmm: zero,
                     },
                     Insn::Vpmullw {
@@ -540,18 +564,20 @@ pub(super) fn spec(
                         right_xmm: zero,
                     },
                     Insn::Vpaddw {
-                        destination_xmm: d,
-                        left_xmm: c,
+                        destination_xmm: destination,
+                        left_xmm: third,
                         right_xmm: zero,
                     },
                 ]
             } else {
                 let zero = (0..4)
-                    .find(|&cand| cand != a && cand != b && cand != c)
+                    .find(|&cand| cand != first && cand != second && cand != third)
                     .expect("four candidates minus at most three inputs");
                 let t1 = (0..4)
-                    .find(|&cand| cand != zero && cand != a && cand != b && cand != c)
-                    .or_else(|| (0..4).find(|&cand| cand != zero && cand != b && cand != c))
+                    .find(|&cand| cand != zero && cand != first && cand != second && cand != third)
+                    .or_else(|| {
+                        (0..4).find(|&cand| cand != zero && cand != second && cand != third)
+                    })
                     .expect("four candidates minus at most three distinct regs");
                 vec![
                     Insn::Vpxor {
@@ -561,12 +587,12 @@ pub(super) fn spec(
                     },
                     Insn::Vpunpcklbw {
                         destination_xmm: t1,
-                        left_xmm: a,
+                        left_xmm: first,
                         right_xmm: zero,
                     },
                     Insn::Vpunpcklbw {
                         destination_xmm: zero,
-                        left_xmm: b,
+                        left_xmm: second,
                         right_xmm: zero,
                     },
                     Insn::Vpmullw {
@@ -575,8 +601,8 @@ pub(super) fn spec(
                         right_xmm: zero,
                     },
                     Insn::Vpaddw {
-                        destination_xmm: d,
-                        left_xmm: c,
+                        destination_xmm: destination,
+                        left_xmm: third,
                         right_xmm: t1,
                     },
                 ]
@@ -602,15 +628,15 @@ pub(super) fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (s, d) = (
+            let (source, destination) = (
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
             let bias = (0..4)
-                .find(|&cand| cand != s && cand != d)
+                .find(|&cand| cand != source && cand != destination)
                 .expect("four candidates minus at most two operands");
-            let tmp = (0..4)
-                .find(|&cand| cand != s && cand != d && cand != bias)
+            let scratch = (0..4)
+                .find(|&cand| cand != source && cand != destination && cand != bias)
                 .expect("four candidates minus at most three registers");
             let mut insns = Vec::with_capacity(if count <= 1 { 5 } else { 6 });
             insns.push(Insn::Vpcmpeqw {
@@ -626,13 +652,13 @@ pub(super) fn spec(
                     count: 8,
                 });
                 insns.push(Insn::Vpaddusw {
-                    destination_xmm: tmp,
-                    left_xmm: s,
+                    destination_xmm: scratch,
+                    left_xmm: source,
                     right_xmm: bias,
                 });
                 insns.push(Insn::Vpsubw {
-                    destination_xmm: tmp,
-                    left_xmm: tmp,
+                    destination_xmm: scratch,
+                    left_xmm: scratch,
                     right_xmm: bias,
                 });
             } else {
@@ -650,20 +676,20 @@ pub(super) fn spec(
                     });
                 }
                 insns.push(Insn::Vpaddusw {
-                    destination_xmm: tmp,
-                    left_xmm: s,
+                    destination_xmm: scratch,
+                    left_xmm: source,
                     right_xmm: bias,
                 });
                 insns.push(Insn::VpsrlwImm {
-                    destination_xmm: tmp,
-                    source_xmm: tmp,
+                    destination_xmm: scratch,
+                    source_xmm: scratch,
                     count,
                 });
             }
             insns.push(Insn::Vpackuswb {
-                destination_xmm: d,
-                left_xmm: tmp,
-                right_xmm: tmp,
+                destination_xmm: destination,
+                left_xmm: scratch,
+                right_xmm: scratch,
             });
             let mut spec = pure_spec(insns, operands, 1);
             spec.clobbers = &[
@@ -688,29 +714,31 @@ pub(super) fn spec(
             let &[a_id, b_id, c_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (a, b, c, d) = (
+            let (first, second, third, destination) = (
                 resolve_xmm(physical, a_id)?,
                 resolve_xmm(physical, b_id)?,
                 resolve_xmm(physical, c_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let prod_reg = if d != c {
-                d
+            let prod_reg = if destination != third {
+                destination
             } else {
                 (0..4)
-                    .find(|&candidate| candidate != a && candidate != b && candidate != c)
+                    .find(|&candidate| {
+                        candidate != first && candidate != second && candidate != third
+                    })
                     .expect("four candidates minus at most three distinct inputs when d == c")
             };
             let combine = if is_sub {
                 Insn::Vpsubw {
-                    destination_xmm: d,
-                    left_xmm: c,
+                    destination_xmm: destination,
+                    left_xmm: third,
                     right_xmm: prod_reg,
                 }
             } else {
                 Insn::Vpaddw {
-                    destination_xmm: d,
-                    left_xmm: c,
+                    destination_xmm: destination,
+                    left_xmm: third,
                     right_xmm: prod_reg,
                 }
             };
@@ -718,8 +746,8 @@ pub(super) fn spec(
                 vec![
                     Insn::Vpmullw {
                         destination_xmm: prod_reg,
-                        left_xmm: a,
-                        right_xmm: b,
+                        left_xmm: first,
+                        right_xmm: second,
                     },
                     combine,
                 ],
@@ -740,16 +768,18 @@ pub(super) fn spec(
                 alternative,
                 Family::PackedMulHighRoundScaleI16x8Reg,
             )?;
-            let &[l, r, d] = operands else {
+            let &[left, right, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, d) = (
-                resolve_xmm(physical, l)?,
-                resolve_xmm(physical, r)?,
-                resolve_xmm(physical, d)?,
+            let (left, right, destination) = (
+                resolve_xmm(physical, left)?,
+                resolve_xmm(physical, right)?,
+                resolve_xmm(physical, destination)?,
             );
             let scratch = (0..4)
-                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .find(|&candidate| {
+                    candidate != left && candidate != right && candidate != destination
+                })
                 .expect("four candidates minus at most three operands");
             // `vpmulhrsw` matches saturating Q15 (`sqrdmulh`) on every pair except
             // `(-32768, -32768)`, which wraps to `0x8000` and is the only input
@@ -758,9 +788,9 @@ pub(super) fn spec(
             let mut spec = pure_spec(
                 vec![
                     Insn::Vpmulhrsw {
-                        destination_xmm: d,
-                        left_xmm: l,
-                        right_xmm: r,
+                        destination_xmm: destination,
+                        left_xmm: left,
+                        right_xmm: right,
                     },
                     Insn::Vpcmpeqw {
                         destination_xmm: scratch,
@@ -774,12 +804,12 @@ pub(super) fn spec(
                     },
                     Insn::Vpcmpeqw {
                         destination_xmm: scratch,
-                        left_xmm: d,
+                        left_xmm: destination,
                         right_xmm: scratch,
                     },
                     Insn::Vpxor {
-                        destination_xmm: d,
-                        left_xmm: d,
+                        destination_xmm: destination,
+                        left_xmm: destination,
                         right_xmm: scratch,
                     },
                 ],
@@ -1007,12 +1037,12 @@ pub(super) fn spec(
             let &[dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let d = resolve_xmm(physical, dst_id)?;
+            let destination = resolve_xmm(physical, dst_id)?;
             Ok(pure_spec(
                 vec![Insn::Vpxor {
-                    destination_xmm: d,
-                    left_xmm: d,
-                    right_xmm: d,
+                    destination_xmm: destination,
+                    left_xmm: destination,
+                    right_xmm: destination,
                 }],
                 operands,
                 0,
@@ -1154,7 +1184,7 @@ pub(super) fn spec(
             let &[lo_id, hi_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (lo, hi, dst) = (
+            let (low, high, destination) = (
                 resolve_gpr(physical, lo_id)?,
                 resolve_gpr(physical, hi_id)?,
                 resolve_xmm(physical, dst_id)?,
@@ -1162,13 +1192,13 @@ pub(super) fn spec(
             Ok(pure_spec(
                 vec![
                     Insn::VmovqFromGpr {
-                        destination_xmm: dst,
-                        source_gpr: lo,
+                        destination_xmm: destination,
+                        source_gpr: low,
                     },
                     Insn::Vpinsrq {
-                        destination_xmm: dst,
-                        source_xmm: dst,
-                        source_gpr: hi,
+                        destination_xmm: destination,
+                        source_xmm: destination,
+                        source_gpr: high,
                         lane: 1,
                     },
                 ],
@@ -1332,355 +1362,355 @@ pub(super) fn spec(
             if matches!(kind, Kind::PackedAlignRightBytesU8x16Reg { count } if count >= 16) {
                 return Err(Error::EncodedFormMismatch);
             }
-            let (l, r, d) = (
+            let (left, right, destination) = (
                 resolve_xmm(physical, lhs_id)?,
                 resolve_xmm(physical, rhs_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
             let insn = match kind {
                 Kind::PackedAddI16x8Reg => Insn::Vpaddw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSubI16x8Reg => Insn::Vpsubw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMulI16x8Reg => Insn::Vpmullw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMulHighI16x8Reg => Insn::Vpmulhw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAddU64x2Reg => Insn::Vpaddq {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSubU64x2Reg => Insn::Vpsubq {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMaxI16x8Reg => Insn::Vpmaxsw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpEqI16x8Reg => Insn::Vpcmpeqw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingAddU8x16Reg => Insn::Vpaddusb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingSubU8x16Reg => Insn::Vpsubusb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingAddI8x16Reg => Insn::Vpaddsb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingSubI8x16Reg => Insn::Vpsubsb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingAddI16x8Reg => Insn::Vpaddsw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingSubI16x8Reg => Insn::Vpsubsw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingAddU16x8Reg => Insn::Vpaddusw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSaturatingSubU16x8Reg => Insn::Vpsubusw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMinI8x16Reg => Insn::Vpminsb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMaxI8x16Reg => Insn::Vpmaxsb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMinU16x8Reg => Insn::Vpminuw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMaxU16x8Reg => Insn::Vpmaxuw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMinI32x4Reg => Insn::Vpminsd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMaxI32x4Reg => Insn::Vpmaxsd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMinU32x4Reg => Insn::Vpminud {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMaxU32x4Reg => Insn::Vpmaxud {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAvgU8x16Reg => Insn::Vpavgb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAvgU16x8Reg => Insn::Vpavgw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMulHighU16x8Reg => Insn::Vpmulhuw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMulAddWordsToI32x4Reg => Insn::Vpmaddwd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMulAddBytesU8I8SatToI16x8Reg => Insn::Vpmaddubsw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpEqU64x2Reg => Insn::Vpcmpeqq {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpGtI64x2Reg => Insn::Vpcmpgtq {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAddU8x16Reg => Insn::Vpaddb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedUnpackLowBytesU8x16Reg => Insn::Vpunpcklbw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedUnpackHighBytesU8x16Reg => Insn::Vpunpckhbw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMinI16x8Reg => Insn::Vpminsw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpGtI16x8Reg => Insn::Vpcmpgtw {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedBitAndI16x8Reg => Insn::Vpand {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpEqU8x16Reg => Insn::Vpcmpeqb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpGtI8x16Reg => Insn::Vpcmpgtb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSubU8x16Reg => Insn::Vpsubb {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMinU8x16Reg => Insn::Vpminub {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMaxU8x16Reg => Insn::Vpmaxub {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpEqU32x4Reg => Insn::Vpcmpeqd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpGtI32x4Reg => Insn::Vpcmpgtd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedBitAndU8x16Reg | Kind::PackedBitAndU32x4Reg => Insn::Vpand {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedBitXorU32x4Reg | Kind::PackedBitXorU64x2Reg => Insn::Vpxor {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedBitOrU8x16Reg | Kind::PackedBitOrU32x4Reg => Insn::Vpor {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAddU32x4Reg => Insn::Vpaddd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedConcatU8x8Reg => Insn::Vpunpcklqdq {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAddF32x4Reg => Insn::Vaddps {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSubF32x4Reg => Insn::Vsubps {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedDivF32x4Reg => Insn::Vdivps {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAddF64x2Reg => Insn::Vaddpd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSubF64x2Reg => Insn::Vsubpd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMulF64x2Reg => Insn::Vmulpd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedDivF64x2Reg => Insn::Vdivpd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedCmpEqF32x4Reg => Insn::Vcmpps {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                     predicate: 0,
                 },
                 Kind::PackedCmpLtF32x4Reg => Insn::Vcmpps {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                     predicate: 1,
                 },
                 Kind::PackedCmpLeF32x4Reg => Insn::Vcmpps {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                     predicate: 2,
                 },
                 Kind::PackedCmpEqF64x2Reg => Insn::Vcmppd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                     predicate: 0,
                 },
                 Kind::PackedCmpLtF64x2Reg => Insn::Vcmppd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                     predicate: 1,
                 },
                 Kind::PackedCmpLeF64x2Reg => Insn::Vcmppd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                     predicate: 2,
                 },
                 Kind::PackedMulI32x4Reg => Insn::Vpmulld {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedSubI32x4Reg => Insn::Vpsubd {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedMulF32x4Reg => Insn::Vmulps {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
                 Kind::PackedAlignRightBytesU8x16Reg { count } => Insn::Vpalignr {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                     count,
                 },
                 // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
                 #[allow(clippy::wildcard_enum_match_arm)]
                 _ => Insn::Vpandn {
-                    destination_xmm: d,
-                    left_xmm: l,
-                    right_xmm: r,
+                    destination_xmm: destination,
+                    left_xmm: left,
+                    right_xmm: right,
                 },
             };
             Ok(pure_spec(vec![insn], operands, 2))
@@ -1690,25 +1720,25 @@ pub(super) fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let s = resolve_xmm(physical, src_id)?;
-            let d = resolve_xmm(physical, dst_id)?;
-            let tmp = if s == 0 { 1 } else { 0 };
+            let source = resolve_xmm(physical, src_id)?;
+            let destination = resolve_xmm(physical, dst_id)?;
+            let scratch = if source == 0 { 1 } else { 0 };
             let mut spec = pure_spec(
                 vec![
                     Insn::Vpcmpeqd {
-                        destination_xmm: tmp,
-                        left_xmm: tmp,
-                        right_xmm: tmp,
+                        destination_xmm: scratch,
+                        left_xmm: scratch,
+                        right_xmm: scratch,
                     },
                     Insn::VpslldImm {
-                        destination_xmm: tmp,
-                        source_xmm: tmp,
+                        destination_xmm: scratch,
+                        source_xmm: scratch,
                         count: 31,
                     },
                     Insn::Vpxor {
-                        destination_xmm: d,
-                        left_xmm: s,
-                        right_xmm: tmp,
+                        destination_xmm: destination,
+                        left_xmm: source,
+                        right_xmm: scratch,
                     },
                 ],
                 operands,
@@ -1722,49 +1752,49 @@ pub(super) fn spec(
             let &[m_id, t_id, f_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (m, t, f, d) = (
+            let (mask, when_true, when_false, destination) = (
                 resolve_xmm(physical, m_id)?,
                 resolve_xmm(physical, t_id)?,
                 resolve_xmm(physical, f_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let insns = if t == f {
+            let insns = if when_true == when_false {
                 vec![Insn::VmovapsReg {
-                    destination_xmm: d,
-                    source_xmm: f,
+                    destination_xmm: destination,
+                    source_xmm: when_false,
                 }]
-            } else if m != 0 && f != 0 {
+            } else if mask != 0 && when_false != 0 {
                 vec![
                     Insn::Vpand {
                         destination_xmm: 0,
-                        left_xmm: m,
-                        right_xmm: t,
+                        left_xmm: mask,
+                        right_xmm: when_true,
                     },
                     Insn::Vpandn {
                         destination_xmm: 1,
-                        left_xmm: m,
-                        right_xmm: f,
+                        left_xmm: mask,
+                        right_xmm: when_false,
                     },
                     Insn::Vpor {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 0,
                         right_xmm: 1,
                     },
                 ]
-            } else if m != 1 && f != 1 {
+            } else if mask != 1 && when_false != 1 {
                 vec![
                     Insn::Vpand {
                         destination_xmm: 1,
-                        left_xmm: m,
-                        right_xmm: t,
+                        left_xmm: mask,
+                        right_xmm: when_true,
                     },
                     Insn::Vpandn {
                         destination_xmm: 0,
-                        left_xmm: m,
-                        right_xmm: f,
+                        left_xmm: mask,
+                        right_xmm: when_false,
                     },
                     Insn::Vpor {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 1,
                         right_xmm: 0,
                     },
@@ -1773,19 +1803,19 @@ pub(super) fn spec(
                 // {m, f} == {0, 1} and t != f: overwrite f first, then m.
                 vec![
                     Insn::Vpandn {
-                        destination_xmm: f,
-                        left_xmm: m,
-                        right_xmm: f,
+                        destination_xmm: when_false,
+                        left_xmm: mask,
+                        right_xmm: when_false,
                     },
                     Insn::Vpand {
-                        destination_xmm: m,
-                        left_xmm: m,
-                        right_xmm: t,
+                        destination_xmm: mask,
+                        left_xmm: mask,
+                        right_xmm: when_true,
                     },
                     Insn::Vpor {
-                        destination_xmm: d,
-                        left_xmm: m,
-                        right_xmm: f,
+                        destination_xmm: destination,
+                        left_xmm: mask,
+                        right_xmm: when_false,
                     },
                 ]
             };
@@ -1807,7 +1837,7 @@ pub(super) fn spec(
             let &[a_id, b_id, c_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (a, b, c, d) = (
+            let (first, second, third, destination) = (
                 resolve_xmm(physical, a_id)?,
                 resolve_xmm(physical, b_id)?,
                 resolve_xmm(physical, c_id)?,
@@ -1843,19 +1873,19 @@ pub(super) fn spec(
                     }
                 }
             };
-            let insns = if d == c {
-                vec![fma231(d, a, b)]
-            } else if d == a {
-                vec![fma132(d, c, b)]
-            } else if d == b {
-                vec![fma132(d, c, a)]
+            let insns = if destination == third {
+                vec![fma231(destination, first, second)]
+            } else if destination == first {
+                vec![fma132(destination, third, second)]
+            } else if destination == second {
+                vec![fma132(destination, third, first)]
             } else {
                 vec![
                     Insn::VmovapsReg {
-                        destination_xmm: d,
-                        source_xmm: c,
+                        destination_xmm: destination,
+                        source_xmm: third,
                     },
-                    fma231(d, a, b),
+                    fma231(destination, first, second),
                 ]
             };
             Ok(pure_spec(insns, operands, 3))
@@ -1908,18 +1938,18 @@ pub(super) fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (s, d) = (
+            let (source, destination) = (
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(if s != 0 { 7 } else { 6 });
-            if s != 0 {
+            let mut insns = Vec::with_capacity(if source != 0 { 7 } else { 6 });
+            if source != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
-                    source_xmm: s,
+                    source_xmm: source,
                 });
             }
-            insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(d));
+            insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(destination));
             let mut spec = pure_spec(insns, operands, 1);
             spec.clobbers = &[
                 MachineRegister::X86Xmm(0),
@@ -1942,7 +1972,8 @@ pub(super) fn spec(
                 Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, FloatLanes::F64x2),
                 _ => unreachable!(),
             };
-            let [left, right, dst] = loop_regs::<3>(physical, alternative, family, operands, 3)?;
+            let [left, right, destination] =
+                loop_regs::<3>(physical, alternative, family, operands, 3)?;
             let mut insns = Vec::with_capacity(3 + MINMAX_LEN);
             insns.push(Insn::VmovdquLoad {
                 destination_xmm: 0,
@@ -1956,7 +1987,7 @@ pub(super) fn spec(
             });
             insns.extend(float_minmax_num_insns(is_max, lanes, 0));
             insns.push(Insn::VmovdquStore {
-                base: dst,
+                base: destination,
                 disp: 0,
                 source_xmm: 0,
             });
@@ -1989,14 +2020,14 @@ pub(super) fn spec(
             let &[left_id, right_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, d) = (
+            let (left, right, destination) = (
                 resolve_xmm(physical, left_id)?,
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(pair_to_xmm01_len(l, r) + MINMAX_LEN);
-            push_pair_to_xmm01(&mut insns, l, r);
-            insns.extend(float_minmax_num_insns(is_max, lanes, d));
+            let mut insns = Vec::with_capacity(pair_to_xmm01_len(left, right) + MINMAX_LEN);
+            push_pair_to_xmm01(&mut insns, left, right);
+            insns.extend(float_minmax_num_insns(is_max, lanes, destination));
             let mut spec = pure_spec(insns, operands, 2);
             spec.clobbers = &[
                 MachineRegister::X86Xmm(0),
@@ -2018,7 +2049,7 @@ pub(super) fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (s, d) = (
+            let (source, destination) = (
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
@@ -2029,16 +2060,16 @@ pub(super) fn spec(
             } else {
                 8
             };
-            let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
-            if s != 0 {
+            let mut insns = Vec::with_capacity(usize::from(source != 0) + body_len);
+            if source != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
-                    source_xmm: s,
+                    source_xmm: source,
                 });
             }
             if count == 0 {
                 insns.push(Insn::Vpackuswb {
-                    destination_xmm: d,
+                    destination_xmm: destination,
                     left_xmm: 0,
                     right_xmm: 0,
                 });
@@ -2081,7 +2112,7 @@ pub(super) fn spec(
                     count,
                 });
                 insns.push(Insn::Vpackuswb {
-                    destination_xmm: d,
+                    destination_xmm: destination,
                     left_xmm: 0,
                     right_xmm: 0,
                 });
@@ -2108,7 +2139,7 @@ pub(super) fn spec(
             let &[left_id, right_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, d) = (
+            let (left, right, destination) = (
                 resolve_xmm(physical, left_id)?,
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
@@ -2121,8 +2152,8 @@ pub(super) fn spec(
                 Kind::PackedSubHalvingU16x8Reg => 7,
                 _ => unreachable!(),
             };
-            let mut insns = Vec::with_capacity(pair_to_xmm01_len(l, r) + body_len);
-            push_pair_to_xmm01(&mut insns, l, r);
+            let mut insns = Vec::with_capacity(pair_to_xmm01_len(left, right) + body_len);
+            push_pair_to_xmm01(&mut insns, left, right);
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
             match kind {
@@ -2138,7 +2169,7 @@ pub(super) fn spec(
                         right_xmm: 3,
                     });
                     insns.push(Insn::Vpcmpeqw {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 2,
                         right_xmm: 3,
                     });
@@ -2165,7 +2196,7 @@ pub(super) fn spec(
                         right_xmm: 3,
                     });
                     insns.push(Insn::Vpxor {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 2,
                         right_xmm: 3,
                     });
@@ -2202,7 +2233,7 @@ pub(super) fn spec(
                         count: 15,
                     });
                     insns.push(Insn::Vpsubw {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 2,
                         right_xmm: 3,
                     });
@@ -2223,11 +2254,11 @@ pub(super) fn spec(
             let &[dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let d = resolve_xmm(physical, dst_id)?;
+            let destination = resolve_xmm(physical, dst_id)?;
             Ok(pure_spec(
                 vec![Insn::XorPacked {
-                    destination_xmm: d,
-                    source_xmm: d,
+                    destination_xmm: destination,
+                    source_xmm: destination,
                 }],
                 operands,
                 0,
@@ -2341,14 +2372,14 @@ pub(super) fn spec(
             let &[left_id, right_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (l, r, d) = (
+            let (left, right, destination) = (
                 resolve_xmm(physical, left_id)?,
                 resolve_xmm(physical, right_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
             let mut insns =
-                Vec::with_capacity(pair_to_xmm01_len(l, r) + if signed { 64 } else { 65 });
-            push_pair_to_xmm01(&mut insns, l, r);
+                Vec::with_capacity(pair_to_xmm01_len(left, right) + if signed { 64 } else { 65 });
+            push_pair_to_xmm01(&mut insns, left, right);
             // Sign-extend low byte of shift lanes (matches AArch64 sshl/ushl).
             insns.push(Insn::VpsllwImm {
                 destination_xmm: 1,
@@ -2385,7 +2416,7 @@ pub(super) fn spec(
                 left_xmm: 3,
                 right_xmm: 2,
             });
-            for (bit, k) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
+            for (bit, shift_amount) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
                 insns.push(Insn::VpsllwImm {
                     destination_xmm: 4,
                     source_xmm: 1,
@@ -2399,7 +2430,7 @@ pub(super) fn spec(
                 insns.push(Insn::VpsllwImm {
                     destination_xmm: 5,
                     source_xmm: 2,
-                    count: k,
+                    count: shift_amount,
                 });
                 insns.push(Insn::Vpand {
                     destination_xmm: 5,
@@ -2456,7 +2487,7 @@ pub(super) fn spec(
                     right_xmm: 0,
                 });
             }
-            for (bit, k) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
+            for (bit, shift_amount) in [(0u8, 1u8), (1, 2), (2, 4), (3, 8)] {
                 insns.push(Insn::VpsllwImm {
                     destination_xmm: 4,
                     source_xmm: 3,
@@ -2471,13 +2502,13 @@ pub(super) fn spec(
                     Insn::VpsrawImm {
                         destination_xmm: 5,
                         source_xmm: 0,
-                        count: k,
+                        count: shift_amount,
                     }
                 } else {
                     Insn::VpsrlwImm {
                         destination_xmm: 5,
                         source_xmm: 0,
-                        count: k,
+                        count: shift_amount,
                     }
                 });
                 insns.push(Insn::Vpand {
@@ -2513,7 +2544,7 @@ pub(super) fn spec(
                 right_xmm: 2,
             });
             insns.push(Insn::Vpor {
-                destination_xmm: d,
+                destination_xmm: destination,
                 left_xmm: 0,
                 right_xmm: 2,
             });
@@ -2541,15 +2572,15 @@ pub(super) fn spec(
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (s, d) = (
+            let (source, destination) = (
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let mut insns = Vec::with_capacity(if s != 0 { 4 } else { 3 });
-            if s != 0 {
+            let mut insns = Vec::with_capacity(if source != 0 { 4 } else { 3 });
+            if source != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
-                    source_xmm: s,
+                    source_xmm: source,
                 });
             }
             insns.push(Insn::Vpcmpeqd {
@@ -2567,7 +2598,7 @@ pub(super) fn spec(
                         count: 1,
                     });
                     insns.push(Insn::Vpand {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 0,
                         right_xmm: 1,
                     });
@@ -2579,7 +2610,7 @@ pub(super) fn spec(
                         count: 1,
                     });
                     insns.push(Insn::Vpand {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 0,
                         right_xmm: 1,
                     });
@@ -2591,7 +2622,7 @@ pub(super) fn spec(
                         count: 63,
                     });
                     insns.push(Insn::Vpxor {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 0,
                         right_xmm: 1,
                     });
@@ -2607,15 +2638,15 @@ pub(super) fn spec(
             ];
             Ok(spec)
         }
-        Kind::PackedReduceIntReg { op } => {
+        Kind::PackedReduceIntReg { op: reduce_op } => {
             use selected_instructions::PackedIntReduceOp as R;
             check_alt(physical, alternative, Family::PackedReduceIntReg)?;
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let s = resolve_xmm(physical, src_id)?;
-            let d = resolve_gpr(physical, dst_id)?;
-            let body_len = match op {
+            let source = resolve_xmm(physical, src_id)?;
+            let destination = resolve_gpr(physical, dst_id)?;
+            let body_len = match reduce_op {
                 R::AddU8x16 | R::MinU8x16 | R::MaxU8x16 => 13,
                 R::AddI16x8 | R::MinI16x8 | R::MaxI16x8 => 10,
                 R::MinU16x8 | R::MaxU16x8 => 13,
@@ -2625,12 +2656,12 @@ pub(super) fn spec(
                 R::SseAddI32x4 => 6,
                 R::WidenAddU16x8 => return Err(Error::EncodedFormMismatch),
             };
-            if op == R::SseAddI32x4 {
-                let mut insns = Vec::with_capacity(usize::from(s != 0) + 5);
-                if s != 0 {
+            if reduce_op == R::SseAddI32x4 {
+                let mut insns = Vec::with_capacity(usize::from(source != 0) + 5);
+                if source != 0 {
                     insns.push(Insn::CopyPacked {
                         destination_xmm: 0,
-                        source_xmm: s,
+                        source_xmm: source,
                     });
                 }
                 insns.push(Insn::ShuffleDoublewords {
@@ -2652,7 +2683,7 @@ pub(super) fn spec(
                     source_xmm: 1,
                 });
                 insns.push(Insn::MoveDwordToGpr {
-                    destination_gpr: d,
+                    destination_gpr: destination,
                     source_xmm: 0,
                 });
                 let mut spec = pure_spec(insns, operands, 1);
@@ -2664,14 +2695,14 @@ pub(super) fn spec(
                 ];
                 return Ok(spec);
             }
-            let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
-            if s != 0 {
+            let mut insns = Vec::with_capacity(usize::from(source != 0) + body_len);
+            if source != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
-                    source_xmm: s,
+                    source_xmm: source,
                 });
             }
-            match op {
+            match reduce_op {
                 R::WidenAddU16x8 | R::SseAddI32x4 => return Err(Error::EncodedFormMismatch),
                 R::AddU8x16 | R::MinU8x16 | R::MaxU8x16 => {
                     for shift in [8u8, 4, 2, 1] {
@@ -2680,7 +2711,7 @@ pub(super) fn spec(
                             source_xmm: 0,
                             count: shift,
                         });
-                        insns.push(match op {
+                        insns.push(match reduce_op {
                             R::AddU8x16 => Insn::Vpaddb {
                                 destination_xmm: 0,
                                 left_xmm: 0,
@@ -2738,7 +2769,7 @@ pub(super) fn spec(
                             source_xmm: 0,
                             count: shift,
                         });
-                        match op {
+                        match reduce_op {
                             R::AddI16x8 => insns.push(Insn::Vpaddw {
                                 destination_xmm: 0,
                                 left_xmm: 0,
@@ -2807,7 +2838,7 @@ pub(super) fn spec(
                     });
                 }
                 R::AddI32x4 | R::MinI32x4 | R::MaxI32x4 | R::MinU32x4 | R::MaxU32x4 => {
-                    let unsigned = matches!(op, R::MinU32x4 | R::MaxU32x4);
+                    let unsigned = matches!(reduce_op, R::MinU32x4 | R::MaxU32x4);
                     if unsigned {
                         insns.push(Insn::Vpcmpeqd {
                             destination_xmm: 3,
@@ -2831,7 +2862,7 @@ pub(super) fn spec(
                             source_xmm: 0,
                             count: shift,
                         });
-                        match op {
+                        match reduce_op {
                             R::AddI32x4 => insns.push(Insn::Vpaddd {
                                 destination_xmm: 0,
                                 left_xmm: 0,
@@ -2913,7 +2944,7 @@ pub(super) fn spec(
                 }
             }
             insns.push(Insn::VmovqToGpr {
-                destination_gpr: d,
+                destination_gpr: destination,
                 source_xmm: 0,
             });
             let mut spec = pure_spec(insns, operands, 1);
@@ -2925,30 +2956,30 @@ pub(super) fn spec(
             ];
             Ok(spec)
         }
-        Kind::PackedReduceFloatReg { op } => {
+        Kind::PackedReduceFloatReg { op: reduce_op } => {
             use selected_instructions::PackedFloatReduceOp as R;
             check_alt(physical, alternative, Family::PackedReduceFloatReg)?;
             let &[src_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let (s, d) = (
+            let (source, destination) = (
                 resolve_xmm(physical, src_id)?,
                 resolve_xmm(physical, dst_id)?,
             );
-            let body_len = match op {
+            let body_len = match reduce_op {
                 R::SumF32x4 => 4,
                 R::MinF32x4 | R::MaxF32x4 => 2 * (1 + MINMAX_LEN),
                 R::SumF64x2 => 2,
                 R::MinF64x2 | R::MaxF64x2 => 1 + MINMAX_LEN,
             };
-            let mut insns = Vec::with_capacity(usize::from(s != 0) + body_len);
-            if s != 0 {
+            let mut insns = Vec::with_capacity(usize::from(source != 0) + body_len);
+            if source != 0 {
                 insns.push(Insn::VmovapsReg {
                     destination_xmm: 0,
-                    source_xmm: s,
+                    source_xmm: source,
                 });
             }
-            match op {
+            match reduce_op {
                 R::SumF32x4 => {
                     insns.push(Insn::Vpshufd {
                         destination_xmm: 1,
@@ -2966,13 +2997,13 @@ pub(super) fn spec(
                         control: 0x4E,
                     });
                     insns.push(Insn::Vaddps {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 0,
                         right_xmm: 1,
                     });
                 }
                 R::MinF32x4 | R::MaxF32x4 => {
-                    let is_max = matches!(op, R::MaxF32x4);
+                    let is_max = matches!(reduce_op, R::MaxF32x4);
                     insns.push(Insn::Vpshufd {
                         destination_xmm: 1,
                         source_xmm: 0,
@@ -2984,7 +3015,11 @@ pub(super) fn spec(
                         source_xmm: 0,
                         control: 0x4E,
                     });
-                    insns.extend(float_minmax_num_insns(is_max, FloatLanes::F32x4, d));
+                    insns.extend(float_minmax_num_insns(
+                        is_max,
+                        FloatLanes::F32x4,
+                        destination,
+                    ));
                 }
                 R::SumF64x2 => {
                     insns.push(Insn::Vpshufd {
@@ -2993,19 +3028,23 @@ pub(super) fn spec(
                         control: 0x4E,
                     });
                     insns.push(Insn::Vaddpd {
-                        destination_xmm: d,
+                        destination_xmm: destination,
                         left_xmm: 0,
                         right_xmm: 1,
                     });
                 }
                 R::MinF64x2 | R::MaxF64x2 => {
-                    let is_max = matches!(op, R::MaxF64x2);
+                    let is_max = matches!(reduce_op, R::MaxF64x2);
                     insns.push(Insn::Vpshufd {
                         destination_xmm: 1,
                         source_xmm: 0,
                         control: 0x4E,
                     });
-                    insns.extend(float_minmax_num_insns(is_max, FloatLanes::F64x2, d));
+                    insns.extend(float_minmax_num_insns(
+                        is_max,
+                        FloatLanes::F64x2,
+                        destination,
+                    ));
                 }
             }
             let mut spec = pure_spec(insns, operands, 1);
@@ -3038,22 +3077,22 @@ pub(super) fn spec(
     }
 }
 
-fn pair_to_xmm01_len(l: u8, r: u8) -> usize {
-    if l == 1 && r == 0 {
+fn pair_to_xmm01_len(left: u8, right: u8) -> usize {
+    if left == 1 && right == 0 {
         3
-    } else if l == 1 {
-        1 + usize::from(r != 1)
-    } else if r == 0 {
-        1 + usize::from(l != 0)
+    } else if left == 1 {
+        1 + usize::from(right != 1)
+    } else if right == 0 {
+        1 + usize::from(left != 0)
     } else {
-        usize::from(l != 0) + usize::from(r != 1)
+        usize::from(left != 0) + usize::from(right != 1)
     }
 }
 
 // Moves `(l, r)` into fixed scratch inputs `(xmm0, xmm1)` in the fewest moves
 // without clobbering either input; uses `xmm2` as a swap temp only for `(1, 0)`.
-fn push_pair_to_xmm01(insns: &mut Vec<Insn>, l: u8, r: u8) {
-    if l == 1 && r == 0 {
+fn push_pair_to_xmm01(insns: &mut Vec<Insn>, left: u8, right: u8) {
+    if left == 1 && right == 0 {
         insns.push(Insn::VmovapsReg {
             destination_xmm: 2,
             source_xmm: 0,
@@ -3066,39 +3105,39 @@ fn push_pair_to_xmm01(insns: &mut Vec<Insn>, l: u8, r: u8) {
             destination_xmm: 1,
             source_xmm: 2,
         });
-    } else if l == 1 {
+    } else if left == 1 {
         insns.push(Insn::VmovapsReg {
             destination_xmm: 0,
             source_xmm: 1,
         });
-        if r != 1 {
+        if right != 1 {
             insns.push(Insn::VmovapsReg {
                 destination_xmm: 1,
-                source_xmm: r,
+                source_xmm: right,
             });
         }
-    } else if r == 0 {
+    } else if right == 0 {
         insns.push(Insn::VmovapsReg {
             destination_xmm: 1,
             source_xmm: 0,
         });
-        if l != 0 {
+        if left != 0 {
             insns.push(Insn::VmovapsReg {
                 destination_xmm: 0,
-                source_xmm: l,
+                source_xmm: left,
             });
         }
     } else {
-        if l != 0 {
+        if left != 0 {
             insns.push(Insn::VmovapsReg {
                 destination_xmm: 0,
-                source_xmm: l,
+                source_xmm: left,
             });
         }
-        if r != 1 {
+        if right != 1 {
             insns.push(Insn::VmovapsReg {
                 destination_xmm: 1,
-                source_xmm: r,
+                source_xmm: right,
             });
         }
     }

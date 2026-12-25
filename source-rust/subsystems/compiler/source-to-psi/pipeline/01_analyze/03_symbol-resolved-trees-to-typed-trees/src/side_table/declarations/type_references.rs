@@ -233,11 +233,11 @@ impl<'input> SideTableTyper<'input> {
                         return false;
                     }
                 }
-                if let Some(val) = literal.value_u64() {
+                if let Some(literal_value) = literal.value_u64() {
                     if expected_signed {
-                        expected_width >= 64 || val < (1u64 << (expected_width - 1))
+                        expected_width >= 64 || literal_value < (1u64 << (expected_width - 1))
                     } else {
-                        expected_width >= 64 || val < (1u64 << expected_width)
+                        expected_width >= 64 || literal_value < (1u64 << expected_width)
                     }
                 } else {
                     false
@@ -1762,12 +1762,14 @@ impl<'input> SideTableTyper<'input> {
                                                         TypeReferenceNode::Named(id) => {
                                                             id.as_str(self.ast) == target_name
                                                         }
-                                                        TypeReferenceNode::ConstExpression(e) => {
+                                                        TypeReferenceNode::ConstExpression(
+                                                            const_expr,
+                                                        ) => {
                                                             matches!(
-                                                                self.ast.expressions.expression(*e),
-                                                                ExpressionNode::Name { members: m, .. }
+                                                                self.ast.expressions.expression(*const_expr),
+                                                                ExpressionNode::Name { members, .. }
                                                                     if {
-                                                                        let ids = self.ast.expressions.identifier_path_members(*m);
+                                                                        let ids = self.ast.expressions.identifier_path_members(*members);
                                                                         ids.len() == 1 && ids[0].as_str(self.ast) == target_name
                                                                     }
                                                             )
@@ -1796,12 +1798,13 @@ impl<'input> SideTableTyper<'input> {
                                                             .ast
                                                             .type_references
                                                             .type_reference(sa)
-                                                        && let Some(v) = self.eval_const_u64(*se, 0)
+                                                        && let Some(const_value) =
+                                                            self.eval_const_u64(*se, 0)
                                                     {
                                                         found_val = Some(
                                                             self.typed
                                                                 .type_pool
-                                                                .intern_const_u64(v),
+                                                                .intern_const_u64(const_value),
                                                         );
                                                     }
                                                 }
@@ -1809,8 +1812,8 @@ impl<'input> SideTableTyper<'input> {
                                         }
                                     }
                                 }
-                                if let Some(val) = found_val {
-                                    inferred_trailing_const_args.push(val);
+                                if let Some(inferred_value) = found_val {
+                                    inferred_trailing_const_args.push(inferred_value);
                                 } else {
                                     break;
                                 }
@@ -2541,24 +2544,24 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn type_ref_domain_constraints(&self, handle: TypeReferenceHandle) -> Vec<SymbolId> {
         let mut out = Vec::new();
-        let mut cur = handle;
+        let mut current_handle = handle;
         for _ in 0..16 {
-            cur = self.unwrap_transparent_alias_ref(cur);
-            if !cur.is_valid() {
+            current_handle = self.unwrap_transparent_alias_ref(current_handle);
+            if !current_handle.is_valid() {
                 break;
             }
             if let TypeReferenceNode::Constrained {
                 base_type,
                 constraints,
-            } = self.ast.type_references.type_reference(cur)
+            } = self.ast.type_references.type_reference(current_handle)
             {
                 let count = self.ast.type_references.constraints(*constraints).len();
                 for ordinal in 0..count {
-                    if let Some(sym) = self.binding_constraint(cur, ordinal) {
+                    if let Some(sym) = self.binding_constraint(current_handle, ordinal) {
                         out.push(sym);
                     }
                 }
-                cur = *base_type;
+                current_handle = *base_type;
                 continue;
             }
             break;
@@ -2872,12 +2875,10 @@ fn conformance_types_compatible(
                 pool.arguments_slice(expected_row.data_first, expected_row.data_second);
             let actual_elems = pool.arguments_slice(actual_row.data_first, actual_row.data_second);
             expected_elems.len() == actual_elems.len()
-                && expected_elems
-                    .iter()
-                    .zip(actual_elems.iter())
-                    .all(|(&e, &a)| {
-                        TypeId::new(e).is_some_and(|expected_elem| {
-                            TypeId::new(a).is_some_and(|actual_elem| {
+                && expected_elems.iter().zip(actual_elems.iter()).all(
+                    |(&expected_raw, &actual_raw)| {
+                        TypeId::new(expected_raw).is_some_and(|expected_elem| {
+                            TypeId::new(actual_raw).is_some_and(|actual_elem| {
                                 conformance_types_compatible(
                                     pool,
                                     expected_elem,
@@ -2886,7 +2887,8 @@ fn conformance_types_compatible(
                                 )
                             })
                         })
-                    })
+                    },
+                )
         }
         TypeKind::GenericInstance => {
             if expected_row.data_first != actual_row.data_first {
@@ -2896,12 +2898,10 @@ fn conformance_types_compatible(
                 pool.arguments_slice(expected_row.data_second, expected_row.data_third);
             let actual_args = pool.arguments_slice(actual_row.data_second, actual_row.data_third);
             expected_args.len() == actual_args.len()
-                && expected_args
-                    .iter()
-                    .zip(actual_args.iter())
-                    .all(|(&e, &a)| {
-                        TypeId::new(e).is_some_and(|expected_arg| {
-                            TypeId::new(a).is_some_and(|actual_arg| {
+                && expected_args.iter().zip(actual_args.iter()).all(
+                    |(&expected_raw, &actual_raw)| {
+                        TypeId::new(expected_raw).is_some_and(|expected_arg| {
+                            TypeId::new(actual_raw).is_some_and(|actual_arg| {
                                 conformance_types_compatible(
                                     pool,
                                     expected_arg,
@@ -2910,7 +2910,8 @@ fn conformance_types_compatible(
                                 )
                             })
                         })
-                    })
+                    },
+                )
         }
         TypeKind::Unit
         | TypeKind::Bool

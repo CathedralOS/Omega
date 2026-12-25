@@ -133,8 +133,10 @@ fn element_width_for_type(ty: ClosedScalarType) -> Option<(VectorElementWidth, b
 
 fn integer_constant_i64(value: IntegerValue) -> Option<i64> {
     match value {
-        IntegerValue::Signed(v) => i64::try_from(v).ok(),
-        IntegerValue::Unsigned(v) => u64::try_from(v).ok().map(|u| u as i64),
+        IntegerValue::Signed(value) => i64::try_from(value).ok(),
+        IntegerValue::Unsigned(value) => u64::try_from(value)
+            .ok()
+            .map(|unsigned_value| unsigned_value as i64),
     }
 }
 
@@ -146,7 +148,7 @@ fn header_structural_access(
     if let Some(param) = header
         .structural_parameters
         .iter()
-        .find(|p| p.place == place)
+        .find(|parameter| parameter.place == place)
     {
         return Some(param.access);
     }
@@ -154,7 +156,7 @@ fn header_structural_access(
         && let Some(param) = contract
             .parameters
             .iter()
-            .find(|p| p.semantic.place == place)
+            .find(|parameter| parameter.semantic.place == place)
     {
         return Some(param.semantic.access);
     }
@@ -166,10 +168,18 @@ fn block_has_value_parameter(
     block: &LegalizedScalarBlock,
     value: ValueId,
 ) -> bool {
-    if block.parameters.iter().any(|p| p.value == value) {
+    if block
+        .parameters
+        .iter()
+        .any(|parameter| parameter.value == value)
+    {
         return true;
     }
-    block.id == function.entry_block && function.parameters.iter().any(|p| p.value == value)
+    block.id == function.entry_block
+        && function
+            .parameters
+            .iter()
+            .any(|parameter| parameter.value == value)
 }
 
 fn any_outside_block_matches(
@@ -274,7 +284,16 @@ pub(super) fn detect_rvv_loops(
     let mut pred_counts: Vec<(BlockId, usize)> = function
         .blocks
         .iter()
-        .map(|b| (b.id, if b.id == function.entry_block { 1 } else { 0 }))
+        .map(|block| {
+            (
+                block.id,
+                if block.id == function.entry_block {
+                    1
+                } else {
+                    0
+                },
+            )
+        })
         .collect();
     for block in &function.blocks {
         let mut add_pred = |target: BlockId| {
@@ -356,7 +375,10 @@ fn try_analyze_header(
         if preds != 1 || body_blocks.contains(&current_id) {
             return None;
         }
-        let block = function.blocks.iter().find(|b| b.id == current_id)?;
+        let block = function
+            .blocks
+            .iter()
+            .find(|block| block.id == current_id)?;
         body_blocks.push(current_id);
         body_insts.extend(block.instructions.iter());
         let Terminator::Jump { successor, .. } = &block.terminator else {
@@ -375,17 +397,17 @@ fn try_analyze_header(
             return None;
         }
         for sb in &successor.structural_bindings {
-            let src = resolve_place_alias(&place_aliases, sb.semantic.argument.place);
+            let source = resolve_place_alias(&place_aliases, sb.semantic.argument.place);
             match sb.semantic.argument.path.as_slice() {
                 [] if sb.indices.is_empty() => {
-                    place_aliases.push((sb.semantic.parameter, src));
+                    place_aliases.push((sb.semantic.parameter, source));
                 }
                 [StructuralPathSegment::RuntimeIndex { .. }] => {
                     let [runtime] = sb.indices.as_slice() else {
                         return None;
                     };
                     let kind = selector
-                        .local_slot(src)
+                        .local_slot(source)
                         .ok()
                         .map(|slot| {
                             if selector.is_view_or_byte_sequence_place(slot) {
@@ -397,7 +419,7 @@ fn try_analyze_header(
                         .unwrap_or(PlaceAccessKind::FixedArray);
                     pending_edge_elem_refs.push((
                         sb.semantic.parameter,
-                        src,
+                        source,
                         kind,
                         runtime.operand.value,
                         runtime.stride,
@@ -418,9 +440,9 @@ fn try_analyze_header(
         .instructions
         .iter()
         .enumerate()
-        .find_map(|(idx, inst)| {
-            let res = inst.result?;
-            if res.value != *condition {
+        .find_map(|(inst_index, inst)| {
+            let inst_result = inst.result?;
+            if inst_result.value != *condition {
                 return None;
             }
             if let Kind::Compare {
@@ -445,7 +467,7 @@ fn try_analyze_header(
                 if !matches!(operand_type, ClosedScalarType::Integer(int) if int.bits() == 64) {
                     return None;
                 }
-                Some((idx, *left, *right, left_signed))
+                Some((inst_index, *left, *right, left_signed))
             } else {
                 None
             }
@@ -453,7 +475,10 @@ fn try_analyze_header(
     if header.instructions[compare_inst_index + 1..]
         .iter()
         .any(|inst| inst.references_value(*condition))
-        || when_false.bindings.iter().any(|b| b.argument == *condition)
+        || when_false
+            .bindings
+            .iter()
+            .any(|binding| binding.argument == *condition)
         || value_used_outside(function, header.id, &body_blocks, *condition)
     {
         return None;
@@ -484,8 +509,8 @@ fn try_analyze_header(
             } if indices.is_empty()
                 && matches!(path, StructuralCopyPath::Ordinary(segs) if segs.is_empty()) =>
             {
-                let src = resolve_place_alias(&place_aliases, *source);
-                place_aliases.push((res.place, src));
+                let resolved_source = resolve_place_alias(&place_aliases, *source);
+                place_aliases.push((res.place, resolved_source));
             }
             Kind::EstablishReference {
                 result: res,
@@ -654,15 +679,15 @@ fn try_analyze_header(
     }
 
     let mut body_defs: Vec<(ValueId, usize)> = Vec::new();
-    for (idx, inst) in body_insts.iter().enumerate() {
-        if let Some(res) = inst.result {
-            body_defs.push((res.value, idx));
+    for (inst_index, inst) in body_insts.iter().enumerate() {
+        if let Some(inst_result) = inst.result {
+            body_defs.push((inst_result.value, inst_index));
         }
     }
-    let find_body_def = |v: ValueId| -> Option<usize> {
+    let find_body_def = |value: ValueId| -> Option<usize> {
         body_defs
             .iter()
-            .find_map(|&(id, idx)| (id == v).then_some(idx))
+            .find_map(|&(id, inst_index)| (id == value).then_some(inst_index))
     };
 
     // 4. Verify `iv_next == iv + 1` (or `1 + iv`).
@@ -684,7 +709,7 @@ fn try_analyze_header(
             };
             let const_idx = find_body_def(other)?;
             match body_insts[const_idx].kind {
-                Kind::Constant(val) if integer_constant_i64(val) == Some(1) => const_idx,
+                Kind::Constant(value) if integer_constant_i64(value) == Some(1) => const_idx,
                 Kind::InstallStaticInterrupt { .. }
                 | Kind::StaticInterrupt { .. }
                 | Kind::AccessLifecycle { .. }
@@ -908,7 +933,7 @@ fn try_analyze_header(
     //    - Map: exactly 1 element store, 0 reduction bindings.
     //    - Reduction: 0 stores, 1 reduction binding.
     let mut store_info: Option<(usize, PlaceId, PlaceAccessKind, ValueId, ClosedScalarType)> = None;
-    for (idx, inst) in body_insts.iter().enumerate() {
+    for (inst_index, inst) in body_insts.iter().enumerate() {
         match &inst.kind {
             Kind::ElementViewWrite {
                 destination,
@@ -929,7 +954,7 @@ fn try_analyze_header(
                 }
                 let ty = selector.value_type(*value)?;
                 let base = resolve_place_alias(&place_aliases, destination.place);
-                store_info = Some((idx, base, PlaceAccessKind::ElementView, *value, ty));
+                store_info = Some((inst_index, base, PlaceAccessKind::ElementView, *value, ty));
             }
             Kind::ByteSequenceWrite {
                 destination,
@@ -948,7 +973,7 @@ fn try_analyze_header(
                 }
                 let ty = selector.value_type(*value)?;
                 let base = resolve_place_alias(&place_aliases, destination.place);
-                store_info = Some((idx, base, PlaceAccessKind::ByteSequence, *value, ty));
+                store_info = Some((inst_index, base, PlaceAccessKind::ByteSequence, *value, ty));
             }
             Kind::StructuralScalarFieldStore {
                 destination,
@@ -970,8 +995,8 @@ fn try_analyze_header(
                     return None;
                 }
                 let ty = ClosedScalarType::try_from(value.scalar_type).ok()?;
-                let (w, _) = element_width_for_type(ty)?;
-                let expected_stride = 1u32 << w.byte_shift();
+                let (element_width, _) = element_width_for_type(ty)?;
+                let expected_stride = 1u32 << element_width.byte_shift();
                 let dst_place = resolve_place_alias(&place_aliases, destination.place());
                 match path.as_slice() {
                     [StructuralPathSegment::RuntimeIndex { .. }] => {
@@ -992,15 +1017,16 @@ fn try_analyze_header(
                                 }
                             })
                             .unwrap_or(PlaceAccessKind::FixedArray);
-                        store_info = Some((idx, dst_place, kind, value.value, ty));
+                        store_info = Some((inst_index, dst_place, kind, value.value, ty));
                     }
                     [StructuralPathSegment::Referent] | [] if indices.is_empty() => {
-                        let &(_, base, kind, stride) =
-                            elem_refs.iter().find(|&&(r, _, _, _)| r == dst_place)?;
+                        let &(_, base, kind, stride) = elem_refs
+                            .iter()
+                            .find(|&&(place_id, _, _, _)| place_id == dst_place)?;
                         if stride != expected_stride {
                             return None;
                         }
-                        store_info = Some((idx, base, kind, value.value, ty));
+                        store_info = Some((inst_index, base, kind, value.value, ty));
                     }
                     _ => return None,
                 }
@@ -1010,15 +1036,16 @@ fn try_analyze_header(
                     return None;
                 }
                 let ty = ClosedScalarType::try_from(value.scalar_type).ok()?;
-                let (w, _) = element_width_for_type(ty)?;
-                let expected_stride = 1u32 << w.byte_shift();
+                let (element_width, _) = element_width_for_type(ty)?;
+                let expected_stride = 1u32 << element_width.byte_shift();
                 let dst_place = resolve_place_alias(&place_aliases, *destination);
-                let &(_, base, kind, stride) =
-                    elem_refs.iter().find(|&&(r, _, _, _)| r == dst_place)?;
+                let &(_, base, kind, stride) = elem_refs
+                    .iter()
+                    .find(|&&(place_id, _, _, _)| place_id == dst_place)?;
                 if stride != expected_stride {
                     return None;
                 }
-                store_info = Some((idx, base, kind, value.value, ty));
+                store_info = Some((inst_index, base, kind, value.value, ty));
             }
             other @ (Kind::InstallStaticInterrupt { .. }
             | Kind::StaticInterrupt { .. }
@@ -1139,19 +1166,19 @@ fn try_analyze_header(
             ) {
                 return None;
             }
-            let (w, f) = element_width_for_type(*ty)?;
-            (w, f, Some(*dst_place))
+            let (element_width, is_float_type) = element_width_for_type(*ty)?;
+            (element_width, is_float_type, Some(*dst_place))
         }
         (None, Some((acc_val, _))) => {
             if !block_has_value_parameter(function, header, acc_val) {
                 return None;
             }
             let ty = selector.value_type(acc_val)?;
-            let (w, f) = element_width_for_type(ty)?;
-            if f {
+            let (element_width, is_float_type) = element_width_for_type(ty)?;
+            if is_float_type {
                 return None;
             }
-            (w, false, None)
+            (element_width, false, None)
         }
         _ => return None,
     };
@@ -1176,29 +1203,30 @@ fn try_analyze_header(
         {
             return None;
         }
-        if let Some(pos) = places.iter().position(|p| p.place == place) {
-            return Some(pos);
+        if let Some(position) = places.iter().position(|entry| entry.place == place) {
+            return Some(position);
         }
         if places.len() >= MAX_RVV_PLACES {
             return None;
         }
-        let pos = places.len();
+        let position = places.len();
         places.push(LoopPlace { place, kind });
-        Some(pos)
+        Some(position)
     };
 
-    let intern_broadcast = |broadcasts: &mut Vec<BroadcastSource>, src: BroadcastSource| -> usize {
-        if let Some(pos) = broadcasts.iter().position(|&b| b == src) {
-            return pos;
-        }
-        let pos = broadcasts.len();
-        broadcasts.push(src);
-        pos
-    };
+    let intern_broadcast =
+        |broadcasts: &mut Vec<BroadcastSource>, source: BroadcastSource| -> usize {
+            if let Some(position) = broadcasts.iter().position(|&existing| existing == source) {
+                return position;
+            }
+            let position = broadcasts.len();
+            broadcasts.push(source);
+            position
+        };
 
     #[allow(clippy::too_many_arguments)]
     fn build_expr(
-        val: ValueId,
+        value: ValueId,
         iv: ValueId,
         width: VectorElementWidth,
         is_float: bool,
@@ -1213,33 +1241,37 @@ fn try_analyze_header(
         value_to_expr: &mut Vec<(ValueId, usize)>,
         intern_broadcast: &impl Fn(&mut Vec<BroadcastSource>, BroadcastSource) -> usize,
     ) -> Option<usize> {
-        if let Some(&(_, expr_idx)) = value_to_expr.iter().find(|&&(v, _)| v == val) {
+        if let Some(&(_, expr_idx)) = value_to_expr
+            .iter()
+            .find(|&&(value_id, _)| value_id == value)
+        {
             return Some(expr_idx);
         }
-        let val_ty = selector.value_type(val)?;
+        let val_ty = selector.value_type(value)?;
         let (val_width, val_float) = element_width_for_type(val_ty)?;
         if val_width != width || val_float != is_float {
             return None;
         }
-        let Some(&(_, inst_idx)) = body_defs.iter().find(|&&(v, _)| v == val) else {
+        let Some(&(_, inst_idx)) = body_defs.iter().find(|&&(value_id, _)| value_id == value)
+        else {
             let b_src = if is_float {
-                BroadcastSource::FloatValue(val)
+                BroadcastSource::FloatValue(value)
             } else {
-                BroadcastSource::IntValue(val)
+                BroadcastSource::IntValue(value)
             };
             let b_idx = intern_broadcast(broadcasts, b_src);
             let e_idx = exprs.len();
             exprs.push(VecExpr::Broadcast {
                 broadcast_index: b_idx,
             });
-            value_to_expr.push((val, e_idx));
+            value_to_expr.push((value, e_idx));
             return Some(e_idx);
         };
         visited_insts[inst_idx] = true;
         let inst = body_insts[inst_idx];
         let expr = match &inst.kind {
-            Kind::Constant(c) => {
-                let bits = integer_constant_i64(*c)?;
+            Kind::Constant(constant) => {
+                let bits = integer_constant_i64(*constant)?;
                 let b_src = if is_float {
                     BroadcastSource::FloatConstant(bits)
                 } else {
@@ -1317,7 +1349,7 @@ fn try_analyze_header(
             | Kind::BitwiseXor { left, right }
                 if !is_float =>
             {
-                let op = match inst.kind {
+                let binary_op = match inst.kind {
                     Kind::WrappingAdd { .. } => VectorBinaryOp::Add,
                     Kind::WrappingSubtract { .. } => VectorBinaryOp::Sub,
                     Kind::WrappingMultiply { .. } => VectorBinaryOp::Mul,
@@ -1427,7 +1459,7 @@ fn try_analyze_header(
                     | Kind::BitOp { .. }
                     | Kind::Compare { .. } => unreachable!(),
                 };
-                let l = build_expr(
+                let left_expr = build_expr(
                     *left,
                     iv,
                     width,
@@ -1443,7 +1475,7 @@ fn try_analyze_header(
                     value_to_expr,
                     intern_broadcast,
                 )?;
-                let r = build_expr(
+                let right_expr = build_expr(
                     *right,
                     iv,
                     width,
@@ -1460,9 +1492,9 @@ fn try_analyze_header(
                     intern_broadcast,
                 )?;
                 VecExpr::Binary {
-                    op,
-                    left: l,
-                    right: r,
+                    op: binary_op,
+                    left: left_expr,
+                    right: right_expr,
                 }
             }
             Kind::NearestIeeeFloatArithmetic {
@@ -1470,7 +1502,7 @@ fn try_analyze_header(
                 arguments,
                 ..
             } if is_float && realization.format == IeeeFloatFormat::Binary32 => {
-                let op = match realization.operation {
+                let binary_op = match realization.operation {
                     IeeeFloatArithmeticOperation::Add => VectorBinaryOp::FloatAdd,
                     IeeeFloatArithmeticOperation::Subtract => VectorBinaryOp::FloatSub,
                     IeeeFloatArithmeticOperation::Multiply => VectorBinaryOp::FloatMul,
@@ -1498,7 +1530,7 @@ fn try_analyze_header(
                 let [left, right] = *arguments.as_slice() else {
                     return None;
                 };
-                let l = build_expr(
+                let left_expr = build_expr(
                     left,
                     iv,
                     width,
@@ -1514,7 +1546,7 @@ fn try_analyze_header(
                     value_to_expr,
                     intern_broadcast,
                 )?;
-                let r = build_expr(
+                let right_expr = build_expr(
                     right,
                     iv,
                     width,
@@ -1531,9 +1563,9 @@ fn try_analyze_header(
                     intern_broadcast,
                 )?;
                 VecExpr::Binary {
-                    op,
-                    left: l,
-                    right: r,
+                    op: binary_op,
+                    left: left_expr,
+                    right: right_expr,
                 }
             }
             Kind::InstallStaticInterrupt { .. }
@@ -1643,7 +1675,7 @@ fn try_analyze_header(
         };
         let e_idx = exprs.len();
         exprs.push(expr);
-        value_to_expr.push((val, e_idx));
+        value_to_expr.push((value, e_idx));
         Some(e_idx)
     }
 
@@ -1728,8 +1760,8 @@ fn try_analyze_header(
 
     // Fail closed if ANY unvisited instruction in `body_insts` is not pure, or if
     // any body-defined value escapes outside the loop.
-    for (idx, &visited) in visited_insts.iter().enumerate() {
-        if !visited && !is_pure_ignorable_body_inst(&body_insts[idx].kind) {
+    for (inst_index, &visited) in visited_insts.iter().enumerate() {
+        if !visited && !is_pure_ignorable_body_inst(&body_insts[inst_index].kind) {
             return None;
         }
     }
@@ -1780,12 +1812,12 @@ fn fuse_map_vmacc(exprs: &mut [VecExpr]) {
             VecExpr::Load { .. } | VecExpr::Broadcast { .. } => {}
         }
     }
-    for idx in 0..exprs.len() {
+    for expr_index in 0..exprs.len() {
         let VecExpr::Binary {
             op: VectorBinaryOp::Add,
             left,
             right,
-        } = exprs[idx]
+        } = exprs[expr_index]
         else {
             continue;
         };
@@ -1812,7 +1844,7 @@ fn fuse_map_vmacc(exprs: &mut [VecExpr]) {
             }
         };
         if let Some(fused) = try_fuse(left, right, exprs).or_else(|| try_fuse(right, left, exprs)) {
-            exprs[idx] = fused;
+            exprs[expr_index] = fused;
         }
     }
 }
@@ -1826,8 +1858,8 @@ impl Selector<'_> {
         let Terminator::Conditional { when_false, .. } = &header.terminator else {
             return Err("RVV loop header missing conditional terminator".into());
         };
-        for (idx, inst) in header.instructions.iter().enumerate() {
-            if idx == plan.compare_inst_index {
+        for (inst_index, inst) in header.instructions.iter().enumerate() {
+            if inst_index == plan.compare_inst_index {
                 continue;
             }
             self.operation(inst)?;
@@ -1867,8 +1899,8 @@ impl Selector<'_> {
             self.unary(Operation::ShiftLeft(shift), VL_BYTES_REG, Value(plan.iv));
         }
 
-        for (i, lp) in plan.places.iter().enumerate() {
-            let ptr_reg = Fixed(PTR_REGS[i]);
+        for (place_index, lp) in plan.places.iter().enumerate() {
+            let ptr_reg = Fixed(PTR_REGS[place_index]);
             let slot = self.address_of_place(lp.place, ptr_reg)?;
             match lp.kind {
                 PlaceAccessKind::ElementView => {
@@ -1909,8 +1941,8 @@ impl Selector<'_> {
             for (b_idx, b_src) in plan.broadcasts.iter().enumerate() {
                 let vdst = Register::FixedVector(broadcast_vbase + b_idx as u8);
                 match *b_src {
-                    BroadcastSource::IntValue(val) => {
-                        self.unary(Operation::VectorBroadcastInt, vdst, Value(val));
+                    BroadcastSource::IntValue(value) => {
+                        self.unary(Operation::VectorBroadcastInt, vdst, Value(value));
                     }
                     BroadcastSource::IntConstant(0) => {
                         self.unary(Operation::VectorBroadcastInt, vdst, Fixed(ZERO));
@@ -1919,8 +1951,8 @@ impl Selector<'_> {
                         self.constant(VL_BYTES_REG, bits);
                         self.unary(Operation::VectorBroadcastInt, vdst, VL_BYTES_REG);
                     }
-                    BroadcastSource::FloatValue(val) => {
-                        self.unary(Operation::VectorBroadcastFloat, vdst, Value(val));
+                    BroadcastSource::FloatValue(value) => {
+                        self.unary(Operation::VectorBroadcastFloat, vdst, Value(value));
                     }
                     BroadcastSource::FloatConstant(bits) => {
                         let src_gpr = if bits == 0 {
@@ -1964,30 +1996,34 @@ impl Selector<'_> {
         };
         let live = mark_live_exprs(&plan.exprs, &plan.output);
 
-        for (idx, expr) in plan.exprs.iter().enumerate() {
-            if !live[idx] || skip_root_mul == Some(idx) {
+        for (expr_index, expr) in plan.exprs.iter().enumerate() {
+            if !live[expr_index] || skip_root_mul == Some(expr_index) {
                 continue;
             }
             match *expr {
                 VecExpr::Broadcast { broadcast_index } => {
-                    expr_vregs[idx] = broadcast_vbase + broadcast_index as u8;
+                    expr_vregs[expr_index] = broadcast_vbase + broadcast_index as u8;
                 }
                 VecExpr::Load { place_index } => {
                     let vreg = next_temp;
                     next_temp += 1;
-                    expr_vregs[idx] = vreg;
+                    expr_vregs[expr_index] = vreg;
                     self.unary(
                         Operation::VectorLoad(plan.width),
                         Register::FixedVector(vreg),
                         Fixed(PTR_REGS[place_index]),
                     );
                 }
-                VecExpr::Binary { op, left, right } => {
+                VecExpr::Binary {
+                    op: binary_op,
+                    left,
+                    right,
+                } => {
                     let vreg = next_temp;
                     next_temp += 1;
-                    expr_vregs[idx] = vreg;
+                    expr_vregs[expr_index] = vreg;
                     self.emit(
-                        Operation::VectorBinary(op),
+                        Operation::VectorBinary(binary_op),
                         Register::FixedVector(vreg),
                         Register::FixedVector(expr_vregs[left]),
                         Register::FixedVector(expr_vregs[right]),
@@ -1999,7 +2035,7 @@ impl Selector<'_> {
                     mul_right,
                 } => {
                     let vdst = expr_vregs[acc];
-                    expr_vregs[idx] = vdst;
+                    expr_vregs[expr_index] = vdst;
                     self.emit(
                         Operation::VectorBinary(VectorBinaryOp::MultiplyAccumulate),
                         Register::FixedVector(vdst),
@@ -2049,8 +2085,8 @@ impl Selector<'_> {
             self.unary(Operation::ShiftLeft(shift), VL_BYTES_REG, VL_REG);
             VL_BYTES_REG
         };
-        for &ptr in PTR_REGS.iter().take(plan.places.len()) {
-            let ptr_reg = Fixed(ptr);
+        for &pointer_reg in PTR_REGS.iter().take(plan.places.len()) {
+            let ptr_reg = Fixed(pointer_reg);
             self.emit(Operation::Binary(Alu::Add), ptr_reg, ptr_reg, step_reg);
         }
         self.emit(Operation::Binary(Alu::Sub), REM_REG, REM_REG, VL_REG);
@@ -2125,11 +2161,11 @@ fn mark_live_exprs(exprs: &[VecExpr], output: &LoopOutput) -> Vec<bool> {
             }
         }
     }
-    for idx in (0..exprs.len()).rev() {
-        if !live[idx] {
+    for expr_index in (0..exprs.len()).rev() {
+        if !live[expr_index] {
             continue;
         }
-        match exprs[idx] {
+        match exprs[expr_index] {
             VecExpr::Binary { left, right, .. } => {
                 live[left] = true;
                 live[right] = true;
@@ -2311,27 +2347,27 @@ mod tests {
         assert!(
             !code
                 .iter()
-                .any(|i| matches!(i.operation, Operation::Constant(0)))
+                .any(|inst| matches!(inst.operation, Operation::Constant(0)))
         );
-        assert!(code.iter().any(|i| {
-            matches!(i.operation, Operation::VectorBroadcastInt) && i.left == Fixed(ZERO)
+        assert!(code.iter().any(|inst| {
+            matches!(inst.operation, Operation::VectorBroadcastInt) && inst.left == Fixed(ZERO)
         }));
-        assert!(code.iter().any(|i| {
+        assert!(code.iter().any(|inst| {
             matches!(
-                i.operation,
+                inst.operation,
                 Operation::FloatMove(FloatMoveOp::SingleFromInt)
-            ) && i.left == Fixed(ZERO)
+            ) && inst.left == Fixed(ZERO)
         }));
         // Inner E8 pointer advance must add `VL_REG` directly without copying to `VL_BYTES_REG`.
-        assert!(code.iter().any(|i| {
-            matches!(i.operation, Operation::Binary(Alu::Add))
-                && i.destination == Fixed(PTR_REGS[0])
-                && i.right == VL_REG
+        assert!(code.iter().any(|inst| {
+            matches!(inst.operation, Operation::Binary(Alu::Add))
+                && inst.destination == Fixed(PTR_REGS[0])
+                && inst.right == VL_REG
         }));
-        assert!(!code.iter().any(|i| {
-            matches!(i.operation, Operation::AddImmediate(0))
-                && i.destination == VL_BYTES_REG
-                && i.left == VL_REG
+        assert!(!code.iter().any(|inst| {
+            matches!(inst.operation, Operation::AddImmediate(0))
+                && inst.destination == VL_BYTES_REG
+                && inst.left == VL_REG
         }));
     }
 }

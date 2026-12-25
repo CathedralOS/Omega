@@ -49,20 +49,22 @@ impl KnownBits {
         }
         // Carry-in at every position is monotone in all lower operand bits.
         // Setting unknown bits to zero/one bounds the incoming carry bitwise.
-        let (lo_a, lo_b) = (self.known_ones, rhs.known_ones);
-        let (hi_a, hi_b) = (!self.known_zeros, !rhs.known_zeros);
-        let carry_lo = lo_a.wrapping_add(lo_b) ^ lo_a ^ lo_b;
-        let carry_hi = hi_a.wrapping_add(hi_b) ^ hi_a ^ hi_b;
-        let fixed = (self.known_zeros | lo_a) & (rhs.known_zeros | lo_b) & !(carry_hi ^ carry_lo);
-        let sum = lo_a.wrapping_add(lo_b);
+        let (low_left, low_right) = (self.known_ones, rhs.known_ones);
+        let (high_left, high_right) = (!self.known_zeros, !rhs.known_zeros);
+        let carry_low = low_left.wrapping_add(low_right) ^ low_left ^ low_right;
+        let carry_high = high_left.wrapping_add(high_right) ^ high_left ^ high_right;
+        let fixed = (self.known_zeros | low_left)
+            & (rhs.known_zeros | low_right)
+            & !(carry_high ^ carry_low);
+        let sum = low_left.wrapping_add(low_right);
         Self {
             known_zeros: !sum & fixed,
             known_ones: sum & fixed,
         }
     }
 
-    fn binary(self, op: ShiftedAluOp, rhs: Self) -> Self {
-        match op {
+    fn binary(self, operation: ShiftedAluOp, rhs: Self) -> Self {
+        match operation {
             ShiftedAluOp::Add => self.add(rhs),
             ShiftedAluOp::Subtract => Self::default(),
             ShiftedAluOp::BitwiseAnd => Self {
@@ -82,19 +84,19 @@ impl KnownBits {
         }
     }
 
-    fn shifted(self, dir: ShiftDirection, s: u8) -> Self {
+    fn shifted(self, dir: ShiftDirection, shift: u8) -> Self {
         match dir {
             ShiftDirection::Left => Self {
-                known_zeros: !(!self.known_zeros << s),
-                known_ones: self.known_ones << s,
+                known_zeros: !(!self.known_zeros << shift),
+                known_ones: self.known_ones << shift,
             },
             ShiftDirection::RightUnsigned => Self {
-                known_zeros: !(!self.known_zeros >> s),
-                known_ones: self.known_ones >> s,
+                known_zeros: !(!self.known_zeros >> shift),
+                known_ones: self.known_ones >> shift,
             },
             ShiftDirection::RightSigned => Self {
-                known_zeros: ((self.known_zeros as i64) >> s) as u64,
-                known_ones: ((self.known_ones as i64) >> s) as u64,
+                known_zeros: ((self.known_zeros as i64) >> shift) as u64,
+                known_ones: ((self.known_ones as i64) >> shift) as u64,
             },
         }
     }
@@ -103,28 +105,38 @@ impl KnownBits {
         let get = |id| get(id).sanitize();
         match node {
             ENode::Const(value) => Self::constant(value),
-            ENode::Add(a, b) => get(a).add(get(b)),
-            ENode::AddImm(a, imm) => get(a).add(Self::constant(i64::from(imm) as u64)),
-            ENode::And(a, b) => get(a).binary(ShiftedAluOp::BitwiseAnd, get(b)),
-            ENode::Or(a, b) => get(a).binary(ShiftedAluOp::BitwiseOr, get(b)),
-            ENode::Xor(a, b) => get(a).binary(ShiftedAluOp::BitwiseXor, get(b)),
-            ENode::Not(a) => Self {
-                known_zeros: get(a).known_ones,
-                known_ones: get(a).known_zeros,
+            ENode::Add(left, right) => get(left).add(get(right)),
+            ENode::AddImm(operand, immediate) => {
+                get(operand).add(Self::constant(i64::from(immediate) as u64))
+            }
+            ENode::And(left, right) => get(left).binary(ShiftedAluOp::BitwiseAnd, get(right)),
+            ENode::Or(left, right) => get(left).binary(ShiftedAluOp::BitwiseOr, get(right)),
+            ENode::Xor(left, right) => get(left).binary(ShiftedAluOp::BitwiseXor, get(right)),
+            ENode::Not(operand) => Self {
+                known_zeros: get(operand).known_ones,
+                known_ones: get(operand).known_zeros,
             },
-            ENode::ShlImm(a, s) if s < 64 => get(a).shifted(ShiftDirection::Left, s),
-            ENode::ShrUImm(a, s) if s < 64 => get(a).shifted(ShiftDirection::RightUnsigned, s),
-            ENode::ShrSImm(a, s) if s < 64 => get(a).shifted(ShiftDirection::RightSigned, s),
+            ENode::ShlImm(operand, shift) if shift < 64 => {
+                get(operand).shifted(ShiftDirection::Left, shift)
+            }
+            ENode::ShrUImm(operand, shift) if shift < 64 => {
+                get(operand).shifted(ShiftDirection::RightUnsigned, shift)
+            }
+            ENode::ShrSImm(operand, shift) if shift < 64 => {
+                get(operand).shifted(ShiftDirection::RightSigned, shift)
+            }
             ENode::AddShiftedLeft { base, index, shift } if (1..=63).contains(&shift) => {
                 get(base).add(get(index).shifted(ShiftDirection::Left, shift))
             }
             ENode::ShiftedAlu {
-                op,
+                op: operation,
                 dir,
                 lhs,
                 rhs,
                 shift,
-            } if (1..=63).contains(&shift) => get(lhs).binary(op, get(rhs).shifted(dir, shift)),
+            } if (1..=63).contains(&shift) => {
+                get(lhs).binary(operation, get(rhs).shifted(dir, shift))
+            }
             ENode::ExtractBits(input, shift, width)
                 if super::egraph::valid_extract(shift, width) =>
             {
@@ -135,11 +147,13 @@ impl KnownBits {
                     known_ones: (source.known_ones >> shift) & mask,
                 }
             }
-            ENode::AndMask(a, w) | ENode::Zext(a, w) if node.valid_projection_width() => {
-                let mask = u64::MAX >> (64 - w);
+            ENode::AndMask(operand, width) | ENode::Zext(operand, width)
+                if node.valid_projection_width() =>
+            {
+                let mask = u64::MAX >> (64 - width);
                 Self {
-                    known_zeros: get(a).known_zeros | !mask,
-                    known_ones: get(a).known_ones & mask,
+                    known_zeros: get(operand).known_zeros | !mask,
+                    known_ones: get(operand).known_ones & mask,
                 }
             }
             ENode::MaterializeBool(_) => Self {
@@ -247,10 +261,10 @@ pub(super) fn collect_with_scratch(
         let get = |id| facts[eg.find_const(id).0 as usize];
         let mut result = eg
             .value_range(class)
-            .and_then(|r| {
+            .and_then(|range| {
                 Some(KnownBits::from_bounds(
-                    u64::try_from(r.min).ok()?,
-                    u64::try_from(r.max).ok()?,
+                    u64::try_from(range.min).ok()?,
+                    u64::try_from(range.max).ok()?,
                 ))
             })
             .unwrap_or_default();
@@ -276,15 +290,19 @@ fn collect_identities(
     equivs: &mut Vec<(EClassId, ENode)>,
     unions: &mut Vec<(EClassId, EClassId)>,
 ) {
-    if let ENode::And(a, b) | ENode::Or(a, b) | ENode::Xor(a, b) | ENode::Add(a, b) = node {
-        let (left, right) = (get(a).sanitize(), get(b).sanitize());
-        for (operand, x, y) in [(a, left, right), (b, right, left)] {
+    if let ENode::And(left_id, right_id)
+    | ENode::Or(left_id, right_id)
+    | ENode::Xor(left_id, right_id)
+    | ENode::Add(left_id, right_id) = node
+    {
+        let (left, right) = (get(left_id).sanitize(), get(right_id).sanitize());
+        for (operand, first, second) in [(left_id, left, right), (right_id, right, left)] {
             let identity = if matches!(node, ENode::And(..)) {
-                !x.known_zeros & !y.known_ones == 0
+                !first.known_zeros & !second.known_ones == 0
             } else if matches!(node, ENode::Or(..)) {
-                !y.known_zeros & !x.known_ones == 0
+                !second.known_zeros & !first.known_ones == 0
             } else {
-                y.known_zeros == u64::MAX
+                second.known_zeros == u64::MAX
             };
             if identity {
                 unions.push((class, operand));
@@ -294,14 +312,14 @@ fn collect_identities(
         if matches!(node, ENode::Add(..) | ENode::Xor(..))
             && left.known_zeros | right.known_zeros == u64::MAX
         {
-            equivs.push((class, ENode::Or(a, b)));
+            equivs.push((class, ENode::Or(left_id, right_id)));
         }
-    } else if let ENode::AndMask(a, w) | ENode::Zext(a, w) = node
+    } else if let ENode::AndMask(operand, width) | ENode::Zext(operand, width) = node
         && node.valid_projection_width()
-        && w < 64
-        && !get(a).sanitize().known_zeros >> w == 0
+        && width < 64
+        && !get(operand).sanitize().known_zeros >> width == 0
     {
-        unions.push((class, a))
+        unions.push((class, operand))
     }
 }
 
@@ -346,31 +364,31 @@ mod tests {
 
     #[test]
     fn crossing_a_byte_boundary_preserves_both_possible_high_bits() {
-        let mut eg = AeGraph::with_capacity(8);
-        let x = eg.add(ENode::External(VirtualRegisterId(0)));
-        eg.refine_value_range(x, ValueRange::new(128, 300).unwrap());
-        for node in [ENode::AndMask(x, 8), ENode::Zext(x, 8)] {
-            let byte = eg.add(node);
-            assert_eq!(eg.value_range(byte), ValueRange::new(0, 255));
-            let high_bit = eg.add(ENode::ShrUImm(byte, 7));
+        let mut graph = AeGraph::with_capacity(8);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        graph.refine_value_range(input, ValueRange::new(128, 300).unwrap());
+        for node in [ENode::AndMask(input, 8), ENode::Zext(input, 8)] {
+            let byte = graph.add(node);
+            assert_eq!(graph.value_range(byte), ValueRange::new(0, 255));
+            let high_bit = graph.add(ENode::ShrUImm(byte, 7));
             let mut equivs = Vec::new();
-            collect(&eg, &mut equivs, &mut Vec::new());
+            collect(&graph, &mut equivs, &mut Vec::new());
             assert!(!equivs.iter().any(|&(class, _)| class == high_bit));
         }
     }
 
     #[test]
     fn shift_mask_chain_preserves_live_bits_and_folds_zero() {
-        let mut eg = AeGraph::with_capacity(12);
-        let x = eg.add(ENode::External(VirtualRegisterId(0)));
-        let shifted = eg.add(ENode::ShlImm(x, 8));
-        let high = eg.add(ENode::Const(!0xff));
-        let redundant = eg.add(ENode::And(shifted, high));
-        let live = eg.add(ENode::AndMask(redundant, 9));
-        let zero = eg.add(ENode::AndMask(live, 8));
+        let mut graph = AeGraph::with_capacity(12);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let shifted = graph.add(ENode::ShlImm(input, 8));
+        let high = graph.add(ENode::Const(!0xff));
+        let redundant = graph.add(ENode::And(shifted, high));
+        let live = graph.add(ENode::AndMask(redundant, 9));
+        let zero = graph.add(ENode::AndMask(live, 8));
         let mut equivs = Vec::new();
         let mut unions = Vec::new();
-        collect(&eg, &mut equivs, &mut unions);
+        collect(&graph, &mut equivs, &mut unions);
         assert!(unions.contains(&(redundant, shifted)));
         assert!(!unions.iter().any(|&(class, _)| class == live));
         assert!(!equivs.iter().any(|&(class, _)| class == live));
@@ -385,46 +403,46 @@ mod tests {
             target::Architecture::X86_64,
         )
         .unwrap();
-        super::super::rewrites::saturate(&mut eg, rows.rewrite_caps(&[], None), 4);
-        assert_eq!(eg.find_const(redundant), eg.find_const(shifted));
-        assert_ne!(eg.find_const(live), eg.find_const(shifted));
-        assert_eq!(eg.const_val(zero), Some(0));
+        super::super::rewrites::saturate(&mut graph, rows.rewrite_caps(&[], None), 4);
+        assert_eq!(graph.find_const(redundant), graph.find_const(shifted));
+        assert_ne!(graph.find_const(live), graph.find_const(shifted));
+        assert_eq!(graph.const_val(zero), Some(0));
     }
 
     #[test]
     fn disjoint_fields_admit_or_but_overlapping_fields_can_carry() {
-        let mut eg = AeGraph::with_capacity(12);
-        let x = eg.add(ENode::External(VirtualRegisterId(0)));
-        let y = eg.add(ENode::External(VirtualRegisterId(1)));
-        eg.refine_value_range(y, ValueRange::new(0, 255).unwrap());
-        let hi = eg.add(ENode::ShlImm(x, 8));
-        let sum = eg.add(ENode::Add(hi, y));
-        let xor = eg.add(ENode::Xor(hi, y));
-        let overlap = eg.add(ENode::Add(x, y));
+        let mut graph = AeGraph::with_capacity(12);
+        let first = graph.add(ENode::External(VirtualRegisterId(0)));
+        let second = graph.add(ENode::External(VirtualRegisterId(1)));
+        graph.refine_value_range(second, ValueRange::new(0, 255).unwrap());
+        let high_bits = graph.add(ENode::ShlImm(first, 8));
+        let sum = graph.add(ENode::Add(high_bits, second));
+        let xor = graph.add(ENode::Xor(high_bits, second));
+        let overlap = graph.add(ENode::Add(first, second));
         let mut equivs = Vec::new();
-        collect(&eg, &mut equivs, &mut Vec::new());
+        collect(&graph, &mut equivs, &mut Vec::new());
         for class in [sum, xor] {
-            assert!(equivs.iter().any(|&(c, node)| c == class
-                && matches!(node,ENode::Or(a,b) if (a,b)==(hi,y) || (a,b)==(y,hi))));
+            assert!(equivs.iter().any(|&(candidate, node)| candidate == class
+                && matches!(node, ENode::Or(left, right) if (left, right) == (high_bits, second) || (left, right) == (second, high_bits))));
         }
         assert!(!equivs.iter().any(|&(class, _)| class == overlap));
     }
 
     #[test]
     fn known_one_and_zero_operands_eliminate_only_identities() {
-        let mut eg = AeGraph::with_capacity(12);
-        let x = eg.add(ENode::External(VirtualRegisterId(0)));
-        let one = eg.add(ENode::Const(1));
-        let odd = eg.add(ENode::Or(x, one));
-        let redundant = eg.add(ENode::Or(odd, one));
-        let flip = eg.add(ENode::Xor(odd, one));
-        let zero = eg.add(ENode::AndMask(flip, 1));
-        let identity = eg.add(ENode::Xor(x, zero));
+        let mut graph = AeGraph::with_capacity(12);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let one = graph.add(ENode::Const(1));
+        let odd = graph.add(ENode::Or(input, one));
+        let redundant = graph.add(ENode::Or(odd, one));
+        let flip = graph.add(ENode::Xor(odd, one));
+        let zero = graph.add(ENode::AndMask(flip, 1));
+        let identity = graph.add(ENode::Xor(input, zero));
         let mut unions = Vec::new();
-        collect(&eg, &mut Vec::new(), &mut unions);
+        collect(&graph, &mut Vec::new(), &mut unions);
         assert!(unions.contains(&(redundant, odd)));
-        assert!(unions.contains(&(identity, x)));
-        assert!(!unions.iter().any(|&(c, _)| c == flip));
+        assert!(unions.contains(&(identity, input)));
+        assert!(!unions.iter().any(|&(candidate, _)| candidate == flip));
     }
 
     #[test]
@@ -449,10 +467,10 @@ mod tests {
 
     #[test]
     fn shifts_preserve_unknown_sign_and_extension_clears_high_bits() {
-        let x = EClassId(0);
+        let input = EClassId(0);
         let unknown = |_| KnownBits::default();
         assert_eq!(
-            KnownBits::transfer(ENode::ShrSImm(x, 63), unknown),
+            KnownBits::transfer(ENode::ShrSImm(input, 63), unknown),
             KnownBits::default()
         );
         let negative = |_| KnownBits {
@@ -460,15 +478,15 @@ mod tests {
             known_zeros: 0,
         };
         assert_eq!(
-            KnownBits::transfer(ENode::ShrSImm(x, 63), negative),
+            KnownBits::transfer(ENode::ShrSImm(input, 63), negative),
             KnownBits::constant(u64::MAX)
         );
         assert_eq!(
-            KnownBits::transfer(ENode::ShrUImm(x, 63), negative),
+            KnownBits::transfer(ENode::ShrUImm(input, 63), negative),
             KnownBits::constant(1)
         );
         assert_eq!(
-            KnownBits::transfer(ENode::Zext(x, 8), negative),
+            KnownBits::transfer(ENode::Zext(input, 8), negative),
             KnownBits {
                 known_zeros: !255,
                 known_ones: 0
@@ -480,19 +498,19 @@ mod tests {
     fn fused_shifted_operands_keep_the_same_known_bits() {
         use selected_instructions::{ShiftDirection as Dir, ShiftedAluOp as Op};
 
-        let a = EClassId(0);
-        let b = EClassId(1);
-        let fused = |op, dir, shift| ENode::ShiftedAlu {
-            op,
+        let first = EClassId(0);
+        let second = EClassId(1);
+        let fused = |operation, dir, shift| ENode::ShiftedAlu {
+            op: operation,
             dir,
-            lhs: a,
-            rhs: b,
+            lhs: first,
+            rhs: second,
             shift,
         };
         // AArch64 selects this form before the graph sees the two operators.
         let intersect = |max| {
             KnownBits::transfer(fused(Op::BitwiseAnd, Dir::Left, 8), |id| {
-                KnownBits::from_bounds(0, if id == a { max } else { 255 })
+                KnownBits::from_bounds(0, if id == first { max } else { 255 })
             })
         };
         assert_eq!(intersect(255), KnownBits::constant(0));
@@ -500,28 +518,31 @@ mod tests {
 
         let left = KnownBits::from_bounds(32, 63);
         let right = KnownBits::from_bounds(u64::MAX - 255, u64::MAX);
-        let input = |id| if id == a { left } else { right };
+        let input = |id| if id == first { left } else { right };
         for shift in [1, 8, 31, 63] {
             for (dir, separate) in [
-                (Dir::Left, ENode::ShlImm(b, shift)),
-                (Dir::RightUnsigned, ENode::ShrUImm(b, shift)),
-                (Dir::RightSigned, ENode::ShrSImm(b, shift)),
+                (Dir::Left, ENode::ShlImm(second, shift)),
+                (Dir::RightUnsigned, ENode::ShrUImm(second, shift)),
+                (Dir::RightSigned, ENode::ShrSImm(second, shift)),
             ] {
                 let shifted = KnownBits::transfer(separate, input);
-                for (op, node) in [
-                    (Op::Add, ENode::Add(a, b)),
-                    (Op::Subtract, ENode::Sub(a, b)),
-                    (Op::BitwiseAnd, ENode::And(a, b)),
-                    (Op::BitwiseOr, ENode::Or(a, b)),
-                    (Op::BitwiseXor, ENode::Xor(a, b)),
+                for (operation, node) in [
+                    (Op::Add, ENode::Add(first, second)),
+                    (Op::Subtract, ENode::Sub(first, second)),
+                    (Op::BitwiseAnd, ENode::And(first, second)),
+                    (Op::BitwiseOr, ENode::Or(first, second)),
+                    (Op::BitwiseXor, ENode::Xor(first, second)),
                 ] {
                     let expected =
-                        KnownBits::transfer(node, |id| if id == a { left } else { shifted });
-                    assert_eq!(KnownBits::transfer(fused(op, dir, shift), input), expected);
-                    if dir == Dir::Left && op == Op::Add {
+                        KnownBits::transfer(node, |id| if id == first { left } else { shifted });
+                    assert_eq!(
+                        KnownBits::transfer(fused(operation, dir, shift), input),
+                        expected
+                    );
+                    if dir == Dir::Left && operation == Op::Add {
                         let add = ENode::AddShiftedLeft {
-                            base: a,
-                            index: b,
+                            base: first,
+                            index: second,
                             shift,
                         };
                         assert_eq!(KnownBits::transfer(add, input), expected);
@@ -537,29 +558,33 @@ mod tests {
 
     #[test]
     fn carry_facts_match_all_concrete_three_bit_additions() {
-        for za in 0..8u64 {
-            for oa in (0..8).filter(|v| v & za == 0) {
-                for zb in 0..8u64 {
-                    for ob in (0..8).filter(|v| v & zb == 0) {
-                        let a = KnownBits {
-                            known_zeros: !7 | za,
-                            known_ones: oa,
+        for zeros_left in 0..8u64 {
+            for ones_left in (0..8).filter(|value| value & zeros_left == 0) {
+                for zeros_right in 0..8u64 {
+                    for ones_right in (0..8).filter(|value| value & zeros_right == 0) {
+                        let left_bits = KnownBits {
+                            known_zeros: !7 | zeros_left,
+                            known_ones: ones_left,
                         };
-                        let b = KnownBits {
-                            known_zeros: !7 | zb,
-                            known_ones: ob,
+                        let right_bits = KnownBits {
+                            known_zeros: !7 | zeros_right,
+                            known_ones: ones_right,
                         };
                         let mut exact = KnownBits {
                             known_zeros: u64::MAX,
                             known_ones: u64::MAX,
                         };
-                        for x in (0..8).filter(|x| x & za == 0 && x & oa == oa) {
-                            for y in (0..8).filter(|y| y & zb == 0 && y & ob == ob) {
-                                exact.known_zeros &= !(x + y);
-                                exact.known_ones &= x + y;
+                        for left_value in (0..8).filter(|value| {
+                            value & zeros_left == 0 && value & ones_left == ones_left
+                        }) {
+                            for right_value in (0..8).filter(|value| {
+                                value & zeros_right == 0 && value & ones_right == ones_right
+                            }) {
+                                exact.known_zeros &= !(left_value + right_value);
+                                exact.known_ones &= left_value + right_value;
                             }
                         }
-                        assert_eq!(a.add(b), exact);
+                        assert_eq!(left_bits.add(right_bits), exact);
                     }
                 }
             }
@@ -572,24 +597,24 @@ mod tests {
 
     #[test]
     fn complementary_proofs_from_equivalent_nodes_reach_parents() {
-        let mut eg = AeGraph::with_capacity(8);
-        let x = eg.add(ENode::External(VirtualRegisterId(0)));
-        let one = eg.add(ENode::Const(1));
-        let even = eg.add(ENode::ShlImm(x, 1));
-        let odd = eg.add(ENode::Sub(even, one));
-        let low = eg.add(ENode::AndMask(odd, 8));
+        let mut graph = AeGraph::with_capacity(8);
+        let input = graph.add(ENode::External(VirtualRegisterId(0)));
+        let one = graph.add(ENode::Const(1));
+        let even = graph.add(ENode::ShlImm(input, 1));
+        let odd = graph.add(ENode::Sub(even, one));
+        let low = graph.add(ENode::AndMask(odd, 8));
         // (2*x - 1) & 255 == (((2*x - 1) & 254) | 1).
-        let mask = eg.add(ENode::Const(254));
-        let y = eg.add(ENode::And(odd, mask));
-        assert!(eg.add_equivalent(low, ENode::Or(y, one)));
-        let shifted = eg.add(ENode::ShrUImm(low, 8));
-        let parity = eg.add(ENode::AndMask(low, 1));
-        let vec_zero = eg.add(ENode::VecZero);
+        let mask = graph.add(ENode::Const(254));
+        let masked_even = graph.add(ENode::And(odd, mask));
+        assert!(graph.add_equivalent(low, ENode::Or(masked_even, one)));
+        let shifted = graph.add(ENode::ShrUImm(low, 8));
+        let parity = graph.add(ENode::AndMask(low, 1));
+        let vec_zero = graph.add(ENode::VecZero);
         let mut equivs = Vec::new();
-        collect(&eg, &mut equivs, &mut Vec::new());
+        collect(&graph, &mut equivs, &mut Vec::new());
         assert!(equivs.contains(&(shifted, ENode::Const(0))));
         assert!(equivs.contains(&(parity, ENode::Const(1))));
-        assert!(!equivs.iter().any(|&(c, _)| c == vec_zero));
+        assert!(!equivs.iter().any(|&(candidate, _)| candidate == vec_zero));
     }
 
     #[test]
@@ -603,41 +628,41 @@ mod tests {
         assert_eq!(broken.add(KnownBits::constant(1)), KnownBits::default());
         assert_eq!(KnownBits::constant(1).add(broken), KnownBits::default());
 
-        let mut eg = AeGraph::with_capacity(16);
-        let x = eg.add(ENode::External(VirtualRegisterId(0)));
-        let y = eg.add(ENode::External(VirtualRegisterId(1)));
-        let z = eg.add(ENode::External(VirtualRegisterId(2)));
-        let one = eg.add(ENode::Const(1));
+        let mut graph = AeGraph::with_capacity(16);
+        let first = graph.add(ENode::External(VirtualRegisterId(0)));
+        let second = graph.add(ENode::External(VirtualRegisterId(1)));
+        let third = graph.add(ENode::External(VirtualRegisterId(2)));
+        let one = graph.add(ENode::Const(1));
 
         // Positive twin: (z << 1) & 1 has all bits known zero, so Add(y, clean_zero) == y.
-        let clean_even = eg.add(ENode::ShlImm(z, 1));
-        let clean_zero = eg.add(ENode::AndMask(clean_even, 1));
-        let clean_add = eg.add(ENode::Add(y, clean_zero));
+        let clean_even = graph.add(ENode::ShlImm(third, 1));
+        let clean_zero = graph.add(ENode::AndMask(clean_even, 1));
+        let clean_add = graph.add(ENode::Add(second, clean_zero));
 
         // Negative twin: (x << 1) & 1 says all bits are 0 while equivalent Or(x, 1) says bit 0 is 1.
-        let even = eg.add(ENode::ShlImm(x, 1));
-        let contradiction = eg.add(ENode::AndMask(even, 1));
-        assert!(eg.add_equivalent(contradiction, ENode::Or(x, one)));
-        let bad_add = eg.add(ENode::Add(y, contradiction));
-        let bad_xor = eg.add(ENode::Xor(y, contradiction));
-        let bad_and = eg.add(ENode::And(contradiction, y));
-        let bad_or = eg.add(ENode::Or(y, contradiction));
-        let bad_mask = eg.add(ENode::AndMask(contradiction, 8));
+        let even = graph.add(ENode::ShlImm(first, 1));
+        let contradiction = graph.add(ENode::AndMask(even, 1));
+        assert!(graph.add_equivalent(contradiction, ENode::Or(first, one)));
+        let bad_add = graph.add(ENode::Add(second, contradiction));
+        let bad_xor = graph.add(ENode::Xor(second, contradiction));
+        let bad_and = graph.add(ENode::And(contradiction, second));
+        let bad_or = graph.add(ENode::Or(second, contradiction));
+        let bad_mask = graph.add(ENode::AndMask(contradiction, 8));
 
         let mut equivs = Vec::new();
         let mut unions = Vec::new();
-        collect(&eg, &mut equivs, &mut unions);
+        collect(&graph, &mut equivs, &mut unions);
 
         assert!(equivs.contains(&(clean_zero, ENode::Const(0))));
-        assert!(unions.contains(&(clean_add, y)));
+        assert!(unions.contains(&(clean_add, second)));
 
         for class in [contradiction, bad_add, bad_xor, bad_and, bad_or, bad_mask] {
             assert!(
-                !equivs.iter().any(|&(c, _)| c == class),
+                !equivs.iter().any(|&(candidate, _)| candidate == class),
                 "unexpected equiv for contradictory class {class:?}: {equivs:?}"
             );
             assert!(
-                !unions.iter().any(|&(c, _)| c == class),
+                !unions.iter().any(|&(candidate, _)| candidate == class),
                 "unexpected union for contradictory class {class:?}: {unions:?}"
             );
         }

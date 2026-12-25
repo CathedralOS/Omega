@@ -13,17 +13,17 @@ use selected_instructions::{
 };
 use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
 
-const fn f_two(double: bool, op: u32, vd: u8, vn: u8, vm: u8) -> u32 {
+const fn f_two(double: bool, opcode: u32, vd: u8, vn: u8, vm: u8) -> u32 {
     0x1e20_0800
         | ((double as u32) << 22)
         | ((vm as u32) << 16)
-        | (op << 12)
+        | (opcode << 12)
         | ((vn as u32) << 5)
         | vd as u32
 }
 
-const fn f_one(double: bool, op: u32, vd: u8, vn: u8) -> u32 {
-    0x1e20_4000 | ((double as u32) << 22) | (op << 15) | ((vn as u32) << 5) | vd as u32
+const fn f_one(double: bool, opcode: u32, vd: u8, vn: u8) -> u32 {
+    0x1e20_4000 | ((double as u32) << 22) | (opcode << 15) | ((vn as u32) << 5) | vd as u32
 }
 
 const fn fcsel(double: bool, vd: u8, vn: u8, vm: u8, cond: u8) -> u32 {
@@ -134,16 +134,16 @@ fn encode(
             };
             let lhs = resolve_float64(physical, lhs_v)?;
             let rhs = resolve_float64(physical, rhs_v)?;
-            let dst = resolve_float64(physical, dst_v)?;
+            let destination = resolve_float64(physical, dst_v)?;
             let double = !form.is_binary32();
             let mut words = enc::WordBuf::<2>::new();
             match form.operation {
-                Op::Multiply => words.push(f_two(double, 0b0000, dst, lhs, rhs)),
-                Op::Divide => words.push(f_two(double, 0b0001, dst, lhs, rhs)),
-                Op::Add => words.push(f_two(double, 0b0010, dst, lhs, rhs)),
-                Op::Subtract => words.push(f_two(double, 0b0011, dst, lhs, rhs)),
+                Op::Multiply => words.push(f_two(double, 0b0000, destination, lhs, rhs)),
+                Op::Divide => words.push(f_two(double, 0b0001, destination, lhs, rhs)),
+                Op::Add => words.push(f_two(double, 0b0010, destination, lhs, rhs)),
+                Op::Subtract => words.push(f_two(double, 0b0011, destination, lhs, rhs)),
                 Op::Minimum | Op::Maximum => {
-                    let (a, b) = if form.operation == Op::Minimum {
+                    let (first, second) = if form.operation == Op::Minimum {
                         (rhs, lhs)
                     } else {
                         (lhs, rhs)
@@ -153,7 +153,10 @@ fn encode(
                     // Condition `gt` (`0xc`) is true iff `a > b` (false on NaN
                     // or equal including `+0.0 == -0.0`), matching IEEE min/max
                     // right-operand tie-breaking.
-                    words.extend_slice(&[fcmp(double, a, b), fcsel(double, dst, lhs, rhs, 0xc)]);
+                    words.extend_slice(&[
+                        fcmp(double, first, second),
+                        fcsel(double, destination, lhs, rhs, 0xc),
+                    ]);
                 }
                 Op::DirectedBinary { .. }
                 | Op::DirectedSquareRoot { .. }
@@ -198,16 +201,16 @@ fn encode(
             let &[src_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let src = resolve_float64(physical, src_v)?;
-            let dst = resolve_float64(physical, dst_v)?;
+            let source = resolve_float64(physical, src_v)?;
+            let destination = resolve_float64(physical, dst_v)?;
             let double = !form.is_binary32();
             let word = match form.operation {
-                Op::SquareRoot => f_one(double, 0b00_0011, dst, src),
+                Op::SquareRoot => f_one(double, 0b00_0011, destination, source),
                 Op::ConvertFormat => f_one(
                     !double,
                     if double { 0b00_0101 } else { 0b00_0100 },
-                    dst,
-                    src,
+                    destination,
+                    source,
                 ),
                 Op::DirectedBinary { .. }
                 | Op::DirectedSquareRoot { .. }
@@ -257,7 +260,7 @@ fn encode(
             };
             let lhs = resolve_float64(physical, lhs_v)?;
             let rhs = resolve_float64(physical, rhs_v)?;
-            let dst = resolve_gpr64(physical, dst_v)?;
+            let destination = resolve_gpr64(physical, dst_v)?;
             let Op::Compare(cmp) = form.operation else {
                 return Err(Error::EncodedFormMismatch);
             };
@@ -273,7 +276,7 @@ fn encode(
                 Rel::GreaterOrEqual => 0xa,
             };
             let double = !form.is_binary32();
-            let words = [fcmp(double, lhs, rhs), cset(dst, cond)];
+            let words = [fcmp(double, lhs, rhs), cset(destination, cond)];
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
             encoded.implicit_unit_uses = named_units("fpcr");
             encoded.implicit_unit_clobbers = named_units("nzcv");

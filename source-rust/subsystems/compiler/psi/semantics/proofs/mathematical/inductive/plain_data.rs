@@ -673,18 +673,18 @@ impl PlainData {
             declaration: data,
             levels: Vec::new(),
         });
-        let f = self.build_all_f(arena, data, ty);
-        let constant = self.build_all_const(arena, data, ty, f);
-        Some(hedberg(arena, ty, f, constant))
+        let endomap = self.build_all_f(arena, data, ty);
+        let constant = self.build_all_const(arena, data, ty, endomap);
+        Some(hedberg(arena, ty, endomap, constant))
     }
 
     /// Derives `f : Π (x y: D). Id D x y -> Id D x y` by structural induction on `x`.
     fn build_all_f(&self, arena: &mut TermArena, data: u32, ty: TermHandle) -> TermHandle {
         // Motive `λx: D. (y: D) -> Id D x y -> Id D x y`
         let motive = {
-            let x = variable(arena, 1);
-            let y = variable(arena, 0);
-            let eq = id_term(arena, ty, x, y);
+            let subject = variable(arena, 1);
+            let right_value = variable(arena, 0);
+            let eq = id_term(arena, ty, subject, right_value);
             let eq_1 = shift(arena, eq, 0, 1);
             let arrow = pi(arena, eq, eq_1);
             let pi_y = pi(arena, ty, arrow);
@@ -697,10 +697,13 @@ impl PlainData {
             let fx = self.build_fx(arena, data, ty, case, arity, x_val);
             branches.push(self.branch(arena, data, motive, case, fx));
         }
-        let x = variable(arena, 0);
+        let subject = variable(arena, 0);
         let motive_1 = shift(arena, motive, 0, 1);
-        let branches_1: Vec<_> = branches.iter().map(|&b| shift(arena, b, 0, 1)).collect();
-        let body = self.induct(arena, data, motive_1, &branches_1, x);
+        let branches_1: Vec<_> = branches
+            .iter()
+            .map(|&branch| shift(arena, branch, 0, 1))
+            .collect();
+        let body = self.induct(arena, data, motive_1, &branches_1, subject);
         lambda(arena, ty, body)
     }
 
@@ -740,10 +743,13 @@ impl PlainData {
             let cx = self.build_cx(arena, data, ty, f, case, arity, x_val);
             branches.push(self.branch(arena, data, motive, case, cx));
         }
-        let x = variable(arena, 0);
+        let subject = variable(arena, 0);
         let motive_1 = shift(arena, motive, 0, 1);
-        let branches_1: Vec<_> = branches.iter().map(|&b| shift(arena, b, 0, 1)).collect();
-        let body = self.induct(arena, data, motive_1, &branches_1, x);
+        let branches_1: Vec<_> = branches
+            .iter()
+            .map(|&branch| shift(arena, branch, 0, 1))
+            .collect();
+        let body = self.induct(arena, data, motive_1, &branches_1, subject);
         lambda(arena, ty, body)
     }
 
@@ -772,27 +778,27 @@ impl PlainData {
             let y_here = self.case_value(arena, data, other, 0);
             let eq_xy = id_term(arena, ty, x_here, y_here);
             let body = if other != case {
-                let p = variable(arena, 0);
-                lambda(arena, eq_xy, p)
+                let path_proof = variable(arena, 0);
+                lambda(arena, eq_xy, path_proof)
             } else if arity == 0 {
-                let r = arena.insert(Term::Refl { ty, value: x_here });
-                lambda(arena, eq_xy, r)
+                let refl_proof = arena.insert(Term::Refl { ty, value: x_here });
+                lambda(arena, eq_xy, refl_proof)
             } else {
-                let d = inner_depth + 1;
-                let x_p = shift(arena, x_val, 0, d);
+                let depth = inner_depth + 1;
+                let x_p = shift(arena, x_val, 0, depth);
                 let y_p = self.case_value(arena, data, other, 1);
-                let p = variable(arena, 0);
+                let path_proof = variable(arena, 0);
                 let mut xs = Vec::with_capacity(arity as usize);
                 let mut ys = Vec::with_capacity(arity as usize);
                 let mut rs = Vec::with_capacity(arity as usize);
                 for field in 0..arity {
-                    let x_j = self.field(arena, case, field, d);
+                    let x_j = self.field(arena, case, field, depth);
                     let y_j = self.field(arena, other, field, 1);
                     let proj_j = self.projection(arena, data, ty, case, field, x_j);
-                    let p_j = ap(arena, ty, ty, proj_j, x_p, y_p, p);
+                    let p_j = ap(arena, ty, ty, proj_j, x_p, y_p, path_proof);
                     // `ih_j` directly has type `(y: D) -> Id D x_j y -> Id D x_j y`.
                     let ih_j = self
-                        .hypothesis(arena, case, field, d)
+                        .hypothesis(arena, case, field, depth)
                         .expect("every field holds the data");
                     let r_j = arena.apply_arguments(ih_j, &[y_j, p_j]);
                     xs.push(x_j);
@@ -808,13 +814,13 @@ impl PlainData {
             };
             inner_branches.push(self.branch(arena, data, inner_motive, other, body));
         }
-        let y = variable(arena, 0);
+        let subject = variable(arena, 0);
         let m1 = shift(arena, inner_motive, 0, 1);
         let bs1: Vec<_> = inner_branches
             .iter()
-            .map(|&b| shift(arena, b, 0, 1))
+            .map(|&branch| shift(arena, branch, 0, 1))
             .collect();
-        let body = self.induct(arena, data, m1, &bs1, y);
+        let body = self.induct(arena, data, m1, &bs1, subject);
         lambda(arena, ty, body)
     }
 
@@ -858,29 +864,29 @@ impl PlainData {
                 let x_2 = shift(arena, x_here, 0, 2);
                 let y_2 = shift(arena, y_here, 0, 2);
                 let eq_2 = id_term(arena, ty, x_2, y_2);
-                let p = variable(arena, 1);
-                let q = variable(arena, 0);
-                let goal = id_term(arena, eq_2, p, q);
-                let bot = self.disjoint_constructors(arena, data, ty, case, x_2, y_2, p);
+                let left_path = variable(arena, 1);
+                let right_path = variable(arena, 0);
+                let goal = id_term(arena, eq_2, left_path, right_path);
+                let bot = self.disjoint_constructors(arena, data, ty, case, x_2, y_2, left_path);
                 let proof = apply(arena, bot, goal);
                 let inner = lambda(arena, eq_xy_1, proof);
                 lambda(arena, eq_xy, inner)
             } else if arity == 0 {
-                let r = arena.insert(Term::Refl { ty, value: x_here });
+                let refl_proof = arena.insert(Term::Refl { ty, value: x_here });
                 let proof = arena.insert(Term::Refl {
                     ty: eq_xy,
-                    value: r,
+                    value: refl_proof,
                 });
                 let proof = shift(arena, proof, 0, 2);
                 let inner = lambda(arena, eq_xy_1, proof);
                 lambda(arena, eq_xy, inner)
             } else {
-                let d = inner_depth + 2;
-                let x_pq = shift(arena, x_val, 0, d);
+                let depth = inner_depth + 2;
+                let x_pq = shift(arena, x_val, 0, depth);
                 let y_pq = self.case_value(arena, data, other, 2);
-                let p = variable(arena, 1);
-                let q = variable(arena, 0);
-                let f_here = shift(arena, f, 0, 2 * arity + d);
+                let left_path = variable(arena, 1);
+                let right_path = variable(arena, 0);
+                let f_here = shift(arena, f, 0, 2 * arity + depth);
                 let mut xs = Vec::with_capacity(arity as usize);
                 let mut ys = Vec::with_capacity(arity as usize);
                 let mut eq_tys = Vec::with_capacity(arity as usize);
@@ -888,14 +894,14 @@ impl PlainData {
                 let mut r_qs = Vec::with_capacity(arity as usize);
                 let mut cs = Vec::with_capacity(arity as usize);
                 for field in 0..arity {
-                    let x_j = self.field(arena, case, field, d);
+                    let x_j = self.field(arena, case, field, depth);
                     let y_j = self.field(arena, other, field, 2);
                     let proj_j = self.projection(arena, data, ty, case, field, x_j);
-                    let p_j = ap(arena, ty, ty, proj_j, x_pq, y_pq, p);
-                    let q_j = ap(arena, ty, ty, proj_j, x_pq, y_pq, q);
+                    let p_j = ap(arena, ty, ty, proj_j, x_pq, y_pq, left_path);
+                    let q_j = ap(arena, ty, ty, proj_j, x_pq, y_pq, right_path);
                     // `ih_j` directly has type `(y: D) -> (p q: Id D x_j y) -> Id (Id D x_j y) (f x_j y p) (f x_j y q)`.
                     let ih_j = self
-                        .hypothesis(arena, case, field, d)
+                        .hypothesis(arena, case, field, depth)
                         .expect("every field holds the data");
                     let r_pj = arena.apply_arguments(f_here, &[x_j, y_j, p_j]);
                     let r_qj = arena.apply_arguments(f_here, &[x_j, y_j, q_j]);
@@ -912,31 +918,40 @@ impl PlainData {
                     levels: Vec::new(),
                 });
                 let result_eq_ty = id_term(arena, ty, x_pq, y_pq);
-                let g = {
-                    let k = arity;
-                    let xs_k: Vec<_> = xs.iter().map(|&t| shift(arena, t, 0, k)).collect();
-                    let ys_k: Vec<_> = ys.iter().map(|&t| shift(arena, t, 0, k)).collect();
-                    let rs_k: Vec<_> = (0..k).map(|j| variable(arena, k - 1 - j)).collect();
+                let congr_fn = {
+                    let arity_count = arity;
+                    let xs_k: Vec<_> = xs
+                        .iter()
+                        .map(|&term| shift(arena, term, 0, arity_count))
+                        .collect();
+                    let ys_k: Vec<_> = ys
+                        .iter()
+                        .map(|&term| shift(arena, term, 0, arity_count))
+                        .collect();
+                    let rs_k: Vec<_> = (0..arity_count)
+                        .map(|field_index| variable(arena, arity_count - 1 - field_index))
+                        .collect();
                     let mut body = congr_many(arena, ty, ty, constructor, &xs_k, &ys_k, &rs_k);
-                    for j in (0..k as usize).rev() {
-                        let dom = shift(arena, eq_tys[j], 0, j as u32);
+                    for field_index in (0..arity_count as usize).rev() {
+                        let dom = shift(arena, eq_tys[field_index], 0, field_index as u32);
                         body = lambda(arena, dom, body);
                     }
                     body
                 };
-                let proof = congr_many_typed(arena, &eq_tys, result_eq_ty, g, &r_ps, &r_qs, &cs);
+                let proof =
+                    congr_many_typed(arena, &eq_tys, result_eq_ty, congr_fn, &r_ps, &r_qs, &cs);
                 let inner = lambda(arena, eq_xy_1, proof);
                 lambda(arena, eq_xy, inner)
             };
             inner_branches.push(self.branch(arena, data, inner_motive, other, body));
         }
-        let y = variable(arena, 0);
+        let subject = variable(arena, 0);
         let m1 = shift(arena, inner_motive, 0, 1);
         let bs1: Vec<_> = inner_branches
             .iter()
-            .map(|&b| shift(arena, b, 0, 1))
+            .map(|&branch| shift(arena, branch, 0, 1))
             .collect();
-        let body = self.induct(arena, data, m1, &bs1, y);
+        let body = self.induct(arena, data, m1, &bs1, subject);
         lambda(arena, ty, body)
     }
 
@@ -952,16 +967,19 @@ impl PlainData {
     ) -> TermHandle {
         let motive = lambda(arena, ty, ty);
         let mut branches = Vec::with_capacity(self.cases());
-        for c in 0..self.cases() {
-            let body = if c == case {
-                self.field(arena, c, field, 0)
+        for case_index in 0..self.cases() {
+            let body = if case_index == case {
+                self.field(arena, case_index, field, 0)
             } else {
-                shift(arena, default, 0, 2 * self.arity(c))
+                shift(arena, default, 0, 2 * self.arity(case_index))
             };
-            branches.push(self.branch(arena, data, motive, c, body));
+            branches.push(self.branch(arena, data, motive, case_index, body));
         }
         let subject = variable(arena, 0);
-        let bs1: Vec<_> = branches.iter().map(|&b| shift(arena, b, 0, 1)).collect();
+        let bs1: Vec<_> = branches
+            .iter()
+            .map(|&branch| shift(arena, branch, 0, 1))
+            .collect();
         let body = self.induct(arena, data, motive, &bs1, subject);
         lambda(arena, ty, body)
     }
@@ -998,9 +1016,9 @@ impl PlainData {
         };
         let disc_motive = lambda(arena, ty, type1);
         let mut disc_branches = Vec::with_capacity(self.cases());
-        for c in 0..self.cases() {
-            let body = if c == case { unit1 } else { empty1 };
-            disc_branches.push(self.branch(arena, data, disc_motive, c, body));
+        for case_index in 0..self.cases() {
+            let body = if case_index == case { unit1 } else { empty1 };
+            disc_branches.push(self.branch(arena, data, disc_motive, case_index, body));
         }
         let disc = {
             let subject = variable(arena, 0);
@@ -1019,8 +1037,8 @@ impl PlainData {
             let y0 = variable(arena, 0);
             let eq = id_term(arena, ty, x_1, y0);
             let y1 = variable(arena, 1);
-            let res = apply(arena, disc, y1);
-            let inner = lambda(arena, eq, res);
+            let result = apply(arena, disc, y1);
+            let inner = lambda(arena, eq, result);
             lambda(arena, ty, inner)
         };
         arena.insert(Term::IdElim {
@@ -1116,8 +1134,8 @@ impl GenericPlainData {
 
     /// The block's declarations when its former has index `first`.
     pub fn declarations(&self, arena: &mut TermArena, first: u32) -> Vec<Declaration> {
-        let n = self.parameters;
-        let levels: Vec<_> = (0..n).map(Level::Parameter).collect();
+        let param_count = self.parameters;
+        let levels: Vec<_> = (0..param_count).map(Level::Parameter).collect();
         let universes: Vec<_> = levels
             .iter()
             .map(|level| arena.insert(Term::Sort(Sort::Type(level.clone()))))
@@ -1138,8 +1156,8 @@ impl GenericPlainData {
                 declaration: first,
                 levels: levels.clone(),
             });
-            let parameters: Vec<_> = (0..n)
-                .map(|position| variable(arena, inner + n - 1 - position))
+            let parameters: Vec<_> = (0..param_count)
+                .map(|position| variable(arena, inner + param_count - 1 - position))
                 .collect();
             arena.apply_arguments(data, &parameters)
         };
@@ -1154,7 +1172,7 @@ impl GenericPlainData {
                         match *field {
                             GenericPlainField::Recursive => at_parameters(arena, before),
                             GenericPlainField::Parameter(position) => {
-                                variable(arena, before + n - 1 - position)
+                                variable(arena, before + param_count - 1 - position)
                             }
                             GenericPlainField::Closed(ty) => ty,
                         }
@@ -1170,7 +1188,14 @@ impl GenericPlainData {
                 ty
             })
             .collect();
-        declare_inductive_family(arena, first, n, n, former, &constructor_types)
+        declare_inductive_family(
+            arena,
+            first,
+            param_count,
+            param_count,
+            former,
+            &constructor_types,
+        )
     }
 
     /// The application of the block whose former has index `generic` to the
@@ -1412,30 +1437,36 @@ fn congr_many_typed(
     debug_assert_eq!(arg_tys.len(), lefts.len());
     debug_assert_eq!(lefts.len(), rights.len());
     debug_assert_eq!(lefts.len(), proofs.len());
-    let mut acc: Option<TermHandle> = None;
+    let mut accumulated: Option<TermHandle> = None;
     let start = arena.apply_arguments(func, lefts);
     let mut current_args = lefts.to_vec();
-    for i in 0..lefts.len() {
+    for arg_index in 0..lefts.len() {
         let mut step_args: Vec<TermHandle> = current_args
             .iter()
-            .map(|&a| shift(arena, a, 0, 1))
+            .map(|&arg_term| shift(arena, arg_term, 0, 1))
             .collect();
-        step_args[i] = variable(arena, 0);
+        step_args[arg_index] = variable(arena, 0);
         let func_1 = shift(arena, func, 0, 1);
         let step_body = arena.apply_arguments(func_1, &step_args);
-        let step_fn = lambda(arena, arg_tys[i], step_body);
+        let step_fn = lambda(arena, arg_tys[arg_index], step_body);
         let step = ap(
-            arena, arg_tys[i], ret_ty, step_fn, lefts[i], rights[i], proofs[i],
+            arena,
+            arg_tys[arg_index],
+            ret_ty,
+            step_fn,
+            lefts[arg_index],
+            rights[arg_index],
+            proofs[arg_index],
         );
         let mid = arena.apply_arguments(func, &current_args);
-        current_args[i] = rights[i];
+        current_args[arg_index] = rights[arg_index];
         let next = arena.apply_arguments(func, &current_args);
-        acc = Some(match acc {
+        accumulated = Some(match accumulated {
             None => step,
             Some(prev) => id_trans(arena, ret_ty, start, mid, next, prev, step),
         });
     }
-    acc.unwrap_or_else(|| {
+    accumulated.unwrap_or_else(|| {
         arena.insert(Term::Refl {
             ty: ret_ty,
             value: start,
@@ -1451,13 +1482,13 @@ fn hedberg(
     f: TermHandle,
     constant: TermHandle,
 ) -> TermHandle {
-    let x = variable(arena, 3);
-    let y = variable(arena, 2);
-    let p = variable(arena, 1);
-    let q = variable(arena, 0);
+    let left_value = variable(arena, 3);
+    let right_value = variable(arena, 2);
+    let left_path = variable(arena, 1);
+    let right_path = variable(arena, 0);
     let f_4 = shift(arena, f, 0, 4);
     let c_4 = shift(arena, constant, 0, 4);
-    let eq_xy = id_term(arena, ty, x, y);
+    let eq_xy = id_term(arena, ty, left_value, right_value);
 
     let left_inv = |arena: &mut TermArena, path: TermHandle| {
         let x_1 = variable(arena, 4);
@@ -1476,28 +1507,50 @@ fn hedberg(
         let goal = id_term(arena, eq_xp_2, lhs, p_prime);
         let inner = lambda(arena, eq_xp, goal);
         let motive = lambda(arena, ty, inner);
-        let refl_x = arena.insert(Term::Refl { ty, value: x });
-        let fxx0 = arena.apply_arguments(f_4, &[x, x, refl_x]);
-        let base = id_cancel_left(arena, ty, x, x, fxx0);
+        let refl_x = arena.insert(Term::Refl {
+            ty,
+            value: left_value,
+        });
+        let fxx0 = arena.apply_arguments(f_4, &[left_value, left_value, refl_x]);
+        let base = id_cancel_left(arena, ty, left_value, left_value, fxx0);
         arena.insert(Term::IdElim {
             motive,
             base,
-            endpoint: y,
+            endpoint: right_value,
             proof: path,
         })
     };
 
-    let refl_x = arena.insert(Term::Refl { ty, value: x });
-    let fxx = arena.apply_arguments(f_4, &[x, x, refl_x]);
-    let sym_fxx = id_sym(arena, ty, x, x, fxx);
-    let fxyp = arena.apply_arguments(f_4, &[x, y, p]);
-    let fxyq = arena.apply_arguments(f_4, &[x, y, q]);
-    let lhs_p = id_trans(arena, ty, x, x, y, sym_fxx, fxyp);
-    let lhs_q = id_trans(arena, ty, x, x, y, sym_fxx, fxyq);
+    let refl_x = arena.insert(Term::Refl {
+        ty,
+        value: left_value,
+    });
+    let fxx = arena.apply_arguments(f_4, &[left_value, left_value, refl_x]);
+    let sym_fxx = id_sym(arena, ty, left_value, left_value, fxx);
+    let fxyp = arena.apply_arguments(f_4, &[left_value, right_value, left_path]);
+    let fxyq = arena.apply_arguments(f_4, &[left_value, right_value, right_path]);
+    let lhs_p = id_trans(
+        arena,
+        ty,
+        left_value,
+        left_value,
+        right_value,
+        sym_fxx,
+        fxyp,
+    );
+    let lhs_q = id_trans(
+        arena,
+        ty,
+        left_value,
+        left_value,
+        right_value,
+        sym_fxx,
+        fxyq,
+    );
 
-    let inv_p = left_inv(arena, p);
-    let step1 = id_sym(arena, eq_xy, lhs_p, p, inv_p);
-    let const_pq = arena.apply_arguments(c_4, &[x, y, p, q]);
+    let inv_p = left_inv(arena, left_path);
+    let step1 = id_sym(arena, eq_xy, lhs_p, left_path, inv_p);
+    let const_pq = arena.apply_arguments(c_4, &[left_value, right_value, left_path, right_path]);
     let prepend = {
         let x_1 = variable(arena, 4);
         let y_1 = variable(arena, 3);
@@ -1507,9 +1560,9 @@ fn hedberg(
         lambda(arena, eq_xy, body)
     };
     let step2 = ap(arena, eq_xy, eq_xy, prepend, fxyp, fxyq, const_pq);
-    let step3 = left_inv(arena, q);
-    let step23 = id_trans(arena, eq_xy, lhs_p, lhs_q, q, step2, step3);
-    let body = id_trans(arena, eq_xy, p, lhs_p, q, step1, step23);
+    let step3 = left_inv(arena, right_path);
+    let step23 = id_trans(arena, eq_xy, lhs_p, lhs_q, right_path, step2, step3);
+    let body = id_trans(arena, eq_xy, left_path, lhs_p, right_path, step1, step23);
 
     let v1 = variable(arena, 1);
     let v0 = variable(arena, 0);

@@ -220,7 +220,7 @@ pub fn address_origin(
     let type_index = std::cell::OnceCell::new();
     trace_address(
         value,
-        |v| terminal_definition(machine, v),
+        |current_value| terminal_definition(machine, current_value),
         |callee| {
             let body = module.machine(callee)?;
             let results = body
@@ -232,9 +232,12 @@ pub fn address_origin(
                 })
                 .collect();
             Some(AddressReturnBody::new(
-                body.parameters.iter().map(|p| p.id).collect(),
+                body.parameters
+                    .iter()
+                    .map(|parameter| parameter.id)
+                    .collect(),
                 results,
-                |v| terminal_definition(body, v),
+                |current_value| terminal_definition(body, current_value),
                 |source, at| {
                     if source.path.is_empty() {
                         ReturnedStorage::classify(
@@ -268,7 +271,7 @@ fn terminal_home(
         .structural_parameters
         .iter()
         .enumerate()
-        .find(|(_, p)| p.place == place)
+        .find(|(_, parameter)| parameter.place == place)
     {
         return StorageHome::Formal(ordinal, formal.access, formal.structural_type);
     }

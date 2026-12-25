@@ -84,7 +84,12 @@ fn ordered_blocks_csr(
         if start > end || end > out_targets.len() {
             return None;
         }
-        pending.extend(out_targets[start..end].iter().rev().map(|&t| (t, false)));
+        pending.extend(
+            out_targets[start..end]
+                .iter()
+                .rev()
+                .map(|&target_block| (target_block, false)),
+        );
     }
     if postorder.len() != block_count {
         return None;

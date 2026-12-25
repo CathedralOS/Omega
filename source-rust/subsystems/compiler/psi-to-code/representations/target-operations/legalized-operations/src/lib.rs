@@ -168,7 +168,7 @@ impl LegalizedOperationPlan {
                 .scalar_functions
                 .binary_search_by_key(&self.entry, |function| function.machine)
                 .ok()
-                .map(|pos| &self.scalar_functions[pos]);
+                .map(|function_position| &self.scalar_functions[function_position]);
         }
         self.scalar_functions
             .iter()

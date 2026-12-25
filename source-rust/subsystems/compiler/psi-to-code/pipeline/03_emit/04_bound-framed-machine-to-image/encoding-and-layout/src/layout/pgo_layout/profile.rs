@@ -27,9 +27,9 @@ pub(crate) struct PgoProfileParseError {
 }
 
 impl std::fmt::Display for PgoProfileParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
-            f,
+            formatter,
             "invalid PGO profile at line {}: {}",
             self.line, self.message
         )
@@ -45,7 +45,7 @@ fn finalize_sorted_last_wins<K: Ord, V>(entries: &mut Vec<(K, V)>) {
         return;
     }
     if !entries.is_sorted_by_key(|(key, _)| key) {
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
     }
     let mut write = 0usize;
     let len = entries.len();
@@ -83,11 +83,11 @@ impl PgoBlockProfile {
     pub(crate) fn record_edge(
         &mut self,
         machine: MachineId,
-        src: SelectedBlockId,
-        dst: SelectedBlockId,
+        source: SelectedBlockId,
+        destination: SelectedBlockId,
         count: u64,
     ) {
-        let key = (machine.get(), src.0, dst.0);
+        let key = (machine.get(), source.0, destination.0);
         if let Some((last_key, last_count)) = self.edges.last_mut() {
             if key > *last_key {
                 self.edges.push((key, count));
@@ -105,25 +105,25 @@ impl PgoBlockProfile {
             .edges
             .binary_search_by_key(&key, |&(entry_key, _)| entry_key)
         {
-            Ok(pos) => self.edges[pos].1 = count,
-            Err(pos) => self.edges.insert(pos, (key, count)),
+            Ok(position) => self.edges[position].1 = count,
+            Err(position) => self.edges.insert(position, (key, count)),
         }
     }
 
     pub(crate) fn edge_count(
         &self,
         machine: MachineId,
-        src: SelectedBlockId,
-        dst: SelectedBlockId,
+        source: SelectedBlockId,
+        destination: SelectedBlockId,
     ) -> Option<u64> {
         if self.edges.is_empty() {
             return None;
         }
-        let key = (machine.get(), src.0, dst.0);
+        let key = (machine.get(), source.0, destination.0);
         self.edges
             .binary_search_by_key(&key, |&(entry_key, _)| entry_key)
             .ok()
-            .map(|pos| self.edges[pos].1)
+            .map(|position| self.edges[position].1)
     }
 
     /// Load an empirical PGO profile from `OMEGA_PGO_PROFILE` when set.
@@ -164,14 +164,14 @@ impl PgoBlockProfile {
             return parse_json_profile(trimmed);
         }
         let mut profile = Self::empty();
-        for (idx, raw_line) in text.lines().enumerate() {
-            let line_no = idx + 1;
+        for (line_index, raw_line) in text.lines().enumerate() {
+            let line_no = line_index + 1;
             let line = strip_comment(raw_line).trim();
             if line.is_empty() {
                 continue;
             }
-            let (machine, src, dst, count) = parse_text_record(line, line_no)?;
-            profile.edges.push(((machine, src, dst), count));
+            let (machine, source, destination, count) = parse_text_record(line, line_no)?;
+            profile.edges.push(((machine, source, destination), count));
         }
         finalize_sorted_last_wins(&mut profile.edges);
         Ok(profile)
@@ -222,7 +222,7 @@ fn parse_text_record(
     line: &str,
     line_no: usize,
 ) -> Result<(u64, u32, u32, u64), PgoProfileParseError> {
-    let err = |message| PgoProfileParseError {
+    let make_error = |message| PgoProfileParseError {
         line: line_no,
         message,
     };
@@ -235,79 +235,83 @@ fn parse_text_record(
         let machine = machine_str
             .trim()
             .parse::<u64>()
-            .map_err(|_| err("invalid machine id"))?;
-        let src = src_str
+            .map_err(|_| make_error("invalid machine id"))?;
+        let source = src_str
             .trim()
             .parse::<u32>()
-            .map_err(|_| err("invalid source block id"))?;
-        let dst = dst_str
+            .map_err(|_| make_error("invalid source block id"))?;
+        let destination = dst_str
             .trim()
             .parse::<u32>()
-            .map_err(|_| err("invalid destination block id"))?;
+            .map_err(|_| make_error("invalid destination block id"))?;
         let count = count_str
             .trim()
             .parse::<u64>()
-            .map_err(|_| err("invalid edge count"))?;
-        return Ok((machine, src, dst, count));
+            .map_err(|_| make_error("invalid edge count"))?;
+        return Ok((machine, source, destination, count));
     }
 
     // Format: `machine=<m> src=<s> dst=<d> count=<c>`
     if line.contains('=') {
         let mut machine = None;
-        let mut src = None;
-        let mut dst = None;
+        let mut source = None;
+        let mut destination = None;
         let mut count = None;
-        for token in line.split(|c: char| c.is_whitespace() || c == ',') {
+        for token in line.split(|character: char| character.is_whitespace() || character == ',') {
             if token.is_empty() {
                 continue;
             }
-            let (key, val) = token
+            let (key, value) = token
                 .split_once('=')
-                .ok_or_else(|| err("expected key=value token"))?;
+                .ok_or_else(|| make_error("expected key=value token"))?;
             match key.trim() {
                 "machine" | "machine_id" => {
                     machine = Some(
-                        val.trim()
+                        value
+                            .trim()
                             .parse::<u64>()
-                            .map_err(|_| err("invalid machine id"))?,
+                            .map_err(|_| make_error("invalid machine id"))?,
                     );
                 }
                 "src" | "src_block" => {
-                    src = Some(
-                        val.trim()
+                    source = Some(
+                        value
+                            .trim()
                             .parse::<u32>()
-                            .map_err(|_| err("invalid source block id"))?,
+                            .map_err(|_| make_error("invalid source block id"))?,
                     );
                 }
                 "dst" | "dst_block" => {
-                    dst = Some(
-                        val.trim()
+                    destination = Some(
+                        value
+                            .trim()
                             .parse::<u32>()
-                            .map_err(|_| err("invalid destination block id"))?,
+                            .map_err(|_| make_error("invalid destination block id"))?,
                     );
                 }
                 "count" | "weight" => {
                     count = Some(
-                        val.trim()
+                        value
+                            .trim()
                             .parse::<u64>()
-                            .map_err(|_| err("invalid edge count"))?,
+                            .map_err(|_| make_error("invalid edge count"))?,
                     );
                 }
-                _ => return Err(err("unknown key in profile record")),
+                _ => return Err(make_error("unknown key in profile record")),
             }
         }
         return Ok((
-            machine.ok_or_else(|| err("missing machine field"))?,
-            src.ok_or_else(|| err("missing src field"))?,
-            dst.ok_or_else(|| err("missing dst field"))?,
-            count.ok_or_else(|| err("missing count field"))?,
+            machine.ok_or_else(|| make_error("missing machine field"))?,
+            source.ok_or_else(|| make_error("missing src field"))?,
+            destination.ok_or_else(|| make_error("missing dst field"))?,
+            count.ok_or_else(|| make_error("missing count field"))?,
         ));
     }
 
     // Format: `<machine> <src> <dst> <count>` (whitespace or comma separated)
     let mut parts = line
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty());
+        .split(|character: char| character.is_whitespace() || character == ',')
+        .filter(|part| !part.is_empty());
     let (Some(machine_str), Some(src_str), Some(dst_str), Some(count_str), None) = (
         parts.next(),
         parts.next(),
@@ -315,141 +319,148 @@ fn parse_text_record(
         parts.next(),
         parts.next(),
     ) else {
-        return Err(err("expected 4 fields: <machine> <src> <dst> <count>"));
+        return Err(make_error(
+            "expected 4 fields: <machine> <src> <dst> <count>",
+        ));
     };
     let machine = machine_str
         .parse::<u64>()
-        .map_err(|_| err("invalid machine id"))?;
-    let src = src_str
+        .map_err(|_| make_error("invalid machine id"))?;
+    let source = src_str
         .parse::<u32>()
-        .map_err(|_| err("invalid source block id"))?;
-    let dst = dst_str
+        .map_err(|_| make_error("invalid source block id"))?;
+    let destination = dst_str
         .parse::<u32>()
-        .map_err(|_| err("invalid destination block id"))?;
+        .map_err(|_| make_error("invalid destination block id"))?;
     let count = count_str
         .parse::<u64>()
-        .map_err(|_| err("invalid edge count"))?;
-    Ok((machine, src, dst, count))
+        .map_err(|_| make_error("invalid edge count"))?;
+    Ok((machine, source, destination, count))
 }
 
 fn parse_json_profile(text: &str) -> Result<PgoBlockProfile, PgoProfileParseError> {
-    let err = |message| PgoProfileParseError { line: 1, message };
+    let make_error = |message| PgoProfileParseError { line: 1, message };
     let bytes = text.as_bytes();
-    let mut pos = 0usize;
-    let skip_ws = |pos: &mut usize| {
-        while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
-            *pos += 1;
+    let mut position = 0usize;
+    let skip_ws = |position: &mut usize| {
+        while *position < bytes.len() && bytes[*position].is_ascii_whitespace() {
+            *position += 1;
         }
     };
-    let expect_byte = |pos: &mut usize, expected: u8| -> Result<(), PgoProfileParseError> {
-        skip_ws(pos);
-        if bytes.get(*pos) == Some(&expected) {
-            *pos += 1;
+    let expect_byte = |position: &mut usize, expected: u8| -> Result<(), PgoProfileParseError> {
+        skip_ws(position);
+        if bytes.get(*position) == Some(&expected) {
+            *position += 1;
             Ok(())
         } else {
-            Err(err("unexpected JSON token"))
+            Err(make_error("unexpected JSON token"))
         }
     };
-    let parse_string = |pos: &mut usize| -> Result<&str, PgoProfileParseError> {
-        expect_byte(pos, b'"')?;
-        let start = *pos;
-        while *pos < bytes.len() && bytes[*pos] != b'"' {
-            if bytes[*pos] == b'\\' {
-                return Err(err("escaped strings are not supported in PGO JSON"));
+    let parse_string = |position: &mut usize| -> Result<&str, PgoProfileParseError> {
+        expect_byte(position, b'"')?;
+        let start = *position;
+        while *position < bytes.len() && bytes[*position] != b'"' {
+            if bytes[*position] == b'\\' {
+                return Err(make_error("escaped strings are not supported in PGO JSON"));
             }
-            *pos += 1;
+            *position += 1;
         }
-        if *pos >= bytes.len() {
-            return Err(err("unterminated JSON string"));
+        if *position >= bytes.len() {
+            return Err(make_error("unterminated JSON string"));
         }
-        let s = &text[start..*pos];
-        *pos += 1;
-        Ok(s)
+        let parsed = &text[start..*position];
+        *position += 1;
+        Ok(parsed)
     };
-    let parse_u64 = |pos: &mut usize| -> Result<u64, PgoProfileParseError> {
-        skip_ws(pos);
-        let start = *pos;
-        while *pos < bytes.len() && bytes[*pos].is_ascii_digit() {
-            *pos += 1;
+    let parse_u64 = |position: &mut usize| -> Result<u64, PgoProfileParseError> {
+        skip_ws(position);
+        let start = *position;
+        while *position < bytes.len() && bytes[*position].is_ascii_digit() {
+            *position += 1;
         }
-        if *pos == start {
-            return Err(err("expected unsigned integer in JSON"));
+        if *position == start {
+            return Err(make_error("expected unsigned integer in JSON"));
         }
-        text[start..*pos]
+        text[start..*position]
             .parse::<u64>()
-            .map_err(|_| err("integer overflow in JSON"))
+            .map_err(|_| make_error("integer overflow in JSON"))
     };
 
-    skip_ws(&mut pos);
-    let wrapped = bytes.get(pos) == Some(&b'{');
+    skip_ws(&mut position);
+    let wrapped = bytes.get(position) == Some(&b'{');
     if wrapped {
-        pos += 1;
-        let key = parse_string(&mut pos)?;
+        position += 1;
+        let key = parse_string(&mut position)?;
         if key != "edges" {
-            return Err(err("expected top-level \"edges\" key"));
+            return Err(make_error("expected top-level \"edges\" key"));
         }
-        expect_byte(&mut pos, b':')?;
+        expect_byte(&mut position, b':')?;
     }
-    expect_byte(&mut pos, b'[')?;
+    expect_byte(&mut position, b'[')?;
     let mut profile = PgoBlockProfile::empty();
-    skip_ws(&mut pos);
-    if bytes.get(pos) != Some(&b']') {
+    skip_ws(&mut position);
+    if bytes.get(position) != Some(&b']') {
         loop {
-            expect_byte(&mut pos, b'{')?;
+            expect_byte(&mut position, b'{')?;
             let mut machine = None;
-            let mut src = None;
-            let mut dst = None;
+            let mut source = None;
+            let mut destination = None;
             let mut count = None;
-            skip_ws(&mut pos);
-            if bytes.get(pos) != Some(&b'}') {
+            skip_ws(&mut position);
+            if bytes.get(position) != Some(&b'}') {
                 loop {
-                    let key = parse_string(&mut pos)?;
-                    expect_byte(&mut pos, b':')?;
-                    let val = parse_u64(&mut pos)?;
+                    let key = parse_string(&mut position)?;
+                    expect_byte(&mut position, b':')?;
+                    let value = parse_u64(&mut position)?;
                     match key {
-                        "machine" | "machine_id" => machine = Some(val),
+                        "machine" | "machine_id" => machine = Some(value),
                         "src" | "src_block" => {
-                            src = Some(
-                                u32::try_from(val).map_err(|_| err("src block id out of range"))?,
+                            source = Some(
+                                u32::try_from(value)
+                                    .map_err(|_| make_error("src block id out of range"))?,
                             );
                         }
                         "dst" | "dst_block" => {
-                            dst = Some(
-                                u32::try_from(val).map_err(|_| err("dst block id out of range"))?,
+                            destination = Some(
+                                u32::try_from(value)
+                                    .map_err(|_| make_error("dst block id out of range"))?,
                             );
                         }
-                        "count" | "weight" => count = Some(val),
-                        _ => return Err(err("unknown JSON field in edge object")),
+                        "count" | "weight" => count = Some(value),
+                        _ => return Err(make_error("unknown JSON field in edge object")),
                     }
-                    skip_ws(&mut pos);
-                    if bytes.get(pos) == Some(&b',') {
-                        pos += 1;
+                    skip_ws(&mut position);
+                    if bytes.get(position) == Some(&b',') {
+                        position += 1;
                     } else {
                         break;
                     }
                 }
             }
-            expect_byte(&mut pos, b'}')?;
-            let m = machine.ok_or_else(|| err("missing \"machine\" field"))?;
-            let s = src.ok_or_else(|| err("missing \"src\" field"))?;
-            let d = dst.ok_or_else(|| err("missing \"dst\" field"))?;
-            let c = count.ok_or_else(|| err("missing \"count\" field"))?;
-            profile.edges.push(((m, s, d), c));
-            skip_ws(&mut pos);
-            if bytes.get(pos) == Some(&b',') {
-                pos += 1;
+            expect_byte(&mut position, b'}')?;
+            let machine_id = machine.ok_or_else(|| make_error("missing \"machine\" field"))?;
+            let source_block = source.ok_or_else(|| make_error("missing \"src\" field"))?;
+            let destination_block =
+                destination.ok_or_else(|| make_error("missing \"dst\" field"))?;
+            let edge_count = count.ok_or_else(|| make_error("missing \"count\" field"))?;
+            profile
+                .edges
+                .push(((machine_id, source_block, destination_block), edge_count));
+            skip_ws(&mut position);
+            if bytes.get(position) == Some(&b',') {
+                position += 1;
             } else {
                 break;
             }
         }
     }
-    expect_byte(&mut pos, b']')?;
+    expect_byte(&mut position, b']')?;
     if wrapped {
-        expect_byte(&mut pos, b'}')?;
+        expect_byte(&mut position, b'}')?;
     }
-    skip_ws(&mut pos);
-    if pos != bytes.len() {
-        return Err(err("trailing characters after JSON profile"));
+    skip_ws(&mut position);
+    if position != bytes.len() {
+        return Err(make_error("trailing characters after JSON profile"));
     }
     finalize_sorted_last_wins(&mut profile.edges);
     Ok(profile)
@@ -507,13 +518,13 @@ pub(crate) struct StaticBranchWeights<'a> {
 
 impl StaticBranchWeights<'_> {
     #[inline]
-    pub(crate) fn edge_weight(&self, src: usize, dst: usize) -> u64 {
-        if src >= self.in_loop.len() || dst >= self.is_cold.len() {
+    pub(crate) fn edge_weight(&self, source: usize, destination: usize) -> u64 {
+        if source >= self.in_loop.len() || destination >= self.is_cold.len() {
             return WEIGHT_WARM;
         }
-        if self.is_cold[dst] {
+        if self.is_cold[destination] {
             WEIGHT_COLD
-        } else if self.in_loop[src] && self.in_loop[dst] {
+        } else if self.in_loop[source] && self.in_loop[destination] {
             WEIGHT_HOT
         } else {
             WEIGHT_WARM
@@ -560,13 +571,13 @@ pub(crate) fn analyze_static_into<'a>(
                 .blocks
                 .binary_search_by_key(&id, |block| block.block)
                 .ok()
-                .map(|pos| pos as u32)
+                .map(|position| position as u32)
         } else {
             scratch
                 .block_index
-                .binary_search_by_key(&id, |(bid, _)| *bid)
+                .binary_search_by_key(&id, |(block_id, _)| *block_id)
                 .ok()
-                .map(|pos| scratch.block_index[pos].1)
+                .map(|position| scratch.block_index[position].1)
         }
     };
 
@@ -576,11 +587,11 @@ pub(crate) fn analyze_static_into<'a>(
     scratch.succ_targets.clear();
     let mut any_directly_cold = false;
 
-    for (src, block) in fragment.blocks.iter().enumerate() {
+    for (source, block) in fragment.blocks.iter().enumerate() {
         let mut terminated = false;
         for row in &block.instructions {
-            if src > 0 && is_cold_control(&row.control) {
-                is_cold[src] = true;
+            if source > 0 && is_cold_control(&row.control) {
+                is_cold[source] = true;
                 any_directly_cold = true;
             }
             if is_exiting_control(&row.control) {
@@ -590,8 +601,8 @@ pub(crate) fn analyze_static_into<'a>(
                 terminated = true;
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
-                        if let Some(dst) = index_of(jump.target_block) {
-                            scratch.succ_targets.push(dst);
+                        if let Some(destination) = index_of(jump.target_block) {
+                            scratch.succ_targets.push(destination);
                         }
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
@@ -605,8 +616,8 @@ pub(crate) fn analyze_static_into<'a>(
                 }
             }
         }
-        if !terminated && src + 1 < count {
-            scratch.succ_targets.push((src + 1) as u32);
+        if !terminated && source + 1 < count {
+            scratch.succ_targets.push((source + 1) as u32);
         }
         let Ok(offset) = u32::try_from(scratch.succ_targets.len()) else {
             return StaticBranchWeights { is_cold, in_loop };
@@ -631,11 +642,11 @@ pub(crate) fn analyze_static_into<'a>(
         scratch.warm_succ_counts.clear();
         scratch.warm_succ_counts.resize(count, 0);
         scratch.cold_worklist.clear();
-        for src in 0..count {
-            scratch.warm_succ_counts[src] =
-                scratch.succ_offsets[src + 1] - scratch.succ_offsets[src];
-            if is_cold[src] {
-                scratch.cold_worklist.push(src as u32);
+        for source in 0..count {
+            scratch.warm_succ_counts[source] =
+                scratch.succ_offsets[source + 1] - scratch.succ_offsets[source];
+            if is_cold[source] {
+                scratch.cold_worklist.push(source as u32);
             }
         }
         while let Some(cold_block) = scratch.cold_worklist.pop() {
@@ -737,21 +748,21 @@ fn fill_predecessor_csr_into(
 ) {
     pred_offsets.clear();
     pred_offsets.resize(count + 1, 0);
-    for &dst in succ_targets {
-        pred_offsets[dst as usize + 1] += 1;
+    for &destination in succ_targets {
+        pred_offsets[destination as usize + 1] += 1;
     }
     for index in 1..=count {
         pred_offsets[index] += pred_offsets[index - 1];
     }
     pred_targets.clear();
     pred_targets.resize(succ_targets.len(), 0);
-    for src in 0..count {
-        let start = succ_offsets[src] as usize;
-        let end = succ_offsets[src + 1] as usize;
-        for &dst in &succ_targets[start..end] {
-            let slot = pred_offsets[dst as usize] as usize;
-            pred_targets[slot] = src as u32;
-            pred_offsets[dst as usize] += 1;
+    for source in 0..count {
+        let start = succ_offsets[source] as usize;
+        let end = succ_offsets[source + 1] as usize;
+        for &destination in &succ_targets[start..end] {
+            let slot = pred_offsets[destination as usize] as usize;
+            pred_targets[slot] = source as u32;
+            pred_offsets[destination as usize] += 1;
         }
     }
     for index in (1..=count).rev() {
@@ -769,10 +780,10 @@ impl FunctionBranchWeights {
         profile: &PgoProfile,
     ) -> Vec<u64> {
         let mut weights: Vec<_> = (0..fragment.blocks.len())
-            .map(|i| {
-                if self.is_cold[i] {
+            .map(|block_index| {
+                if self.is_cold[block_index] {
                     WEIGHT_COLD
-                } else if self.in_loop[i] {
+                } else if self.in_loop[block_index] {
                     WEIGHT_HOT
                 } else {
                     WEIGHT_WARM
@@ -783,14 +794,14 @@ impl FunctionBranchWeights {
             && let EdgeWeightTable::Empirical(edges) = &self.edge_weights
         {
             let mut sampled = vec![UNPROFILED_SAMPLED_WEIGHT; weights.len()];
-            for &((src, dst), _) in edges {
-                if let Some(n) = profile.edge_count(
+            for &((source, destination), _) in edges {
+                if let Some(sample_count) = profile.edge_count(
                     fragment.machine,
-                    fragment.blocks[src as usize].block,
-                    fragment.blocks[dst as usize].block,
+                    fragment.blocks[source as usize].block,
+                    fragment.blocks[destination as usize].block,
                 ) {
-                    let add = n.min(u64::from(MAX_SAMPLED_WEIGHT)) as u32;
-                    let slot = &mut sampled[dst as usize];
+                    let add = sample_count.min(u64::from(MAX_SAMPLED_WEIGHT)) as u32;
+                    let slot = &mut sampled[destination as usize];
                     *slot = if *slot == UNPROFILED_SAMPLED_WEIGHT {
                         add
                     } else {
@@ -808,29 +819,31 @@ impl FunctionBranchWeights {
     }
 
     #[inline]
-    pub(crate) fn edge_weight(&self, src: usize, dst: usize) -> u64 {
+    pub(crate) fn edge_weight(&self, source: usize, destination: usize) -> u64 {
         match &self.edge_weights {
             EdgeWeightTable::Empty => WEIGHT_WARM,
             EdgeWeightTable::Static => {
-                if src >= self.in_loop.len() || dst >= self.is_cold.len() {
+                if source >= self.in_loop.len() || destination >= self.is_cold.len() {
                     return WEIGHT_WARM;
                 }
-                if self.is_cold[dst] {
+                if self.is_cold[destination] {
                     WEIGHT_COLD
-                } else if self.in_loop[src] && self.in_loop[dst] {
+                } else if self.in_loop[source] && self.in_loop[destination] {
                     WEIGHT_HOT
                 } else {
                     WEIGHT_WARM
                 }
             }
             EdgeWeightTable::Empirical(edges) => {
-                let (Ok(src), Ok(dst)) = (u32::try_from(src), u32::try_from(dst)) else {
+                let (Ok(source), Ok(destination)) =
+                    (u32::try_from(source), u32::try_from(destination))
+                else {
                     return WEIGHT_WARM;
                 };
                 edges
-                    .binary_search_by_key(&(src, dst), |&(edge, _)| edge)
+                    .binary_search_by_key(&(source, destination), |&(edge, _)| edge)
                     .ok()
-                    .map_or(WEIGHT_WARM, |pos| edges[pos].1)
+                    .map_or(WEIGHT_WARM, |position| edges[position].1)
             }
         }
     }
@@ -871,12 +884,12 @@ impl FunctionBranchWeights {
                     .blocks
                     .binary_search_by_key(&id, |block| block.block)
                     .ok()
-                    .map(|pos| pos as u32)
+                    .map(|position| position as u32)
             } else {
                 block_index
-                    .binary_search_by_key(&id, |(bid, _)| *bid)
+                    .binary_search_by_key(&id, |(block_id, _)| *block_id)
                     .ok()
-                    .map(|pos| block_index[pos].1)
+                    .map(|position| block_index[position].1)
             }
         };
 
@@ -886,11 +899,11 @@ impl FunctionBranchWeights {
         let mut directly_cold = vec![false; count];
         let mut any_directly_cold = false;
 
-        for (src, block) in fragment.blocks.iter().enumerate() {
+        for (source, block) in fragment.blocks.iter().enumerate() {
             let mut terminated = false;
             for row in &block.instructions {
-                if src > 0 && is_cold_control(&row.control) {
-                    directly_cold[src] = true;
+                if source > 0 && is_cold_control(&row.control) {
+                    directly_cold[source] = true;
                     any_directly_cold = true;
                 }
                 if is_exiting_control(&row.control) {
@@ -900,8 +913,8 @@ impl FunctionBranchWeights {
                     terminated = true;
                     match branch {
                         FunctionFragmentBranchEvidence::Jump(jump) => {
-                            if let Some(dst) = index_of(jump.target_block) {
-                                succ_targets.push(dst);
+                            if let Some(destination) = index_of(jump.target_block) {
+                                succ_targets.push(destination);
                             }
                         }
                         FunctionFragmentBranchEvidence::Conditional(cond) => {
@@ -915,8 +928,8 @@ impl FunctionBranchWeights {
                     }
                 }
             }
-            if !terminated && src + 1 < count {
-                succ_targets.push((src + 1) as u32);
+            if !terminated && source + 1 < count {
+                succ_targets.push((source + 1) as u32);
             }
             let Ok(offset) = u32::try_from(succ_targets.len()) else {
                 return Self {
@@ -1034,30 +1047,31 @@ impl FunctionBranchWeights {
         } else {
             let mut edge_weights = Vec::with_capacity(succ_targets.len());
             let mut empirical_in_state = vec![EMPIRICAL_UNPROFILED; count];
-            for src in 0..count {
-                let src_id = fragment.blocks[src].block;
-                let src_in_loop = in_loop[src];
-                let start = succ_offsets[src] as usize;
-                let end = succ_offsets[src + 1] as usize;
-                for &dst in &succ_targets[start..end] {
-                    let dst_idx = dst as usize;
-                    let dst_id = fragment.blocks[dst_idx].block;
-                    let weight =
-                        if let Some(emp) = profile.edge_count(fragment.machine, src_id, dst_id) {
-                            if emp > 0 {
-                                empirical_in_state[dst_idx] = EMPIRICAL_NONZERO;
-                            } else if empirical_in_state[dst_idx] == EMPIRICAL_UNPROFILED {
-                                empirical_in_state[dst_idx] = EMPIRICAL_ZERO;
-                            }
-                            emp
-                        } else if is_cold[dst_idx] {
-                            WEIGHT_COLD
-                        } else if src_in_loop && in_loop[dst_idx] {
-                            WEIGHT_HOT
-                        } else {
-                            WEIGHT_WARM
-                        };
-                    edge_weights.push(((src as u32, dst), weight));
+            for source in 0..count {
+                let source_id = fragment.blocks[source].block;
+                let source_in_loop = in_loop[source];
+                let start = succ_offsets[source] as usize;
+                let end = succ_offsets[source + 1] as usize;
+                for &destination in &succ_targets[start..end] {
+                    let destination_index = destination as usize;
+                    let destination_id = fragment.blocks[destination_index].block;
+                    let weight = if let Some(emp) =
+                        profile.edge_count(fragment.machine, source_id, destination_id)
+                    {
+                        if emp > 0 {
+                            empirical_in_state[destination_index] = EMPIRICAL_NONZERO;
+                        } else if empirical_in_state[destination_index] == EMPIRICAL_UNPROFILED {
+                            empirical_in_state[destination_index] = EMPIRICAL_ZERO;
+                        }
+                        emp
+                    } else if is_cold[destination_index] {
+                        WEIGHT_COLD
+                    } else if source_in_loop && in_loop[destination_index] {
+                        WEIGHT_HOT
+                    } else {
+                        WEIGHT_WARM
+                    };
+                    edge_weights.push(((source as u32, destination), weight));
                 }
             }
 

@@ -63,7 +63,7 @@ impl<'closure> DependencyRequestPaths<'closure> {
         let graph = closure.graph();
         let root_position = compact_index(graph.package_position(graph.root())?)?;
         let stop_position = match stop_position {
-            Some(pos) => Some(compact_index(pos)?),
+            Some(position) => Some(compact_index(position)?),
             None => None,
         };
         let mut predecessors = vec![NO_PREDECESSOR; graph.packages().len()];

@@ -228,8 +228,9 @@ impl LayoutSummary {
                 .iter()
                 .map(|case_fields| case_fields.iter().map(|field| field.geometry)),
         )?;
-        let common_bytes: u64 = common.iter().try_fold(0u64, |acc, field| {
-            acc.checked_add(field.geometry.byte_size)
+        let common_bytes: u64 = common.iter().try_fold(0u64, |total_bytes, field| {
+            total_bytes
+                .checked_add(field.geometry.byte_size)
                 .ok_or(AggregateGeometryError::SizeOverflow)
         })?;
         let common_no_padding = common.iter().all(|field| field.properties.has_no_padding());
@@ -244,8 +245,9 @@ impl LayoutSummary {
             any_borrowed |= case_fields
                 .iter()
                 .any(|field| field.properties.has_borrowed_storage());
-            let case_bytes: u64 = case_fields.iter().try_fold(0u64, |acc, field| {
-                acc.checked_add(field.geometry.byte_size)
+            let case_bytes: u64 = case_fields.iter().try_fold(0u64, |total_bytes, field| {
+                total_bytes
+                    .checked_add(field.geometry.byte_size)
                     .ok_or(AggregateGeometryError::SizeOverflow)
             })?;
             let total_covered = tag

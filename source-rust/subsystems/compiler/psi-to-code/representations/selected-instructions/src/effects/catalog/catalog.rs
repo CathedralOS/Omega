@@ -2832,14 +2832,14 @@ impl MachineEffectDeclaration {
 
     pub fn map_alternatives<E>(
         &mut self,
-        mut f: impl FnMut(&mut MachineAlternative) -> Result<(), E>,
+        mut transform: impl FnMut(&mut MachineAlternative) -> Result<(), E>,
     ) -> Result<(), E> {
         let updated = self
             .alternatives
             .iter()
             .map(|alternative| {
                 let mut cloned = (**alternative).clone();
-                f(&mut cloned)?;
+                transform(&mut cloned)?;
                 Ok(std::sync::Arc::new(cloned))
             })
             .collect::<Result<Vec<_>, E>>()?;
@@ -2847,13 +2847,13 @@ impl MachineEffectDeclaration {
         Ok(())
     }
 
-    pub fn edit_alternatives(&mut self, f: impl FnOnce(&mut Vec<MachineAlternative>)) {
+    pub fn edit_alternatives(&mut self, edit: impl FnOnce(&mut Vec<MachineAlternative>)) {
         let mut owned: Vec<MachineAlternative> = self
             .alternatives
             .iter()
             .map(|alternative| (**alternative).clone())
             .collect();
-        f(&mut owned);
+        edit(&mut owned);
         self.alternatives = owned.into_iter().map(std::sync::Arc::new).collect();
     }
 

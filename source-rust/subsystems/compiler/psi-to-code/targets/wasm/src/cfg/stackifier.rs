@@ -113,8 +113,11 @@ pub fn structure_cfg<Op: Clone>(
     entry_id: CfgBlockId,
     alloc_local: &mut impl FnMut(ValType) -> u32,
 ) -> StructuredFunctionCfg<Op> {
-    let by_id: FlatIdMap<CfgBlockId, usize> =
-        blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+    let by_id: FlatIdMap<CfgBlockId, usize> = blocks
+        .iter()
+        .enumerate()
+        .map(|(block_index, block)| (block.id, block_index))
+        .collect();
 
     // 1. Collect reachable blocks from entry_id.
     let reachable = compute_reachable(blocks, &by_id, entry_id);
@@ -190,11 +193,11 @@ pub fn structure_cfg<Op: Clone>(
                         return;
                     };
                     let max_u32 = u32::try_from(max_member).expect("loop extent fits u32");
-                    let cur = loop_headers[v_pos];
-                    loop_headers[v_pos] = if cur == NO_INDEX {
+                    let current = loop_headers[v_pos];
+                    loop_headers[v_pos] = if current == NO_INDEX {
                         max_u32
                     } else {
-                        cur.max(max_u32)
+                        current.max(max_u32)
                     };
                 }
             }
@@ -225,11 +228,11 @@ pub fn structure_cfg<Op: Clone>(
                     let is_direct_goto_fallthrough =
                         matches!(u_blk.terminator, CfgTerminator::Goto(_)) && k_pos == u_pos + 1;
                     if !is_direct_goto_fallthrough {
-                        let cur = fwd_open[k_pos];
-                        fwd_open[k_pos] = if cur == NO_INDEX {
+                        let current = fwd_open[k_pos];
+                        fwd_open[k_pos] = if current == NO_INDEX {
                             u_pos_u32
                         } else {
-                            cur.min(u_pos_u32)
+                            current.min(u_pos_u32)
                         };
                     }
                 }
@@ -325,12 +328,16 @@ pub fn structure_cfg<Op: Clone>(
     }
     // Sort by ascending open_pos, then descending close_pos (outer first);
     // on close_pos tie, Forward wraps Loop (`is_loop = false` first).
-    let scope_open_cmp = |a: &(usize, usize, bool, ScopeKind),
-                          b: &(usize, usize, bool, ScopeKind)| {
-        a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2))
+    let scope_open_cmp = |left: &(usize, usize, bool, ScopeKind),
+                          right: &(usize, usize, bool, ScopeKind)| {
+        left.0
+            .cmp(&right.0)
+            .then(right.1.cmp(&left.1))
+            .then(left.2.cmp(&right.2))
     };
     if scope_opens.len() > 1
-        && !scope_opens.is_sorted_by(|a, b| scope_open_cmp(a, b) != std::cmp::Ordering::Greater)
+        && !scope_opens
+            .is_sorted_by(|left, right| scope_open_cmp(left, right) != std::cmp::Ordering::Greater)
     {
         scope_opens.sort_unstable_by(scope_open_cmp);
     }
@@ -349,8 +356,8 @@ pub fn structure_cfg<Op: Clone>(
     }];
 
     let mut open_cursor = 0usize;
-    for (pos, &bid) in order.iter().enumerate() {
-        while open_cursor < scope_opens.len() && scope_opens[open_cursor].0 == pos {
+    for (order_position, &bid) in order.iter().enumerate() {
+        while open_cursor < scope_opens.len() && scope_opens[open_cursor].0 == order_position {
             stack.push(OpenContainer {
                 kind: scope_opens[open_cursor].3,
                 nodes: Vec::new(),
@@ -366,43 +373,53 @@ pub fn structure_cfg<Op: Clone>(
 
         let resolve_edge = |edge: &CfgEdge| -> (Vec<(u32, ValType)>, Vec<u32>, Option<CfgLabelId>) {
             let target_idx = by_id[&edge.target];
-            let dst = blocks[target_idx].param_locals.clone();
+            let destination = blocks[target_idx].param_locals.clone();
             let raw_target_pos = rpo_pos_by_idx[target_idx];
             assert_ne!(
                 raw_target_pos, NO_INDEX,
                 "reachable edge target must have RPO pos"
             );
             let target_pos = raw_target_pos as usize;
-            if target_pos <= pos {
+            if target_pos <= order_position {
                 // Backedge -> branch to Loop header label
                 let lbl = loop_labels[target_pos];
                 assert_ne!(lbl, NO_INDEX, "backedge target has loop label");
-                (dst, edge.arg_locals.clone(), Some(CfgLabelId(lbl as usize)))
-            } else if target_pos == pos + 1 && matches!(blk.terminator, CfgTerminator::Goto(_)) {
+                (
+                    destination,
+                    edge.arg_locals.clone(),
+                    Some(CfgLabelId(lbl as usize)),
+                )
+            } else if target_pos == order_position + 1
+                && matches!(blk.terminator, CfgTerminator::Goto(_))
+            {
                 // Immediate fallthrough -> just copy params, no `br` needed!
-                (dst, edge.arg_locals.clone(), None)
+                (destination, edge.arg_locals.clone(), None)
             } else {
                 // Forward branch -> branch to ForwardBlock label closing right before target_pos
                 let lbl = fwd_labels[target_pos];
                 assert_ne!(lbl, NO_INDEX, "forward edge target has block label");
-                (dst, edge.arg_locals.clone(), Some(CfgLabelId(lbl as usize)))
+                (
+                    destination,
+                    edge.arg_locals.clone(),
+                    Some(CfgLabelId(lbl as usize)),
+                )
             }
         };
 
         match &blk.terminator {
             CfgTerminator::Goto(edge) => {
-                let (dst, src, maybe_lbl) = resolve_edge(edge);
+                let (destination, source, maybe_lbl) = resolve_edge(edge);
                 if let Some(lbl) = maybe_lbl {
                     body_mut.push(StructuredNode::EdgeCopyAndBranch {
-                        dst_locals: dst,
-                        src_locals: src,
+                        dst_locals: destination,
+                        src_locals: source,
                         target: lbl,
                     });
-                } else if !dst.is_empty() {
+                } else if !destination.is_empty() {
                     // Fallthrough copy without branch
                     body_mut.push(StructuredNode::EdgeCopyAndBranch {
-                        dst_locals: dst,
-                        src_locals: src,
+                        dst_locals: destination,
+                        src_locals: source,
                         target: CfgLabelId(usize::MAX), // Sentinel: fallthrough copy only
                     });
                 }
@@ -430,9 +447,14 @@ pub fn structure_cfg<Op: Clone>(
                 default_edge,
             } => {
                 let mut resolved_cases = Vec::with_capacity(cases.len());
-                for (val, edge) in cases {
-                    let (dst, src, lbl) = resolve_edge(edge);
-                    resolved_cases.push((*val, dst, src, lbl.expect("switch edge has label")));
+                for (case_value, edge) in cases {
+                    let (destination, source, lbl) = resolve_edge(edge);
+                    resolved_cases.push((
+                        *case_value,
+                        destination,
+                        source,
+                        lbl.expect("switch edge has label"),
+                    ));
                 }
                 let (ddst, dsrc, dlbl) = resolve_edge(default_edge);
                 body_mut.push(StructuredNode::SwitchTable {
@@ -454,9 +476,9 @@ pub fn structure_cfg<Op: Clone>(
         loop {
             let should_close = match stack.last().unwrap().kind {
                 ScopeKind::Forward { target_pos, .. } => {
-                    target_pos == pos + 1 && target_pos < order.len()
+                    target_pos == order_position + 1 && target_pos < order.len()
                 }
-                ScopeKind::Loop { end_pos, .. } => end_pos == pos,
+                ScopeKind::Loop { end_pos, .. } => end_pos == order_position,
             };
             if !should_close {
                 break;
@@ -501,25 +523,25 @@ fn build_dispatch_fallback<Op: Clone>(
     {
         ordered_ids.push(entry_id);
     }
-    for (idx, b) in blocks.iter().enumerate() {
-        if b.id != entry_id && reachable[idx] {
-            ordered_ids.push(b.id);
+    for (block_index, block) in blocks.iter().enumerate() {
+        if block.id != entry_id && reachable[block_index] {
+            ordered_ids.push(block.id);
         }
     }
     let mut state_ids = FlatIdMap::new();
-    for (idx, &id) in ordered_ids.iter().enumerate() {
-        state_ids.insert(id, idx as u32);
+    for (state_index, &id) in ordered_ids.iter().enumerate() {
+        state_ids.insert(id, state_index as u32);
     }
 
     let mut arms = Vec::with_capacity(ordered_ids.len());
     let mut block_params = FlatIdMap::new();
-    for (idx, &id) in ordered_ids.iter().enumerate() {
+    for (state_index, &id) in ordered_ids.iter().enumerate() {
         let blk = &blocks[by_id[&id]];
         if !blk.param_locals.is_empty() {
             block_params.insert(id, blk.param_locals.clone());
         }
         arms.push(DispatchArm {
-            state_id: idx as u32,
+            state_id: state_index as u32,
             ops: blk.ops.clone(),
             terminator: blk.terminator.clone(),
         });
@@ -573,8 +595,8 @@ fn compute_reachable<Op>(
     };
     visited[entry_idx] = true;
     let mut work = vec![entry_idx];
-    while let Some(idx) = work.pop() {
-        for_each_terminator_succ(&blocks[idx].terminator, |succ| {
+    while let Some(block_index) = work.pop() {
+        for_each_terminator_succ(&blocks[block_index].terminator, |succ| {
             if let Some(&s_idx) = by_id.get(&succ)
                 && !visited[s_idx]
             {
@@ -623,8 +645,8 @@ fn compute_tarjan_sccs<Op>(
             .push(u32::try_from(v_idx).expect("block index fits u32"));
         st.on_stack[v_idx] = true;
 
-        for_each_terminator_succ(&blocks[v_idx].terminator, |w| {
-            let Some(&w_idx) = by_id.get(&w) else {
+        for_each_terminator_succ(&blocks[v_idx].terminator, |succ_id| {
+            let Some(&w_idx) = by_id.get(&succ_id) else {
                 return;
             };
             if !reachable[w_idx] {
@@ -659,18 +681,18 @@ fn compute_tarjan_sccs<Op>(
         }
     }
 
-    let n = blocks.len();
+    let block_count = blocks.len();
     let mut st = Tarjan {
         index: 0,
-        indices: vec![NO_INDEX; n],
-        lowlink: vec![0; n],
-        on_stack: vec![false; n],
+        indices: vec![NO_INDEX; block_count],
+        lowlink: vec![0; block_count],
+        on_stack: vec![false; block_count],
         stack: Vec::new(),
-        scc_of: vec![0; n],
+        scc_of: vec![0; block_count],
         scc_sizes: Vec::new(),
         has_nontrivial_scc: false,
     };
-    for block_index in 0..n {
+    for block_index in 0..block_count {
         if reachable[block_index] && st.indices[block_index] == NO_INDEX {
             strongconnect(block_index, blocks, by_id, reachable, &mut st);
         }
@@ -729,9 +751,9 @@ fn compute_loop_aware_rpo<Op>(
     reachable: &[bool],
     scc_of: &[u32],
 ) -> Vec<CfgBlockId> {
-    let n = blocks.len();
-    let mut visited = vec![false; n];
-    let mut postorder = Vec::with_capacity(n);
+    let block_count = blocks.len();
+    let mut visited = vec![false; block_count];
+    let mut postorder = Vec::with_capacity(block_count);
 
     fn dfs<Op>(
         u_idx: usize,
@@ -877,24 +899,34 @@ pub fn emit_parallel_edge_copies(
     let moves = dst_locals
         .iter()
         .zip(src_locals)
-        .filter_map(|(&(dst, _), &src)| (dst != src).then_some((dst, src)));
-    out.extend(moves.clone().map(|(_, src)| Instruction::LocalGet(src)));
-    out.extend(moves.rev().map(|(dst, _)| Instruction::LocalSet(dst)));
+        .filter_map(|(&(destination, _), &source)| {
+            (destination != source).then_some((destination, source))
+        });
+    out.extend(
+        moves
+            .clone()
+            .map(|(_, source)| Instruction::LocalGet(source)),
+    );
+    out.extend(
+        moves
+            .rev()
+            .map(|(destination, _)| Instruction::LocalSet(destination)),
+    );
 }
 
 /// Lowers a `StructuredFunctionCfg` directly into Wasm `Instruction`s using a stack of active
 /// control labels (guaranteeing exact `br` depths) and an operation emitter callback.
 pub fn emit_structured_cfg<Op>(
-    cfg: &StructuredFunctionCfg<Op>,
+    control_flow_graph: &StructuredFunctionCfg<Op>,
     alloc_temp: &mut impl FnMut(ValType) -> u32,
     emit_ops: &mut impl FnMut(&[Op], &mut Vec<Instruction>),
     out: &mut Vec<Instruction>,
 ) {
     let mut label_stack: Vec<CfgLabelId> = Vec::new();
     emit_node(
-        &cfg.root,
-        &cfg.block_state_ids,
-        &cfg.block_params,
+        &control_flow_graph.root,
+        &control_flow_graph.block_state_ids,
+        &control_flow_graph.block_params,
         &mut label_stack,
         alloc_temp,
         emit_ops,
@@ -1141,25 +1173,25 @@ fn emit_node<Op>(
 
             // loop $disp
             out.push(Instruction::Loop(BlockType::Empty));
-            let n = blocks.len();
+            let arm_count = blocks.len();
             // Open (n) nested blocks: the default already selects the final state.
-            for _ in 0..n {
+            for _ in 0..arm_count {
                 out.push(Instruction::Block(BlockType::Empty));
             }
             out.push(Instruction::LocalGet(*dispatch_local));
             out.push(Instruction::BrTable {
-                labels: (0..(n - 1) as u32).collect(),
-                default: (n - 1) as u32,
+                labels: (0..(arm_count - 1) as u32).collect(),
+                default: (arm_count - 1) as u32,
             });
-            for (i, arm) in blocks.iter().enumerate() {
+            for (arm_index, arm) in blocks.iter().enumerate() {
                 out.push(Instruction::End); // Close block #i
                 emit_ops(&arm.ops, out);
                 // Inside loop, depth to $disp is `(n - 1 - i)` + any `if` nesting!
-                let base_loop_depth = (n - 1 - i) as u32;
+                let base_loop_depth = (arm_count - 1 - arm_index) as u32;
                 match &arm.terminator {
-                    CfgTerminator::Goto(e) => {
+                    CfgTerminator::Goto(edge) => {
                         emit_dispatch_edge_jump(
-                            e,
+                            edge,
                             base_loop_depth,
                             state_ids,
                             block_params,
@@ -1244,11 +1276,11 @@ fn emit_dispatch_edge_jump(
     dispatch_local: u32,
     out: &mut Vec<Instruction>,
 ) {
-    let dst = block_params
+    let destination = block_params
         .get(&edge.target)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    emit_parallel_edge_copies(dst, &edge.arg_locals, out);
+    emit_parallel_edge_copies(destination, &edge.arg_locals, out);
     let next_state = state_ids[&edge.target];
     out.push(Instruction::I32Const(next_state as i32));
     out.push(Instruction::LocalSet(dispatch_local));

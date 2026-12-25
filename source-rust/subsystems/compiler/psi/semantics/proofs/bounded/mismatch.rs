@@ -115,13 +115,13 @@ fn scalar(out: &mut Excerpt, term: &ScalarTerm) -> fmt::Result {
     match term {
         ScalarTerm::Value { id, .. } => write!(out, "%{}", id.get()),
         ScalarTerm::Integer {
-            value: IntegerValue::Unsigned(n),
+            value: IntegerValue::Unsigned(value),
             ..
-        } => write!(out, "{n}"),
+        } => write!(out, "{value}"),
         ScalarTerm::Integer {
-            value: IntegerValue::Signed(n),
+            value: IntegerValue::Signed(value),
             ..
-        } => write!(out, "{n}"),
+        } => write!(out, "{value}"),
         ScalarTerm::DeclarationApplication { .. }
         | ScalarTerm::Application { .. }
         | ScalarTerm::StructuralRead { .. }
@@ -183,12 +183,12 @@ fn math_term(out: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Re
     if depth == 8 {
         return out.write_char('…');
     }
-    let (left, op, right) = match term {
-        IntegerMathTerm::IntegerLiteral(n) => {
-            if n.negative() {
+    let (left, operator, right) = match term {
+        IntegerMathTerm::IntegerLiteral(literal) => {
+            if literal.negative() {
                 out.write_char('-')?;
             }
-            return write!(out, "{}", n.magnitude());
+            return write!(out, "{}", literal.magnitude());
         }
         IntegerMathTerm::MathValue { value, .. } => return write!(out, "%{}", value.get()),
         IntegerMathTerm::Embed(term) => return scalar(out, term),
@@ -201,7 +201,7 @@ fn math_term(out: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Re
     };
     out.write_char('(')?;
     math_term(out, left, depth + 1)?;
-    out.write_str(op)?;
+    out.write_str(operator)?;
     math_term(out, right, depth + 1)?;
     out.write_char(')')
 }

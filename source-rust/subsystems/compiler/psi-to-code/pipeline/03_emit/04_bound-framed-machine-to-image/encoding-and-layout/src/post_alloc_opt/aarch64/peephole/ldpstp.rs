@@ -13,8 +13,8 @@ const POST_INDEX_WINDOW: usize = 8;
 
 /// Conservative alias check between two memory locations in the same region
 /// when the base register has not been modified between them.
-pub(crate) fn may_alias_loc(a: MemLoc, b: MemLoc) -> bool {
-    match (a, b) {
+pub(crate) fn may_alias_loc(first: MemLoc, second: MemLoc) -> bool {
+    match (first, second) {
         (
             MemLoc::BaseOffset {
                 base: b1,
@@ -57,8 +57,8 @@ pub(crate) fn optimize_aarch64_region(words: &mut [Option<u32>]) -> bool {
 fn pair_post_index_vectors(words: &mut [Option<u32>]) -> bool {
     let mut changed = false;
     let mut previous = None;
-    for i in 0..words.len() {
-        let Some(word) = words[i] else { continue };
+    for index in 0..words.len() {
+        let Some(word) = words[index] else { continue };
         let prior = previous.take();
         let is_load = match word & 0xffe0_0c00 {
             0x3cc0_0400 => true,
@@ -72,19 +72,19 @@ fn pair_post_index_vectors(words: &mut [Option<u32>]) -> bool {
             continue;
         }
         let delta = i64::from((word << 11) as i32 >> 23);
-        if let Some((j, first_load, first_base, first_rt)) = prior
+        if let Some((prior_index, first_load, first_base, first_rt)) = prior
             && first_load == is_load
             && first_base == base
             && (!is_load || first_rt != rt)
             && let Some(pair) =
                 encode_post_index_pair(is_load, PairRegClass::Q, first_rt, rt, base, 16 + delta)
         {
-            words[j] = Some(pair);
-            words[i] = None;
+            words[prior_index] = Some(pair);
+            words[index] = None;
             changed = true;
         } else if delta == 16 {
             // The second access must start immediately after the first vector.
-            previous = Some((i, is_load, base, rt));
+            previous = Some((index, is_load, base, rt));
         }
     }
     changed
@@ -93,8 +93,8 @@ fn pair_post_index_vectors(words: &mut [Option<u32>]) -> bool {
 fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
     let mut changed = false;
     let len = words.len();
-    for i in 0..len {
-        let Some(w1) = words[i] else {
+    for first_index in 0..len {
+        let Some(w1) = words[first_index] else {
             continue;
         };
         let Some(op1) = match_single_mem_op(w1) else {
@@ -121,15 +121,15 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
             simd_reg(op1.rt)
         };
 
-        let limit = (i + 1 + PAIR_WINDOW).min(len);
+        let limit = (first_index + 1 + PAIR_WINDOW).min(len);
         // Summarize intervening instructions `(i+1)..j` incrementally so candidate
         // legality checks never re-decode the window.
         let mut between_reads: RegMask = 0;
         let mut between_writes: RegMask = 0;
         let mut between_mems = [MemAccess::None; PAIR_WINDOW];
         let mut mem_count = 0usize;
-        for j in (i + 1)..limit {
-            let Some(w2) = words[j] else {
+        for second_index in (first_index + 1)..limit {
+            let Some(w2) = words[second_index] else {
                 continue;
             };
             let decoded_j = decode_aarch64(w2);
@@ -181,16 +181,16 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
                             rt2_mask,
                             loc2,
                         ) {
-                            words[i] = Some(encoded);
-                            words[j] = None;
+                            words[first_index] = Some(encoded);
+                            words[second_index] = None;
                             changed = true;
                             break;
                         }
                         if !op1.is_load
                             && can_move_store_later(between_writes, mems, rt1_mask, loc1)
                         {
-                            words[i] = None;
-                            words[j] = Some(encoded);
+                            words[first_index] = None;
+                            words[second_index] = Some(encoded);
                             changed = true;
                             break;
                         }
@@ -281,8 +281,8 @@ fn can_move_store_later(
 fn fold_post_index(words: &mut [Option<u32>]) -> bool {
     let mut changed = false;
     let len = words.len();
-    for i in 0..len {
-        let Some(w1) = words[i] else {
+    for index in 0..len {
+        let Some(w1) = words[index] else {
             continue;
         };
 
@@ -291,35 +291,35 @@ fn fold_post_index(words: &mut [Option<u32>]) -> bool {
             Pair(crate::post_alloc_opt::aarch64::decode::PairMemOp),
         }
 
-        let candidate = if let Some(op) = match_single_mem_op(w1)
-            && op.offset == 0
-            && op.rn != 31
+        let candidate = if let Some(mem_op) = match_single_mem_op(w1)
+            && mem_op.offset == 0
+            && mem_op.rn != 31
         {
-            if op.class.is_gpr() && op.rt == op.rn {
+            if mem_op.class.is_gpr() && mem_op.rt == mem_op.rn {
                 continue;
             }
-            Candidate::Single(op)
-        } else if let Some(op) = match_signed_offset_pair_op(w1)
-            && op.offset == 0
-            && op.rn != 31
+            Candidate::Single(mem_op)
+        } else if let Some(mem_op) = match_signed_offset_pair_op(w1)
+            && mem_op.offset == 0
+            && mem_op.rn != 31
         {
-            if op.class.is_gpr() && (op.rt1 == op.rn || op.rt2 == op.rn) {
+            if mem_op.class.is_gpr() && (mem_op.rt1 == mem_op.rn || mem_op.rt2 == mem_op.rn) {
                 continue;
             }
-            Candidate::Pair(op)
+            Candidate::Pair(mem_op)
         } else {
             continue;
         };
 
         let base = match candidate {
-            Candidate::Single(op) => op.rn,
-            Candidate::Pair(op) => op.rn,
+            Candidate::Single(mem_op) => mem_op.rn,
+            Candidate::Pair(mem_op) => mem_op.rn,
         };
         let base_mask = gpr_or_sp(base);
 
-        let limit = (i + 1 + POST_INDEX_WINDOW).min(len);
-        for j in (i + 1)..limit {
-            let Some(w2) = words[j] else {
+        let limit = (index + 1 + POST_INDEX_WINDOW).min(len);
+        for next_index in (index + 1)..limit {
+            let Some(w2) = words[next_index] else {
                 continue;
             };
             if let Some(add) = match_add_sub_imm64(w2)
@@ -336,14 +336,14 @@ fn fold_post_index(words: &mut [Option<u32>]) -> bool {
                     ),
                 };
                 if let Some(word) = encoded {
-                    words[i] = Some(word);
-                    words[j] = None;
+                    words[index] = Some(word);
+                    words[next_index] = None;
                     changed = true;
                 }
                 break;
             }
-            let d = decode_aarch64(w2);
-            if d.is_barrier || ((d.reads | d.writes) & base_mask) != 0 {
+            let decoded = decode_aarch64(w2);
+            if decoded.is_barrier || ((decoded.reads | decoded.writes) & base_mask) != 0 {
                 break;
             }
         }

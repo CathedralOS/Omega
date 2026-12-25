@@ -577,7 +577,10 @@ mod tests {
         };
         let (r_regs, r_insts) = reload.into_streams();
         assert_eq!(
-            r_regs.iter().map(|r| r.id).collect::<Vec<_>>(),
+            r_regs
+                .iter()
+                .map(|register| register.id)
+                .collect::<Vec<_>>(),
             vec![
                 VirtualRegisterId(1),
                 VirtualRegisterId(2),
@@ -587,7 +590,10 @@ mod tests {
         );
         assert_eq!(r_regs.capacity(), 4);
         assert_eq!(
-            r_insts.iter().map(|i| i.id).collect::<Vec<_>>(),
+            r_insts
+                .iter()
+                .map(|instruction| instruction.id)
+                .collect::<Vec<_>>(),
             vec![
                 SelectedInstructionId(10),
                 SelectedInstructionId(11),
@@ -606,12 +612,18 @@ mod tests {
         };
         let (s_regs, s_insts) = store.into_streams();
         assert_eq!(
-            s_regs.iter().map(|r| r.id).collect::<Vec<_>>(),
+            s_regs
+                .iter()
+                .map(|register| register.id)
+                .collect::<Vec<_>>(),
             vec![VirtualRegisterId(5), VirtualRegisterId(6)]
         );
         assert_eq!(s_regs.capacity(), 2);
         assert_eq!(
-            s_insts.iter().map(|i| i.id).collect::<Vec<_>>(),
+            s_insts
+                .iter()
+                .map(|instruction| instruction.id)
+                .collect::<Vec<_>>(),
             vec![SelectedInstructionId(20), SelectedInstructionId(21)]
         );
         assert_eq!(s_insts.capacity(), 2);

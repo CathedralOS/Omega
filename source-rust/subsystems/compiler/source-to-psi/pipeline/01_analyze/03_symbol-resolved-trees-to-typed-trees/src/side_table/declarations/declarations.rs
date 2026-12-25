@@ -214,7 +214,7 @@ impl<'input> SideTableTyper<'input> {
             .generic_params
             .iter()
             .enumerate()
-            .filter_map(|(idx, entry)| {
+            .filter_map(|(param_index, entry)| {
                 let const_ty = entry.const_type?;
                 let row = self.typed.type_pool.row(const_ty)?;
                 if row.kind == TypeKind::GenericInstance
@@ -225,17 +225,17 @@ impl<'input> SideTableTyper<'input> {
                         .type_pool
                         .arguments_slice(row.data_second, row.data_third)
                         .to_vec();
-                    Some((idx, row.data_first, args))
+                    Some((param_index, row.data_first, args))
                 } else {
                     None
                 }
             })
             .collect();
-        for (idx, alias_sym, args) in pending_alias_expansions {
+        for (param_index, alias_sym, args) in pending_alias_expansions {
             if let Some(expanded) =
                 self.resolve_applied_alias_type(alias_sym, &args, SourceSpan::default())
             {
-                self.generic_params[idx].const_type = Some(expanded);
+                self.generic_params[param_index].const_type = Some(expanded);
             }
         }
 
@@ -324,7 +324,9 @@ impl<'input> SideTableTyper<'input> {
                         && required_args
                             .iter()
                             .zip(source_key.argument_types.iter())
-                            .all(|(&req, &src)| self.const_arguments_compatible(req, src))
+                            .all(|(&req, &source_arg)| {
+                                self.const_arguments_compatible(req, source_arg)
+                            })
                 } else {
                     trait_ok
                 };
@@ -990,8 +992,9 @@ impl<'input> SideTableTyper<'input> {
                     .arguments_slice(row.data_second, row.data_third)
                     .to_vec();
                 args.into_iter().any(|arg| {
-                    TypeId::new(arg)
-                        .is_some_and(|t| self.type_contains_unbound_generic_param(t, depth + 1))
+                    TypeId::new(arg).is_some_and(|arg_type| {
+                        self.type_contains_unbound_generic_param(arg_type, depth + 1)
+                    })
                 })
             }
             TypeKind::Machine => {
@@ -1000,12 +1003,14 @@ impl<'input> SideTableTyper<'input> {
                     .type_pool
                     .arguments_slice(row.data_first, row.data_second)
                     .to_vec();
-                let in_params = params.into_iter().any(|p| {
-                    TypeId::new(p)
-                        .is_some_and(|t| self.type_contains_unbound_generic_param(t, depth + 1))
+                let in_params = params.into_iter().any(|param_raw| {
+                    TypeId::new(param_raw).is_some_and(|param_type| {
+                        self.type_contains_unbound_generic_param(param_type, depth + 1)
+                    })
                 });
-                let in_ret = TypeId::new(row.data_third)
-                    .is_some_and(|t| self.type_contains_unbound_generic_param(t, depth + 1));
+                let in_ret = TypeId::new(row.data_third).is_some_and(|return_type| {
+                    self.type_contains_unbound_generic_param(return_type, depth + 1)
+                });
                 in_params || in_ret
             }
             TypeKind::Unit
@@ -1168,7 +1173,7 @@ impl<'input> SideTableTyper<'input> {
                         elements.extend(
                             self.typed.type_pool.arguments[start..start + offset]
                                 .iter()
-                                .map(|&r| TypeId::new(r).unwrap_or(TypeId::UNIT)),
+                                .map(|&raw_type| TypeId::new(raw_type).unwrap_or(TypeId::UNIT)),
                         );
                         elements.push(next);
                         next_elements = Some(elements);
@@ -1269,11 +1274,11 @@ impl<'input> SideTableTyper<'input> {
                     current = *codomain;
                 }
                 MathematicalTypeNode::Ordinary(type_ref) => {
-                    let ret = self.lower_type_reference(*type_ref, span)?;
+                    let return_type = self.lower_type_reference(*type_ref, span)?;
                     return if params.is_empty() {
-                        Some(ret)
+                        Some(return_type)
                     } else {
-                        Some(self.typed.type_pool.intern_machine(&params, ret))
+                        Some(self.typed.type_pool.intern_machine(&params, return_type))
                     };
                 }
                 MathematicalTypeNode::Application { .. } => {
@@ -2000,7 +2005,7 @@ impl<'input> SideTableTyper<'input> {
                             let id = self
                                 .resolved
                                 .conformance_member_symbol(conf_sym, ordinal)
-                                .and_then(|m| self.resolved.selected_machine(m))
+                                .and_then(|member_sym| self.resolved.selected_machine(member_sym))
                                 .map(ConformanceMemberIdentity::Selected)
                                 .unwrap_or(ConformanceMemberIdentity::OwnMember(conf_sym, ordinal));
                             member_ids.push((req_name, id));
@@ -2029,7 +2034,7 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                 }
-                member_ids.sort_by(|a, b| a.0.cmp(&b.0));
+                member_ids.sort_by(|left, right| left.0.cmp(&right.0));
                 let type_param_symbols: Vec<u32> = self
                     .ast
                     .items
@@ -2420,8 +2425,8 @@ impl<'input> SideTableTyper<'input> {
             let explicitly_provided_names: Vec<std::sync::Arc<str>> = self
                 .conformance_member_types
                 .iter()
-                .filter(|m| m.conformance_symbol == conf_sym)
-                .map(|m| m.name.clone())
+                .filter(|member| member.conformance_symbol == conf_sym)
+                .map(|member| member.name.clone())
                 .collect();
             let mut registered_names: Vec<std::sync::Arc<str>> = explicitly_provided_names.clone();
             let mut inherited_default_owners: Vec<(std::sync::Arc<str>, u32)> = Vec::new();
@@ -2489,7 +2494,8 @@ impl<'input> SideTableTyper<'input> {
                     let Item::Trait(cur_def) = self.ast.items.item(cur_schema.declaration) else {
                         continue;
                     };
-                    let cur_raw_args: Vec<u32> = cur_args.iter().map(|t| t.raw()).collect();
+                    let cur_raw_args: Vec<u32> =
+                        cur_args.iter().map(|type_arg| type_arg.raw()).collect();
                     let cur_bindings = generic_bindings_for_owner(
                         &self.generic_params,
                         cur_trait_sym,
@@ -2546,7 +2552,7 @@ impl<'input> SideTableTyper<'input> {
                             self.find_trait_schema(parent_sym.raw()).cloned()
                         {
                             let parent_raw: Vec<u32> =
-                                parent_args.iter().map(|t| t.raw()).collect();
+                                parent_args.iter().map(|type_arg| type_arg.raw()).collect();
                             let parent_bindings = generic_bindings_for_owner(
                                 &self.generic_params,
                                 parent_sym.raw(),
@@ -2559,7 +2565,7 @@ impl<'input> SideTableTyper<'input> {
                                 {
                                     if let Some(&(_, first_owner)) = inherited_default_owners
                                         .iter()
-                                        .find(|(n, _)| n == &declared.name)
+                                        .find(|(name, _)| name == &declared.name)
                                     {
                                         if first_owner != parent_schema.symbol_id {
                                             self.record_diagnostic(
@@ -2681,7 +2687,7 @@ impl<'input> SideTableTyper<'input> {
                     && parameter.const_type == Some(TypeId::U64)
                     && parameters
                         .get(parameter.param_index as usize)
-                        .is_some_and(|p| matches!(p.kind, TypeParameterKind::Const { .. }))
+                        .is_some_and(|param| matches!(param.kind, TypeParameterKind::Const { .. }))
                 {
                     self.positive_widths.insert(symbol.raw(), owner);
                 }
@@ -2946,7 +2952,7 @@ impl<'input> SideTableTyper<'input> {
             let req_name = clause
                 .requirement
                 .as_ref()
-                .map(|r| r.as_str(self.ast).to_owned())
+                .map(|requirement| requirement.as_str(self.ast).to_owned())
                 .unwrap_or_default();
             let trait_args: Option<Vec<TypeId>> = self
                 .ast

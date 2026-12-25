@@ -325,7 +325,7 @@ pub(super) fn refine(
     incoming.sort_unstable_by_key(|(id, call)| (*id, call.as_ref().map(DirectCall::site)));
 
     let mut forwarding = Forwarding::default();
-    for calls in incoming.chunk_by(|a, b| a.0 == b.0) {
+    for calls in incoming.chunk_by(|left_entry, right_entry| left_entry.0 == right_entry.0) {
         let machine = calls[0].0;
         let start = expected.partition_point(|&id| id < machine);
         let count = expected[start..].partition_point(|&id| id == machine);
@@ -374,7 +374,9 @@ pub(super) fn refine(
     // Refine a parameter and its canonical, single-definition copies together.
     // Never introduce a new register into the projected range table.
     let updates = forwarding.resolve();
-    for changes in updates.chunk_by(|a, b| a.0.machine == b.0.machine) {
+    for changes in
+        updates.chunk_by(|left_entry, right_entry| left_entry.0.machine == right_entry.0.machine)
+    {
         let machine = changes[0].0.machine;
         let Ok(index) = bundles.binary_search_by_key(&machine, |bundle| bundle.function.machine)
         else {

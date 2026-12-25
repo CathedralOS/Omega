@@ -177,8 +177,12 @@ fn admit_memberships(
     let mut bindings = Vec::new();
     let carriers_match = carrier_identity(source_module, source_type)
         .zip(carrier_identity(target_module, target_type))
-        .is_some_and(|(a, b)| {
-            a.same_identity_as(&source_module.identities, &b, &target_module.identities)
+        .is_some_and(|(source_identity, target_identity)| {
+            source_identity.same_identity_as(
+                &source_module.identities,
+                &target_identity,
+                &target_module.identities,
+            )
         });
     if carriers_match {
         // Pre-filter target domains for `target_type` once and cache each
@@ -233,7 +237,8 @@ fn admit_memberships(
     if source_required.is_empty() && target_required.is_empty() {
         return Ok(bindings);
     }
-    let bindings_sorted = bindings.len() > 8 && bindings.windows(2).all(|w| w[0].0 < w[1].0);
+    let bindings_sorted =
+        bindings.len() > 8 && bindings.windows(2).all(|pair| pair[0].0 < pair[1].0);
     let mut mapped = source_required
         .iter()
         .map(|source| {
@@ -320,9 +325,9 @@ fn same_domain(
     let mut paired = Vec::new();
     while let Some((source, target)) = pending.pop() {
         let mut already_paired = false;
-        for &(a, b) in &paired {
-            if a == source.id || b == target.id {
-                if a != source.id || b != target.id {
+        for &(paired_source, paired_target) in &paired {
+            if paired_source == source.id || paired_target == target.id {
+                if paired_source != source.id || paired_target != target.id {
                     return false;
                 }
                 already_paired = true;
@@ -395,10 +400,10 @@ fn same_domain_definition(
     {
         return false;
     }
-    let same_name = |a, b| {
-        NominalDeclarationIdentity::new(a).same_identity_as(
+    let same_name = |left_identity, right_identity| {
+        NominalDeclarationIdentity::new(left_identity).same_identity_as(
             &left.identities,
-            &NominalDeclarationIdentity::new(b),
+            &NominalDeclarationIdentity::new(right_identity),
             &right.identities,
         )
     };
@@ -418,17 +423,17 @@ fn same_domain_definition(
         return false;
     }
     match (&source.predicate, &target.predicate) {
-        (Some(a), Some(b))
-            if a.proposition == b.proposition
+        (Some(source_predicate), Some(target_predicate))
+            if source_predicate.proposition == target_predicate.proposition
                 && terminal_semantics::domain_predicate_observes_no_storage(
                     left.types.structural_types.iter(),
                     source.carrier,
-                    a,
+                    source_predicate,
                 )
                 && terminal_semantics::domain_predicate_observes_no_storage(
                     right.types.structural_types.iter(),
                     target.carrier,
-                    b,
+                    target_predicate,
                 ) => {}
         _ => return false,
     }
@@ -483,7 +488,7 @@ fn same_domain_definition(
     }
     sorted_routes(left, source_routes)
         .zip(sorted_routes(right, target_routes))
-        .is_some_and(|(a, b)| a == b)
+        .is_some_and(|(left_routes, right_routes)| left_routes == right_routes)
 }
 #[cfg(test)]
 mod tests {

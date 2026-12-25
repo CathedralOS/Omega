@@ -154,7 +154,7 @@ fn psi_cases(
     let mut table = String::from("case\ttermination\tdetail\n");
     let fingerprint = report
         .artifact()
-        .map(|p| p.artifact.view().identity().program_fingerprint);
+        .map(|product| product.artifact.view().identity().program_fingerprint);
     for input in inputs {
         let outcome = TerminalOutcome::from(psi::execute(
             report,
@@ -200,8 +200,8 @@ fn psi_cases(
             .bytes()
             .any(|byte| matches!(byte, b'\t' | b'\r' | b'\n'))
         {
-            for ch in detail.chars() {
-                table.push(match ch {
+            for character in detail.chars() {
+                table.push(match character {
                     '\t' | '\r' | '\n' => ' ',
                     other => other,
                 });
@@ -254,7 +254,7 @@ fn validate_case_name(path: &Path) -> Option<String> {
         || stem == ".."
         || stem
             .chars()
-            .any(|ch| ch.is_ascii_control() || matches!(ch, '/' | '\\'))
+            .any(|character| character.is_ascii_control() || matches!(character, '/' | '\\'))
     {
         return None;
     }

@@ -472,28 +472,28 @@ impl<'a, R> CompilerRegionIndex<'a, R> {
         match self {
             Self::DirectSorted { regions, .. } => {
                 let start = regions.partition_point(|row| {
-                    let (_, off, bytes, name) = fields(row);
-                    (off, bytes, name) < target
+                    let (_, offset, bytes, name) = fields(row);
+                    (offset, bytes, name) < target
                 });
                 regions[start..]
                     .iter()
                     .take_while(|row| {
-                        let (_, off, bytes, name) = fields(row);
-                        (off, bytes, name) == target
+                        let (_, offset, bytes, name) = fields(row);
+                        (offset, bytes, name) == target
                     })
                     .filter(|row| fields(row).0 == FinalExecutableRegionOrigin::CompilerFunction)
                     .count()
             }
             Self::Sorted(rows) => {
                 let start = rows.partition_point(|row| {
-                    let (_, off, bytes, name) = fields(row);
-                    (off, bytes, name) < target
+                    let (_, offset, bytes, name) = fields(row);
+                    (offset, bytes, name) < target
                 });
                 rows[start..]
                     .iter()
                     .take_while(|row| {
-                        let (_, off, bytes, name) = fields(row);
-                        (off, bytes, name) == target
+                        let (_, offset, bytes, name) = fields(row);
+                        (offset, bytes, name) == target
                     })
                     .count()
             }

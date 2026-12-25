@@ -420,12 +420,12 @@ impl WorkspaceTreeArena {
         // `parent.child_dirs` is immutable.
         if !listed {
             let mut updated: Vec<u32> = self.dir_children[start..start + len].to_vec();
-            let pos = updated
+            let position = updated
                 .binary_search_by(|&existing| {
                     self.dirs[existing as usize].name.as_os_str().cmp(name)
                 })
                 .expect_err("absent child name");
-            insert_sorted(&mut updated, pos, child_id);
+            insert_sorted(&mut updated, position, child_id);
             let new_start =
                 u32::try_from(self.dir_children.len()).expect("dir_children count fits u32");
             let new_len = u32::try_from(updated.len()).expect("dir children len fits u32");
@@ -850,8 +850,8 @@ impl WorkspaceTreeArena {
                     });
                 }
 
-                for idx in dirs_start..dirs_start + dirs_len {
-                    let child_id = self.dir_children[idx];
+                for child_index in dirs_start..dirs_start + dirs_len {
+                    let child_id = self.dir_children[child_index];
                     let name = self.dirs[child_id as usize].name.clone();
                     if excluded_from_capture(SourceTreePolicy::LocalPackage, &rel_path, &name) {
                         continue;
@@ -1027,7 +1027,7 @@ impl WorkspaceTreeArena {
                 let found_meta = closed_listings
                     .binary_search_by(|(name, _)| name.cmp(&entry.name))
                     .ok()
-                    .and_then(|pos| closed_listings[pos].1.as_ref());
+                    .and_then(|position| closed_listings[position].1.as_ref());
                 let fallback_meta;
                 let observed = if let Some(meta) = found_meta {
                     meta
@@ -1046,8 +1046,8 @@ impl WorkspaceTreeArena {
                 require_unchanged_source_file(expected, observed, &member_display)?;
             }
 
-            for idx in dirs_start..dirs_start + dirs_len {
-                let child_id = self.dir_children[idx] as usize;
+            for child_index in dirs_start..dirs_start + dirs_len {
+                let child_id = self.dir_children[child_index] as usize;
                 let child = &self.dirs[child_id];
                 if !child.included_in_slice {
                     continue;
@@ -1058,7 +1058,7 @@ impl WorkspaceTreeArena {
                 let found_meta = closed_listings
                     .binary_search_by(|(name, _)| name.cmp(&child.name))
                     .ok()
-                    .and_then(|pos| closed_listings[pos].1.as_ref());
+                    .and_then(|position| closed_listings[position].1.as_ref());
                 let fallback_meta;
                 let observed = if let Some(meta) = found_meta {
                     meta

@@ -2193,10 +2193,14 @@ mod vector128_tests {
         for policy in [CallingPolicy::Aapcs64, CallingPolicy::DarwinAapcs64] {
             let plan = evaluate_call_plan(policy, &signature).expect("valid vector128 plan");
             assert_eq!(plan.parameters.len(), 9);
-            for i in 0..8u8 {
+            for register_index in 0..8u8 {
                 assert_eq!(
-                    plan.parameters[usize::from(i)].locations,
-                    vec![ValueLocation::register(MachineRegister::Aarch64V(i), 0, 16)]
+                    plan.parameters[usize::from(register_index)].locations,
+                    vec![ValueLocation::register(
+                        MachineRegister::Aarch64V(register_index),
+                        0,
+                        16
+                    )]
                 );
             }
             assert_eq!(
@@ -2219,10 +2223,14 @@ mod vector128_tests {
         let plan = evaluate_call_plan(CallingPolicy::SystemVAMD64, &signature)
             .expect("valid system-v vector128 plan");
         assert_eq!(plan.parameters.len(), 9);
-        for i in 0..8u8 {
+        for register_index in 0..8u8 {
             assert_eq!(
-                plan.parameters[usize::from(i)].locations,
-                vec![ValueLocation::register(MachineRegister::X86Xmm(i), 0, 16)]
+                plan.parameters[usize::from(register_index)].locations,
+                vec![ValueLocation::register(
+                    MachineRegister::X86Xmm(register_index),
+                    0,
+                    16
+                )]
             );
         }
         assert_eq!(
@@ -2405,11 +2413,11 @@ mod riscv64_tests {
         };
         let plan = evaluate_call_plan(CallingPolicy::LinuxSyscallRiscv64, &signature)
             .expect("valid riscv64 syscall plan");
-        for i in 0..6u8 {
+        for parameter_index in 0..6u8 {
             assert_eq!(
-                plan.parameters[usize::from(i)].locations,
+                plan.parameters[usize::from(parameter_index)].locations,
                 vec![ValueLocation::register(
-                    MachineRegister::RiscvX(10 + i),
+                    MachineRegister::RiscvX(10 + parameter_index),
                     0,
                     8
                 )]

@@ -204,46 +204,52 @@ enum EncodedMechanismBytes {
 impl EncodedMechanismBytes {
     fn as_slice(&self) -> &[u8] {
         match self {
-            Self::Inline { buf, len } => &buf[..*len],
+            Self::Inline {
+                buf: inline_bytes,
+                len,
+            } => &inline_bytes[..*len],
             Self::Heap(bytes) => bytes,
         }
     }
 
     fn into_vec(self) -> Vec<u8> {
         match self {
-            Self::Inline { buf, len } => buf[..len].to_vec(),
+            Self::Inline {
+                buf: inline_bytes,
+                len,
+            } => inline_bytes[..len].to_vec(),
             Self::Heap(bytes) => bytes,
         }
     }
 }
 
 struct InlineEncoder {
-    buf: [u8; 160],
+    buffer: [u8; 160],
     len: usize,
 }
 
 impl InlineEncoder {
     const fn new() -> Self {
         Self {
-            buf: [0; 160],
+            buffer: [0; 160],
             len: 0,
         }
     }
 
     fn push(&mut self, byte: u8) {
-        self.buf[self.len] = byte;
+        self.buffer[self.len] = byte;
         self.len += 1;
     }
 
     fn extend(&mut self, slice: &[u8]) {
         let end = self.len + slice.len();
-        self.buf[self.len..end].copy_from_slice(slice);
+        self.buffer[self.len..end].copy_from_slice(slice);
         self.len = end;
     }
 
     const fn finish(self) -> EncodedMechanismBytes {
         EncodedMechanismBytes::Inline {
-            buf: self.buf,
+            buf: self.buffer,
             len: self.len,
         }
     }

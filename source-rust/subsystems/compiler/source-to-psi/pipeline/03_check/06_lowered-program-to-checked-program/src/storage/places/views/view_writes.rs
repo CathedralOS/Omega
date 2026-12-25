@@ -254,7 +254,7 @@ impl<'a> Storage<'a> {
                     possible
                         .binary_search_by_key(&write.at, |(at, _)| *at)
                         .ok()
-                        .map(|pos| possible[pos].1.as_slice())
+                        .map(|entry_position| possible[entry_position].1.as_slice())
                         .ok_or_else(|| {
                             self.foreign(
                                 concerns,

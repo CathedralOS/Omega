@@ -64,8 +64,8 @@ impl Conflicts {
             .conflicting_keys
             .binary_search_by_key(&(domain, view), |&(key, _, _)| key)
         {
-            Ok(pos) => {
-                let (_, start, end) = self.conflicting_keys[pos];
+            Ok(entry_position) => {
+                let (_, start, end) = self.conflicting_keys[entry_position];
                 &self.conflicting_vals[start as usize..end as usize]
             }
             Err(_) => &[],

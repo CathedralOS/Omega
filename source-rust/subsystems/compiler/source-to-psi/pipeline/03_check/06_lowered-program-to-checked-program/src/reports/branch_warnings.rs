@@ -717,9 +717,9 @@ fn is_trivially_satisfiable_branch(
             }
             _ => false,
         },
-        op @ (ScalarTerm::IntegerLessThan { left, right, .. }
+        comparison @ (ScalarTerm::IntegerLessThan { left, right, .. }
         | ScalarTerm::IntegerLessOrEqual { left, right, .. }) => {
-            let strict = matches!(op, ScalarTerm::IntegerLessThan { .. });
+            let strict = matches!(comparison, ScalarTerm::IntegerLessThan { .. });
             match (left.as_ref(), right.as_ref()) {
                 (ScalarTerm::Value { id: left_id, .. }, ScalarTerm::Value { id: right_id, .. }) => {
                     *left_id != *right_id

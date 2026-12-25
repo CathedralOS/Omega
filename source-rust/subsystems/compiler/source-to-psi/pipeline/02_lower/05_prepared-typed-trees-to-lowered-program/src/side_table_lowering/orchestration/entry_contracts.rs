@@ -359,7 +359,7 @@ pub fn populate_side_table_proof_scope(
         };
         let Some(id) = u32::try_from(scope.declarations.len())
             .ok()
-            .and_then(|pos| pos.checked_add(1))
+            .and_then(|count| count.checked_add(1))
             .map(ProofDeclarationId)
         else {
             return;
@@ -417,7 +417,7 @@ pub fn populate_side_table_proof_scope(
         };
         let Some(id) = u32::try_from(scope.declarations.len())
             .ok()
-            .and_then(|pos| pos.checked_add(1))
+            .and_then(|count| count.checked_add(1))
             .map(ProofDeclarationId)
         else {
             return;
@@ -477,14 +477,14 @@ pub fn populate_side_table_proof_scope(
         declarations
             .binary_search_by_key(&machine_id, |(id, _)| *id)
             .ok()
-            .map(|pos| declarations[pos].1)
+            .map(|position| declarations[position].1)
     };
     let boundary_declaration_for =
         |boundary_id: semantic_vocabulary::BoundaryMachineId| -> Option<ProofDeclarationId> {
             boundary_declarations
                 .binary_search_by_key(&boundary_id, |(id, _)| *id)
                 .ok()
-                .map(|pos| boundary_declarations[pos].1)
+                .map(|position| boundary_declarations[position].1)
         };
 
     for &(machine_id, id) in &declarations {
@@ -673,8 +673,8 @@ pub fn attach_side_table_program_entry_contracts(
         let is_direct_physical =
             entry.physical_arrival_requirement == Some(entry.semantic_arrival_requirement);
         let target_entry_pos = elaboration.module.machine_position(target_entry_id);
-        let visible_entry_signature = target_entry_pos.and_then(|pos| {
-            let machine = &elaboration.module.machines[pos];
+        let visible_entry_signature = target_entry_pos.and_then(|position| {
+            let machine = &elaboration.module.machines[position];
             if !is_direct_physical
                 && (machine.structural_parameters.is_empty() || !machine.parameters.is_empty())
             {
@@ -954,14 +954,16 @@ pub fn attach_side_table_program_entry_contracts(
                         )
                         .collect();
                     let formals = (0..abi_params.len())
-                        .map(|idx| terminal_psi::CallingRuntimeFormal {
-                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
-                                .expect("nonzero param"),
-                            native_ordinal: idx as u32,
+                        .map(|ordinal| terminal_psi::CallingRuntimeFormal {
+                            identity: semantic_vocabulary::NativeParameterId::new(
+                                (ordinal as u64) + 1,
+                            )
+                            .expect("nonzero param"),
+                            native_ordinal: ordinal as u32,
                         })
                         .collect();
                     (parameters, abi_result, formals)
-                } else if let Some(ref b) = physical_boundary_abi {
+                } else if let Some(ref boundary_abi) = physical_boundary_abi {
                     let mut intern_scalar_type = |scalar: semantic_vocabulary::ScalarType| {
                         let name = contracts::format_scalar_carrier_name(scalar);
                         ensure_side_table_structural_scalar(
@@ -973,12 +975,12 @@ pub fn attach_side_table_program_entry_contracts(
                     };
                     let mut scalar_idx = 0usize;
                     let mut struct_idx = 0usize;
-                    let mut parameters = Vec::with_capacity(b.parameter_order.len());
-                    let mut formals = Vec::with_capacity(b.parameter_order.len());
-                    for (idx, kind) in b.parameter_order.iter().enumerate() {
+                    let mut parameters = Vec::with_capacity(boundary_abi.parameter_order.len());
+                    let mut formals = Vec::with_capacity(boundary_abi.parameter_order.len());
+                    for (ordinal, kind) in boundary_abi.parameter_order.iter().enumerate() {
                         let (structural_type, access) = match kind {
                             terminal_psi::BoundaryParameterKind::Scalar => {
-                                let scalar = b.scalar_parameters[scalar_idx];
+                                let scalar = boundary_abi.scalar_parameters[scalar_idx];
                                 scalar_idx += 1;
                                 (
                                     intern_scalar_type(scalar),
@@ -986,7 +988,7 @@ pub fn attach_side_table_program_entry_contracts(
                                 )
                             }
                             terminal_psi::BoundaryParameterKind::Structural => {
-                                let param = &b.structural_parameters[struct_idx];
+                                let param = &boundary_abi.structural_parameters[struct_idx];
                                 struct_idx += 1;
                                 (param.structural_type, param.access)
                             }
@@ -997,18 +999,20 @@ pub fn attach_side_table_program_entry_contracts(
                             access,
                         });
                         formals.push(terminal_psi::CallingRuntimeFormal {
-                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
-                                .expect("nonzero param"),
-                            native_ordinal: idx as u32,
+                            identity: semantic_vocabulary::NativeParameterId::new(
+                                (ordinal as u64) + 1,
+                            )
+                            .expect("nonzero param"),
+                            native_ordinal: ordinal as u32,
                         });
                     }
-                    let result = match &b.result {
+                    let result = match &boundary_abi.result {
                         terminal_psi::BoundaryMachineResult::Unit => None,
-                        terminal_psi::BoundaryMachineResult::Scalar(q) => {
-                            Some(intern_scalar_type(q.scalar_type))
+                        terminal_psi::BoundaryMachineResult::Scalar(scalar_result) => {
+                            Some(intern_scalar_type(scalar_result.scalar_type))
                         }
-                        terminal_psi::BoundaryMachineResult::Structural(s) => {
-                            Some(s.structural_type)
+                        terminal_psi::BoundaryMachineResult::Structural(structural_result) => {
+                            Some(structural_result.structural_type)
                         }
                     };
                     (parameters, result, formals)
@@ -1110,7 +1114,7 @@ pub fn attach_side_table_program_entry_contracts(
                         .map(|(storage, _)| storage);
                     let mut parameters = Vec::with_capacity(names.len());
                     let mut formals = Vec::with_capacity(names.len());
-                    for (idx, &name) in names.iter().enumerate() {
+                    for (ordinal, &name) in names.iter().enumerate() {
                         let (structural_type, access) = storage_type_with_access(name)?;
                         parameters.push(terminal_psi::CallingAbiParameter {
                             structural_type,
@@ -1118,9 +1122,11 @@ pub fn attach_side_table_program_entry_contracts(
                             access,
                         });
                         formals.push(terminal_psi::CallingRuntimeFormal {
-                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
-                                .expect("nonzero param"),
-                            native_ordinal: idx as u32,
+                            identity: semantic_vocabulary::NativeParameterId::new(
+                                (ordinal as u64) + 1,
+                            )
+                            .expect("nonzero param"),
+                            native_ordinal: ordinal as u32,
                         });
                     }
                     (parameters, result, formals)
@@ -1262,8 +1268,8 @@ pub fn build_side_table_entry_arrival_witnesses(
         let Some(caller_id) = MachineId::new((old_count + 1) as u64) else {
             continue;
         };
-        for idx in 1..=old_count {
-            if let Some(id) = MachineId::new(idx as u64)
+        for machine_index in 1..=old_count {
+            if let Some(id) = MachineId::new(machine_index as u64)
                 && !witness_elab.requirements.contains(&id)
             {
                 witness_elab.requirements.push(id);
@@ -1278,7 +1284,7 @@ pub fn build_side_table_entry_arrival_witnesses(
         let mut arg_values = Vec::with_capacity(callee_machine.contract.parameters.len());
         let mut actuals = Vec::with_capacity(callee_machine.contract.parameters.len());
         for (position, param_decl) in callee_machine.contract.parameters.iter().enumerate() {
-            let val = caller_tables.values.push(ValueRow {
+            let formal_value = caller_tables.values.push(ValueRow {
                 scalar_type: param_decl.scalar_type,
                 origin: ValueOrigin::MachineParameter {
                     position: position as u32,
@@ -1286,12 +1292,12 @@ pub fn build_side_table_entry_arrival_witnesses(
                 rigid: None,
             });
             formal_decls.push(terminal_psi::ValueDeclaration {
-                id: val,
+                id: formal_value,
                 scalar_type: param_decl.scalar_type,
                 qualifications: param_decl.qualifications,
             });
-            arg_values.push(val);
-            actuals.push(Actual::Value(val));
+            arg_values.push(formal_value);
+            actuals.push(Actual::Value(formal_value));
         }
 
         let invocation_id = caller_tables.invocations.push(InvocationRow {

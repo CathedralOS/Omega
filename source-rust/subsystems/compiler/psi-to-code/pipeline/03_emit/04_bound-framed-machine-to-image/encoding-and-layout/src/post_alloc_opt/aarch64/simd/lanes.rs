@@ -7,59 +7,59 @@ use crate::post_alloc_opt::spill_reload::SuccessorGraph;
 use machine_code::FunctionFragment;
 
 pub(in crate::post_alloc_opt) fn lower(
-    f: &mut FunctionFragment,
+    fragment: &mut FunctionFragment,
     edges: &SuccessorGraph,
     mut free: u32,
     vectors: u32,
 ) -> bool {
     let mut changed = false;
-    for b in 0..f.blocks.len() {
-        for i in 0..f.blocks[b].instructions.len() {
-            let rows = &f.blocks[b].instructions;
-            let Some(w) = read_u32_le(&rows[i].bytes) else {
+    for block_index in 0..fragment.blocks.len() {
+        for row_index in 0..fragment.blocks[block_index].instructions.len() {
+            let rows = &fragment.blocks[block_index].instructions;
+            let Some(instruction_word) = read_u32_le(&rows[row_index].bytes) else {
                 continue;
             };
-            let Some((prefix, v, offset)) = transfer(w, true) else {
+            let Some((prefix, vector_reg, offset)) = transfer(instruction_word, true) else {
                 continue;
             };
 
             let mut lanes = [None; 2];
             let mut busy = 0u128;
             let mut scratch = free;
-            for (j, row) in rows.iter().enumerate().skip(i + 1).take(32) {
+            for (extract_index, row) in rows.iter().enumerate().skip(row_index + 1).take(32) {
                 if row.branch.is_some() {
                     break;
                 }
                 if row.bytes.is_empty() {
                     continue;
                 }
-                let Some(op) = read_u32_le(&row.bytes) else {
+                let Some(extract_word) = read_u32_le(&row.bytes) else {
                     break;
                 };
-                let Some((reads, writes)) = registers(op) else {
+                let Some((reads, writes)) = registers(extract_word) else {
                     break;
                 };
-                if (reads | writes) & simd_reg(v) != 0 {
-                    let lane = match op & 0xffff_fc00 {
+                if (reads | writes) & simd_reg(vector_reg) != 0 {
+                    let lane = match extract_word & 0xffff_fc00 {
                         0x9e66_0000 => 0,
                         0x4e18_3c00 => 1,
                         _ => break,
                     };
-                    let dst = op & 31;
-                    if lanes[lane].is_some() || dst == 31 {
+                    let destination = extract_word & 31;
+                    if lanes[lane].is_some() || destination == 31 {
                         break;
                     }
-                    let src = if busy & (1 << dst) == 0 {
-                        dst
+                    let source = if busy & (1 << destination) == 0 {
+                        destination
                     } else {
                         if scratch == 0 {
                             break;
                         }
-                        let n = scratch.trailing_zeros();
+                        let free_register = scratch.trailing_zeros();
                         scratch &= scratch - 1;
-                        n
+                        free_register
                     };
-                    lanes[lane] = Some((j, src, dst));
+                    lanes[lane] = Some((extract_index, source, destination));
                     if lanes.iter().all(Option::is_some) {
                         break;
                     }
@@ -70,110 +70,123 @@ pub(in crate::post_alloc_opt) fn lower(
             if lanes == [None, None] {
                 continue;
             }
-            let [lo, hi] = lanes.map(|lane| lane.unwrap_or((i, 31, 31)));
-            let Some(pair) =
-                encode_ldp_stp(true, PairRegClass::X, lo.1, hi.1, (w >> 5) & 31, offset)
-            else {
+            let [low_lane, high_lane] = lanes.map(|lane| lane.unwrap_or((row_index, 31, 31)));
+            let Some(pair) = encode_ldp_stp(
+                true,
+                PairRegClass::X,
+                low_lane.1,
+                high_lane.1,
+                (instruction_word >> 5) & 31,
+                offset,
+            ) else {
                 continue;
             };
             if !crate::post_alloc_opt::aarch64::neon::unused(
-                &f.blocks,
+                &fragment.blocks,
                 edges,
-                b,
-                lo.0.max(hi.0) + 1,
-                v,
-                vectors & (1 << v) != 0,
+                block_index,
+                low_lane.0.max(high_lane.0) + 1,
+                vector_reg,
+                vectors & (1 << vector_reg) != 0,
             ) {
                 continue;
             }
-            let rows = &mut f.blocks[b].instructions;
-            rows[i].bytes = prefix
+            let rows = &mut fragment.blocks[block_index].instructions;
+            rows[row_index].bytes = prefix
                 .into_iter()
                 .chain([pair])
                 .flat_map(u32::to_le_bytes)
                 .collect();
-            for (j, src, dst) in lanes.into_iter().flatten() {
-                if src == dst {
-                    rows[j].bytes.clear()
+            for (extract_index, source, destination) in lanes.into_iter().flatten() {
+                if source == destination {
+                    rows[extract_index].bytes.clear()
                 } else {
-                    rows[j]
-                        .bytes
-                        .copy_from_slice(&(0xaa00_03e0 | (src << 16) | dst).to_le_bytes())
+                    rows[extract_index].bytes.copy_from_slice(
+                        &(0xaa00_03e0 | (source << 16) | destination).to_le_bytes(),
+                    )
                 }
             }
             free = scratch;
             changed = true;
         }
     }
-    changed |= stores(f, edges, vectors);
+    changed |= stores(fragment, edges, vectors);
     changed
 }
 
 // For a nonnegative Q pair keep the first transfer and lower the second.
-fn transfer(w: u32, load: bool) -> Option<(Option<u32>, u32, i64)> {
-    let op = w & !0x0040_0000;
-    if (w != op) != load {
+fn transfer(instruction_word: u32, load: bool) -> Option<(Option<u32>, u32, i64)> {
+    let opcode = instruction_word & !0x0040_0000;
+    if (instruction_word != opcode) != load {
         return None;
     }
-    if op & 0xffc0_0000 == 0x3d80_0000 {
-        return Some((None, w & 31, i64::from((w >> 10) & 4095) * 16));
+    if opcode & 0xffc0_0000 == 0x3d80_0000 {
+        return Some((
+            None,
+            instruction_word & 31,
+            i64::from((instruction_word >> 10) & 4095) * 16,
+        ));
     }
-    if op & 0xffe0_0000 != 0xad00_0000 {
+    if opcode & 0xffe0_0000 != 0xad00_0000 {
         return None;
     }
-    let v = (w >> 10) & 31;
-    if v == w & 31 {
+    let vector_reg = (instruction_word >> 10) & 31;
+    if vector_reg == instruction_word & 31 {
         return None;
     }
-    let index = (w >> 15) & 63;
-    let prefix = 0x3d80_0000 | (w & 0x0040_03ff) | (index << 10);
-    Some((Some(prefix), v, i64::from(index + 1) * 16))
+    let index = (instruction_word >> 15) & 63;
+    let prefix = 0x3d80_0000 | (instruction_word & 0x0040_03ff) | (index << 10);
+    Some((Some(prefix), vector_reg, i64::from(index + 1) * 16))
 }
 
-fn stores(f: &mut FunctionFragment, edges: &SuccessorGraph, vectors: u32) -> bool {
+fn stores(fragment: &mut FunctionFragment, edges: &SuccessorGraph, vectors: u32) -> bool {
     let mut changed = false;
-    for b in 0..f.blocks.len() {
-        for i in 1..f.blocks[b].instructions.len() {
-            let rows = &f.blocks[b].instructions;
-            let Some(w) = read_u32_le(&rows[i].bytes) else {
+    for block_index in 0..fragment.blocks.len() {
+        for row_index in 1..fragment.blocks[block_index].instructions.len() {
+            let rows = &fragment.blocks[block_index].instructions;
+            let Some(instruction_word) = read_u32_le(&rows[row_index].bytes) else {
                 continue;
             };
-            let Some((prefix, v, off)) = transfer(w, false) else {
+            let Some((prefix, vector_reg, byte_offset)) = transfer(instruction_word, false) else {
                 continue;
             };
-            let pack = &rows[i - 1].bytes;
+            let pack = &rows[row_index - 1].bytes;
             if pack.len() != 8 {
                 continue;
             }
-            let (Some(lo), Some(hi)) = (read_u32_le(&pack[..4]), read_u32_le(&pack[4..])) else {
+            let (Some(low_word), Some(high_word)) =
+                (read_u32_le(&pack[..4]), read_u32_le(&pack[4..]))
+            else {
                 continue;
             };
-            if lo & !0x3e0 != 0x9e67_0000 | v || hi & !0x3e0 != 0x4e18_1c00 | v {
+            if low_word & !0x3e0 != 0x9e67_0000 | vector_reg
+                || high_word & !0x3e0 != 0x4e18_1c00 | vector_reg
+            {
                 continue;
             }
             let Some(pair) = encode_ldp_stp(
                 false,
                 PairRegClass::X,
-                (lo >> 5) & 31,
-                (hi >> 5) & 31,
-                (w >> 5) & 31,
-                off,
+                (low_word >> 5) & 31,
+                (high_word >> 5) & 31,
+                (instruction_word >> 5) & 31,
+                byte_offset,
             ) else {
                 continue;
             };
             if !crate::post_alloc_opt::aarch64::neon::unused(
-                &f.blocks,
+                &fragment.blocks,
                 edges,
-                b,
-                i + 1,
-                v,
-                vectors & (1 << v) != 0,
+                block_index,
+                row_index + 1,
+                vector_reg,
+                vectors & (1 << vector_reg) != 0,
             ) {
                 continue;
             }
-            let rows = &mut f.blocks[b].instructions;
-            rows[i - 1].bytes.clear();
-            rows[i].bytes = prefix
+            let rows = &mut fragment.blocks[block_index].instructions;
+            rows[row_index - 1].bytes.clear();
+            rows[row_index].bytes = prefix
                 .into_iter()
                 .chain([pair])
                 .flat_map(u32::to_le_bytes)

@@ -408,7 +408,9 @@ fn contains_id<T: Copy + Ord>(ids: &[T], target: T, raw: u64) -> bool {
     if last_index <= 1 {
         return false;
     }
-    if let Some(slot) = raw.checked_sub(1).and_then(|s| usize::try_from(s).ok())
+    if let Some(slot) = raw
+        .checked_sub(1)
+        .and_then(|slot_value| usize::try_from(slot_value).ok())
         && ids.get(slot) == Some(&target)
     {
         return true;

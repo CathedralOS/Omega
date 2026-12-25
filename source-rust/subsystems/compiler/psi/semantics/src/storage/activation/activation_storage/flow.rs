@@ -343,9 +343,9 @@ fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
     }
     match sorted[1..last_index].binary_search(&value) {
         Ok(_) => false,
-        Err(pos) => {
+        Err(insert_index) => {
             sorted.push(value);
-            sorted[1 + pos..].rotate_right(1);
+            sorted[1 + insert_index..].rotate_right(1);
             true
         }
     }
@@ -892,12 +892,12 @@ fn run_flow(
     let mut observations: Vec<_> = blocks
         .iter()
         .flat_map(|block| &block.operations)
-        .filter_map(|op| {
-            let O::StructuralCaseMembership { source, path, case } = &op.kind else {
+        .filter_map(|operation| {
+            let O::StructuralCaseMembership { source, path, case } = &operation.kind else {
                 return None;
             };
             Some((
-                op.result.scalar()?.id,
+                operation.result.scalar()?.id,
                 (
                     referenced_subject(
                         &establish_references,

@@ -178,8 +178,8 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
         ..
     } = allocation;
     let manifest = allocation.publication.record();
-    let same_arc = |a: &Arc<SelectedInstructionPlan>, b: &SelectedInstructionPlan| {
-        std::ptr::eq(Arc::as_ptr(a), b) || **a == *b
+    let same_arc = |left: &Arc<SelectedInstructionPlan>, right: &SelectedInstructionPlan| {
+        std::ptr::eq(Arc::as_ptr(left), right) || **left == *right
     };
     if !same_arc(&effects.selected, selected.plan) || !same_arc(&ranges.selected, selected.plan) {
         return Err(PostAllocationMachineError::SelectedRootMismatch);
@@ -288,18 +288,18 @@ impl HomeLookupScratch {
             }
             match &assignments {
                 PreparedAssignments::Borrowed(slice) => {
-                    for (idx, home) in slice.iter().enumerate() {
+                    for (home_index, home) in slice.iter().enumerate() {
                         let slot = &mut self.slots[home.virtual_register.0 as usize];
                         if slot.0 != epoch {
-                            *slot = (epoch, idx as u32);
+                            *slot = (epoch, home_index as u32);
                         }
                     }
                 }
                 PreparedAssignments::Sorted(vec) => {
-                    for (idx, home) in vec.iter().enumerate() {
+                    for (home_index, home) in vec.iter().enumerate() {
                         let slot = &mut self.slots[home.virtual_register.0 as usize];
                         if slot.0 != epoch {
-                            *slot = (epoch, idx as u32);
+                            *slot = (epoch, home_index as u32);
                         }
                     }
                 }
@@ -340,14 +340,14 @@ impl<'homes, 'scratch> PreparedHomes<'homes, 'scratch> {
     fn get(&self, register: VirtualRegisterId) -> Option<&'homes VirtualRegisterHome> {
         let dense = register.0 as usize;
         if let Some((slots, epoch)) = self.dense_slots {
-            let &(slot_epoch, idx) = slots.get(dense)?;
+            let &(slot_epoch, home_index) = slots.get(dense)?;
             if slot_epoch != epoch {
                 return None;
             }
-            let idx = idx as usize;
+            let home_index = home_index as usize;
             return match &self.assignments {
-                PreparedAssignments::Borrowed(slice) => slice.get(idx),
-                PreparedAssignments::Sorted(vec) => vec.get(idx).copied(),
+                PreparedAssignments::Borrowed(slice) => slice.get(home_index),
+                PreparedAssignments::Sorted(vec) => vec.get(home_index).copied(),
             };
         }
         match &self.assignments {

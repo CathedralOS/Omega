@@ -88,12 +88,13 @@ fn request(
         Width::Variant => alternative.variant == 0,
     };
     if near {
-        let d = i32::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI32)?;
-        let [b0, b1, b2, b3] = d.to_le_bytes();
+        let displacement_i32 =
+            i32::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI32)?;
+        let [b0, b1, b2, b3] = displacement_i32.to_le_bytes();
         Ok(([0x0f, 0x80 | spec.cc, b0, b1, b2, b3], 6))
     } else {
-        let d = i8::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI8)?;
-        Ok(([0x70 | spec.cc, d as u8, 0, 0, 0, 0], 2))
+        let displacement_i8 = i8::try_from(disp).map_err(|_| Error::BranchDisplacementOutsideI8)?;
+        Ok(([0x70 | spec.cc, displacement_i8 as u8, 0, 0, 0, 0], 2))
     }
 }
 
@@ -104,9 +105,9 @@ fn encode(
     width: Width,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (buf, len) = request(physical, alternative, spec, width, disp)?;
+    let (buffer, len) = request(physical, alternative, spec, width, disp)?;
     Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes: buf[..len].to_vec(),
+        bytes: buffer[..len].to_vec(),
         footprint: footprint(spec.kind, alternative, &[]),
     })
 }
@@ -119,8 +120,8 @@ fn validate(
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (buf, len) = request(physical, alternative, spec, width, disp)?;
-    let expected = &buf[..len];
+    let (buffer, len) = request(physical, alternative, spec, width, disp)?;
+    let expected = &buffer[..len];
     let prefix_len = len - if len == 6 { 4 } else { 1 };
     // Distinguish opcode/length errors (`MalformedEncoding`) from displacement mismatches (`EncodedFormMismatch`).
     if bytes.len() != len || bytes[..prefix_len] != expected[..prefix_len] {
@@ -136,171 +137,171 @@ fn validate(
 }
 
 pub fn encode_x86_64_selected_nonzero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, NONZERO, Width::Near, disp)
+    encode(physical, alternative, NONZERO, Width::Near, disp)
 }
 
 pub fn validate_x86_64_selected_nonzero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, NONZERO, Width::Near, disp, bytes)
+    validate(physical, alternative, NONZERO, Width::Near, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_short_nonzero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, NONZERO, Width::Short, disp)
+    encode(physical, alternative, NONZERO, Width::Short, disp)
 }
 
 pub fn validate_x86_64_selected_short_nonzero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, NONZERO, Width::Short, disp, bytes)
+    validate(physical, alternative, NONZERO, Width::Short, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_zero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, ZERO, Width::Near, disp)
+    encode(physical, alternative, ZERO, Width::Near, disp)
 }
 
 pub fn validate_x86_64_selected_zero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, ZERO, Width::Near, disp, bytes)
+    validate(physical, alternative, ZERO, Width::Near, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_short_zero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, ZERO, Width::Short, disp)
+    encode(physical, alternative, ZERO, Width::Short, disp)
 }
 
 pub fn validate_x86_64_selected_short_zero_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, ZERO, Width::Short, disp, bytes)
+    validate(physical, alternative, ZERO, Width::Short, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_u64_less_than_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, U64_LT, Width::Variant, disp)
+    encode(physical, alternative, U64_LT, Width::Variant, disp)
 }
 
 pub fn validate_x86_64_selected_u64_less_than_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, U64_LT, Width::Variant, disp, bytes)
+    validate(physical, alternative, U64_LT, Width::Variant, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_i64_less_than_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, I64_LT, Width::Variant, disp)
+    encode(physical, alternative, I64_LT, Width::Variant, disp)
 }
 
 pub fn validate_x86_64_selected_i64_less_than_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, I64_LT, Width::Variant, disp, bytes)
+    validate(physical, alternative, I64_LT, Width::Variant, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_u64_greater_or_equal_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, U64_GE, Width::Variant, disp)
+    encode(physical, alternative, U64_GE, Width::Variant, disp)
 }
 
 pub fn validate_x86_64_selected_u64_greater_or_equal_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, U64_GE, Width::Variant, disp, bytes)
+    validate(physical, alternative, U64_GE, Width::Variant, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_i64_greater_or_equal_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, I64_GE, Width::Variant, disp)
+    encode(physical, alternative, I64_GE, Width::Variant, disp)
 }
 
 pub fn validate_x86_64_selected_i64_greater_or_equal_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, I64_GE, Width::Variant, disp, bytes)
+    validate(physical, alternative, I64_GE, Width::Variant, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_u64_less_or_equal_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, U64_LE, Width::Variant, disp)
+    encode(physical, alternative, U64_LE, Width::Variant, disp)
 }
 
 pub fn validate_x86_64_selected_u64_less_or_equal_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, U64_LE, Width::Variant, disp, bytes)
+    validate(physical, alternative, U64_LE, Width::Variant, disp, bytes)
 }
 
 pub fn encode_x86_64_selected_u64_greater_than_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    encode(p, a, U64_GT, Width::Variant, disp)
+    encode(physical, alternative, U64_GT, Width::Variant, disp)
 }
 
 pub fn validate_x86_64_selected_u64_greater_than_branch_form(
-    p: &ValidatedPhysicalRegisterModel,
-    a: MachineAlternativeKey,
+    physical: &ValidatedPhysicalRegisterModel,
+    alternative: MachineAlternativeKey,
     disp: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    validate(p, a, U64_GT, Width::Variant, disp, bytes)
+    validate(physical, alternative, U64_GT, Width::Variant, disp, bytes)
 }

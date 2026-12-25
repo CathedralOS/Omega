@@ -789,11 +789,11 @@ impl ImportRelocationIndexes {
             entries
         });
         let key = identity.to_bytes();
-        let pos = index.partition_point(|(candidate, _)| candidate.to_bytes() < key);
-        let (matched, symbol_handle) = *index.get(pos)?;
+        let entry_position = index.partition_point(|(candidate, _)| candidate.to_bytes() < key);
+        let (matched, symbol_handle) = *index.get(entry_position)?;
         if matched != identity
             || index
-                .get(pos + 1)
+                .get(entry_position + 1)
                 .is_some_and(|(next, _)| *next == identity)
         {
             return None;

@@ -74,12 +74,12 @@ macro_rules! commitment_digest {
 
             #[inline]
             pub const fn is_zero(self) -> bool {
-                let mut i = 0;
-                while i < 32 {
-                    if self.0[i] != 0 {
+                let mut byte_index = 0;
+                while byte_index < 32 {
+                    if self.0[byte_index] != 0 {
                         return false;
                     }
-                    i += 1;
+                    byte_index += 1;
                 }
                 true
             }

@@ -469,21 +469,22 @@ fn derive_object_physical_evidence(
     for occurrence in operator_occurrences {
         let operation = occurrence.operation();
         let reference = if refs_sorted {
-            let pos = coverage_references
+            let position = coverage_references
                 .partition_point(|candidate| candidate.terminal_operation() < operation);
-            coverage_references.get(pos).filter(|candidate| {
+            coverage_references.get(position).filter(|candidate| {
                 candidate.terminal_operation() == operation
                     && coverage_references
-                        .get(pos + 1)
+                        .get(position + 1)
                         .is_none_or(|next| next.terminal_operation() != operation)
             })
         } else if !refs_order.is_empty() {
-            let pos = refs_order
-                .partition_point(|&idx| coverage_references[idx].terminal_operation() < operation);
-            refs_order.get(pos).and_then(|&idx| {
-                let candidate = &coverage_references[idx];
+            let position = refs_order.partition_point(|&index| {
+                coverage_references[index].terminal_operation() < operation
+            });
+            refs_order.get(position).and_then(|&index| {
+                let candidate = &coverage_references[index];
                 (candidate.terminal_operation() == operation
-                    && refs_order.get(pos + 1).is_none_or(|&next_idx| {
+                    && refs_order.get(position + 1).is_none_or(|&next_idx| {
                         coverage_references[next_idx].terminal_operation() != operation
                     }))
                 .then_some(candidate)
@@ -497,22 +498,22 @@ fn derive_object_physical_evidence(
         }
         .ok_or("D29 physical occurrence does not rejoin one coverage reference")?;
         let realization = if reals_sorted {
-            let pos = coverage_realizations
+            let position = coverage_realizations
                 .partition_point(|candidate| candidate.terminal_operation() < operation);
-            coverage_realizations.get(pos).filter(|candidate| {
+            coverage_realizations.get(position).filter(|candidate| {
                 candidate.terminal_operation() == operation
                     && coverage_realizations
-                        .get(pos + 1)
+                        .get(position + 1)
                         .is_none_or(|next| next.terminal_operation() != operation)
             })
         } else if !reals_order.is_empty() {
-            let pos = reals_order.partition_point(|&idx| {
-                coverage_realizations[idx].terminal_operation() < operation
+            let position = reals_order.partition_point(|&index| {
+                coverage_realizations[index].terminal_operation() < operation
             });
-            reals_order.get(pos).and_then(|&idx| {
-                let candidate = &coverage_realizations[idx];
+            reals_order.get(position).and_then(|&index| {
+                let candidate = &coverage_realizations[index];
                 (candidate.terminal_operation() == operation
-                    && reals_order.get(pos + 1).is_none_or(|&next_idx| {
+                    && reals_order.get(position + 1).is_none_or(|&next_idx| {
                         coverage_realizations[next_idx].terminal_operation() != operation
                     }))
                 .then_some(candidate)

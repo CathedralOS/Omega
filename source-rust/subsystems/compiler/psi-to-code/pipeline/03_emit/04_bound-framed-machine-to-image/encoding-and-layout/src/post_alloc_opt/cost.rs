@@ -6,37 +6,37 @@ use super::{FunctionFragment, aarch64::decode::MemAccess, decode_x86_64};
 use crate::pgo_layout::{FunctionBranchWeights, PgoProfile};
 use optimization_core::emission::Cost;
 
-pub(crate) fn estimate(f: &FunctionFragment, profile: &PgoProfile) -> Cost {
+pub(crate) fn estimate(fragment: &FunctionFragment, profile: &PgoProfile) -> Cost {
     let mut result = Cost::default();
-    let weights = FunctionBranchWeights::analyze(f, profile).frequencies(f, profile);
-    for (b, weight) in f.blocks.iter().zip(weights) {
+    let weights = FunctionBranchWeights::analyze(fragment, profile).frequencies(fragment, profile);
+    for (block, weight) in fragment.blocks.iter().zip(weights) {
         let mut ready = [0u64; 128];
         let mut end = 0;
-        for row in &b.instructions {
+        for row in &block.instructions {
             if row.bytes.is_empty() {
                 continue;
             }
             result.instructions += weight;
-            let d = decode_x86_64(&row.bytes);
-            match d.mem {
+            let decoded = decode_x86_64(&row.bytes);
+            match decoded.mem {
                 MemAccess::Load(_) => result.loads += weight,
                 MemAccess::Store(_) => result.stores += weight,
                 MemAccess::None => {}
             }
-            if d.is_barrier {
+            if decoded.is_barrier {
                 end += 1;
                 ready.fill(end);
                 continue;
             }
-            let mut reads = d.reads;
+            let mut reads = decoded.reads;
             let mut start = 0;
             while reads != 0 {
                 start = start.max(ready[reads.trailing_zeros() as usize]);
                 reads &= reads - 1;
             }
-            let done = start + u64::from(d.latency.max(1));
+            let done = start + u64::from(decoded.latency.max(1));
             end = end.max(done);
-            let mut writes = d.writes;
+            let mut writes = decoded.writes;
             while writes != 0 {
                 ready[writes.trailing_zeros() as usize] = done;
                 writes &= writes - 1;

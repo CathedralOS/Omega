@@ -275,8 +275,12 @@ fn retain_obligation_origins(
                         AbstractInputError::MissingStructuralCatalogMachine(fact.machine),
                     )?;
                     for block in &machine.blocks {
-                        operation_blocks
-                            .extend(block.operations.iter().map(|op| (op.id, block.id)));
+                        operation_blocks.extend(
+                            block
+                                .operations
+                                .iter()
+                                .map(|operation| (operation.id, block.id)),
+                        );
                     }
                     if operation_blocks.len() > 1 && !operation_blocks.is_sorted() {
                         operation_blocks.sort_unstable();
@@ -448,7 +452,7 @@ fn product_obligation_census(
             optimization_unit::AcceptedObligationOwner::Terminator(_) => "TerminatorRuntimeIndex",
         };
         let row = match kinds.binary_search_by_key(&kind, |(existing, _)| *existing) {
-            Ok(idx) => &mut kinds[idx].1,
+            Ok(entry_index) => &mut kinds[entry_index].1,
             Err(insert_at) => {
                 kinds.insert(insert_at, (kind, [0; 3]));
                 &mut kinds[insert_at].1

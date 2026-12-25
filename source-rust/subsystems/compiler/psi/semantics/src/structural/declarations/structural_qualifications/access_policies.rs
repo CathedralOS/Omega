@@ -567,8 +567,12 @@ fn validate_scalar_access_plan_normalized(
         .readers
         .iter()
         .chain(&plan.writers)
-        .map(|(c, _)| (c, ()))
-        .chain(plan.observations.iter().map(|(c, _)| (c, ())))
+        .map(|(coordinate, _)| (coordinate, ()))
+        .chain(
+            plan.observations
+                .iter()
+                .map(|(coordinate, _)| (coordinate, ())),
+        )
     {
         whole_only(coordinate)?;
     }
@@ -634,7 +638,7 @@ pub fn same_access_policy(
         (None, None) => true,
         (Some(_), Some(_)) => semantic_plan(left, source)
             .zip(semantic_plan(right, target))
-            .is_some_and(|(a, b)| a == b),
+            .is_some_and(|(left_plan, right_plan)| left_plan == right_plan),
         _ => false,
     }
 }

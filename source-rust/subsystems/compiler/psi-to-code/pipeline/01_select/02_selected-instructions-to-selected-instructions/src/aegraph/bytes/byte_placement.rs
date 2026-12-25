@@ -60,7 +60,7 @@ impl Lifetimes {
         let total_choices = graph
             .classes
             .iter()
-            .try_fold(0usize, |acc, choices| acc.checked_add(choices.len()))?;
+            .try_fold(0usize, |total, choices| total.checked_add(choices.len()))?;
         if total_choices >= NO_POS as usize {
             return None;
         }
@@ -106,8 +106,8 @@ impl Lifetimes {
 
     #[inline]
     fn first_pos(&self, class: usize) -> Option<u32> {
-        let pos = self.first[class];
-        (pos != NO_POS).then_some(pos)
+        let position = self.first[class];
+        (position != NO_POS).then_some(position)
     }
 
     #[inline]
@@ -304,8 +304,8 @@ fn cheapest(
         if floor >= ceiling {
             break;
         }
-        for (slot, pos) in positions[..count].iter_mut().enumerate() {
-            *pos = slot as u8;
+        for (slot, position) in positions[..count].iter_mut().enumerate() {
+            *position = slot as u8;
         }
         loop {
             let saved = positions[..count].iter().fold(0u128, |mask, &index| {

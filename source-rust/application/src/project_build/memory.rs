@@ -8,8 +8,12 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
     };
     let object = product
         .retained_native_artifact()
-        .map(|a| a.object())
-        .or_else(|| product.retained_dynamic_elf_artifact().map(|a| a.object()));
+        .map(|artifact| artifact.object())
+        .or_else(|| {
+            product
+                .retained_dynamic_elf_artifact()
+                .map(|artifact| artifact.object())
+        });
     let Some(object) = object else {
         report.push_str("\nnative-memory unavailable for this product");
         return;
@@ -29,8 +33,8 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
                 demand.known_stack_bytes(),
                 demand.requires_host_stack()
             );
-            for (i, machine) in demand.peak_path().iter().enumerate() {
-                if i != 0 {
+            for (step_index, machine) in demand.peak_path().iter().enumerate() {
+                if step_index != 0 {
                     report.push_str("->");
                 }
                 let _ = write!(report, "m{}", machine.get());
@@ -46,30 +50,40 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
         return;
     };
     for row in rows {
-        let provenance = metadata.as_ref().map(|m| m.machine_provenance());
+        let provenance = metadata
+            .as_ref()
+            .map(|publication| publication.machine_provenance());
         let path = omega_source::complexity::display_path(module, row.machine);
         let name = provenance
-            .and_then(|p| p.exact_name(row.machine))
+            .and_then(|table| table.exact_name(row.machine))
             .unwrap_or("<generated>");
         let name = if path.is_empty() { name } else { &path };
         let location = provenance
-            .and_then(|p| p.source_span(row.machine))
-            .map(|s| format!("{}@{}..{}", s.source_id.0, s.span.start, s.span.end))
+            .and_then(|table| table.source_span(row.machine))
+            .map(|span| {
+                format!(
+                    "{}@{}..{}",
+                    span.source_id.0, span.span.start, span.span.end
+                )
+            })
             .unwrap_or_else(|| "unknown".into());
         let borrowed = module
             .machine(row.machine)
-            .map(|m| {
-                m.structural_parameters
+            .map(|machine| {
+                machine
+                    .structural_parameters
                     .iter()
-                    .filter(|p| {
-                        p.access != terminal_psi::StructuralAccess::Owned
-                            && module.structural_type(p.structural_type).is_some_and(|t| {
-                                matches!(
-                                    t.shape,
-                                    terminal_psi::StructuralTypeShape::ByteSequence(_)
-                                        | terminal_psi::StructuralTypeShape::ElementView { .. }
-                                )
-                            })
+                    .filter(|parameter| {
+                        parameter.access != terminal_psi::StructuralAccess::Owned
+                            && module
+                                .structural_type(parameter.structural_type)
+                                .is_some_and(|structural_type| {
+                                    matches!(
+                                        structural_type.shape,
+                                        terminal_psi::StructuralTypeShape::ByteSequence(_)
+                                            | terminal_psi::StructuralTypeShape::ElementView { .. }
+                                    )
+                                })
                     })
                     .count()
                     .to_string()
@@ -104,21 +118,22 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
                 }
                 regions.sort_unstable();
             }
-            for b in &machine.blocks {
+            for block in &machine.blocks {
                 let region = regions
-                    .binary_search_by_key(&b.id, |r| r.0)
+                    .binary_search_by_key(&block.id, |entry| entry.0)
                     .ok()
-                    .map(|i| regions[i].1);
-                let ids = b
+                    .map(|index| regions[index].1);
+                let ids = block
                     .operations
                     .iter()
-                    .map(|op| terminal_work::WorkChargeSite::Operation(op.id))
+                    .map(|operation| terminal_work::WorkChargeSite::Operation(operation.id))
                     .chain(
-                        b.terminator
+                        block
+                            .terminator
                             .edges()
                             .map(terminal_work::WorkChargeSite::Edge),
                     );
-                sites.extend(ids.map(|id| (id, (b.id, region))));
+                sites.extend(ids.map(|id| (id, (block.id, region))));
             }
             sites.sort_unstable();
         }
@@ -136,9 +151,9 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
             let mut origins: Vec<_> = ids
                 .filter_map(|id| {
                     sites
-                        .binary_search_by_key(&id, |s| s.0)
+                        .binary_search_by_key(&id, |entry| entry.0)
                         .ok()
-                        .map(|i| sites[i].1)
+                        .map(|index| sites[index].1)
                 })
                 .collect();
             origins.sort_unstable();
@@ -156,26 +171,31 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
             if psi.is_empty() {
                 psi.push_str("unknown");
             }
-            let t = block.transfers;
-            let count: u64 = t.stores.iter().sum();
-            let distinct = t
+            let transfers = block.transfers;
+            let count: u64 = transfers.stores.iter().sum();
+            let distinct = transfers
                 .distinct_bytes
-                .map_or_else(|| "unknown".into(), |n| n.to_string());
-            // `t.stores` buckets store counts by log2 transfer width (1, 2, 4, 8, 16, 32 bytes),
+                .map_or_else(|| "unknown".into(), |byte_count| byte_count.to_string());
+            // `transfers.stores` buckets store counts by log2 transfer width (1, 2, 4, 8, 16, 32 bytes),
             // so shifting each bucket count by its index sums total bytes stored.
-            let bytes: u64 = t.stores.iter().enumerate().map(|(i, n)| n << i).sum();
+            let bytes: u64 = transfers
+                .stores
+                .iter()
+                .enumerate()
+                .map(|(width_exponent, store_count)| store_count << width_exponent)
+                .sum();
             let _ = write!(
                 report,
                 "\n    b{} +{:#x} psi={psi} loads={:?} stores={:?} store_count={count} store_bytes={bytes} distinct_bytes={distinct} sp_stores={} zero_stores={} zero_backedges={} repeat_candidates={} unclassified={}",
                 block.block,
                 block.function_offset,
-                t.loads,
-                t.stores,
-                t.stack_stores,
-                t.zero_stores,
-                t.zero_backedges,
-                t.repeat_candidates,
-                t.unclassified
+                transfers.loads,
+                transfers.stores,
+                transfers.stack_stores,
+                transfers.zero_stores,
+                transfers.zero_backedges,
+                transfers.repeat_candidates,
+                transfers.unclassified
             );
         }
     }

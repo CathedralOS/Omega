@@ -880,9 +880,9 @@ pub(super) fn lower(
         }
         OperationKind::PackedIntegerTernary {
             operation: ternary,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
         } => {
             let result =
                 operation
@@ -897,16 +897,16 @@ pub(super) fn lower(
                 psi_operation: operation.id,
                 result: result.clone(),
                 operation: *ternary,
-                a: a.clone(),
-                b: b.clone(),
-                c: c.clone(),
+                a: first_operand.clone(),
+                b: second_operand.clone(),
+                c: third_operand.clone(),
             })
         }
         OperationKind::PackedFloatTernary {
             operation: ternary,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
         } => {
             let result =
                 operation
@@ -921,9 +921,9 @@ pub(super) fn lower(
                 psi_operation: operation.id,
                 result: result.clone(),
                 operation: *ternary,
-                a: a.clone(),
-                b: b.clone(),
-                c: c.clone(),
+                a: first_operand.clone(),
+                b: second_operand.clone(),
+                c: third_operand.clone(),
             })
         }
         OperationKind::StructuralLeafCopy { source, path } => structural_leaf_copy::lower(

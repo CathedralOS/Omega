@@ -23,7 +23,7 @@ pub(super) fn derive(
         for edge in successors {
             let target = index
                 .block_index(edge.block)
-                .and_then(|idx| live.blocks.get(idx))
+                .and_then(|block_index| live.blocks.get(block_index))
                 .filter(|target| target.block == edge.block)
                 .ok_or(LiveRangeError::FunctionMismatch {
                     function: function_index,

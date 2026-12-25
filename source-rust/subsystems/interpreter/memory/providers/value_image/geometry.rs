@@ -94,14 +94,14 @@ impl<'execution, 'program> ImageGeometry<'execution, 'program> {
         &self,
         root: StructuralTypeId,
     ) -> Result<(u64, u64), TerminalInterpretError> {
-        self.map_geometry_err(query_geometry!(self, layout(root)))
+        self.map_geometry_error(query_geometry!(self, layout(root)))
     }
 
     pub(crate) fn sum_layout(
         &self,
         root: StructuralTypeId,
     ) -> Result<layout_plans::ConventionalSumGeometry, TerminalInterpretError> {
-        self.map_geometry_err(query_geometry!(self, sum_layout(root)))
+        self.map_geometry_error(query_geometry!(self, sum_layout(root)))
     }
 
     pub(crate) fn byte_window_recast(
@@ -148,7 +148,7 @@ impl<'execution, 'program> ImageGeometry<'execution, 'program> {
         query_geometry!(self, region(root, path))
     }
 
-    fn map_geometry_err<T>(
+    fn map_geometry_error<T>(
         &self,
         result: Result<T, StorageGeometryError>,
     ) -> Result<T, TerminalInterpretError> {

@@ -123,7 +123,7 @@ pub(super) struct Rows<T> {
 }
 impl<T: Hash> Hash for Rows<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        let len = self.body.as_ref().map_or(0, |b| b.values.len()) + self.phase.values.len();
+        let len = self.body.as_ref().map_or(0, |body| body.values.len()) + self.phase.values.len();
         len.hash(state);
         if let Some(body) = &self.body {
             for item in &body.values {
@@ -224,7 +224,7 @@ impl<T: Eq + Hash> Rows<T> {
         }
     }
     pub fn len(&self) -> usize {
-        self.body.as_ref().map_or(0, |b| b.values.len()) + self.phase.values.len()
+        self.body.as_ref().map_or(0, |body| body.values.len()) + self.phase.values.len()
     }
 }
 
@@ -252,7 +252,7 @@ pub(super) struct SharedColumn<T> {
 
 impl<T: Hash> Hash for SharedColumn<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        let len = self.body.as_ref().map_or(0, |b| b.len()) + self.phase.len();
+        let len = self.body.as_ref().map_or(0, |body| body.len()) + self.phase.len();
         len.hash(state);
         if let Some(body) = &self.body {
             for item in body.iter() {
@@ -286,7 +286,7 @@ impl<T: Copy> SharedColumn<T> {
     }
 
     pub fn len(&self) -> usize {
-        self.body.as_ref().map_or(0, |b| b.len()) + self.phase.len()
+        self.body.as_ref().map_or(0, |body| body.len()) + self.phase.len()
     }
 
     pub fn push(&mut self, value: T) {
@@ -332,7 +332,8 @@ pub(super) struct Slices<T> {
 }
 impl<T: Hash> Hash for Slices<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        let len = self.body.as_ref().map_or(0, |b| b.elements.len()) + self.phase.elements.len();
+        let len =
+            self.body.as_ref().map_or(0, |body| body.elements.len()) + self.phase.elements.len();
         len.hash(state);
         if let Some(body) = &self.body {
             for item in &body.elements {

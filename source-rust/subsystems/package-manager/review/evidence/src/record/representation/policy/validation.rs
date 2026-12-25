@@ -33,8 +33,8 @@ impl PackagePolicyRepresentation {
     }
 
     fn validate_availability(&self) -> Result<(), &'static str> {
-        ordered_by(&self.producer_availability, |a, b| {
-            a.conformance.identity.cmp(&b.conformance.identity)
+        ordered_by(&self.producer_availability, |left, right| {
+            left.conformance.identity.cmp(&right.conformance.identity)
         })?;
         for candidate in &self.producer_availability {
             self.validate_owned_opaque(&candidate.opaque)?;
@@ -57,7 +57,9 @@ impl PackagePolicyRepresentation {
     }
 
     fn validate_selections(&self) -> Result<(), &'static str> {
-        ordered_by(&self.selected_availability, |a, b| a.opaque.cmp(&b.opaque))?;
+        ordered_by(&self.selected_availability, |left, right| {
+            left.opaque.cmp(&right.opaque)
+        })?;
         // Both `selected_availability` and `declarations` are sorted by opaque identity,
         // so advancing `declaration_cursor` keeps local-ownership lookups amortized linear.
         let mut declaration_cursor = 0usize;
@@ -106,7 +108,7 @@ impl PackagePolicyRepresentation {
     }
 
     fn validate_demands(&self) -> Result<(), &'static str> {
-        ordered_by(&self.demands, |a, b| a.compare_application(b))?;
+        ordered_by(&self.demands, |left, right| left.compare_application(right))?;
         // Demands are ordered by `(calling_application, opaque)`, so every demand for the same
         // boundary call forms one contiguous slice that must agree on its full `PackagePolicyCallingPlan`
         // and cover `calling.opaque_uses` 1:1 in order.

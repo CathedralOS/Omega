@@ -18,10 +18,10 @@ pub struct HostAffineTransform {
 unsafe extern "C" {
     #[link_name = "CGAffineTransformMake"]
     fn cg_affine_transform_make(
-        a: f64,
-        b: f64,
-        c: f64,
-        d: f64,
+        scale_x: f64,
+        shear_y: f64,
+        shear_x: f64,
+        scale_y: f64,
         tx: f64,
         ty: f64,
     ) -> HostAffineTransform;
@@ -30,8 +30,8 @@ unsafe extern "C" {
 pub fn host_affine_transform(components: [f64; 6]) -> Option<HostAffineTransform> {
     #[cfg(target_os = "macos")]
     {
-        let [a, b, c, d, tx, ty] = components;
-        Some(unsafe { cg_affine_transform_make(a, b, c, d, tx, ty) })
+        let [scale_x, shear_y, shear_x, scale_y, tx, ty] = components;
+        Some(unsafe { cg_affine_transform_make(scale_x, shear_y, shear_x, scale_y, tx, ty) })
     }
     #[cfg(not(target_os = "macos"))]
     {

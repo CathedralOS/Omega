@@ -48,7 +48,9 @@ impl<'a> CutIndex<'a> {
     ) -> Result<(VirtualFixedConstraintSite, RegisterViewId), FixedPrecoloredSplitRequirementError>
     {
         let key = (point.block.0, point.start.0);
-        let start = self.fixed.partition_point(|&(k, _)| k < key);
+        let start = self
+            .fixed
+            .partition_point(|&(entry_key, _)| entry_key < key);
         let mut end = start;
         while end < self.fixed.len() && self.fixed[end].0 == key {
             end += 1;
@@ -119,10 +121,12 @@ impl<'a> CutIndex<'a> {
         destination: RegisterViewId,
     ) -> Result<(), FixedPrecoloredSplitRequirementError> {
         let key = (site_key(site), destination.0);
-        let start = self.transitions.partition_point(|&(k, _)| k < key);
+        let start = self
+            .transitions
+            .partition_point(|&(entry_key, _)| entry_key < key);
         let mut matches = 0usize;
-        for &(k, from_view) in &self.transitions[start..] {
-            if k != key {
+        for &(entry_key, from_view) in &self.transitions[start..] {
+            if entry_key != key {
                 break;
             }
             if source.binary_search(&RegisterViewId(from_view)).is_ok() {

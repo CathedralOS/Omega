@@ -111,7 +111,7 @@ pub struct PrivateWaitFailure {
 }
 
 impl std::fmt::Display for PrivateWaitFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let header = match self.cause {
             ProgressFailure::Deadlock => "synchronization deadlock",
             ProgressFailure::TokenCrash
@@ -130,7 +130,7 @@ impl std::fmt::Display for PrivateWaitFailure {
             | ProgressFailure::CapacityExhausted => "cannot prove synchronization progress",
         };
         write!(
-            f,
+            formatter,
             "{header} in machine {} at operation {}: {}",
             self.machine.get(),
             self.operation.get(),

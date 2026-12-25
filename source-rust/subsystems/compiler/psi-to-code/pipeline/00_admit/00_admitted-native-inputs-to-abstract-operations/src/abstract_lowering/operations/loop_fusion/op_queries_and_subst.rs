@@ -3,9 +3,11 @@
 
 use super::*;
 
-pub(in crate::abstract_lowering::operations) fn is_pure_header_op(op: &AbstractOperation) -> bool {
+pub(in crate::abstract_lowering::operations) fn is_pure_header_op(
+    operation: &AbstractOperation,
+) -> bool {
     matches!(
-        op,
+        operation,
         AbstractOperation::IntegerConstant { .. }
             | AbstractOperation::BooleanConstant { .. }
             | AbstractOperation::IeeeFloatConstant { .. }
@@ -27,23 +29,23 @@ pub(in crate::abstract_lowering::operations) fn is_pure_header_op(op: &AbstractO
     )
 }
 
-pub(super) fn is_allowed_body_op(op: &AbstractOperation) -> bool {
-    is_pure_header_op(op)
+pub(super) fn is_allowed_body_op(operation: &AbstractOperation) -> bool {
+    is_pure_header_op(operation)
         || matches!(
-            op,
+            operation,
             AbstractOperation::ByteSequenceRead { source, .. } if source.path.is_empty()
         )
         || matches!(
-            op,
+            operation,
             AbstractOperation::ByteSequenceWrite { destination, .. } if destination.path.is_empty()
         )
         || matches!(
-            op,
+            operation,
             AbstractOperation::ElementViewRead { source, path, .. }
                 if source.path.is_empty() && path.is_empty()
         )
         || matches!(
-            op,
+            operation,
             AbstractOperation::ElementViewWrite {
                 destination,
                 path,
@@ -51,12 +53,12 @@ pub(super) fn is_allowed_body_op(op: &AbstractOperation) -> bool {
             } if destination.path.is_empty() && path.is_empty()
         )
         || matches!(
-            op,
+            operation,
             AbstractOperation::PrimitiveScalarRead { path, .. }
                 if matches!(path.as_slice(), [StructuralPathSegment::RuntimeIndex { .. }])
         )
         || matches!(
-            op,
+            operation,
             AbstractOperation::WriteOnlyPrimitiveStore {
                 destination: StructuralScalarStoreDestination::Parameter(_),
                 path,
@@ -67,7 +69,7 @@ pub(super) fn is_allowed_body_op(op: &AbstractOperation) -> bool {
 }
 
 pub(super) fn classify_memory_access(
-    op: &AbstractOperation,
+    operation: &AbstractOperation,
     iv_header: ValueId,
     iv_body: ValueId,
     resolve_root: &impl Fn(PlaceId) -> PlaceId,
@@ -83,7 +85,7 @@ pub(super) fn classify_memory_access(
         clippy::wildcard_enum_match_arm,
         reason = "only allowlisted indexed memory AbstractOperation variants are memory accesses; non-memory allowlisted ops return Some(None)"
     )]
-    match op {
+    match operation {
         AbstractOperation::ByteSequenceRead { source, index, .. } => {
             if !source.path.is_empty() {
                 return None;
@@ -166,14 +168,14 @@ pub(super) fn classify_memory_access(
 }
 
 pub(super) fn written_scalar_value(
-    op: &AbstractOperation,
+    operation: &AbstractOperation,
     scalar_types: &FlatMap<ValueId, ScalarType>,
 ) -> Option<(ValueId, Option<ScalarType>)> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only the three allowlisted scalar-store AbstractOperation variants produce a forwarded write value"
     )]
-    match op {
+    match operation {
         AbstractOperation::ByteSequenceWrite { value, .. }
         | AbstractOperation::ElementViewWrite { value, .. } => {
             Some((*value, scalar_types.get(value).copied()))
@@ -185,12 +187,12 @@ pub(super) fn written_scalar_value(
     }
 }
 
-pub(super) fn read_scalar_result(op: &AbstractOperation) -> Option<(ValueId, ScalarType)> {
+pub(super) fn read_scalar_result(operation: &AbstractOperation) -> Option<(ValueId, ScalarType)> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only the three allowlisted scalar-read AbstractOperation variants participate in SSA read forwarding"
     )]
-    match op {
+    match operation {
         AbstractOperation::ByteSequenceRead { result, .. }
         | AbstractOperation::ElementViewRead { result, .. }
         | AbstractOperation::PrimitiveScalarRead { result, .. } => {
@@ -200,14 +202,14 @@ pub(super) fn read_scalar_result(op: &AbstractOperation) -> Option<(ValueId, Sca
     }
 }
 
-pub(super) fn defined_scalar_value(op: &AbstractOperation) -> Option<ValueId> {
-    defined_scalar_value_and_type(op).map(|(v, _)| v)
+pub(super) fn defined_scalar_value(operation: &AbstractOperation) -> Option<ValueId> {
+    defined_scalar_value_and_type(operation).map(|(value, _)| value)
 }
 
 pub(super) fn defined_scalar_value_and_type(
-    op: &AbstractOperation,
+    operation: &AbstractOperation,
 ) -> Option<(ValueId, ScalarType)> {
-    match op {
+    match operation {
         AbstractOperation::IntegerConstant {
             result,
             scalar_type,
@@ -420,9 +422,12 @@ pub(super) fn defined_scalar_value_and_type(
     }
 }
 
-pub(super) fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl FnMut(ValueId)) {
-    op.for_each_runtime_index(|index, _| visit(index));
-    match op {
+pub(super) fn visit_used_scalar_values(
+    operation: &AbstractOperation,
+    mut visit: impl FnMut(ValueId),
+) {
+    operation.for_each_runtime_index(|index, _| visit(index));
+    match operation {
         AbstractOperation::BooleanNot { operand, .. }
         | AbstractOperation::IntegerBitwiseNot { operand, .. }
         | AbstractOperation::IntegerBitOp { operand, .. }
@@ -445,9 +450,10 @@ pub(super) fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl F
             visit(*value);
             visit(*count);
         }
-        AbstractOperation::TrappingInteger { operation, .. } => {
-            operation.operands().for_each(visit)
-        }
+        AbstractOperation::TrappingInteger {
+            operation: trapping,
+            ..
+        } => trapping.operands().for_each(visit),
         AbstractOperation::FloatResultPolicy { policy, .. } => policy.operands().for_each(visit),
         AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
             left,
@@ -584,10 +590,10 @@ pub(super) fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl F
         | AbstractOperation::BoundaryCall { arguments, .. }
         | AbstractOperation::InvokeNoNormal { arguments, .. }
         | AbstractOperation::ExternalCompletion { arguments, .. } => {
-            for &a in arguments {
-                visit(a);
+            for &argument in arguments {
+                visit(argument);
             }
-            if let AbstractOperation::CallStructural { callee, .. } = op
+            if let AbstractOperation::CallStructural { callee, .. } = operation
                 && let Some(selector) = callee.selector()
             {
                 visit(selector);
@@ -609,8 +615,8 @@ pub(super) fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl F
             }
         }
         AbstractOperation::Jump { bindings, .. } => {
-            for b in bindings {
-                visit(b.argument);
+            for binding in bindings {
+                visit(binding.argument);
             }
         }
         AbstractOperation::Conditional {
@@ -619,11 +625,11 @@ pub(super) fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl F
             when_false,
         } => {
             visit(*condition);
-            for b in &when_true.bindings {
-                visit(b.argument);
+            for binding in &when_true.bindings {
+                visit(binding.argument);
             }
-            for b in &when_false.bindings {
-                visit(b.argument);
+            for binding in &when_false.bindings {
+                visit(binding.argument);
             }
         }
         AbstractOperation::Return { value, .. } => visit(*value),
@@ -678,9 +684,9 @@ pub(super) fn visit_used_scalar_values(op: &AbstractOperation, mut visit: impl F
     }
 }
 
-fn sub_val(v: &mut ValueId, map: &FlatMap<ValueId, ValueId>) {
-    if let Some(&mapped) = map.get(v) {
-        *v = mapped;
+fn sub_val(value: &mut ValueId, map: &FlatMap<ValueId, ValueId>) {
+    if let Some(&mapped) = map.get(value) {
+        *value = mapped;
     }
 }
 
@@ -777,14 +783,14 @@ pub(super) fn can_substitute_surviving_ops(
         {
             continue;
         }
-        for op in &block.operations {
+        for operation in &block.operations {
             if let AbstractOperation::WriteOnlyPrimitiveStore { destination, .. }
             | AbstractOperation::StructuralScalarFieldStore { destination, .. }
             | AbstractOperation::StoreStructuralField { destination, .. }
             | AbstractOperation::MoveStructuralField {
                 source: destination,
                 ..
-            } = op
+            } = operation
                 && !can_substitute_store_destination(destination, place_map)
             {
                 return false;
@@ -795,12 +801,12 @@ pub(super) fn can_substitute_surviving_ops(
 }
 
 pub(super) fn substitute_op(
-    op: &mut AbstractOperation,
+    operation: &mut AbstractOperation,
     val_map: &FlatMap<ValueId, ValueId>,
     place_map: &FlatMap<PlaceId, PlaceTarget>,
 ) -> bool {
-    op.for_each_runtime_index_mut(|idx| sub_val(idx, val_map));
-    match op {
+    operation.for_each_runtime_index_mut(|index| sub_val(index, val_map));
+    match operation {
         AbstractOperation::IntegerConstant {
             observed: Some(obs),
             ..
@@ -843,8 +849,11 @@ pub(super) fn substitute_op(
             sub_val(value, val_map);
             sub_val(count, val_map);
         }
-        AbstractOperation::TrappingInteger { operation, .. } => {
-            operation.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
+        AbstractOperation::TrappingInteger {
+            operation: trapping,
+            ..
+        } => {
+            trapping.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
         }
         AbstractOperation::FloatResultPolicy { policy, .. } => {
             policy.map_operands(&mut |value| val_map.get(&value).copied().unwrap_or(value));
@@ -938,11 +947,21 @@ pub(super) fn substitute_op(
             sub_arg(left, place_map);
             sub_arg(right, place_map);
         }
-        AbstractOperation::PackedIntegerTernary { a, b, c, .. }
-        | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
-            sub_arg(a, place_map);
-            sub_arg(b, place_map);
-            sub_arg(c, place_map);
+        AbstractOperation::PackedIntegerTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        }
+        | AbstractOperation::PackedFloatTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        } => {
+            sub_arg(first_operand, place_map);
+            sub_arg(second_operand, place_map);
+            sub_arg(third_operand, place_map);
         }
         AbstractOperation::Call { arguments, .. } => {
             for argument in arguments {
@@ -1251,8 +1270,8 @@ pub(super) fn substitute_op(
             cleanup_actions,
             ..
         } => {
-            for b in bindings {
-                sub_val(&mut b.argument, val_map);
+            for binding in bindings {
+                sub_val(&mut binding.argument, val_map);
             }
             for sb in structural_bindings {
                 sub_arg(&mut sb.argument, place_map);
@@ -1266,8 +1285,8 @@ pub(super) fn substitute_op(
         } => {
             sub_val(condition, val_map);
             for succ in [when_true, when_false] {
-                for b in &mut succ.bindings {
-                    sub_val(&mut b.argument, val_map);
+                for binding in &mut succ.bindings {
+                    sub_val(&mut binding.argument, val_map);
                 }
                 for sb in &mut succ.structural_bindings {
                     sub_arg(&mut sb.argument, place_map);

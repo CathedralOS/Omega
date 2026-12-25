@@ -139,8 +139,9 @@ fn apply_owned_remat_template(
                     continue;
                 }
                 if let Some(view) = operand.fixed_view
-                    && let Some(&(_, existing)) =
-                        fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                    && let Some(&(_, existing)) = fixed_view_reuses
+                        .iter()
+                        .find(|&&(reused_view, _)| reused_view == view)
                 {
                     operand.virtual_register = existing;
                     continue;
@@ -182,8 +183,9 @@ fn apply_owned_remat_template(
                     continue;
                 }
                 if let Some(view) = operand.fixed_view {
-                    if let Some(&(_, existing)) =
-                        fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                    if let Some(&(_, existing)) = fixed_view_reuses
+                        .iter()
+                        .find(|&&(reused_view, _)| reused_view == view)
                     {
                         operand.virtual_register = existing;
                         continue;
@@ -297,8 +299,9 @@ pub(crate) fn rematerialize_selected_runtime_value_with_context(
                         // same fixed physical view, reuse one copy so the two
                         // regenerated registers do not interfere on that view.
                         if let Some(view) = operand.fixed_view
-                            && let Some(&(_, existing)) =
-                                fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                            && let Some(&(_, existing)) = fixed_view_reuses
+                                .iter()
+                                .find(|&&(reused_view, _)| reused_view == view)
                         {
                             operand.virtual_register = existing;
                             continue;
@@ -404,8 +407,9 @@ pub(crate) fn rematerialize_selected_runtime_value_with_context(
                         // same fixed physical view, reuse one copy so the two
                         // regenerated registers do not interfere on that view.
                         if let Some(view) = operand.fixed_view {
-                            if let Some(&(_, existing)) =
-                                fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                            if let Some(&(_, existing)) = fixed_view_reuses
+                                .iter()
+                                .find(|&&(reused_view, _)| reused_view == view)
                             {
                                 operand.virtual_register = existing;
                                 continue;

@@ -168,7 +168,7 @@ impl Projection {
                     return;
                 };
                 let id = machine.id.get();
-                if !expected.last().is_some_and(|b| b.id == id) {
+                if !expected.last().is_some_and(|body| body.id == id) {
                     expected.push(Body {
                         id,
                         calls: machine
@@ -271,7 +271,7 @@ impl Projection {
                 .callables
                 .descriptors
                 .iter()
-                .map(|d| d.machine.get()))
+                .map(|descriptor| descriptor.machine.get()))
         } else {
             self.catalog.is_empty()
         };
@@ -576,7 +576,7 @@ fn finish_capture(
     if !bodies
         .iter()
         .map(|body| body.id)
-        .eq(machines.iter().map(|m| m.id.get()))
+        .eq(machines.iter().map(|machine| machine.id.get()))
     {
         return None;
     }
@@ -586,7 +586,7 @@ fn finish_capture(
             .callables
             .descriptors
             .iter()
-            .map(|d| d.machine.get())
+            .map(|descriptor| descriptor.machine.get())
             .collect()
     } else {
         Vec::new()

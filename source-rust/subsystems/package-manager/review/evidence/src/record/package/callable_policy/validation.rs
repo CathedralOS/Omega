@@ -26,7 +26,9 @@ mod structural;
 
 impl PackagePolicyCallables {
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
-        ordered_by(&self.callables, |a, b| a.identity.cmp(&b.identity))?;
+        ordered_by(&self.callables, |left, right| {
+            left.identity.cmp(&right.identity)
+        })?;
         let mut build_callable_count = 0usize;
         for callable in &self.callables {
             if callable.role == PackagePolicyCallableRole::Build {
@@ -174,7 +176,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
             callable
                 .type_parameters
                 .get(member.parameter as usize)
-                .map(|p| &p.kind),
+                .map(|parameter| &parameter.kind),
             Some(
                 PackagePolicyTypeParameterKind::Const(_) | PackagePolicyTypeParameterKind::Value(_)
             )
@@ -232,7 +234,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
         &callable.capability_flows,
         &callable.reachable_capability_flows,
     ] {
-        ordered_by(flows, |a, b| a.compare_canonical(b))?;
+        ordered_by(flows, |left, right| left.compare_canonical(right))?;
         for flow in flows {
             flow.capability.validate_resolved()?;
         }
@@ -280,7 +282,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
             return Err("inferred callable crash summary has no checked body-only owner");
         }
     }
-    ordered_by(&crash.published, |a, b| a.cause.cmp(&b.cause))?;
+    ordered_by(&crash.published, |left, right| left.cause.cmp(&right.cause))?;
     for route in &crash.published {
         ordered(&route.alternative_guards)?;
         if route.alternative_guards.is_empty()

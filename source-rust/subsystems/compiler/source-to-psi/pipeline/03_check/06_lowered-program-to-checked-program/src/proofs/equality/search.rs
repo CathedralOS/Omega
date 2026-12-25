@@ -81,8 +81,9 @@ pub(super) fn expansion_attempts(
     if distributions.is_empty() {
         return ExpansionAttempts { offsets, laws };
     }
-    let same = |a: &Distribution, b: &Distribution| {
-        arena.structurally_equal(a.outer, b.outer) && arena.structurally_equal(a.inner, b.inner)
+    let same = |left: &Distribution, right: &Distribution| {
+        arena.structurally_equal(left.outer, right.outer)
+            && arena.structurally_equal(left.inner, right.inner)
     };
     let mutual = |law: &Distribution| {
         distributions.iter().any(|other| {

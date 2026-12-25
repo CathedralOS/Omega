@@ -759,20 +759,22 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                 return call.park == Some(suspension.occurrence)
                     && call.site().is_ok_and(|site| *site == suspension.site);
             }
-            let op = execution
+            let operation = execution
                 .program
                 .machines()
                 .get(&execution.current_machine)
                 .and_then(|machine| machine.block(&execution.current))
                 .and_then(|block| block.operations.get(execution.next_operation));
-            let Some(op) = op else { return false };
-            let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &op.kind else {
+            let Some(operation) = operation else {
+                return false;
+            };
+            let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &operation.kind else {
                 return false;
             };
             let Some(child) = current
                 .components
                 .get(boundary)
-                .and_then(|binding| binding.active_instance(op.id))
+                .and_then(|binding| binding.active_instance(operation.id))
             else {
                 return false;
             };

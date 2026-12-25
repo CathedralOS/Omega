@@ -154,8 +154,8 @@ fn mxcsr_stack_slot(bytes: &[u8], register_field: u8) -> Option<u32> {
     match (mod_rm >> 6, displacement) {
         (0, []) => Some(0),
         (1, [byte @ 1..=127]) => Some(u32::from(*byte)),
-        (2, [a, b, c, d]) => {
-            let slot = u32::from_le_bytes([*a, *b, *c, *d]);
+        (2, [byte0, byte1, byte2, byte3]) => {
+            let slot = u32::from_le_bytes([*byte0, *byte1, *byte2, *byte3]);
             (128..=i32::MAX as u32).contains(&slot).then_some(slot)
         }
         _ => None,

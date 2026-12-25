@@ -428,7 +428,7 @@ impl BuildMachineFilesystemScope {
     pub fn has_private_staging(&self) -> bool {
         self.sponsor
             .as_ref()
-            .is_some_and(|s| s.owns_private_staging_root(&self.build_dir))
+            .is_some_and(|scope| scope.owns_private_staging_root(&self.build_dir))
     }
 
     pub fn has_captured_files(&self) -> bool {

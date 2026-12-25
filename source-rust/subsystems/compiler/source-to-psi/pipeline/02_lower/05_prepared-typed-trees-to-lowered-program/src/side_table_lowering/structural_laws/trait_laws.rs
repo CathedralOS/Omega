@@ -240,9 +240,10 @@ fn lower_abstract_trait_term(
         }
         ExpressionNode::Call(call) => {
             let (qualifier, method_name) = trait_call_members(syntax, call, default_trait_param)?;
-            let &(_, _, decl_index, arity) = op_decls
-                .iter()
-                .find(|(trait_param, op, _, _)| trait_param == qualifier && op == method_name)?;
+            let &(_, _, decl_index, arity) =
+                op_decls.iter().find(|(trait_param, method, _, _)| {
+                    trait_param == qualifier && method == method_name
+                })?;
             let arg_handles = syntax.expressions.expression_handles(call.arguments);
             if arg_handles.len() != arity {
                 return None;
@@ -332,10 +333,9 @@ pub(super) fn append_abstract_trait_law(
                 continue;
             }
             let params = syntax.items.state_parameters(sig.parameters);
-            if !params
-                .iter()
-                .all(|&h| is_carrier_ref(syntax.items.state_parameter(h).type_reference))
-            {
+            if !params.iter().all(|&param_handle| {
+                is_carrier_ref(syntax.items.state_parameter(param_handle).type_reference)
+            }) {
                 continue;
             }
             let mut fn_ty = carrier_ty;
@@ -504,10 +504,10 @@ pub(super) fn append_abstract_trait_law(
         .items
         .state_parameters(info.state.parameters)
         .iter()
-        .map(|&h| {
+        .map(|&param_handle| {
             syntax
                 .items
-                .state_parameter(h)
+                .state_parameter(param_handle)
                 .name
                 .as_str(syntax)
                 .to_owned()

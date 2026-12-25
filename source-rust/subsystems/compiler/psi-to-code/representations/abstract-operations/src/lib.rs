@@ -48,7 +48,7 @@ impl AbstractOperationPlan {
 
     pub fn function(&self, machine: MachineId) -> Option<&AbstractFunction> {
         let index = (machine.get() as usize).checked_sub(1);
-        if let Some(function) = index.and_then(|i| self.functions.get(i))
+        if let Some(function) = index.and_then(|slot_index| self.functions.get(slot_index))
             && function.machine == machine
         {
             return Some(function);

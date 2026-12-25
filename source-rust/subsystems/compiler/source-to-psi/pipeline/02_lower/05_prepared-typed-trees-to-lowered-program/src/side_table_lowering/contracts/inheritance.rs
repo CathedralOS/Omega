@@ -505,7 +505,9 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 conformance_item,
                                 ..
                             } => match context.syntax.items.item(conformance_item) {
-                                syntax_trees::item::Item::Conformance(c) => Some(c.type_parameters),
+                                syntax_trees::item::Item::Conformance(conformance) => {
+                                    Some(conformance.type_parameters)
+                                }
                                 _ => None,
                             },
                             _ => None,
@@ -659,7 +661,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 if let Some((_, term, ty)) = caller_const_bindings
                                     .iter()
                                     .chain(sat_req_scope.const_bindings.iter())
-                                    .find(|(n, _, _)| n.as_ref() == arg_name)
+                                    .find(|(binding_name, _, _)| binding_name.as_ref() == arg_name)
                                     .cloned()
                                     .or_else(|| {
                                         lookup_const_item_scalar(
@@ -669,7 +671,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                                 .resolved
                                                 .type_symbol(context.dense_index, arg_handle)?,
                                         )
-                                        .map(|(t, ty)| (Arc::from(""), t, ty))
+                                        .map(|(term, ty)| (Arc::from(""), term, ty))
                                     })
                                 {
                                     sat_req_scope.const_bindings.push((
@@ -686,7 +688,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 if let Some(&(_, const_id)) = caller_composite_bindings
                                     .iter()
                                     .chain(sat_req_scope.composite_const_bindings.iter())
-                                    .find(|(n, _)| n.as_ref() == arg_name)
+                                    .find(|(binding_name, _)| binding_name.as_ref() == arg_name)
                                 {
                                     sat_req_scope
                                         .composite_const_bindings
@@ -734,7 +736,9 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     let arg_name = last_ident.as_str(context.syntax);
                                     if let Some((_, term, ty)) = caller_const_bindings
                                         .iter()
-                                        .find(|(n, _, _)| n.as_ref() == arg_name)
+                                        .find(|(binding_name, _, _)| {
+                                            binding_name.as_ref() == arg_name
+                                        })
                                         .cloned()
                                     {
                                         sat_req_scope.const_bindings.push((
@@ -751,7 +755,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     if let Some(&(_, const_id)) = caller_composite_bindings
                                         .iter()
                                         .chain(sat_req_scope.composite_const_bindings.iter())
-                                        .find(|(n, _)| n.as_ref() == arg_name)
+                                        .find(|(binding_name, _)| binding_name.as_ref() == arg_name)
                                     {
                                         sat_req_scope
                                             .composite_const_bindings
@@ -1138,8 +1142,8 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             .items
             .capability_contracts(machine_decl.contracts)
             .iter()
-            .filter(|c| c.kind == CapabilityContractKind::Requires)
-            .flat_map(|c| context.syntax.items.proof_facts(c.facts))
+            .filter(|contract| contract.kind == CapabilityContractKind::Requires)
+            .flat_map(|contract| context.syntax.items.proof_facts(contract.facts))
             .find(|fact| {
                 if matches!(
                     fact,

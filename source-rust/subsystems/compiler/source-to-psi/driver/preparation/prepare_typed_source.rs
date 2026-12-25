@@ -144,14 +144,14 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
                                 (typed
                                     .resolved
                                     .item_symbol(&typed.dense_index, item)
-                                    .map(|s| s.raw())
+                                    .map(|symbol| symbol.raw())
                                     == Some(refusal.related_symbol_id))
                                 .then(|| match typed.ast.items.item(item) {
-                                    syntax_trees::item::Item::Machine(m) => {
-                                        m.name.source_span().source_id
+                                    syntax_trees::item::Item::Machine(machine) => {
+                                        machine.name.source_span().source_id
                                     }
-                                    syntax_trees::item::Item::Const(c) => {
-                                        c.name.source_span().source_id
+                                    syntax_trees::item::Item::Const(constant) => {
+                                        constant.name.source_span().source_id
                                     }
                                     _ => source_text::SourceId::default(),
                                 })

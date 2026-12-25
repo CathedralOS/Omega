@@ -18,7 +18,9 @@ pub(super) fn owner_homes(
     prepared: &[PreparedWorker],
     parent: Option<&crate::TargetBoundReach>,
 ) -> Result<(Vec<runtime_abi::ExecutionOwnerHome>, StepEntries), &'static str> {
-    let mut homes = parent.map_or_else(Vec::new, |p| p.execution_owners().to_vec());
+    let mut homes = parent.map_or_else(Vec::new, |parent_reach| {
+        parent_reach.execution_owners().to_vec()
+    });
     let home = |ty| {
         runtime_abi::ExecutionOwnerHome::for_target(ty, target)
             .ok_or("the activation owner has no native address geometry")
@@ -31,7 +33,11 @@ pub(super) fn owner_homes(
         let boundary = module
             .boundary_machine(*id)
             .ok_or("reached activation boundary is absent")?;
-        let Some(execution) = boundary.declaration.as_ref().map(|d| d.execution) else {
+        let Some(execution) = boundary
+            .declaration
+            .as_ref()
+            .map(|declaration| declaration.execution)
+        else {
             continue;
         };
         if execution
@@ -60,7 +66,7 @@ pub(super) fn owner_homes(
         ) {
             continue;
         }
-        let shape = match parent.and_then(|p| p.step(*id)) {
+        let shape = match parent.and_then(|parent_reach| parent_reach.step(*id)) {
             Some(inherited) => *inherited,
             None => {
                 let owner = boundary
@@ -70,7 +76,7 @@ pub(super) fn owner_homes(
                 let mut matched = prepared
                     .iter()
                     .map(PreparedWorker::shape)
-                    .filter(|w| w.owner_type == owner.structural_type);
+                    .filter(|worker| worker.owner_type == owner.structural_type);
                 let (Some(worker), None) = (matched.next(), matched.next()) else {
                     return Err("native step needs the unique preparation of its owner");
                 };

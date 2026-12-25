@@ -6,92 +6,146 @@ use super::*;
 pub(in crate::arithmetic) fn emit_binary_add_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    o: IntegerOrderLaws,
+    core: IntegerCore,
+    order_laws: IntegerOrderLaws,
 ) -> Option<IntegerBinaryAddLaws> {
     // Helper: int_double_add : (a b : Int) -> Id Int (int_add (int_double a) (int_double b)) (int_double (int_add a b))
     let int_double_add = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("a", i, |b| {
-                b.pi("b", i, |b| {
-                    let a = b.var("a");
-                    let y = b.var("b");
-                    b.id(
-                        i,
-                        b.app2(c.int_add, b.app1(c.int_double, a), b.app1(c.int_double, y)),
-                        b.app1(c.int_double, b.app2(c.int_add, a, y)),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("a", int_type, |builder| {
+                builder.pi("b", int_type, |builder| {
+                    let left_term = builder.var("a");
+                    let right_term = builder.var("b");
+                    builder.id(
+                        int_type,
+                        builder.app2(
+                            core.int_add,
+                            builder.app1(core.int_double, left_term),
+                            builder.app1(core.int_double, right_term),
+                        ),
+                        builder.app1(
+                            core.int_double,
+                            builder.app2(core.int_add, left_term, right_term),
+                        ),
                     )
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("a", i, |b| {
-                b.lam("b", i, |b| {
-                    let a = b.var("a");
-                    let y = b.var("b");
-                    let da = b.app1(c.int_double, a);
-                    let dy = b.app1(c.int_double, y);
-                    let aa = b.app2(c.int_add, a, a);
-                    let yy = b.app2(c.int_add, y, y);
-                    let ay = b.app2(c.int_add, a, y);
-                    let s0 = b.app2(c.int_add, da, dy);
-                    let s1 = b.app2(c.int_add, aa, dy);
-                    let s2 = b.app2(c.int_add, aa, yy);
-                    let s3 = b.app2(c.int_add, a, b.app2(c.int_add, a, yy));
-                    let s4 = b.app2(c.int_add, a, b.app2(c.int_add, ay, y));
-                    let s5 = b.app2(c.int_add, a, b.app2(c.int_add, y, ay));
-                    let s6 = b.app2(c.int_add, ay, ay);
-                    let s7 = b.app1(c.int_double, ay);
-                    let e01 = b.cong(
-                        i,
-                        i,
-                        b.lam("t", i, |b| b.app2(c.int_add, b.var("t"), b.shift(dy, 0, 1))),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("b", int_type, |builder| {
+                    let left_term = builder.var("a");
+                    let right_term = builder.var("b");
+                    let da = builder.app1(core.int_double, left_term);
+                    let dy = builder.app1(core.int_double, right_term);
+                    let aa = builder.app2(core.int_add, left_term, left_term);
+                    let yy = builder.app2(core.int_add, right_term, right_term);
+                    let ay = builder.app2(core.int_add, left_term, right_term);
+                    let s0 = builder.app2(core.int_add, da, dy);
+                    let s1 = builder.app2(core.int_add, aa, dy);
+                    let s2 = builder.app2(core.int_add, aa, yy);
+                    let s3 = builder.app2(
+                        core.int_add,
+                        left_term,
+                        builder.app2(core.int_add, left_term, yy),
+                    );
+                    let s4 = builder.app2(
+                        core.int_add,
+                        left_term,
+                        builder.app2(core.int_add, ay, right_term),
+                    );
+                    let s5 = builder.app2(
+                        core.int_add,
+                        left_term,
+                        builder.app2(core.int_add, right_term, ay),
+                    );
+                    let s6 = builder.app2(core.int_add, ay, ay);
+                    let s7 = builder.app1(core.int_double, ay);
+                    let e01 = builder.cong(
+                        int_type,
+                        int_type,
+                        builder.lam("t", int_type, |builder| {
+                            builder.app2(core.int_add, builder.var("t"), builder.shift(dy, 0, 1))
+                        }),
                         da,
                         aa,
-                        b.app1(o.int_double_eq_add, a),
+                        builder.app1(order_laws.int_double_eq_add, left_term),
                     );
-                    let e12 = b.cong(
-                        i,
-                        i,
-                        b.lam("t", i, |b| b.app2(c.int_add, b.shift(aa, 0, 1), b.var("t"))),
+                    let e12 = builder.cong(
+                        int_type,
+                        int_type,
+                        builder.lam("t", int_type, |builder| {
+                            builder.app2(core.int_add, builder.shift(aa, 0, 1), builder.var("t"))
+                        }),
                         dy,
                         yy,
-                        b.app1(o.int_double_eq_add, y),
+                        builder.app1(order_laws.int_double_eq_add, right_term),
                     );
-                    let e23 = b.apps(b.c0(o.int_add_assoc), &[a, a, yy]);
-                    let e34 = b.cong(
-                        i,
-                        i,
-                        b.lam("t", i, |b| b.app2(c.int_add, b.shift(a, 0, 1), b.var("t"))),
-                        b.app2(c.int_add, a, yy),
-                        b.app2(c.int_add, ay, y),
-                        b.sym(
-                            i,
-                            b.app2(c.int_add, ay, y),
-                            b.app2(c.int_add, a, yy),
-                            b.apps(b.c0(o.int_add_assoc), &[a, y, y]),
+                    let e23 = builder.apps(
+                        builder.c0(order_laws.int_add_assoc),
+                        &[left_term, left_term, yy],
+                    );
+                    let e34 = builder.cong(
+                        int_type,
+                        int_type,
+                        builder.lam("t", int_type, |builder| {
+                            builder.app2(
+                                core.int_add,
+                                builder.shift(left_term, 0, 1),
+                                builder.var("t"),
+                            )
+                        }),
+                        builder.app2(core.int_add, left_term, yy),
+                        builder.app2(core.int_add, ay, right_term),
+                        builder.sym(
+                            int_type,
+                            builder.app2(core.int_add, ay, right_term),
+                            builder.app2(core.int_add, left_term, yy),
+                            builder.apps(
+                                builder.c0(order_laws.int_add_assoc),
+                                &[left_term, right_term, right_term],
+                            ),
                         ),
                     );
-                    let e45 = b.cong(
-                        i,
-                        i,
-                        b.lam("t", i, |b| b.app2(c.int_add, b.shift(a, 0, 1), b.var("t"))),
-                        b.app2(c.int_add, ay, y),
-                        b.app2(c.int_add, y, ay),
-                        b.app2(o.int_add_comm, ay, y),
+                    let e45 = builder.cong(
+                        int_type,
+                        int_type,
+                        builder.lam("t", int_type, |builder| {
+                            builder.app2(
+                                core.int_add,
+                                builder.shift(left_term, 0, 1),
+                                builder.var("t"),
+                            )
+                        }),
+                        builder.app2(core.int_add, ay, right_term),
+                        builder.app2(core.int_add, right_term, ay),
+                        builder.app2(order_laws.int_add_comm, ay, right_term),
                     );
-                    let e56 = b.sym(i, s6, s5, b.apps(b.c0(o.int_add_assoc), &[a, y, ay]));
-                    let e67 = b.sym(i, s7, s6, b.app1(o.int_double_eq_add, ay));
-                    let t1 = b.trans(i, s0, s1, s2, e01, e12);
-                    let t2 = b.trans(i, s0, s2, s3, t1, e23);
-                    let t3 = b.trans(i, s0, s3, s4, t2, e34);
-                    let t4 = b.trans(i, s0, s4, s5, t3, e45);
-                    let t5 = b.trans(i, s0, s5, s6, t4, e56);
-                    b.trans(i, s0, s6, s7, t5, e67)
+                    let e56 = builder.sym(
+                        int_type,
+                        s6,
+                        s5,
+                        builder.apps(
+                            builder.c0(order_laws.int_add_assoc),
+                            &[left_term, right_term, ay],
+                        ),
+                    );
+                    let e67 = builder.sym(
+                        int_type,
+                        s7,
+                        s6,
+                        builder.app1(order_laws.int_double_eq_add, ay),
+                    );
+                    let t1 = builder.trans(int_type, s0, s1, s2, e01, e12);
+                    let t2 = builder.trans(int_type, s0, s2, s3, t1, e23);
+                    let t3 = builder.trans(int_type, s0, s3, s4, t2, e34);
+                    let t4 = builder.trans(int_type, s0, s4, s5, t3, e45);
+                    let t5 = builder.trans(int_type, s0, s5, s6, t4, e56);
+                    builder.trans(int_type, s0, s6, s7, t5, e67)
                 })
             })
         },
@@ -101,40 +155,61 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
     let int_sub_add_cancel_right = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("y", i, |b| {
-                    let x = b.var("x");
-                    let y = b.var("y");
-                    b.id(i, b.app2(c.int_sub, b.app2(c.int_add, x, y), y), x)
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("y", int_type, |builder| {
+                    let value_term = builder.var("x");
+                    let right_term = builder.var("y");
+                    builder.id(
+                        int_type,
+                        builder.app2(
+                            core.int_sub,
+                            builder.app2(core.int_add, value_term, right_term),
+                            right_term,
+                        ),
+                        value_term,
+                    )
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("x", i, |b| {
-                b.lam("y", i, |b| {
-                    let x = b.var("x");
-                    let y = b.var("y");
-                    let neg_y = b.app1(c.int_neg, y);
-                    let zero = b.c0(c.int_zero);
-                    let s0 = b.app2(c.int_sub, b.app2(c.int_add, x, y), y);
-                    let y_negy = b.app2(c.int_add, y, neg_y);
-                    let s1 = b.app2(c.int_add, x, y_negy);
-                    let s2 = b.app2(c.int_add, x, zero);
-                    let e01 = b.apps(b.c0(o.int_add_assoc), &[x, y, neg_y]);
-                    let e12 = b.cong(
-                        i,
-                        i,
-                        b.lam("t", i, |b| b.app2(c.int_add, b.shift(x, 0, 1), b.var("t"))),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("y", int_type, |builder| {
+                    let value_term = builder.var("x");
+                    let right_term = builder.var("y");
+                    let neg_y = builder.app1(core.int_neg, right_term);
+                    let zero = builder.c0(core.int_zero);
+                    let s0 = builder.app2(
+                        core.int_sub,
+                        builder.app2(core.int_add, value_term, right_term),
+                        right_term,
+                    );
+                    let y_negy = builder.app2(core.int_add, right_term, neg_y);
+                    let s1 = builder.app2(core.int_add, value_term, y_negy);
+                    let s2 = builder.app2(core.int_add, value_term, zero);
+                    let e01 = builder.apps(
+                        builder.c0(order_laws.int_add_assoc),
+                        &[value_term, right_term, neg_y],
+                    );
+                    let e12 = builder.cong(
+                        int_type,
+                        int_type,
+                        builder.lam("t", int_type, |builder| {
+                            builder.app2(
+                                core.int_add,
+                                builder.shift(value_term, 0, 1),
+                                builder.var("t"),
+                            )
+                        }),
                         y_negy,
                         zero,
-                        b.app1(o.int_add_neg_right, y),
+                        builder.app1(order_laws.int_add_neg_right, right_term),
                     );
-                    let e23 = b.app1(o.int_add_zero_right, x);
-                    let t1 = b.trans(i, s0, s1, s2, e01, e12);
-                    b.trans(i, s0, s2, x, t1, e23)
+                    let e23 = builder.app1(order_laws.int_add_zero_right, value_term);
+                    let t1 = builder.trans(int_type, s0, s1, s2, e01, e12);
+                    builder.trans(int_type, s0, s2, value_term, t1, e23)
                 })
             })
         },
@@ -144,57 +219,68 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
     let int_succ_double = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("dx", i, |b| {
-                    b.pi("ox", i, |b| {
-                        let x = b.var("x");
-                        let dx = b.var("dx");
-                        let ox = b.var("ox");
-                        let one = b.c0(c.int_one);
-                        let h1 = b.id(i, b.app1(c.int_double, x), dx);
-                        let h2 = b.id(i, b.app1(c.int_odd, x), ox);
-                        let g = b.id(i, b.app2(c.int_add, dx, one), ox);
-                        b.arrow(h1, b.arrow(h2, g))
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("dx", int_type, |builder| {
+                    builder.pi("ox", int_type, |builder| {
+                        let value_term = builder.var("x");
+                        let dx = builder.var("dx");
+                        let ox = builder.var("ox");
+                        let one = builder.c0(core.int_one);
+                        let h1 =
+                            builder.id(int_type, builder.app1(core.int_double, value_term), dx);
+                        let h2 = builder.id(int_type, builder.app1(core.int_odd, value_term), ox);
+                        let goal_type =
+                            builder.id(int_type, builder.app2(core.int_add, dx, one), ox);
+                        builder.arrow(h1, builder.arrow(h2, goal_type))
                     })
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("x", i, |b| {
-                b.lam("dx", i, |b| {
-                    b.lam("ox", i, |b| {
-                        let x = b.var("x");
-                        let dx = b.var("dx");
-                        let h1 = b.id(i, b.app1(c.int_double, x), dx);
-                        b.lam("eq_dx", h1, |b| {
-                            let x = b.var("x");
-                            let ox = b.var("ox");
-                            let h2 = b.id(i, b.app1(c.int_odd, x), ox);
-                            b.lam("eq_ox", h2, |b| {
-                                let x = b.var("x");
-                                let dx = b.var("dx");
-                                let ox = b.var("ox");
-                                let eq_dx = b.var("eq_dx");
-                                let eq_ox = b.var("eq_ox");
-                                let one = b.c0(c.int_one);
-                                let d_x = b.app1(c.int_double, x);
-                                let o_x = b.app1(c.int_odd, x);
-                                let s0 = b.app2(c.int_add, dx, one);
-                                let s1 = b.app2(c.int_add, d_x, one);
-                                let e01 = b.cong(
-                                    i,
-                                    i,
-                                    b.lam("t", i, |b| b.app2(c.int_add, b.var("t"), one)),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("dx", int_type, |builder| {
+                    builder.lam("ox", int_type, |builder| {
+                        let value_term = builder.var("x");
+                        let dx = builder.var("dx");
+                        let h1 =
+                            builder.id(int_type, builder.app1(core.int_double, value_term), dx);
+                        builder.lam("eq_dx", h1, |builder| {
+                            let value_term = builder.var("x");
+                            let ox = builder.var("ox");
+                            let h2 =
+                                builder.id(int_type, builder.app1(core.int_odd, value_term), ox);
+                            builder.lam("eq_ox", h2, |builder| {
+                                let value_term = builder.var("x");
+                                let dx = builder.var("dx");
+                                let ox = builder.var("ox");
+                                let eq_dx = builder.var("eq_dx");
+                                let eq_ox = builder.var("eq_ox");
+                                let one = builder.c0(core.int_one);
+                                let d_x = builder.app1(core.int_double, value_term);
+                                let o_x = builder.app1(core.int_odd, value_term);
+                                let s0 = builder.app2(core.int_add, dx, one);
+                                let s1 = builder.app2(core.int_add, d_x, one);
+                                let e01 = builder.cong(
+                                    int_type,
+                                    int_type,
+                                    builder.lam("t", int_type, |builder| {
+                                        builder.app2(core.int_add, builder.var("t"), one)
+                                    }),
                                     dx,
                                     d_x,
-                                    b.sym(i, d_x, dx, eq_dx),
+                                    builder.sym(int_type, d_x, dx, eq_dx),
                                 );
-                                let e12 = b.sym(i, o_x, s1, b.app1(o.int_odd_eq_add, x));
-                                let t1 = b.trans(i, s0, s1, o_x, e01, e12);
-                                b.trans(i, s0, o_x, ox, t1, eq_ox)
+                                let e12 = builder.sym(
+                                    int_type,
+                                    o_x,
+                                    s1,
+                                    builder.app1(order_laws.int_odd_eq_add, value_term),
+                                );
+                                let t1 = builder.trans(int_type, s0, s1, o_x, e01, e12);
+                                builder.trans(int_type, s0, o_x, ox, t1, eq_ox)
                             })
                         })
                     })
@@ -204,110 +290,111 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
     )?;
 
     // int_succ_odd : (x s ox ds : Int) -> Id Int (int_odd x) ox -> Id Int (int_add x int_one) s -> Id Int (int_double s) ds -> Id Int (int_add ox int_one) ds
+    #[rustfmt::skip]
     let int_succ_odd = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("s", i, |b| {
-                    b.pi("ox", i, |b| {
-                        b.pi("ds", i, |b| {
-                            let x = b.var("x");
-                            let s = b.var("s");
-                            let ox = b.var("ox");
-                            let ds = b.var("ds");
-                            let one = b.c0(c.int_one);
-                            let h1 = b.id(i, b.app1(c.int_odd, x), ox);
-                            let h2 = b.id(i, b.app2(c.int_add, x, one), s);
-                            let h3 = b.id(i, b.app1(c.int_double, s), ds);
-                            let g = b.id(i, b.app2(c.int_add, ox, one), ds);
-                            b.arrow(h1, b.arrow(h2, b.arrow(h3, g)))
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("s", int_type, |builder| {
+                    builder.pi("ox", int_type, |builder| {
+                        builder.pi("ds", int_type, |builder| {
+                            let value_term = builder.var("x");
+                            let step_term = builder.var("s");
+                            let ox = builder.var("ox");
+                            let ds = builder.var("ds");
+                            let one = builder.c0(core.int_one);
+                            let h1 = builder.id(int_type, builder.app1(core.int_odd, value_term), ox);
+                            let h2 = builder.id(int_type, builder.app2(core.int_add, value_term, one), step_term);
+                            let h3 = builder.id(int_type, builder.app1(core.int_double, step_term), ds);
+                            let goal_type = builder.id(int_type, builder.app2(core.int_add, ox, one), ds);
+                            builder.arrow(h1, builder.arrow(h2, builder.arrow(h3, goal_type)))
                         })
                     })
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("x", i, |b| {
-                b.lam("s", i, |b| {
-                    b.lam("ox", i, |b| {
-                        b.lam("ds", i, |b| {
-                            let x = b.var("x");
-                            let ox = b.var("ox");
-                            let h1 = b.id(i, b.app1(c.int_odd, x), ox);
-                            b.lam("eq_ox", h1, |b| {
-                                let x = b.var("x");
-                                let s = b.var("s");
-                                let one = b.c0(c.int_one);
-                                let h2 = b.id(i, b.app2(c.int_add, x, one), s);
-                                b.lam("eq_s", h2, |b| {
-                                    let s = b.var("s");
-                                    let ds = b.var("ds");
-                                    let h3 = b.id(i, b.app1(c.int_double, s), ds);
-                                    b.lam("eq_ds", h3, |b| {
-                                        let x = b.var("x");
-                                        let s = b.var("s");
-                                        let ox = b.var("ox");
-                                        let ds = b.var("ds");
-                                        let eq_ox = b.var("eq_ox");
-                                        let eq_s = b.var("eq_s");
-                                        let eq_ds = b.var("eq_ds");
-                                        let one = b.c0(c.int_one);
-                                        let d_x = b.app1(c.int_double, x);
-                                        let o_x = b.app1(c.int_odd, x);
-                                        let d_1 = b.app1(c.int_double, one);
-                                        let two_sum = b.app2(c.int_add, one, one);
-                                        let x1 = b.app2(c.int_add, x, one);
-                                        let s0 = b.app2(c.int_add, ox, one);
-                                        let s1 = b.app2(c.int_add, o_x, one);
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("s", int_type, |builder| {
+                    builder.lam("ox", int_type, |builder| {
+                        builder.lam("ds", int_type, |builder| {
+                            let value_term = builder.var("x");
+                            let ox = builder.var("ox");
+                            let h1 = builder.id(int_type, builder.app1(core.int_odd, value_term), ox);
+                            builder.lam("eq_ox", h1, |builder| {
+                                let value_term = builder.var("x");
+                                let step_term = builder.var("s");
+                                let one = builder.c0(core.int_one);
+                                let h2 = builder.id(int_type, builder.app2(core.int_add, value_term, one), step_term);
+                                builder.lam("eq_s", h2, |builder| {
+                                    let step_term = builder.var("s");
+                                    let ds = builder.var("ds");
+                                    let h3 = builder.id(int_type, builder.app1(core.int_double, step_term), ds);
+                                    builder.lam("eq_ds", h3, |builder| {
+                                        let value_term = builder.var("x");
+                                        let step_term = builder.var("s");
+                                        let ox = builder.var("ox");
+                                        let ds = builder.var("ds");
+                                        let eq_ox = builder.var("eq_ox");
+                                        let eq_s = builder.var("eq_s");
+                                        let eq_ds = builder.var("eq_ds");
+                                        let one = builder.c0(core.int_one);
+                                        let d_x = builder.app1(core.int_double, value_term);
+                                        let o_x = builder.app1(core.int_odd, value_term);
+                                        let d_1 = builder.app1(core.int_double, one);
+                                        let two_sum = builder.app2(core.int_add, one, one);
+                                        let x1 = builder.app2(core.int_add, value_term, one);
+                                        let s0 = builder.app2(core.int_add, ox, one);
+                                        let s1 = builder.app2(core.int_add, o_x, one);
                                         let s2 =
-                                            b.app2(c.int_add, b.app2(c.int_add, d_x, one), one);
-                                        let s3 = b.app2(c.int_add, d_x, two_sum);
-                                        let s4 = b.app2(c.int_add, d_x, d_1);
-                                        let s5 = b.app1(c.int_double, x1);
-                                        let s6 = b.app1(c.int_double, s);
-                                        let e01 = b.cong(
-                                            i,
-                                            i,
-                                            b.lam("t", i, |b| b.app2(c.int_add, b.var("t"), one)),
+                                            builder.app2(core.int_add, builder.app2(core.int_add, d_x, one), one);
+                                        let s3 = builder.app2(core.int_add, d_x, two_sum);
+                                        let s4 = builder.app2(core.int_add, d_x, d_1);
+                                        let s5 = builder.app1(core.int_double, x1);
+                                        let s6 = builder.app1(core.int_double, step_term);
+                                        let e01 = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("t", int_type, |builder| builder.app2(core.int_add, builder.var("t"), one)),
                                             ox,
                                             o_x,
-                                            b.sym(i, o_x, ox, eq_ox),
+                                            builder.sym(int_type, o_x, ox, eq_ox),
                                         );
-                                        let e12 = b.cong(
-                                            i,
-                                            i,
-                                            b.lam("t", i, |b| b.app2(c.int_add, b.var("t"), one)),
+                                        let e12 = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("t", int_type, |builder| builder.app2(core.int_add, builder.var("t"), one)),
                                             o_x,
-                                            b.app2(c.int_add, d_x, one),
-                                            b.app1(o.int_odd_eq_add, x),
+                                            builder.app2(core.int_add, d_x, one),
+                                            builder.app1(order_laws.int_odd_eq_add, value_term),
                                         );
-                                        let e23 = b.apps(b.c0(o.int_add_assoc), &[d_x, one, one]);
-                                        let e34 = b.cong(
-                                            i,
-                                            i,
-                                            b.lam("t", i, |b| {
-                                                b.app2(c.int_add, b.shift(d_x, 0, 1), b.var("t"))
+                                        let e23 = builder.apps(builder.c0(order_laws.int_add_assoc), &[d_x, one, one]);
+                                        let e34 = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("t", int_type, |builder| {
+                                                builder.app2(core.int_add, builder.shift(d_x, 0, 1), builder.var("t"))
                                             }),
                                             two_sum,
                                             d_1,
-                                            b.sym(
-                                                i,
+                                            builder.sym(
+                                                int_type,
                                                 d_1,
                                                 two_sum,
-                                                b.app1(o.int_double_eq_add, one),
+                                                builder.app1(order_laws.int_double_eq_add, one),
                                             ),
                                         );
-                                        let e45 = b.app2(int_double_add, x, one);
-                                        let e56 = b.cong(i, i, b.c0(c.int_double), x1, s, eq_s);
-                                        let t1 = b.trans(i, s0, s1, s2, e01, e12);
-                                        let t2 = b.trans(i, s0, s2, s3, t1, e23);
-                                        let t3 = b.trans(i, s0, s3, s4, t2, e34);
-                                        let t4 = b.trans(i, s0, s4, s5, t3, e45);
-                                        let t5 = b.trans(i, s0, s5, s6, t4, e56);
-                                        b.trans(i, s0, s6, ds, t5, eq_ds)
+                                        let e45 = builder.app2(int_double_add, value_term, one);
+                                        let e56 = builder.cong(int_type, int_type, builder.c0(core.int_double), x1, step_term, eq_s);
+                                        let t1 = builder.trans(int_type, s0, s1, s2, e01, e12);
+                                        let t2 = builder.trans(int_type, s0, s2, s3, t1, e23);
+                                        let t3 = builder.trans(int_type, s0, s3, s4, t2, e34);
+                                        let t4 = builder.trans(int_type, s0, s4, s5, t3, e45);
+                                        let t5 = builder.trans(int_type, s0, s5, s6, t4, e56);
+                                        builder.trans(int_type, s0, s6, ds, t5, eq_ds)
                                     })
                                 })
                             })
@@ -319,29 +406,30 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
     )?;
 
     // int_add_dd : (a b s ah bh sh : Int) -> Id Int (int_double ah) a -> Id Int (int_double bh) b -> Id Int (int_double sh) s -> Id Int (int_add ah bh) sh -> Id Int (int_add a b) s
+    #[rustfmt::skip]
     let int_add_dd = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("a", i, |b| {
-                b.pi("b", i, |b| {
-                    b.pi("s", i, |b| {
-                        b.pi("ah", i, |b| {
-                            b.pi("bh", i, |b| {
-                                b.pi("sh", i, |b| {
-                                    let a = b.var("a");
-                                    let y = b.var("b");
-                                    let s = b.var("s");
-                                    let ah = b.var("ah");
-                                    let bh = b.var("bh");
-                                    let sh = b.var("sh");
-                                    let h1 = b.id(i, b.app1(c.int_double, ah), a);
-                                    let h2 = b.id(i, b.app1(c.int_double, bh), y);
-                                    let h3 = b.id(i, b.app1(c.int_double, sh), s);
-                                    let h4 = b.id(i, b.app2(c.int_add, ah, bh), sh);
-                                    let g = b.id(i, b.app2(c.int_add, a, y), s);
-                                    b.arrow(h1, b.arrow(h2, b.arrow(h3, b.arrow(h4, g))))
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("a", int_type, |builder| {
+                builder.pi("b", int_type, |builder| {
+                    builder.pi("s", int_type, |builder| {
+                        builder.pi("ah", int_type, |builder| {
+                            builder.pi("bh", int_type, |builder| {
+                                builder.pi("sh", int_type, |builder| {
+                                    let left_term = builder.var("a");
+                                    let right_term = builder.var("b");
+                                    let step_term = builder.var("s");
+                                    let ah = builder.var("ah");
+                                    let bh = builder.var("bh");
+                                    let sh = builder.var("sh");
+                                    let h1 = builder.id(int_type, builder.app1(core.int_double, ah), left_term);
+                                    let h2 = builder.id(int_type, builder.app1(core.int_double, bh), right_term);
+                                    let h3 = builder.id(int_type, builder.app1(core.int_double, sh), step_term);
+                                    let h4 = builder.id(int_type, builder.app2(core.int_add, ah, bh), sh);
+                                    let goal_type = builder.id(int_type, builder.app2(core.int_add, left_term, right_term), step_term);
+                                    builder.arrow(h1, builder.arrow(h2, builder.arrow(h3, builder.arrow(h4, goal_type))))
                                 })
                             })
                         })
@@ -349,90 +437,90 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("a", i, |b| {
-                b.lam("b", i, |b| {
-                    b.lam("s", i, |b| {
-                        b.lam("ah", i, |b| {
-                            b.lam("bh", i, |b| {
-                                b.lam("sh", i, |b| {
-                                    let h1 = b.id(i, b.app1(c.int_double, b.var("ah")), b.var("a"));
-                                    b.lam("ea", h1, |b| {
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("b", int_type, |builder| {
+                    builder.lam("s", int_type, |builder| {
+                        builder.lam("ah", int_type, |builder| {
+                            builder.lam("bh", int_type, |builder| {
+                                builder.lam("sh", int_type, |builder| {
+                                    let h1 = builder.id(int_type, builder.app1(core.int_double, builder.var("ah")), builder.var("a"));
+                                    builder.lam("ea", h1, |builder| {
                                         let h2 =
-                                            b.id(i, b.app1(c.int_double, b.var("bh")), b.var("b"));
-                                        b.lam("eb", h2, |b| {
-                                            let h3 = b.id(
-                                                i,
-                                                b.app1(c.int_double, b.var("sh")),
-                                                b.var("s"),
+                                            builder.id(int_type, builder.app1(core.int_double, builder.var("bh")), builder.var("b"));
+                                        builder.lam("eb", h2, |builder| {
+                                            let h3 = builder.id(
+                                                int_type,
+                                                builder.app1(core.int_double, builder.var("sh")),
+                                                builder.var("s"),
                                             );
-                                            b.lam("es", h3, |b| {
-                                                let h4 = b.id(
-                                                    i,
-                                                    b.app2(c.int_add, b.var("ah"), b.var("bh")),
-                                                    b.var("sh"),
+                                            builder.lam("es", h3, |builder| {
+                                                let h4 = builder.id(
+                                                    int_type,
+                                                    builder.app2(core.int_add, builder.var("ah"), builder.var("bh")),
+                                                    builder.var("sh"),
                                                 );
-                                                b.lam("eh", h4, |b| {
-                                                    let a = b.var("a");
-                                                    let y = b.var("b");
-                                                    let s = b.var("s");
-                                                    let ah = b.var("ah");
-                                                    let bh = b.var("bh");
-                                                    let sh = b.var("sh");
-                                                    let ea = b.var("ea");
-                                                    let eb = b.var("eb");
-                                                    let es = b.var("es");
-                                                    let eh = b.var("eh");
-                                                    let dah = b.app1(c.int_double, ah);
-                                                    let dbh = b.app1(c.int_double, bh);
-                                                    let dsh = b.app1(c.int_double, sh);
-                                                    let abh = b.app2(c.int_add, ah, bh);
-                                                    let s0 = b.app2(c.int_add, a, y);
-                                                    let s1 = b.app2(c.int_add, dah, y);
-                                                    let s2 = b.app2(c.int_add, dah, dbh);
-                                                    let s3 = b.app1(c.int_double, abh);
-                                                    let e01 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("t", i, |b| {
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.var("t"),
-                                                                b.shift(y, 0, 1),
+                                                builder.lam("eh", h4, |builder| {
+                                                    let left_term = builder.var("a");
+                                                    let right_term = builder.var("b");
+                                                    let step_term = builder.var("s");
+                                                    let ah = builder.var("ah");
+                                                    let bh = builder.var("bh");
+                                                    let sh = builder.var("sh");
+                                                    let ea = builder.var("ea");
+                                                    let eb = builder.var("eb");
+                                                    let es = builder.var("es");
+                                                    let eh = builder.var("eh");
+                                                    let dah = builder.app1(core.int_double, ah);
+                                                    let dbh = builder.app1(core.int_double, bh);
+                                                    let dsh = builder.app1(core.int_double, sh);
+                                                    let abh = builder.app2(core.int_add, ah, bh);
+                                                    let s0 = builder.app2(core.int_add, left_term, right_term);
+                                                    let s1 = builder.app2(core.int_add, dah, right_term);
+                                                    let s2 = builder.app2(core.int_add, dah, dbh);
+                                                    let s3 = builder.app1(core.int_double, abh);
+                                                    let e01 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("t", int_type, |builder| {
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.var("t"),
+                                                                builder.shift(right_term, 0, 1),
                                                             )
                                                         }),
-                                                        a,
+                                                        left_term,
                                                         dah,
-                                                        b.sym(i, dah, a, ea),
+                                                        builder.sym(int_type, dah, left_term, ea),
                                                     );
-                                                    let e12 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("t", i, |b| {
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.shift(dah, 0, 1),
-                                                                b.var("t"),
+                                                    let e12 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("t", int_type, |builder| {
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.shift(dah, 0, 1),
+                                                                builder.var("t"),
                                                             )
                                                         }),
-                                                        y,
+                                                        right_term,
                                                         dbh,
-                                                        b.sym(i, dbh, y, eb),
+                                                        builder.sym(int_type, dbh, right_term, eb),
                                                     );
-                                                    let e23 = b.app2(int_double_add, ah, bh);
-                                                    let e34 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.c0(c.int_double),
+                                                    let e23 = builder.app2(int_double_add, ah, bh);
+                                                    let e34 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.c0(core.int_double),
                                                         abh,
                                                         sh,
                                                         eh,
                                                     );
-                                                    let t1 = b.trans(i, s0, s1, s2, e01, e12);
-                                                    let t2 = b.trans(i, s0, s2, s3, t1, e23);
-                                                    let t3 = b.trans(i, s0, s3, dsh, t2, e34);
-                                                    b.trans(i, s0, dsh, s, t3, es)
+                                                    let t1 = builder.trans(int_type, s0, s1, s2, e01, e12);
+                                                    let t2 = builder.trans(int_type, s0, s2, s3, t1, e23);
+                                                    let t3 = builder.trans(int_type, s0, s3, dsh, t2, e34);
+                                                    builder.trans(int_type, s0, dsh, step_term, t3, es)
                                                 })
                                             })
                                         })
@@ -447,29 +535,30 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
     )?;
 
     // int_add_do : (a b s ah bh sh : Int) -> Id Int (int_double ah) a -> Id Int (int_odd bh) b -> Id Int (int_odd sh) s -> Id Int (int_add ah bh) sh -> Id Int (int_add a b) s
+    #[rustfmt::skip]
     let int_add_do = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("a", i, |b| {
-                b.pi("b", i, |b| {
-                    b.pi("s", i, |b| {
-                        b.pi("ah", i, |b| {
-                            b.pi("bh", i, |b| {
-                                b.pi("sh", i, |b| {
-                                    let a = b.var("a");
-                                    let y = b.var("b");
-                                    let s = b.var("s");
-                                    let ah = b.var("ah");
-                                    let bh = b.var("bh");
-                                    let sh = b.var("sh");
-                                    let h1 = b.id(i, b.app1(c.int_double, ah), a);
-                                    let h2 = b.id(i, b.app1(c.int_odd, bh), y);
-                                    let h3 = b.id(i, b.app1(c.int_odd, sh), s);
-                                    let h4 = b.id(i, b.app2(c.int_add, ah, bh), sh);
-                                    let g = b.id(i, b.app2(c.int_add, a, y), s);
-                                    b.arrow(h1, b.arrow(h2, b.arrow(h3, b.arrow(h4, g))))
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("a", int_type, |builder| {
+                builder.pi("b", int_type, |builder| {
+                    builder.pi("s", int_type, |builder| {
+                        builder.pi("ah", int_type, |builder| {
+                            builder.pi("bh", int_type, |builder| {
+                                builder.pi("sh", int_type, |builder| {
+                                    let left_term = builder.var("a");
+                                    let right_term = builder.var("b");
+                                    let step_term = builder.var("s");
+                                    let ah = builder.var("ah");
+                                    let bh = builder.var("bh");
+                                    let sh = builder.var("sh");
+                                    let h1 = builder.id(int_type, builder.app1(core.int_double, ah), left_term);
+                                    let h2 = builder.id(int_type, builder.app1(core.int_odd, bh), right_term);
+                                    let h3 = builder.id(int_type, builder.app1(core.int_odd, sh), step_term);
+                                    let h4 = builder.id(int_type, builder.app2(core.int_add, ah, bh), sh);
+                                    let goal_type = builder.id(int_type, builder.app2(core.int_add, left_term, right_term), step_term);
+                                    builder.arrow(h1, builder.arrow(h2, builder.arrow(h3, builder.arrow(h4, goal_type))))
                                 })
                             })
                         })
@@ -477,152 +566,152 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("a", i, |b| {
-                b.lam("b", i, |b| {
-                    b.lam("s", i, |b| {
-                        b.lam("ah", i, |b| {
-                            b.lam("bh", i, |b| {
-                                b.lam("sh", i, |b| {
-                                    let h1 = b.id(i, b.app1(c.int_double, b.var("ah")), b.var("a"));
-                                    b.lam("ea", h1, |b| {
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("b", int_type, |builder| {
+                    builder.lam("s", int_type, |builder| {
+                        builder.lam("ah", int_type, |builder| {
+                            builder.lam("bh", int_type, |builder| {
+                                builder.lam("sh", int_type, |builder| {
+                                    let h1 = builder.id(int_type, builder.app1(core.int_double, builder.var("ah")), builder.var("a"));
+                                    builder.lam("ea", h1, |builder| {
                                         let h2 =
-                                            b.id(i, b.app1(c.int_odd, b.var("bh")), b.var("b"));
-                                        b.lam("eb", h2, |b| {
+                                            builder.id(int_type, builder.app1(core.int_odd, builder.var("bh")), builder.var("b"));
+                                        builder.lam("eb", h2, |builder| {
                                             let h3 =
-                                                b.id(i, b.app1(c.int_odd, b.var("sh")), b.var("s"));
-                                            b.lam("es", h3, |b| {
-                                                let h4 = b.id(
-                                                    i,
-                                                    b.app2(c.int_add, b.var("ah"), b.var("bh")),
-                                                    b.var("sh"),
+                                                builder.id(int_type, builder.app1(core.int_odd, builder.var("sh")), builder.var("s"));
+                                            builder.lam("es", h3, |builder| {
+                                                let h4 = builder.id(
+                                                    int_type,
+                                                    builder.app2(core.int_add, builder.var("ah"), builder.var("bh")),
+                                                    builder.var("sh"),
                                                 );
-                                                b.lam("eh", h4, |b| {
-                                                    let a = b.var("a");
-                                                    let y = b.var("b");
-                                                    let s = b.var("s");
-                                                    let ah = b.var("ah");
-                                                    let bh = b.var("bh");
-                                                    let sh = b.var("sh");
-                                                    let ea = b.var("ea");
-                                                    let eb = b.var("eb");
-                                                    let es = b.var("es");
-                                                    let eh = b.var("eh");
-                                                    let one = b.c0(c.int_one);
-                                                    let dah = b.app1(c.int_double, ah);
-                                                    let dbh = b.app1(c.int_double, bh);
-                                                    let obh = b.app1(c.int_odd, bh);
-                                                    let dsh = b.app1(c.int_double, sh);
-                                                    let osh = b.app1(c.int_odd, sh);
-                                                    let abh = b.app2(c.int_add, ah, bh);
-                                                    let dbh1 = b.app2(c.int_add, dbh, one);
-                                                    let s0 = b.app2(c.int_add, a, y);
-                                                    let s1 = b.app2(c.int_add, dah, y);
-                                                    let s2 = b.app2(c.int_add, dah, obh);
-                                                    let s3 = b.app2(c.int_add, dah, dbh1);
-                                                    let s4 = b.app2(
-                                                        c.int_add,
-                                                        b.app2(c.int_add, dah, dbh),
+                                                builder.lam("eh", h4, |builder| {
+                                                    let left_term = builder.var("a");
+                                                    let right_term = builder.var("b");
+                                                    let step_term = builder.var("s");
+                                                    let ah = builder.var("ah");
+                                                    let bh = builder.var("bh");
+                                                    let sh = builder.var("sh");
+                                                    let ea = builder.var("ea");
+                                                    let eb = builder.var("eb");
+                                                    let es = builder.var("es");
+                                                    let eh = builder.var("eh");
+                                                    let one = builder.c0(core.int_one);
+                                                    let dah = builder.app1(core.int_double, ah);
+                                                    let dbh = builder.app1(core.int_double, bh);
+                                                    let obh = builder.app1(core.int_odd, bh);
+                                                    let dsh = builder.app1(core.int_double, sh);
+                                                    let osh = builder.app1(core.int_odd, sh);
+                                                    let abh = builder.app2(core.int_add, ah, bh);
+                                                    let dbh1 = builder.app2(core.int_add, dbh, one);
+                                                    let s0 = builder.app2(core.int_add, left_term, right_term);
+                                                    let s1 = builder.app2(core.int_add, dah, right_term);
+                                                    let s2 = builder.app2(core.int_add, dah, obh);
+                                                    let s3 = builder.app2(core.int_add, dah, dbh1);
+                                                    let s4 = builder.app2(
+                                                        core.int_add,
+                                                        builder.app2(core.int_add, dah, dbh),
                                                         one,
                                                     );
-                                                    let s5 = b.app2(
-                                                        c.int_add,
-                                                        b.app1(c.int_double, abh),
+                                                    let s5 = builder.app2(
+                                                        core.int_add,
+                                                        builder.app1(core.int_double, abh),
                                                         one,
                                                     );
-                                                    let s6 = b.app2(c.int_add, dsh, one);
-                                                    let e01 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("t", i, |b| {
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.var("t"),
-                                                                b.shift(y, 0, 1),
+                                                    let s6 = builder.app2(core.int_add, dsh, one);
+                                                    let e01 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("t", int_type, |builder| {
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.var("t"),
+                                                                builder.shift(right_term, 0, 1),
                                                             )
                                                         }),
-                                                        a,
+                                                        left_term,
                                                         dah,
-                                                        b.sym(i, dah, a, ea),
+                                                        builder.sym(int_type, dah, left_term, ea),
                                                     );
-                                                    let e12 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("t", i, |b| {
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.shift(dah, 0, 1),
-                                                                b.var("t"),
+                                                    let e12 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("t", int_type, |builder| {
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.shift(dah, 0, 1),
+                                                                builder.var("t"),
                                                             )
                                                         }),
-                                                        y,
+                                                        right_term,
                                                         obh,
-                                                        b.sym(i, obh, y, eb),
+                                                        builder.sym(int_type, obh, right_term, eb),
                                                     );
-                                                    let e23 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("t", i, |b| {
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.shift(dah, 0, 1),
-                                                                b.var("t"),
+                                                    let e23 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("t", int_type, |builder| {
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.shift(dah, 0, 1),
+                                                                builder.var("t"),
                                                             )
                                                         }),
                                                         obh,
                                                         dbh1,
-                                                        b.app1(o.int_odd_eq_add, bh),
+                                                        builder.app1(order_laws.int_odd_eq_add, bh),
                                                     );
-                                                    let e34 = b.sym(
-                                                        i,
+                                                    let e34 = builder.sym(
+                                                        int_type,
                                                         s4,
                                                         s3,
-                                                        b.apps(
-                                                            b.c0(o.int_add_assoc),
+                                                        builder.apps(
+                                                            builder.c0(order_laws.int_add_assoc),
                                                             &[dah, dbh, one],
                                                         ),
                                                     );
-                                                    let e45 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("t", i, |b| {
-                                                            b.app2(c.int_add, b.var("t"), one)
+                                                    let e45 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("t", int_type, |builder| {
+                                                            builder.app2(core.int_add, builder.var("t"), one)
                                                         }),
-                                                        b.app2(c.int_add, dah, dbh),
-                                                        b.app1(c.int_double, abh),
-                                                        b.app2(int_double_add, ah, bh),
+                                                        builder.app2(core.int_add, dah, dbh),
+                                                        builder.app1(core.int_double, abh),
+                                                        builder.app2(int_double_add, ah, bh),
                                                     );
-                                                    let e56 = b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("t", i, |b| {
-                                                            b.app2(c.int_add, b.var("t"), one)
+                                                    let e56 = builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("t", int_type, |builder| {
+                                                            builder.app2(core.int_add, builder.var("t"), one)
                                                         }),
-                                                        b.app1(c.int_double, abh),
+                                                        builder.app1(core.int_double, abh),
                                                         dsh,
-                                                        b.cong(
-                                                            i,
-                                                            i,
-                                                            b.c0(c.int_double),
+                                                        builder.cong(
+                                                            int_type,
+                                                            int_type,
+                                                            builder.c0(core.int_double),
                                                             abh,
                                                             sh,
                                                             eh,
                                                         ),
                                                     );
-                                                    let e67 = b.sym(
-                                                        i,
+                                                    let e67 = builder.sym(
+                                                        int_type,
                                                         osh,
                                                         s6,
-                                                        b.app1(o.int_odd_eq_add, sh),
+                                                        builder.app1(order_laws.int_odd_eq_add, sh),
                                                     );
-                                                    let t1 = b.trans(i, s0, s1, s2, e01, e12);
-                                                    let t2 = b.trans(i, s0, s2, s3, t1, e23);
-                                                    let t3 = b.trans(i, s0, s3, s4, t2, e34);
-                                                    let t4 = b.trans(i, s0, s4, s5, t3, e45);
-                                                    let t5 = b.trans(i, s0, s5, s6, t4, e56);
-                                                    let t6 = b.trans(i, s0, s6, osh, t5, e67);
-                                                    b.trans(i, s0, osh, s, t6, es)
+                                                    let t1 = builder.trans(int_type, s0, s1, s2, e01, e12);
+                                                    let t2 = builder.trans(int_type, s0, s2, s3, t1, e23);
+                                                    let t3 = builder.trans(int_type, s0, s3, s4, t2, e34);
+                                                    let t4 = builder.trans(int_type, s0, s4, s5, t3, e45);
+                                                    let t5 = builder.trans(int_type, s0, s5, s6, t4, e56);
+                                                    let t6 = builder.trans(int_type, s0, s6, osh, t5, e67);
+                                                    builder.trans(int_type, s0, osh, step_term, t6, es)
                                                 })
                                             })
                                         })
@@ -637,29 +726,30 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
     )?;
 
     // int_add_od : (a b s ah bh sh : Int) -> Id Int (int_odd ah) a -> Id Int (int_double bh) b -> Id Int (int_odd sh) s -> Id Int (int_add ah bh) sh -> Id Int (int_add a b) s
+    #[rustfmt::skip]
     let int_add_od = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("a", i, |b| {
-                b.pi("b", i, |b| {
-                    b.pi("s", i, |b| {
-                        b.pi("ah", i, |b| {
-                            b.pi("bh", i, |b| {
-                                b.pi("sh", i, |b| {
-                                    let a = b.var("a");
-                                    let y = b.var("b");
-                                    let s = b.var("s");
-                                    let ah = b.var("ah");
-                                    let bh = b.var("bh");
-                                    let sh = b.var("sh");
-                                    let h1 = b.id(i, b.app1(c.int_odd, ah), a);
-                                    let h2 = b.id(i, b.app1(c.int_double, bh), y);
-                                    let h3 = b.id(i, b.app1(c.int_odd, sh), s);
-                                    let h4 = b.id(i, b.app2(c.int_add, ah, bh), sh);
-                                    let g = b.id(i, b.app2(c.int_add, a, y), s);
-                                    b.arrow(h1, b.arrow(h2, b.arrow(h3, b.arrow(h4, g))))
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("a", int_type, |builder| {
+                builder.pi("b", int_type, |builder| {
+                    builder.pi("s", int_type, |builder| {
+                        builder.pi("ah", int_type, |builder| {
+                            builder.pi("bh", int_type, |builder| {
+                                builder.pi("sh", int_type, |builder| {
+                                    let left_term = builder.var("a");
+                                    let right_term = builder.var("b");
+                                    let step_term = builder.var("s");
+                                    let ah = builder.var("ah");
+                                    let bh = builder.var("bh");
+                                    let sh = builder.var("sh");
+                                    let h1 = builder.id(int_type, builder.app1(core.int_odd, ah), left_term);
+                                    let h2 = builder.id(int_type, builder.app1(core.int_double, bh), right_term);
+                                    let h3 = builder.id(int_type, builder.app1(core.int_odd, sh), step_term);
+                                    let h4 = builder.id(int_type, builder.app2(core.int_add, ah, bh), sh);
+                                    let goal_type = builder.id(int_type, builder.app2(core.int_add, left_term, right_term), step_term);
+                                    builder.arrow(h1, builder.arrow(h2, builder.arrow(h3, builder.arrow(h4, goal_type))))
                                 })
                             })
                         })
@@ -667,56 +757,56 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("a", i, |b| {
-                b.lam("b", i, |b| {
-                    b.lam("s", i, |b| {
-                        b.lam("ah", i, |b| {
-                            b.lam("bh", i, |b| {
-                                b.lam("sh", i, |b| {
-                                    let h1 = b.id(i, b.app1(c.int_odd, b.var("ah")), b.var("a"));
-                                    b.lam("ea", h1, |b| {
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("b", int_type, |builder| {
+                    builder.lam("s", int_type, |builder| {
+                        builder.lam("ah", int_type, |builder| {
+                            builder.lam("bh", int_type, |builder| {
+                                builder.lam("sh", int_type, |builder| {
+                                    let h1 = builder.id(int_type, builder.app1(core.int_odd, builder.var("ah")), builder.var("a"));
+                                    builder.lam("ea", h1, |builder| {
                                         let h2 =
-                                            b.id(i, b.app1(c.int_double, b.var("bh")), b.var("b"));
-                                        b.lam("eb", h2, |b| {
+                                            builder.id(int_type, builder.app1(core.int_double, builder.var("bh")), builder.var("b"));
+                                        builder.lam("eb", h2, |builder| {
                                             let h3 =
-                                                b.id(i, b.app1(c.int_odd, b.var("sh")), b.var("s"));
-                                            b.lam("es", h3, |b| {
-                                                let h4 = b.id(
-                                                    i,
-                                                    b.app2(c.int_add, b.var("ah"), b.var("bh")),
-                                                    b.var("sh"),
+                                                builder.id(int_type, builder.app1(core.int_odd, builder.var("sh")), builder.var("s"));
+                                            builder.lam("es", h3, |builder| {
+                                                let h4 = builder.id(
+                                                    int_type,
+                                                    builder.app2(core.int_add, builder.var("ah"), builder.var("bh")),
+                                                    builder.var("sh"),
                                                 );
-                                                b.lam("eh", h4, |b| {
-                                                    let a = b.var("a");
-                                                    let y = b.var("b");
-                                                    let s = b.var("s");
-                                                    let ah = b.var("ah");
-                                                    let bh = b.var("bh");
-                                                    let sh = b.var("sh");
-                                                    let ea = b.var("ea");
-                                                    let eb = b.var("eb");
-                                                    let es = b.var("es");
-                                                    let eh = b.var("eh");
-                                                    let ba_eq = b.trans(
-                                                        i,
-                                                        b.app2(c.int_add, bh, ah),
-                                                        b.app2(c.int_add, ah, bh),
+                                                builder.lam("eh", h4, |builder| {
+                                                    let left_term = builder.var("a");
+                                                    let right_term = builder.var("b");
+                                                    let step_term = builder.var("s");
+                                                    let ah = builder.var("ah");
+                                                    let bh = builder.var("bh");
+                                                    let sh = builder.var("sh");
+                                                    let ea = builder.var("ea");
+                                                    let eb = builder.var("eb");
+                                                    let es = builder.var("es");
+                                                    let eh = builder.var("eh");
+                                                    let ba_eq = builder.trans(
+                                                        int_type,
+                                                        builder.app2(core.int_add, bh, ah),
+                                                        builder.app2(core.int_add, ah, bh),
                                                         sh,
-                                                        b.app2(o.int_add_comm, bh, ah),
+                                                        builder.app2(order_laws.int_add_comm, bh, ah),
                                                         eh,
                                                     );
-                                                    let step = b.apps(
-                                                        b.c0(int_add_do),
-                                                        &[y, a, s, bh, ah, sh, eb, ea, es, ba_eq],
+                                                    let step = builder.apps(
+                                                        builder.c0(int_add_do),
+                                                        &[right_term, left_term, step_term, bh, ah, sh, eb, ea, es, ba_eq],
                                                     );
-                                                    b.trans(
-                                                        i,
-                                                        b.app2(c.int_add, a, y),
-                                                        b.app2(c.int_add, y, a),
-                                                        s,
-                                                        b.app2(o.int_add_comm, a, y),
+                                                    builder.trans(
+                                                        int_type,
+                                                        builder.app2(core.int_add, left_term, right_term),
+                                                        builder.app2(core.int_add, right_term, left_term),
+                                                        step_term,
+                                                        builder.app2(order_laws.int_add_comm, left_term, right_term),
                                                         step,
                                                     )
                                                 })
@@ -733,35 +823,36 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
     )?;
 
     // int_add_oo : (a b s ah bh sh sh1 : Int) -> Id Int (int_odd ah) a -> Id Int (int_odd bh) b -> Id Int (int_double sh1) s -> Id Int (int_add ah bh) sh -> Id Int (int_add sh int_one) sh1 -> Id Int (int_add a b) s
+    #[rustfmt::skip]
     let int_add_oo = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("a", i, |b| {
-                b.pi("b", i, |b| {
-                    b.pi("s", i, |b| {
-                        b.pi("ah", i, |b| {
-                            b.pi("bh", i, |b| {
-                                b.pi("sh", i, |b| {
-                                    b.pi("sh1", i, |b| {
-                                        let a = b.var("a");
-                                        let y = b.var("b");
-                                        let s = b.var("s");
-                                        let ah = b.var("ah");
-                                        let bh = b.var("bh");
-                                        let sh = b.var("sh");
-                                        let sh1 = b.var("sh1");
-                                        let one = b.c0(c.int_one);
-                                        let h1 = b.id(i, b.app1(c.int_odd, ah), a);
-                                        let h2 = b.id(i, b.app1(c.int_odd, bh), y);
-                                        let h3 = b.id(i, b.app1(c.int_double, sh1), s);
-                                        let h4 = b.id(i, b.app2(c.int_add, ah, bh), sh);
-                                        let h5 = b.id(i, b.app2(c.int_add, sh, one), sh1);
-                                        let g = b.id(i, b.app2(c.int_add, a, y), s);
-                                        b.arrow(
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("a", int_type, |builder| {
+                builder.pi("b", int_type, |builder| {
+                    builder.pi("s", int_type, |builder| {
+                        builder.pi("ah", int_type, |builder| {
+                            builder.pi("bh", int_type, |builder| {
+                                builder.pi("sh", int_type, |builder| {
+                                    builder.pi("sh1", int_type, |builder| {
+                                        let left_term = builder.var("a");
+                                        let right_term = builder.var("b");
+                                        let step_term = builder.var("s");
+                                        let ah = builder.var("ah");
+                                        let bh = builder.var("bh");
+                                        let sh = builder.var("sh");
+                                        let sh1 = builder.var("sh1");
+                                        let one = builder.c0(core.int_one);
+                                        let h1 = builder.id(int_type, builder.app1(core.int_odd, ah), left_term);
+                                        let h2 = builder.id(int_type, builder.app1(core.int_odd, bh), right_term);
+                                        let h3 = builder.id(int_type, builder.app1(core.int_double, sh1), step_term);
+                                        let h4 = builder.id(int_type, builder.app2(core.int_add, ah, bh), sh);
+                                        let h5 = builder.id(int_type, builder.app2(core.int_add, sh, one), sh1);
+                                        let goal_type = builder.id(int_type, builder.app2(core.int_add, left_term, right_term), step_term);
+                                        builder.arrow(
                                             h1,
-                                            b.arrow(h2, b.arrow(h3, b.arrow(h4, b.arrow(h5, g)))),
+                                            builder.arrow(h2, builder.arrow(h3, builder.arrow(h4, builder.arrow(h5, goal_type)))),
                                         )
                                     })
                                 })
@@ -771,268 +862,268 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("a", i, |b| {
-                b.lam("b", i, |b| {
-                    b.lam("s", i, |b| {
-                        b.lam("ah", i, |b| {
-                            b.lam("bh", i, |b| {
-                                b.lam("sh", i, |b| {
-                                    b.lam("sh1", i, |b| {
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("b", int_type, |builder| {
+                    builder.lam("s", int_type, |builder| {
+                        builder.lam("ah", int_type, |builder| {
+                            builder.lam("bh", int_type, |builder| {
+                                builder.lam("sh", int_type, |builder| {
+                                    builder.lam("sh1", int_type, |builder| {
                                         let h1 =
-                                            b.id(i, b.app1(c.int_odd, b.var("ah")), b.var("a"));
-                                        b.lam("ea", h1, |b| {
+                                            builder.id(int_type, builder.app1(core.int_odd, builder.var("ah")), builder.var("a"));
+                                        builder.lam("ea", h1, |builder| {
                                             let h2 =
-                                                b.id(i, b.app1(c.int_odd, b.var("bh")), b.var("b"));
-                                            b.lam("eb", h2, |b| {
-                                                let h3 = b.id(
-                                                    i,
-                                                    b.app1(c.int_double, b.var("sh1")),
-                                                    b.var("s"),
+                                                builder.id(int_type, builder.app1(core.int_odd, builder.var("bh")), builder.var("b"));
+                                            builder.lam("eb", h2, |builder| {
+                                                let h3 = builder.id(
+                                                    int_type,
+                                                    builder.app1(core.int_double, builder.var("sh1")),
+                                                    builder.var("s"),
                                                 );
-                                                b.lam("es", h3, |b| {
-                                                    let h4 = b.id(
-                                                        i,
-                                                        b.app2(c.int_add, b.var("ah"), b.var("bh")),
-                                                        b.var("sh"),
+                                                builder.lam("es", h3, |builder| {
+                                                    let h4 = builder.id(
+                                                        int_type,
+                                                        builder.app2(core.int_add, builder.var("ah"), builder.var("bh")),
+                                                        builder.var("sh"),
                                                     );
-                                                    b.lam("eh", h4, |b| {
-                                                        let h5 = b.id(
-                                                            i,
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.var("sh"),
-                                                                b.c0(c.int_one),
+                                                    builder.lam("eh", h4, |builder| {
+                                                        let h5 = builder.id(
+                                                            int_type,
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.var("sh"),
+                                                                builder.c0(core.int_one),
                                                             ),
-                                                            b.var("sh1"),
+                                                            builder.var("sh1"),
                                                         );
-                                                        b.lam("eh1", h5, |b| {
-                                                            let a = b.var("a");
-                                                            let y = b.var("b");
-                                                            let s = b.var("s");
-                                                            let ah = b.var("ah");
-                                                            let bh = b.var("bh");
-                                                            let sh = b.var("sh");
-                                                            let sh1 = b.var("sh1");
-                                                            let ea = b.var("ea");
-                                                            let eb = b.var("eb");
-                                                            let es = b.var("es");
-                                                            let eh = b.var("eh");
-                                                            let eh1 = b.var("eh1");
-                                                            let one = b.c0(c.int_one);
-                                                            let dah = b.app1(c.int_double, ah);
-                                                            let oah = b.app1(c.int_odd, ah);
-                                                            let dbh = b.app1(c.int_double, bh);
-                                                            let obh = b.app1(c.int_odd, bh);
-                                                            let d1 = b.app1(c.int_double, one);
+                                                        builder.lam("eh1", h5, |builder| {
+                                                            let left_term = builder.var("a");
+                                                            let right_term = builder.var("b");
+                                                            let step_term = builder.var("s");
+                                                            let ah = builder.var("ah");
+                                                            let bh = builder.var("bh");
+                                                            let sh = builder.var("sh");
+                                                            let sh1 = builder.var("sh1");
+                                                            let ea = builder.var("ea");
+                                                            let eb = builder.var("eb");
+                                                            let es = builder.var("es");
+                                                            let eh = builder.var("eh");
+                                                            let eh1 = builder.var("eh1");
+                                                            let one = builder.c0(core.int_one);
+                                                            let dah = builder.app1(core.int_double, ah);
+                                                            let oah = builder.app1(core.int_odd, ah);
+                                                            let dbh = builder.app1(core.int_double, bh);
+                                                            let obh = builder.app1(core.int_odd, bh);
+                                                            let d1 = builder.app1(core.int_double, one);
                                                             let two_sum =
-                                                                b.app2(c.int_add, one, one);
-                                                            let dah1 = b.app2(c.int_add, dah, one);
-                                                            let dbh1 = b.app2(c.int_add, dbh, one);
-                                                            let abh = b.app2(c.int_add, ah, bh);
-                                                            let s0 = b.app2(c.int_add, a, y);
-                                                            let s1 = b.app2(c.int_add, oah, y);
-                                                            let s2 = b.app2(c.int_add, oah, obh);
-                                                            let s3 = b.app2(c.int_add, dah1, obh);
-                                                            let s4 = b.app2(c.int_add, dah1, dbh1);
-                                                            let s5 = b.app2(
-                                                                c.int_add,
+                                                                builder.app2(core.int_add, one, one);
+                                                            let dah1 = builder.app2(core.int_add, dah, one);
+                                                            let dbh1 = builder.app2(core.int_add, dbh, one);
+                                                            let abh = builder.app2(core.int_add, ah, bh);
+                                                            let s0 = builder.app2(core.int_add, left_term, right_term);
+                                                            let s1 = builder.app2(core.int_add, oah, right_term);
+                                                            let s2 = builder.app2(core.int_add, oah, obh);
+                                                            let s3 = builder.app2(core.int_add, dah1, obh);
+                                                            let s4 = builder.app2(core.int_add, dah1, dbh1);
+                                                            let s5 = builder.app2(
+                                                                core.int_add,
                                                                 dah,
-                                                                b.app2(c.int_add, one, dbh1),
+                                                                builder.app2(core.int_add, one, dbh1),
                                                             );
-                                                            let s6 = b.app2(
-                                                                c.int_add,
+                                                            let s6 = builder.app2(
+                                                                core.int_add,
                                                                 dah,
-                                                                b.app2(c.int_add, dbh1, one),
+                                                                builder.app2(core.int_add, dbh1, one),
                                                             );
-                                                            let s7 = b.app2(
-                                                                c.int_add,
+                                                            let s7 = builder.app2(
+                                                                core.int_add,
                                                                 dah,
-                                                                b.app2(c.int_add, dbh, two_sum),
+                                                                builder.app2(core.int_add, dbh, two_sum),
                                                             );
-                                                            let s8 = b.app2(
-                                                                c.int_add,
-                                                                b.app2(c.int_add, dah, dbh),
+                                                            let s8 = builder.app2(
+                                                                core.int_add,
+                                                                builder.app2(core.int_add, dah, dbh),
                                                                 two_sum,
                                                             );
-                                                            let s9 = b.app2(
-                                                                c.int_add,
-                                                                b.app1(c.int_double, abh),
+                                                            let s9 = builder.app2(
+                                                                core.int_add,
+                                                                builder.app1(core.int_double, abh),
                                                                 two_sum,
                                                             );
-                                                            let s10 = b.app2(
-                                                                c.int_add,
-                                                                b.app1(c.int_double, abh),
+                                                            let s10 = builder.app2(
+                                                                core.int_add,
+                                                                builder.app1(core.int_double, abh),
                                                                 d1,
                                                             );
-                                                            let s11 = b.app1(
-                                                                c.int_double,
-                                                                b.app2(c.int_add, abh, one),
+                                                            let s11 = builder.app1(
+                                                                core.int_double,
+                                                                builder.app2(core.int_add, abh, one),
                                                             );
-                                                            let s12 = b.app1(
-                                                                c.int_double,
-                                                                b.app2(c.int_add, sh, one),
+                                                            let s12 = builder.app1(
+                                                                core.int_double,
+                                                                builder.app2(core.int_add, sh, one),
                                                             );
-                                                            let s13 = b.app1(c.int_double, sh1);
-                                                            let e01 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.var("t"),
-                                                                        b.shift(y, 0, 1),
+                                                            let s13 = builder.app1(core.int_double, sh1);
+                                                            let e01 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.var("t"),
+                                                                        builder.shift(right_term, 0, 1),
                                                                     )
                                                                 }),
-                                                                a,
+                                                                left_term,
                                                                 oah,
-                                                                b.sym(i, oah, a, ea),
+                                                                builder.sym(int_type, oah, left_term, ea),
                                                             );
-                                                            let e12 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.shift(oah, 0, 1),
-                                                                        b.var("t"),
+                                                            let e12 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.shift(oah, 0, 1),
+                                                                        builder.var("t"),
                                                                     )
                                                                 }),
-                                                                y,
+                                                                right_term,
                                                                 obh,
-                                                                b.sym(i, obh, y, eb),
+                                                                builder.sym(int_type, obh, right_term, eb),
                                                             );
-                                                            let e23 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.var("t"),
-                                                                        b.shift(obh, 0, 1),
+                                                            let e23 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.var("t"),
+                                                                        builder.shift(obh, 0, 1),
                                                                     )
                                                                 }),
                                                                 oah,
                                                                 dah1,
-                                                                b.app1(o.int_odd_eq_add, ah),
+                                                                builder.app1(order_laws.int_odd_eq_add, ah),
                                                             );
-                                                            let e34 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.shift(dah1, 0, 1),
-                                                                        b.var("t"),
+                                                            let e34 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.shift(dah1, 0, 1),
+                                                                        builder.var("t"),
                                                                     )
                                                                 }),
                                                                 obh,
                                                                 dbh1,
-                                                                b.app1(o.int_odd_eq_add, bh),
+                                                                builder.app1(order_laws.int_odd_eq_add, bh),
                                                             );
-                                                            let e45 = b.apps(
-                                                                b.c0(o.int_add_assoc),
+                                                            let e45 = builder.apps(
+                                                                builder.c0(order_laws.int_add_assoc),
                                                                 &[dah, one, dbh1],
                                                             );
-                                                            let e56 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.shift(dah, 0, 1),
-                                                                        b.var("t"),
+                                                            let e56 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.shift(dah, 0, 1),
+                                                                        builder.var("t"),
                                                                     )
                                                                 }),
-                                                                b.app2(c.int_add, one, dbh1),
-                                                                b.app2(c.int_add, dbh1, one),
-                                                                b.app2(o.int_add_comm, one, dbh1),
+                                                                builder.app2(core.int_add, one, dbh1),
+                                                                builder.app2(core.int_add, dbh1, one),
+                                                                builder.app2(order_laws.int_add_comm, one, dbh1),
                                                             );
-                                                            let e67 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.shift(dah, 0, 1),
-                                                                        b.var("t"),
+                                                            let e67 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.shift(dah, 0, 1),
+                                                                        builder.var("t"),
                                                                     )
                                                                 }),
-                                                                b.app2(c.int_add, dbh1, one),
-                                                                b.app2(c.int_add, dbh, two_sum),
-                                                                b.apps(
-                                                                    b.c0(o.int_add_assoc),
+                                                                builder.app2(core.int_add, dbh1, one),
+                                                                builder.app2(core.int_add, dbh, two_sum),
+                                                                builder.apps(
+                                                                    builder.c0(order_laws.int_add_assoc),
                                                                     &[dbh, one, one],
                                                                 ),
                                                             );
-                                                            let e78 = b.sym(
-                                                                i,
+                                                            let e78 = builder.sym(
+                                                                int_type,
                                                                 s8,
                                                                 s7,
-                                                                b.apps(
-                                                                    b.c0(o.int_add_assoc),
+                                                                builder.apps(
+                                                                    builder.c0(order_laws.int_add_assoc),
                                                                     &[dah, dbh, two_sum],
                                                                 ),
                                                             );
-                                                            let e89 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.var("t"),
+                                                            let e89 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.var("t"),
                                                                         two_sum,
                                                                     )
                                                                 }),
-                                                                b.app2(c.int_add, dah, dbh),
-                                                                b.app1(c.int_double, abh),
-                                                                b.app2(int_double_add, ah, bh),
+                                                                builder.app2(core.int_add, dah, dbh),
+                                                                builder.app1(core.int_double, abh),
+                                                                builder.app2(int_double_add, ah, bh),
                                                             );
-                                                            let e910 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.lam("t", i, |b| {
-                                                                    b.app2(
-                                                                        c.int_add,
-                                                                        b.shift(
-                                                                            b.app1(
-                                                                                c.int_double,
+                                                            let e910 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.lam("t", int_type, |builder| {
+                                                                    builder.app2(
+                                                                        core.int_add,
+                                                                        builder.shift(
+                                                                            builder.app1(
+                                                                                core.int_double,
                                                                                 abh,
                                                                             ),
                                                                             0,
                                                                             1,
                                                                         ),
-                                                                        b.var("t"),
+                                                                        builder.var("t"),
                                                                     )
                                                                 }),
                                                                 two_sum,
                                                                 d1,
-                                                                b.sym(
-                                                                    i,
+                                                                builder.sym(
+                                                                    int_type,
                                                                     d1,
                                                                     two_sum,
-                                                                    b.app1(
-                                                                        o.int_double_eq_add,
+                                                                    builder.app1(
+                                                                        order_laws.int_double_eq_add,
                                                                         one,
                                                                     ),
                                                                 ),
                                                             );
                                                             let e1011 =
-                                                                b.app2(int_double_add, abh, one);
-                                                            let e1112 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.c0(c.int_double),
-                                                                b.app2(c.int_add, abh, one),
-                                                                b.app2(c.int_add, sh, one),
-                                                                b.cong(
-                                                                    i,
-                                                                    i,
-                                                                    b.lam("t", i, |b| {
-                                                                        b.app2(
-                                                                            c.int_add,
-                                                                            b.var("t"),
+                                                                builder.app2(int_double_add, abh, one);
+                                                            let e1112 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.c0(core.int_double),
+                                                                builder.app2(core.int_add, abh, one),
+                                                                builder.app2(core.int_add, sh, one),
+                                                                builder.cong(
+                                                                    int_type,
+                                                                    int_type,
+                                                                    builder.lam("t", int_type, |builder| {
+                                                                        builder.app2(
+                                                                            core.int_add,
+                                                                            builder.var("t"),
                                                                             one,
                                                                         )
                                                                     }),
@@ -1041,32 +1132,32 @@ pub(in crate::arithmetic) fn emit_binary_add_laws(
                                                                     eh,
                                                                 ),
                                                             );
-                                                            let e1213 = b.cong(
-                                                                i,
-                                                                i,
-                                                                b.c0(c.int_double),
-                                                                b.app2(c.int_add, sh, one),
+                                                            let e1213 = builder.cong(
+                                                                int_type,
+                                                                int_type,
+                                                                builder.c0(core.int_double),
+                                                                builder.app2(core.int_add, sh, one),
                                                                 sh1,
                                                                 eh1,
                                                             );
-                                                            let t =
-                                                                b.trans(i, s0, s1, s2, e01, e12);
-                                                            let t = b.trans(i, s0, s2, s3, t, e23);
-                                                            let t = b.trans(i, s0, s3, s4, t, e34);
-                                                            let t = b.trans(i, s0, s4, s5, t, e45);
-                                                            let t = b.trans(i, s0, s5, s6, t, e56);
-                                                            let t = b.trans(i, s0, s6, s7, t, e67);
-                                                            let t = b.trans(i, s0, s7, s8, t, e78);
-                                                            let t = b.trans(i, s0, s8, s9, t, e89);
-                                                            let t =
-                                                                b.trans(i, s0, s9, s10, t, e910);
-                                                            let t =
-                                                                b.trans(i, s0, s10, s11, t, e1011);
-                                                            let t =
-                                                                b.trans(i, s0, s11, s12, t, e1112);
-                                                            let t =
-                                                                b.trans(i, s0, s12, s13, t, e1213);
-                                                            b.trans(i, s0, s13, s, t, es)
+                                                            let trans_proof =
+                                                                builder.trans(int_type, s0, s1, s2, e01, e12);
+                                                            let trans_proof = builder.trans(int_type, s0, s2, s3, trans_proof, e23);
+                                                            let trans_proof = builder.trans(int_type, s0, s3, s4, trans_proof, e34);
+                                                            let trans_proof = builder.trans(int_type, s0, s4, s5, trans_proof, e45);
+                                                            let trans_proof = builder.trans(int_type, s0, s5, s6, trans_proof, e56);
+                                                            let trans_proof = builder.trans(int_type, s0, s6, s7, trans_proof, e67);
+                                                            let trans_proof = builder.trans(int_type, s0, s7, s8, trans_proof, e78);
+                                                            let trans_proof = builder.trans(int_type, s0, s8, s9, trans_proof, e89);
+                                                            let trans_proof =
+                                                                builder.trans(int_type, s0, s9, s10, trans_proof, e910);
+                                                            let trans_proof =
+                                                                builder.trans(int_type, s0, s10, s11, trans_proof, e1011);
+                                                            let trans_proof =
+                                                                builder.trans(int_type, s0, s11, s12, trans_proof, e1112);
+                                                            let trans_proof =
+                                                                builder.trans(int_type, s0, s12, s13, trans_proof, e1213);
+                                                            builder.trans(int_type, s0, s13, step_term, trans_proof, es)
                                                         })
                                                     })
                                                 })

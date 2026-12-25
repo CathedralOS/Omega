@@ -573,19 +573,19 @@ pub fn lex_units_compact_parallel_reusing<'source>(
 
     let mut earliest_source_error: Option<(usize, LexError)> = None;
     for (_, batch) in &batch_results {
-        if let Err((err_idx, err)) = batch
+        if let Err((err_idx, lex_error)) = batch
             && *err_idx < count
             && earliest_source_error
                 .as_ref()
                 .is_none_or(|(prev, _)| *err_idx < *prev)
         {
-            earliest_source_error = Some((*err_idx, err.clone()));
+            earliest_source_error = Some((*err_idx, lex_error.clone()));
         }
     }
     if let Some(error) = earliest_source_error {
         for (range_start, streams) in batch_results
             .into_iter()
-            .filter_map(|(start, res)| res.ok().map(|streams| (start, streams)))
+            .filter_map(|(start, batch_result)| batch_result.ok().map(|streams| (start, streams)))
         {
             let batch_len = streams.len();
             for (stream, slot) in streams
@@ -609,7 +609,7 @@ pub fn lex_units_compact_parallel_reusing<'source>(
 pub(crate) fn resolve_thread_count(requested: usize, work_items: usize) -> usize {
     let base = if requested == 0 {
         std::thread::available_parallelism()
-            .map(|n| n.get())
+            .map(|parallelism| parallelism.get())
             .unwrap_or(1)
     } else {
         requested
@@ -763,12 +763,18 @@ pub(crate) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
     simd::find_byte(needle, bytes)
 }
 
-pub(crate) fn find_byte2(a: u8, b: u8, bytes: &[u8]) -> Option<usize> {
-    simd::find_byte2(a, b, bytes)
+pub(crate) fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -> Option<usize> {
+    simd::find_byte2(first_byte, second_byte, bytes)
 }
 
-pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usize> {
-    simd::find_byte4(a, b, c, d, bytes)
+pub(crate) fn find_byte4(
+    first_byte: u8,
+    second_byte: u8,
+    third_byte: u8,
+    fourth_byte: u8,
+    bytes: &[u8],
+) -> Option<usize> {
+    simd::find_byte4(first_byte, second_byte, third_byte, fourth_byte, bytes)
 }
 
 #[inline(always)]

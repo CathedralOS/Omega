@@ -43,7 +43,7 @@ pub(crate) fn merge_lane_tagged_range(
     incoming_lane: VectorLaneWidth,
     fallback_span: Option<i128>,
 ) -> (Option<ValueRange>, VectorLaneWidth) {
-    let is_zero = |r: ValueRange| r.min == 0 && r.max == 0;
+    let is_zero = |range: ValueRange| range.min == 0 && range.max == 0;
     let Some(existing) = current else {
         return (Some(incoming), incoming_lane);
     };
@@ -494,64 +494,64 @@ impl ENode {
     /// Returns up to 3 child e-classes of this node in operand order.
     #[inline]
     pub(crate) const fn children(&self) -> ([EClassId; 3], usize) {
-        let z = EClassId(0);
+        let zero = EClassId(0);
         match *self {
             Self::External(_)
             | Self::Const(_)
             | Self::MaterializeBool(_)
             | Self::ExternalVec(_)
-            | Self::VecZero => ([z, z, z], 0),
-            Self::MulImm(a, _)
-            | Self::AddImm(a, _)
-            | Self::SubImm(a, _)
-            | Self::ShlImm(a, _)
-            | Self::ShrUImm(a, _)
-            | Self::ShrSImm(a, _)
-            | Self::Not(a)
-            | Self::AndMask(a, _)
-            | Self::ExtractBits(a, _, _)
-            | Self::Zext(a, _)
-            | Self::Sext(a, _)
-            | Self::VecSraI16x8(a, _)
-            | Self::VecNarrowI16x8ToU8x8Sat(a)
-            | Self::VecSraNarrowI16x8ToU8x8Sat(a, _)
-            | Self::VecWidenU8x8ToI16x8(a)
-            | Self::VecWidenLowI16x8ToI32x4(a)
-            | Self::VecWidenHighI16x8ToI32x4(a)
-            | Self::VecSraI32x4(a, _) => ([a, z, z], 1),
-            Self::Add(a, b)
-            | Self::Sub(a, b)
-            | Self::Mul(a, b)
-            | Self::And(a, b)
-            | Self::Or(a, b)
-            | Self::Xor(a, b)
-            | Self::VecAddI16x8(a, b)
-            | Self::VecSubI16x8(a, b)
-            | Self::VecMulI16x8(a, b)
-            | Self::VecAddU32x4(a, b)
-            | Self::VecSubI32x4(a, b)
-            | Self::VecMulI32x4(a, b)
-            | Self::VecAddF32x4(a, b)
-            | Self::VecSubF32x4(a, b)
-            | Self::VecMulF32x4(a, b)
-            | Self::VecAddF64x2(a, b)
-            | Self::VecSubF64x2(a, b)
-            | Self::VecMulF64x2(a, b)
-            | Self::VecXorU64x2(a, b)
-            | Self::VecXorU32x4(a, b)
-            | Self::VecAndU32x4(a, b)
-            | Self::VecOrU32x4(a, b)
-            | Self::VecAndI16x8(a, b)
-            | Self::VecPackI32x4PairToI16x8Sat(a, b)
-            | Self::VecSatAddI16x8(a, b)
-            | Self::VecSatSubI16x8(a, b) => ([a, b, z], 2),
+            | Self::VecZero => ([zero, zero, zero], 0),
+            Self::MulImm(operand, _)
+            | Self::AddImm(operand, _)
+            | Self::SubImm(operand, _)
+            | Self::ShlImm(operand, _)
+            | Self::ShrUImm(operand, _)
+            | Self::ShrSImm(operand, _)
+            | Self::Not(operand)
+            | Self::AndMask(operand, _)
+            | Self::ExtractBits(operand, _, _)
+            | Self::Zext(operand, _)
+            | Self::Sext(operand, _)
+            | Self::VecSraI16x8(operand, _)
+            | Self::VecNarrowI16x8ToU8x8Sat(operand)
+            | Self::VecSraNarrowI16x8ToU8x8Sat(operand, _)
+            | Self::VecWidenU8x8ToI16x8(operand)
+            | Self::VecWidenLowI16x8ToI32x4(operand)
+            | Self::VecWidenHighI16x8ToI32x4(operand)
+            | Self::VecSraI32x4(operand, _) => ([operand, zero, zero], 1),
+            Self::Add(left, right)
+            | Self::Sub(left, right)
+            | Self::Mul(left, right)
+            | Self::And(left, right)
+            | Self::Or(left, right)
+            | Self::Xor(left, right)
+            | Self::VecAddI16x8(left, right)
+            | Self::VecSubI16x8(left, right)
+            | Self::VecMulI16x8(left, right)
+            | Self::VecAddU32x4(left, right)
+            | Self::VecSubI32x4(left, right)
+            | Self::VecMulI32x4(left, right)
+            | Self::VecAddF32x4(left, right)
+            | Self::VecSubF32x4(left, right)
+            | Self::VecMulF32x4(left, right)
+            | Self::VecAddF64x2(left, right)
+            | Self::VecSubF64x2(left, right)
+            | Self::VecMulF64x2(left, right)
+            | Self::VecXorU64x2(left, right)
+            | Self::VecXorU32x4(left, right)
+            | Self::VecAndU32x4(left, right)
+            | Self::VecOrU32x4(left, right)
+            | Self::VecAndI16x8(left, right)
+            | Self::VecPackI32x4PairToI16x8Sat(left, right)
+            | Self::VecSatAddI16x8(left, right)
+            | Self::VecSatSubI16x8(left, right) => ([left, right, zero], 2),
             Self::Select {
                 true_val,
                 false_val,
                 ..
-            } => ([true_val, false_val, z], 2),
-            Self::AddShiftedLeft { base, index, .. } => ([base, index, z], 2),
-            Self::ShiftedAlu { lhs, rhs, .. } => ([lhs, rhs, z], 2),
+            } => ([true_val, false_val, zero], 2),
+            Self::AddShiftedLeft { base, index, .. } => ([base, index, zero], 2),
+            Self::ShiftedAlu { lhs, rhs, .. } => ([lhs, rhs, zero], 2),
             Self::Madd { lhs, rhs, addend }
             | Self::VecMulAddI16x8 { lhs, rhs, addend }
             | Self::VecMulAddI32x4 { lhs, rhs, addend } => ([lhs, rhs, addend], 3),
@@ -565,26 +565,30 @@ impl ENode {
     /// Canonicalizes child IDs through `find` and orders commutative operand pairs.
     #[inline]
     pub(crate) fn canonicalize(self, mut find: impl FnMut(EClassId) -> EClassId) -> Self {
-        let mut ord_pair = |a: EClassId, b: EClassId| {
-            let ca = find(a);
-            let cb = find(b);
-            if ca <= cb { (ca, cb) } else { (cb, ca) }
+        let mut order_pair = |left: EClassId, right: EClassId| {
+            let canonical_left = find(left);
+            let canonical_right = find(right);
+            if canonical_left <= canonical_right {
+                (canonical_left, canonical_right)
+            } else {
+                (canonical_right, canonical_left)
+            }
         };
         match self {
-            Self::External(v) => Self::External(v),
-            Self::Const(c) => Self::Const(c),
-            Self::Add(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::Add(x, y)
+            Self::External(register) => Self::External(register),
+            Self::Const(constant) => Self::Const(constant),
+            Self::Add(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::Add(first, second)
             }
-            Self::Sub(a, b) => Self::Sub(find(a), find(b)),
-            Self::Mul(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::Mul(x, y)
+            Self::Sub(left, right) => Self::Sub(find(left), find(right)),
+            Self::Mul(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::Mul(first, second)
             }
             Self::MulImm(source, factor) => Self::MulImm(find(source), factor),
-            Self::AddImm(a, off) => Self::AddImm(find(a), off),
-            Self::SubImm(a, imm) => Self::SubImm(find(a), imm),
+            Self::AddImm(operand, offset) => Self::AddImm(find(operand), offset),
+            Self::SubImm(operand, immediate) => Self::SubImm(find(operand), immediate),
             Self::AddShiftedLeft { base, index, shift } => Self::AddShiftedLeft {
                 base: find(base),
                 index: find(index),
@@ -604,33 +608,33 @@ impl ENode {
                 shift,
             },
             Self::Madd { lhs, rhs, addend } => {
-                let (x, y) = ord_pair(lhs, rhs);
+                let (first, second) = order_pair(lhs, rhs);
                 Self::Madd {
-                    lhs: x,
-                    rhs: y,
+                    lhs: first,
+                    rhs: second,
                     addend: find(addend),
                 }
             }
-            Self::ShlImm(a, s) => Self::ShlImm(find(a), s),
-            Self::ShrUImm(a, s) => Self::ShrUImm(find(a), s),
-            Self::ShrSImm(a, s) => Self::ShrSImm(find(a), s),
-            Self::And(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::And(x, y)
+            Self::ShlImm(operand, shift) => Self::ShlImm(find(operand), shift),
+            Self::ShrUImm(operand, shift) => Self::ShrUImm(find(operand), shift),
+            Self::ShrSImm(operand, shift) => Self::ShrSImm(find(operand), shift),
+            Self::And(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::And(first, second)
             }
-            Self::Or(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::Or(x, y)
+            Self::Or(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::Or(first, second)
             }
-            Self::Xor(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::Xor(x, y)
+            Self::Xor(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::Xor(first, second)
             }
-            Self::Not(a) => Self::Not(find(a)),
-            Self::AndMask(a, w) => Self::AndMask(find(a), w),
+            Self::Not(operand) => Self::Not(find(operand)),
+            Self::AndMask(operand, width) => Self::AndMask(find(operand), width),
             Self::ExtractBits(input, shift, width) => Self::ExtractBits(find(input), shift, width),
-            Self::Zext(a, b) => Self::Zext(find(a), b),
-            Self::Sext(a, b) => Self::Sext(find(a), b),
+            Self::Zext(operand, width) => Self::Zext(find(operand), width),
+            Self::Sext(operand, width) => Self::Sext(find(operand), width),
             Self::Select {
                 transform,
                 cond,
@@ -643,50 +647,54 @@ impl ENode {
                 false_val: find(false_val),
             },
             Self::MaterializeBool(cond) => Self::MaterializeBool(cond),
-            Self::ExternalVec(v) => Self::ExternalVec(v),
+            Self::ExternalVec(register) => Self::ExternalVec(register),
             Self::VecZero => Self::VecZero,
-            Self::VecAddI16x8(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecAddI16x8(x, y)
+            Self::VecAddI16x8(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecAddI16x8(first, second)
             }
-            Self::VecSubI16x8(a, b) => Self::VecSubI16x8(find(a), find(b)),
-            Self::VecMulI16x8(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecMulI16x8(x, y)
+            Self::VecSubI16x8(left, right) => Self::VecSubI16x8(find(left), find(right)),
+            Self::VecMulI16x8(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecMulI16x8(first, second)
             }
             Self::VecMulAddI16x8 { lhs, rhs, addend } => {
-                let (x, y) = ord_pair(lhs, rhs);
+                let (first, second) = order_pair(lhs, rhs);
                 Self::VecMulAddI16x8 {
-                    lhs: x,
-                    rhs: y,
+                    lhs: first,
+                    rhs: second,
                     addend: find(addend),
                 }
             }
             Self::VecMulSubI16x8 { lhs, rhs, minuend } => {
-                let (x, y) = ord_pair(lhs, rhs);
+                let (first, second) = order_pair(lhs, rhs);
                 Self::VecMulSubI16x8 {
-                    lhs: x,
-                    rhs: y,
+                    lhs: first,
+                    rhs: second,
                     minuend: find(minuend),
                 }
             }
-            Self::VecSraI16x8(a, c) => Self::VecSraI16x8(find(a), c),
-            Self::VecNarrowI16x8ToU8x8Sat(a) => Self::VecNarrowI16x8ToU8x8Sat(find(a)),
-            Self::VecSraNarrowI16x8ToU8x8Sat(a, c) => Self::VecSraNarrowI16x8ToU8x8Sat(find(a), c),
-            Self::VecAddU32x4(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecAddU32x4(x, y)
+            Self::VecSraI16x8(operand, shift_count) => {
+                Self::VecSraI16x8(find(operand), shift_count)
             }
-            Self::VecSubI32x4(a, b) => Self::VecSubI32x4(find(a), find(b)),
-            Self::VecMulI32x4(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecMulI32x4(x, y)
+            Self::VecNarrowI16x8ToU8x8Sat(operand) => Self::VecNarrowI16x8ToU8x8Sat(find(operand)),
+            Self::VecSraNarrowI16x8ToU8x8Sat(operand, shift_count) => {
+                Self::VecSraNarrowI16x8ToU8x8Sat(find(operand), shift_count)
+            }
+            Self::VecAddU32x4(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecAddU32x4(first, second)
+            }
+            Self::VecSubI32x4(left, right) => Self::VecSubI32x4(find(left), find(right)),
+            Self::VecMulI32x4(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecMulI32x4(first, second)
             }
             Self::VecMulAddI32x4 { lhs, rhs, addend } => {
-                let (x, y) = ord_pair(lhs, rhs);
+                let (first, second) = order_pair(lhs, rhs);
                 Self::VecMulAddI32x4 {
-                    lhs: x,
-                    rhs: y,
+                    lhs: first,
+                    rhs: second,
                     addend: find(addend),
                 }
             }
@@ -708,87 +716,91 @@ impl ENode {
                 rhs: find(rhs),
                 acc: find(acc),
             },
-            Self::VecXorU64x2(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecXorU64x2(x, y)
+            Self::VecXorU64x2(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecXorU64x2(first, second)
             }
-            Self::VecXorU32x4(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecXorU32x4(x, y)
+            Self::VecXorU32x4(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecXorU32x4(first, second)
             }
-            Self::VecAndU32x4(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecAndU32x4(x, y)
+            Self::VecAndU32x4(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecAndU32x4(first, second)
             }
-            Self::VecOrU32x4(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecOrU32x4(x, y)
+            Self::VecOrU32x4(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecOrU32x4(first, second)
             }
-            Self::VecAndI16x8(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecAndI16x8(x, y)
+            Self::VecAndI16x8(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecAndI16x8(first, second)
             }
-            Self::VecWidenU8x8ToI16x8(a) => Self::VecWidenU8x8ToI16x8(find(a)),
-            Self::VecWidenLowI16x8ToI32x4(a) => Self::VecWidenLowI16x8ToI32x4(find(a)),
-            Self::VecWidenHighI16x8ToI32x4(a) => Self::VecWidenHighI16x8ToI32x4(find(a)),
-            Self::VecPackI32x4PairToI16x8Sat(lo, hi) => {
-                Self::VecPackI32x4PairToI16x8Sat(find(lo), find(hi))
+            Self::VecWidenU8x8ToI16x8(operand) => Self::VecWidenU8x8ToI16x8(find(operand)),
+            Self::VecWidenLowI16x8ToI32x4(operand) => Self::VecWidenLowI16x8ToI32x4(find(operand)),
+            Self::VecWidenHighI16x8ToI32x4(operand) => {
+                Self::VecWidenHighI16x8ToI32x4(find(operand))
             }
-            Self::VecSraI32x4(a, c) => Self::VecSraI32x4(find(a), c),
-            Self::VecSatAddI16x8(a, b) => {
-                let (x, y) = ord_pair(a, b);
-                Self::VecSatAddI16x8(x, y)
+            Self::VecPackI32x4PairToI16x8Sat(low, high) => {
+                Self::VecPackI32x4PairToI16x8Sat(find(low), find(high))
             }
-            Self::VecSatSubI16x8(a, b) => Self::VecSatSubI16x8(find(a), find(b)),
+            Self::VecSraI32x4(operand, shift_count) => {
+                Self::VecSraI32x4(find(operand), shift_count)
+            }
+            Self::VecSatAddI16x8(left, right) => {
+                let (first, second) = order_pair(left, right);
+                Self::VecSatAddI16x8(first, second)
+            }
+            Self::VecSatSubI16x8(left, right) => Self::VecSatSubI16x8(find(left), find(right)),
         }
     }
 
     /// Fast deterministic 64-bit hash for open-addressed hash-consing.
     #[inline]
     fn fast_hash(&self) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut mix = |v: u64| {
-            h ^= v;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut mix = |value: u64| {
+            hash ^= value;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         };
         match *self {
-            Self::External(v) => {
+            Self::External(register) => {
                 mix(1);
-                mix(u64::from(v.0));
+                mix(u64::from(register.0));
             }
-            Self::Const(c) => {
+            Self::Const(constant) => {
                 mix(2);
-                mix(c);
+                mix(constant);
             }
-            Self::Add(a, b) => {
+            Self::Add(left, right) => {
                 mix(3);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::Sub(a, b) => {
+            Self::Sub(left, right) => {
                 mix(4);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::Mul(a, b) => {
+            Self::Mul(left, right) => {
                 mix(5);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
             Self::MulImm(source, factor) => {
                 mix(56);
                 mix(u64::from(source.0));
                 mix(factor as u32 as u64);
             }
-            Self::AddImm(a, off) => {
+            Self::AddImm(operand, offset) => {
                 mix(6);
-                mix(u64::from(a.0));
-                mix(off as u32 as u64);
+                mix(u64::from(operand.0));
+                mix(offset as u32 as u64);
             }
-            Self::SubImm(a, imm) => {
+            Self::SubImm(operand, immediate) => {
                 mix(7);
-                mix(u64::from(a.0));
-                mix(u64::from(imm));
+                mix(u64::from(operand.0));
+                mix(u64::from(immediate));
             }
             Self::AddShiftedLeft { base, index, shift } => {
                 mix(8);
@@ -797,15 +809,15 @@ impl ENode {
                 mix(u64::from(shift));
             }
             Self::ShiftedAlu {
-                op,
-                dir,
+                op: operation,
+                dir: direction,
                 lhs,
                 rhs,
                 shift,
             } => {
                 mix(9);
-                mix(op as u64);
-                mix(dir as u64);
+                mix(operation as u64);
+                mix(direction as u64);
                 mix(u64::from(lhs.0));
                 mix(u64::from(rhs.0));
                 mix(u64::from(shift));
@@ -816,39 +828,39 @@ impl ENode {
                 mix(u64::from(rhs.0));
                 mix(u64::from(addend.0));
             }
-            Self::ShlImm(a, s) => {
+            Self::ShlImm(operand, shift) => {
                 mix(11);
-                mix(u64::from(a.0));
-                mix(u64::from(s));
+                mix(u64::from(operand.0));
+                mix(u64::from(shift));
             }
-            Self::ShrUImm(a, s) => {
+            Self::ShrUImm(operand, shift) => {
                 mix(12);
-                mix(u64::from(a.0));
-                mix(u64::from(s));
+                mix(u64::from(operand.0));
+                mix(u64::from(shift));
             }
-            Self::ShrSImm(a, s) => {
+            Self::ShrSImm(operand, shift) => {
                 mix(13);
-                mix(u64::from(a.0));
-                mix(u64::from(s));
+                mix(u64::from(operand.0));
+                mix(u64::from(shift));
             }
-            Self::And(a, b) => {
+            Self::And(left, right) => {
                 mix(14);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::Or(a, b) => {
+            Self::Or(left, right) => {
                 mix(15);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::Xor(a, b) => {
+            Self::Xor(left, right) => {
                 mix(16);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::Not(a) => {
+            Self::Not(operand) => {
                 mix(17);
-                mix(u64::from(a.0));
+                mix(u64::from(operand.0));
             }
             Self::ExtractBits(input, shift, width) => {
                 mix(57);
@@ -856,20 +868,20 @@ impl ENode {
                 mix(u64::from(shift));
                 mix(u64::from(width));
             }
-            Self::AndMask(a, w) => {
+            Self::AndMask(operand, width) => {
                 mix(18);
-                mix(u64::from(a.0));
-                mix(u64::from(w));
+                mix(u64::from(operand.0));
+                mix(u64::from(width));
             }
-            Self::Zext(a, b) => {
+            Self::Zext(operand, width) => {
                 mix(19);
-                mix(u64::from(a.0));
-                mix(u64::from(b));
+                mix(u64::from(operand.0));
+                mix(u64::from(width));
             }
-            Self::Sext(a, b) => {
+            Self::Sext(operand, width) => {
                 mix(20);
-                mix(u64::from(a.0));
-                mix(u64::from(b));
+                mix(u64::from(operand.0));
+                mix(u64::from(width));
             }
             Self::Select {
                 transform,
@@ -878,32 +890,32 @@ impl ENode {
                 false_val,
             } => {
                 mix(21);
-                mix(transform.map_or(0, |t| t as u64 + 1));
+                mix(transform.map_or(0, |kind| kind as u64 + 1));
                 mix(cond as u64);
                 mix(u64::from(true_val.0));
                 mix(u64::from(false_val.0));
             }
-            Self::ExternalVec(v) => {
+            Self::ExternalVec(register) => {
                 mix(22);
-                mix(u64::from(v.0));
+                mix(u64::from(register.0));
             }
             Self::VecZero => {
                 mix(23);
             }
-            Self::VecAddI16x8(a, b) => {
+            Self::VecAddI16x8(left, right) => {
                 mix(24);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecSubI16x8(a, b) => {
+            Self::VecSubI16x8(left, right) => {
                 mix(25);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecMulI16x8(a, b) => {
+            Self::VecMulI16x8(left, right) => {
                 mix(26);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
             Self::VecMulAddI16x8 { lhs, rhs, addend } => {
                 mix(27);
@@ -917,34 +929,34 @@ impl ENode {
                 mix(u64::from(rhs.0));
                 mix(u64::from(minuend.0));
             }
-            Self::VecSraI16x8(a, c) => {
+            Self::VecSraI16x8(operand, shift_count) => {
                 mix(29);
-                mix(u64::from(a.0));
-                mix(u64::from(c));
+                mix(u64::from(operand.0));
+                mix(u64::from(shift_count));
             }
-            Self::VecNarrowI16x8ToU8x8Sat(a) => {
+            Self::VecNarrowI16x8ToU8x8Sat(operand) => {
                 mix(30);
-                mix(u64::from(a.0));
+                mix(u64::from(operand.0));
             }
-            Self::VecSraNarrowI16x8ToU8x8Sat(a, c) => {
+            Self::VecSraNarrowI16x8ToU8x8Sat(operand, shift_count) => {
                 mix(31);
-                mix(u64::from(a.0));
-                mix(u64::from(c));
+                mix(u64::from(operand.0));
+                mix(u64::from(shift_count));
             }
-            Self::VecAddU32x4(a, b) => {
+            Self::VecAddU32x4(left, right) => {
                 mix(32);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecSubI32x4(a, b) => {
+            Self::VecSubI32x4(left, right) => {
                 mix(33);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecMulI32x4(a, b) => {
+            Self::VecMulI32x4(left, right) => {
                 mix(34);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
             Self::VecMulAddI32x4 { lhs, rhs, addend } => {
                 mix(35);
@@ -952,111 +964,119 @@ impl ENode {
                 mix(u64::from(rhs.0));
                 mix(u64::from(addend.0));
             }
-            Self::VecAddF32x4(a, b) => {
+            Self::VecAddF32x4(left, right) => {
                 mix(36);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecSubF32x4(a, b) => {
+            Self::VecSubF32x4(left, right) => {
                 mix(37);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecMulF32x4(a, b) => {
+            Self::VecMulF32x4(left, right) => {
                 mix(38);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecFmaF32x4 { lhs, rhs, acc } => {
+            Self::VecFmaF32x4 {
+                lhs,
+                rhs,
+                acc: accumulator,
+            } => {
                 mix(39);
                 mix(u64::from(lhs.0));
                 mix(u64::from(rhs.0));
-                mix(u64::from(acc.0));
+                mix(u64::from(accumulator.0));
             }
-            Self::VecAddF64x2(a, b) => {
+            Self::VecAddF64x2(left, right) => {
                 mix(40);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecSubF64x2(a, b) => {
+            Self::VecSubF64x2(left, right) => {
                 mix(41);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecMulF64x2(a, b) => {
+            Self::VecMulF64x2(left, right) => {
                 mix(42);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecFmaF64x2 { lhs, rhs, acc } => {
+            Self::VecFmaF64x2 {
+                lhs,
+                rhs,
+                acc: accumulator,
+            } => {
                 mix(43);
                 mix(u64::from(lhs.0));
                 mix(u64::from(rhs.0));
-                mix(u64::from(acc.0));
+                mix(u64::from(accumulator.0));
             }
-            Self::VecXorU64x2(a, b) => {
+            Self::VecXorU64x2(left, right) => {
                 mix(44);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecXorU32x4(a, b) => {
+            Self::VecXorU32x4(left, right) => {
                 mix(45);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecAndU32x4(a, b) => {
+            Self::VecAndU32x4(left, right) => {
                 mix(46);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecOrU32x4(a, b) => {
+            Self::VecOrU32x4(left, right) => {
                 mix(47);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecAndI16x8(a, b) => {
+            Self::VecAndI16x8(left, right) => {
                 mix(48);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecWidenU8x8ToI16x8(a) => {
+            Self::VecWidenU8x8ToI16x8(operand) => {
                 mix(49);
-                mix(u64::from(a.0));
+                mix(u64::from(operand.0));
             }
-            Self::VecWidenLowI16x8ToI32x4(a) => {
+            Self::VecWidenLowI16x8ToI32x4(operand) => {
                 mix(50);
-                mix(u64::from(a.0));
+                mix(u64::from(operand.0));
             }
-            Self::VecWidenHighI16x8ToI32x4(a) => {
+            Self::VecWidenHighI16x8ToI32x4(operand) => {
                 mix(51);
-                mix(u64::from(a.0));
+                mix(u64::from(operand.0));
             }
-            Self::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+            Self::VecPackI32x4PairToI16x8Sat(low, high) => {
                 mix(52);
-                mix(u64::from(lo.0));
-                mix(u64::from(hi.0));
+                mix(u64::from(low.0));
+                mix(u64::from(high.0));
             }
-            Self::VecSraI32x4(a, c) => {
+            Self::VecSraI32x4(operand, shift_count) => {
                 mix(53);
-                mix(u64::from(a.0));
-                mix(u64::from(c));
+                mix(u64::from(operand.0));
+                mix(u64::from(shift_count));
             }
-            Self::VecSatAddI16x8(a, b) => {
+            Self::VecSatAddI16x8(left, right) => {
                 mix(54);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
-            Self::VecSatSubI16x8(a, b) => {
+            Self::VecSatSubI16x8(left, right) => {
                 mix(55);
-                mix(u64::from(a.0));
-                mix(u64::from(b.0));
+                mix(u64::from(left.0));
+                mix(u64::from(right.0));
             }
             Self::MaterializeBool(cond) => {
                 mix(57);
                 mix(cond as u64);
             }
         }
-        h
+        hash
     }
 }
 
@@ -1082,17 +1102,17 @@ impl FlatHashCons {
 
     #[cfg(test)]
     fn with_capacity(min_entries: usize) -> Self {
-        let cap = (min_entries.saturating_mul(2)).next_power_of_two().max(16);
+        let capacity = (min_entries.saturating_mul(2)).next_power_of_two().max(16);
         Self {
-            slots: vec![EMPTY_SLOT; cap],
+            slots: vec![EMPTY_SLOT; capacity],
             count: 0,
         }
     }
 
     fn ensure_capacity(&mut self, min_entries: usize) {
-        let cap = (min_entries.saturating_mul(2)).next_power_of_two().max(16);
-        if self.slots.len() < cap {
-            self.slots.resize(cap, EMPTY_SLOT);
+        let capacity = (min_entries.saturating_mul(2)).next_power_of_two().max(16);
+        if self.slots.len() < capacity {
+            self.slots.resize(capacity, EMPTY_SLOT);
         }
     }
 
@@ -1109,16 +1129,16 @@ impl FlatHashCons {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = (hash as usize) & mask;
+        let mut slot_index = (hash as usize) & mask;
         loop {
-            let slot = self.slots[idx];
+            let slot = self.slots[slot_index];
             if slot == EMPTY_SLOT {
                 return None;
             }
             if nodes[slot as usize] == *node {
                 return Some(ENodeId(slot));
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -1127,18 +1147,18 @@ impl FlatHashCons {
             self.grow(nodes);
         }
         let mask = self.slots.len() - 1;
-        let mut idx = (hash as usize) & mask;
+        let mut slot_index = (hash as usize) & mask;
         loop {
-            let slot = self.slots[idx];
+            let slot = self.slots[slot_index];
             if slot == EMPTY_SLOT {
-                self.slots[idx] = node_id.0;
+                self.slots[slot_index] = node_id.0;
                 self.count += 1;
                 return;
             }
             if nodes[slot as usize] == nodes[node_id.0 as usize] {
                 return;
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
@@ -1150,34 +1170,34 @@ impl FlatHashCons {
         }
         let needle = &nodes[node_id.0 as usize];
         let mask = self.slots.len() - 1;
-        let mut idx = (needle.fast_hash() as usize) & mask;
+        let mut slot_index = (needle.fast_hash() as usize) & mask;
         loop {
-            let slot = self.slots[idx];
+            let slot = self.slots[slot_index];
             if slot == EMPTY_SLOT {
-                self.slots[idx] = node_id.0;
+                self.slots[slot_index] = node_id.0;
                 self.count += 1;
                 return None;
             }
             if nodes[slot as usize] == *needle {
                 return Some(ENodeId(slot));
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
     }
 
     fn grow(&mut self, nodes: &[ENode]) {
-        let new_cap = (self.slots.len() * 2).max(16);
-        let mut new_slots = vec![EMPTY_SLOT; new_cap];
-        let mask = new_cap - 1;
+        let new_capacity = (self.slots.len() * 2).max(16);
+        let mut new_slots = vec![EMPTY_SLOT; new_capacity];
+        let mask = new_capacity - 1;
         for &slot in &self.slots {
             if slot == EMPTY_SLOT {
                 continue;
             }
-            let mut idx = (nodes[slot as usize].fast_hash() as usize) & mask;
-            while new_slots[idx] != EMPTY_SLOT {
-                idx = (idx + 1) & mask;
+            let mut slot_index = (nodes[slot as usize].fast_hash() as usize) & mask;
+            while new_slots[slot_index] != EMPTY_SLOT {
+                slot_index = (slot_index + 1) & mask;
             }
-            new_slots[idx] = slot;
+            new_slots[slot_index] = slot;
         }
         self.slots = new_slots;
     }
@@ -1410,17 +1430,17 @@ impl AeGraph {
         self.parent
             .iter()
             .enumerate()
-            .all(|(idx, &par)| par as usize == idx)
+            .all(|(class_index, &parent_id)| parent_id as usize == class_index)
     }
 
     /// Canonical representative of `id` with path compression.
     #[inline]
     pub(crate) fn find(&mut self, id: EClassId) -> EClassId {
-        let mut cur = id.0;
-        while self.parent[cur as usize] != cur {
-            cur = self.parent[cur as usize];
+        let mut current = id.0;
+        while self.parent[current as usize] != current {
+            current = self.parent[current as usize];
         }
-        let root = cur;
+        let root = current;
         let mut walk = id.0;
         while self.parent[walk as usize] != root {
             let next = self.parent[walk as usize];
@@ -1433,11 +1453,11 @@ impl AeGraph {
     /// Read-only canonical representative lookup (without path compression).
     #[inline]
     pub(crate) fn find_const(&self, id: EClassId) -> EClassId {
-        let mut cur = id.0;
-        while self.parent[cur as usize] != cur {
-            cur = self.parent[cur as usize];
+        let mut current = id.0;
+        while self.parent[current as usize] != current {
+            current = self.parent[current as usize];
         }
-        EClassId(cur)
+        EClassId(current)
     }
 
     #[inline]
@@ -1530,21 +1550,21 @@ impl AeGraph {
 
     /// Inserts `node` into the e-graph (hash-consed) and returns its canonical `EClassId`.
     pub(crate) fn add(&mut self, node: ENode) -> EClassId {
-        let canon = node.canonicalize(|c| self.find(c));
+        let canon = node.canonicalize(|child_class| self.find(child_class));
         let hash = canon.fast_hash();
         if let Some(existing_node) = self.hashcons.lookup_with_hash(&canon, hash, &self.nodes) {
             return self.find(self.node_class[existing_node.0 as usize]);
         }
         let class_id = EClassId(self.parent.len() as u32);
         let node_id = ENodeId(self.nodes.len() as u32);
-        let const_val = if let ENode::Const(c) = canon {
-            Some(c)
+        let const_val = if let ENode::Const(constant) = canon {
+            Some(constant)
         } else {
             None
         };
         let is_vec_zero = matches!(canon, ENode::VecZero);
         let (derived_range, derived_lane) = match self.derive_node_range(&canon) {
-            Some((r, lane)) => (Some(r), lane),
+            Some((range, lane)) => (Some(range), lane),
             None => (None, VectorLaneWidth::Any),
         };
 
@@ -1567,7 +1587,7 @@ impl AeGraph {
     /// Returns `true` if a new node was added or a merge occurred.
     pub(crate) fn add_equivalent(&mut self, target_class: EClassId, node: ENode) -> bool {
         let target = self.find(target_class);
-        let canon = node.canonicalize(|c| self.find(c));
+        let canon = node.canonicalize(|child_class| self.find(child_class));
 
         // O(1) fast path: during saturation most rewrites rediscover an e-node
         // already present in `target`, so skip the O(V+E) acyclicity DFS.
@@ -1624,14 +1644,14 @@ impl AeGraph {
         self.nodes.push(canon);
         self.node_class.push(target);
         self.class_nodes[target.0 as usize].push(node_id);
-        if let ENode::Const(c) = canon {
-            self.const_val[target.0 as usize] = Some(c);
+        if let ENode::Const(constant) = canon {
+            self.const_val[target.0 as usize] = Some(constant);
         }
         if matches!(canon, ENode::VecZero) {
             self.is_vec_zero[target.0 as usize] = true;
         }
-        if let Some((r, lane)) = self.derive_node_range(&canon) {
-            self.refine_value_range_with_lane(target, r, lane);
+        if let Some((range, lane)) = self.derive_node_range(&canon) {
+            self.refine_value_range_with_lane(target, range, lane);
         }
         if existing.is_none() {
             self.hashcons.insert_with_hash(node_id, hash, &self.nodes);
@@ -1639,31 +1659,31 @@ impl AeGraph {
         true
     }
 
-    /// Merges `a` and `b` while preserving strict acyclicity.
+    /// Merges `first` and `second` while preserving strict acyclicity.
     ///
-    /// When `a` reaches `b` (for example `Add(x, 0) -> x`, `Zext(x, 8) -> x`,
-    /// or `Not(Not(x)) -> x`), `a` collapses into the simpler ancestor `b` and
-    /// any wrapper nodes in `a` that depend on `b` (or `a`) are dropped so no
+    /// When `first` reaches `second` (for example `Add(x, 0) -> x`, `Zext(x, 8) -> x`,
+    /// or `Not(Not(x)) -> x`), `first` collapses into the simpler ancestor `second` and
+    /// any wrapper nodes in `first` that depend on `second` (or `first`) are dropped so no
     /// self-cycle can ever enter the e-class DAG.
-    pub(crate) fn union_acyclic(&mut self, a: EClassId, b: EClassId) -> bool {
-        let ra = self.find(a);
-        let rb = self.find(b);
-        if ra == rb {
+    pub(crate) fn union_acyclic(&mut self, first: EClassId, second: EClassId) -> bool {
+        let first_root = self.find(first);
+        let second_root = self.find(second);
+        if first_root == second_root {
             return false;
         }
-        let a_reaches_b = self.reaches_either(ra, rb, None);
-        let b_reaches_a = self.reaches_either(rb, ra, None);
-        if a_reaches_b && b_reaches_a {
+        let first_reaches_second = self.reaches_either(first_root, second_root, None);
+        let second_reaches_first = self.reaches_either(second_root, first_root, None);
+        if first_reaches_second && second_reaches_first {
             return false;
         }
-        let (keep, drop, filter_cyclic) = if a_reaches_b {
-            (rb, ra, true)
-        } else if b_reaches_a {
-            (ra, rb, true)
-        } else if ra.0 < rb.0 {
-            (ra, rb, false)
+        let (keep, drop, filter_cyclic) = if first_reaches_second {
+            (second_root, first_root, true)
+        } else if second_reaches_first {
+            (first_root, second_root, true)
+        } else if first_root.0 < second_root.0 {
+            (first_root, second_root, false)
         } else {
-            (rb, ra, false)
+            (second_root, first_root, false)
         };
 
         let dropped_nodes = std::mem::take(&mut self.class_nodes[drop.0 as usize]);
@@ -1693,9 +1713,9 @@ impl AeGraph {
         if self.is_vec_zero[drop.0 as usize] {
             self.is_vec_zero[keep.0 as usize] = true;
         }
-        if let Some(r) = self.value_range[drop.0 as usize] {
+        if let Some(range) = self.value_range[drop.0 as usize] {
             let lane = self.value_range_lane[drop.0 as usize];
-            self.refine_value_range_with_lane(keep, r, lane);
+            self.refine_value_range_with_lane(keep, range, lane);
         }
         true
     }
@@ -1706,8 +1726,8 @@ impl AeGraph {
     pub(crate) fn rebuild(&mut self) {
         self.hashcons.clear();
         self.has_shared_actions = false;
-        let n_classes = self.parent.len();
-        for class_index in 0..n_classes {
+        let class_count = self.parent.len();
+        for class_index in 0..class_count {
             if self.parent[class_index] != class_index as u32 {
                 continue;
             }
@@ -1754,9 +1774,9 @@ impl AeGraph {
             let fallback_span = self.class_known_span(root);
             for &node_id in self.class_nodes[root].as_slice() {
                 let node = self.nodes[node_id.0 as usize];
-                if let Some((r, lane)) = self.derive_node_range(&node) {
+                if let Some((range, lane)) = self.derive_node_range(&node) {
                     (merged, merged_lane) =
-                        merge_lane_tagged_range(merged, merged_lane, r, lane, fallback_span);
+                        merge_lane_tagged_range(merged, merged_lane, range, lane, fallback_span);
                 }
             }
             self.value_range[root] = merged;
@@ -1771,9 +1791,9 @@ impl AeGraph {
     /// only on first growth or `u32` wraparound.
     #[inline]
     fn next_reach_epoch(&mut self) -> u32 {
-        let n = self.parent.len();
-        if self.reach_marks.len() < n {
-            self.reach_marks.resize(n, 0);
+        let class_count = self.parent.len();
+        if self.reach_marks.len() < class_count {
+            self.reach_marks.resize(class_count, 0);
         }
         self.reach_epoch = self.reach_epoch.wrapping_add(1);
         if self.reach_epoch == 0 {
@@ -1785,18 +1805,18 @@ impl AeGraph {
 
     /// Runs the generation-stamped DFS already seeded in `self.reach_stack`.
     fn run_reach_dfs(&mut self, epoch: u32, target1: EClassId, target2: Option<EClassId>) -> bool {
-        while let Some(cur) = self.reach_stack.pop() {
-            for &nid in self.class_nodes[cur.0 as usize].as_slice() {
-                let (children, arity) = self.nodes[nid.0 as usize].children();
+        while let Some(current) = self.reach_stack.pop() {
+            for &node_id in self.class_nodes[current.0 as usize].as_slice() {
+                let (children, arity) = self.nodes[node_id.0 as usize].children();
                 for &child in &children[..arity] {
-                    let c = self.find_const(child);
-                    if c == target1 || target2 == Some(c) {
+                    let child_class = self.find_const(child);
+                    if child_class == target1 || target2 == Some(child_class) {
                         return true;
                     }
-                    let mark = &mut self.reach_marks[c.0 as usize];
+                    let mark = &mut self.reach_marks[child_class.0 as usize];
                     if *mark != epoch {
                         *mark = epoch;
-                        self.reach_stack.push(c);
+                        self.reach_stack.push(child_class);
                     }
                 }
             }
@@ -1814,7 +1834,7 @@ impl AeGraph {
     ) -> bool {
         let start = self.find_const(start);
         let target1 = self.find_const(target1);
-        let target2 = target2.map(|t| self.find_const(t));
+        let target2 = target2.map(|target| self.find_const(target));
         if start == target1 || target2 == Some(start) {
             return true;
         }
@@ -1829,19 +1849,19 @@ impl AeGraph {
     /// in a single generation epoch.
     fn any_reaches_target(&mut self, starts: &[EClassId], target: EClassId) -> bool {
         let target = self.find_const(target);
-        for &s in starts {
-            if self.find_const(s) == target {
+        for &start in starts {
+            if self.find_const(start) == target {
                 return true;
             }
         }
         let epoch = self.next_reach_epoch();
         self.reach_stack.clear();
-        for &s in starts {
-            let c = self.find_const(s);
-            let mark = &mut self.reach_marks[c.0 as usize];
+        for &start in starts {
+            let canonical_start = self.find_const(start);
+            let mark = &mut self.reach_marks[canonical_start.0 as usize];
             if *mark != epoch {
                 *mark = epoch;
-                self.reach_stack.push(c);
+                self.reach_stack.push(canonical_start);
             }
         }
         self.run_reach_dfs(epoch, target, None)
@@ -1851,10 +1871,10 @@ impl AeGraph {
     /// (children always appear before parents).
     #[cfg(any(test, feature = "dag-profile"))]
     pub(crate) fn topological_order(&self) -> Vec<EClassId> {
-        let n = self.parent.len();
-        let mut state = Vec::with_capacity(n);
-        let mut stack = Vec::with_capacity(n);
-        let mut order = Vec::with_capacity(n);
+        let class_count = self.parent.len();
+        let mut state = Vec::with_capacity(class_count);
+        let mut stack = Vec::with_capacity(class_count);
+        let mut order = Vec::with_capacity(class_count);
         self.topological_order_into(&mut state, &mut stack, &mut order);
         order
     }
@@ -1867,29 +1887,29 @@ impl AeGraph {
         stack: &mut Vec<(EClassId, usize)>,
         order: &mut Vec<EClassId>,
     ) {
-        let n = self.parent.len();
+        let class_count = self.parent.len();
         state.clear();
-        state.resize(n, 0u8); // 0 = unvisited, 1 = visiting, 2 = done
+        state.resize(class_count, 0u8); // 0 = unvisited, 1 = visiting, 2 = done
         stack.clear();
         order.clear();
 
-        for c in 0..n {
-            if self.parent[c] != c as u32 || state[c] != 0 {
+        for class_index in 0..class_count {
+            if self.parent[class_index] != class_index as u32 || state[class_index] != 0 {
                 continue;
             }
-            state[c] = 1;
-            stack.push((EClassId(c as u32), 0));
-            while let Some((cur, idx)) = stack.last_mut() {
-                let cur_id = *cur;
-                let nodes = self.class_nodes[cur_id.0 as usize].as_slice();
-                if *idx >= nodes.len() {
-                    state[cur_id.0 as usize] = 2;
-                    order.push(cur_id);
+            state[class_index] = 1;
+            stack.push((EClassId(class_index as u32), 0));
+            while let Some((current, node_index)) = stack.last_mut() {
+                let current_id = *current;
+                let nodes = self.class_nodes[current_id.0 as usize].as_slice();
+                if *node_index >= nodes.len() {
+                    state[current_id.0 as usize] = 2;
+                    order.push(current_id);
                     stack.pop();
                     continue;
                 }
-                let nid = nodes[*idx];
-                let (children, arity) = self.nodes[nid.0 as usize].children();
+                let node_id = nodes[*node_index];
+                let (children, arity) = self.nodes[node_id.0 as usize].children();
                 // Descend one edge at a time. A sibling may depend on this
                 // child, so marking all siblings visiting can place a consumer
                 // before its input. Each node has at most three children.
@@ -1901,7 +1921,7 @@ impl AeGraph {
                     state[child.0 as usize] = 1;
                     stack.push((child, 0));
                 } else {
-                    *idx += 1;
+                    *node_index += 1;
                 }
             }
         }
@@ -1909,11 +1929,15 @@ impl AeGraph {
 
     /// Sound interval transfer for newly constructed nodes, returning `(range, lane_width)`.
     fn derive_node_range(&self, node: &ENode) -> Option<(ValueRange, VectorLaneWidth)> {
-        let scalar = |range: Option<ValueRange>| range.map(|r| (r, VectorLaneWidth::Any));
-        let lane16 = |range: Option<ValueRange>| range.map(|r| (r, VectorLaneWidth::Lane16));
-        let lane32 = |range: Option<ValueRange>| range.map(|r| (r, VectorLaneWidth::Lane32));
+        let scalar = |range: Option<ValueRange>| range.map(|value| (value, VectorLaneWidth::Any));
+        let lane16 =
+            |range: Option<ValueRange>| range.map(|value| (value, VectorLaneWidth::Lane16));
+        let lane32 =
+            |range: Option<ValueRange>| range.map(|value| (value, VectorLaneWidth::Lane32));
         match *node {
-            ENode::Const(c) => scalar(ValueRange::new(i128::from(c), i128::from(c))),
+            ENode::Const(constant) => {
+                scalar(ValueRange::new(i128::from(constant), i128::from(constant)))
+            }
             ENode::ExtractBits(input, shift, width) => {
                 scalar(extracted_range(self.value_range(input), shift, width))
             }
@@ -1925,25 +1949,25 @@ impl AeGraph {
                 let half = 1i128 << (bits - 1);
                 scalar(ValueRange::new(-half, half - 1))
             }
-            ENode::ShrUImm(a, s) if (1..=63).contains(&s) => {
-                let max_shifted = i128::from(u64::MAX >> s);
-                if let Some(r) = self.value_range(a)
-                    && r.min >= 0
-                    && r.max <= i128::from(u64::MAX)
+            ENode::ShrUImm(operand, shift) if (1..=63).contains(&shift) => {
+                let max_shifted = i128::from(u64::MAX >> shift);
+                if let Some(range) = self.value_range(operand)
+                    && range.min >= 0
+                    && range.max <= i128::from(u64::MAX)
                 {
-                    scalar(ValueRange::new(r.min >> s, r.max >> s))
+                    scalar(ValueRange::new(range.min >> shift, range.max >> shift))
                 } else {
                     scalar(ValueRange::new(0, max_shifted))
                 }
             }
-            ENode::ShrSImm(a, s) if (1..=63).contains(&s) => {
-                if let Some(r) = self.value_range(a)
-                    && r.min >= i128::from(i64::MIN)
-                    && r.max <= i128::from(i64::MAX)
+            ENode::ShrSImm(operand, shift) if (1..=63).contains(&shift) => {
+                if let Some(range) = self.value_range(operand)
+                    && range.min >= i128::from(i64::MIN)
+                    && range.max <= i128::from(i64::MAX)
                 {
                     scalar(ValueRange::new(
-                        i128::from((r.min as i64) >> s),
-                        i128::from((r.max as i64) >> s),
+                        i128::from((range.min as i64) >> shift),
+                        i128::from((range.max as i64) >> shift),
                     ))
                 } else {
                     None
@@ -1957,102 +1981,113 @@ impl AeGraph {
                 false_val,
                 ..
             } => {
-                if let (Some(rt), Some(rf)) =
+                if let (Some(true_range), Some(false_range)) =
                     (self.value_range(true_val), self.value_range(false_val))
                 {
-                    scalar(ValueRange::new(rt.min.min(rf.min), rt.max.max(rf.max)))
+                    scalar(ValueRange::new(
+                        true_range.min.min(false_range.min),
+                        true_range.max.max(false_range.max),
+                    ))
                 } else {
                     None
                 }
             }
             ENode::MaterializeBool(_) => scalar(ValueRange::new(0, 1)),
-            ENode::Add(a, b) => {
-                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
-                let lo = ra.min.checked_add(rb.min)?;
-                let hi = ra.max.checked_add(rb.max)?;
-                let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
-                let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
+            ENode::Add(left, right) => {
+                let (left_range, right_range) = (self.value_range(left)?, self.value_range(right)?);
+                let low = left_range.min.checked_add(right_range.min)?;
+                let high = left_range.max.checked_add(right_range.max)?;
+                let fits_i64 = low >= i128::from(i64::MIN) && high <= i128::from(i64::MAX);
+                let fits_u64 = low >= 0 && high <= i128::from(u64::MAX);
                 scalar(
                     (fits_i64 || fits_u64)
-                        .then(|| ValueRange::new(lo, hi))
+                        .then(|| ValueRange::new(low, high))
                         .flatten(),
                 )
             }
-            ENode::Sub(a, b) => {
-                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
-                let lo = ra.min.checked_sub(rb.max)?;
-                let hi = ra.max.checked_sub(rb.min)?;
-                let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
-                let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
+            ENode::Sub(left, right) => {
+                let (left_range, right_range) = (self.value_range(left)?, self.value_range(right)?);
+                let low = left_range.min.checked_sub(right_range.max)?;
+                let high = left_range.max.checked_sub(right_range.min)?;
+                let fits_i64 = low >= i128::from(i64::MIN) && high <= i128::from(i64::MAX);
+                let fits_u64 = low >= 0 && high <= i128::from(u64::MAX);
                 scalar(
                     (fits_i64 || fits_u64)
-                        .then(|| ValueRange::new(lo, hi))
+                        .then(|| ValueRange::new(low, high))
                         .flatten(),
                 )
             }
-            ENode::Mul(a, b) => {
-                let (ra, rb) = (self.value_range(a)?, self.value_range(b)?);
-                let p1 = ra.min.checked_mul(rb.min)?;
-                let p2 = ra.min.checked_mul(rb.max)?;
-                let p3 = ra.max.checked_mul(rb.min)?;
-                let p4 = ra.max.checked_mul(rb.max)?;
-                let lo = p1.min(p2).min(p3).min(p4);
-                let hi = p1.max(p2).max(p3).max(p4);
-                let fits_i64 = lo >= i128::from(i64::MIN) && hi <= i128::from(i64::MAX);
-                let fits_u64 = lo >= 0 && hi <= i128::from(u64::MAX);
+            ENode::Mul(left, right) => {
+                let (left_range, right_range) = (self.value_range(left)?, self.value_range(right)?);
+                let product1 = left_range.min.checked_mul(right_range.min)?;
+                let product2 = left_range.min.checked_mul(right_range.max)?;
+                let product3 = left_range.max.checked_mul(right_range.min)?;
+                let product4 = left_range.max.checked_mul(right_range.max)?;
+                let low = product1.min(product2).min(product3).min(product4);
+                let high = product1.max(product2).max(product3).max(product4);
+                let fits_i64 = low >= i128::from(i64::MIN) && high <= i128::from(i64::MAX);
+                let fits_u64 = low >= 0 && high <= i128::from(u64::MAX);
                 scalar(
                     (fits_i64 || fits_u64)
-                        .then(|| ValueRange::new(lo, hi))
+                        .then(|| ValueRange::new(low, high))
                         .flatten(),
                 )
             }
-            ENode::And(a, b) => {
+            ENode::And(left, right) => {
                 let u64_carrier = ValueRange {
                     min: 0,
                     max: i128::from(u64::MAX),
                 };
-                scalar(match (self.value_range(a), self.value_range(b)) {
-                    (Some(ra), Some(rb)) if ra.min >= 0 || rb.min >= 0 => {
-                        Some(ra.bitwise_and(rb, u64_carrier))
+                scalar(match (self.value_range(left), self.value_range(right)) {
+                    (Some(left_range), Some(right_range))
+                        if left_range.min >= 0 || right_range.min >= 0 =>
+                    {
+                        Some(left_range.bitwise_and(right_range, u64_carrier))
                     }
-                    (Some(ra), None) if ra.min >= 0 && ra.max <= u64_carrier.max => {
-                        ValueRange::new(0, ra.max)
+                    (Some(left_range), None)
+                        if left_range.min >= 0 && left_range.max <= u64_carrier.max =>
+                    {
+                        ValueRange::new(0, left_range.max)
                     }
-                    (None, Some(rb)) if rb.min >= 0 && rb.max <= u64_carrier.max => {
-                        ValueRange::new(0, rb.max)
+                    (None, Some(right_range))
+                        if right_range.min >= 0 && right_range.max <= u64_carrier.max =>
+                    {
+                        ValueRange::new(0, right_range.max)
                     }
                     _ => None,
                 })
             }
             ENode::VecZero => scalar(ValueRange::new(0, 0)),
             ENode::VecWidenU8x8ToI16x8(_) => lane16(ValueRange::new(0, 255)),
-            ENode::VecWidenLowI16x8ToI32x4(a) | ENode::VecWidenHighI16x8ToI32x4(a) => {
+            ENode::VecWidenLowI16x8ToI32x4(operand) | ENode::VecWidenHighI16x8ToI32x4(operand) => {
                 let i16_carrier = ValueRange {
                     min: i128::from(i16::MIN),
                     max: i128::from(i16::MAX),
                 };
                 // Sign-extension reinterprets lane bits outside `i16` as negative;
-                // only preserve `r` when it was proved for 16-bit lanes and fits in `i16_carrier`.
+                // only preserve `range` when it was proved for 16-bit lanes and fits in `i16_carrier`.
                 lane32(
-                    self.value_range_for_lane(a, VectorLaneWidth::Lane16)
-                        .filter(|r| r.min >= i16_carrier.min && r.max <= i16_carrier.max)
+                    self.value_range_for_lane(operand, VectorLaneWidth::Lane16)
+                        .filter(|range| {
+                            range.min >= i16_carrier.min && range.max <= i16_carrier.max
+                        })
                         .or(Some(i16_carrier)),
                 )
             }
-            ENode::VecPackI32x4PairToI16x8Sat(lo, hi) => {
+            ENode::VecPackI32x4PairToI16x8Sat(low, high) => {
                 let i16_min = i128::from(i16::MIN);
                 let i16_max = i128::from(i16::MAX);
                 let i32_min = i128::from(i32::MIN);
                 let i32_max = i128::from(i32::MAX);
-                if let (Some(r_lo), Some(r_hi)) = (
-                    self.value_range_for_lane(lo, VectorLaneWidth::Lane32),
-                    self.value_range_for_lane(hi, VectorLaneWidth::Lane32),
-                ) && r_lo.min >= i32_min
-                    && r_lo.max <= i32_max
-                    && r_hi.min >= i32_min
-                    && r_hi.max <= i32_max
+                if let (Some(low_range), Some(high_range)) = (
+                    self.value_range_for_lane(low, VectorLaneWidth::Lane32),
+                    self.value_range_for_lane(high, VectorLaneWidth::Lane32),
+                ) && low_range.min >= i32_min
+                    && low_range.max <= i32_max
+                    && high_range.min >= i32_min
+                    && high_range.max <= i32_max
                 {
-                    let hull = r_lo.union(r_hi);
+                    let hull = low_range.union(high_range);
                     lane16(ValueRange::new(
                         hull.min.clamp(i16_min, i16_max),
                         hull.max.clamp(i16_min, i16_max),
@@ -2061,63 +2096,63 @@ impl AeGraph {
                     lane16(ValueRange::new(i16_min, i16_max))
                 }
             }
-            ENode::VecAddU32x4(a, b) => {
-                let (ra, rb) = (
-                    self.value_range_for_lane(a, VectorLaneWidth::Lane32)?,
-                    self.value_range_for_lane(b, VectorLaneWidth::Lane32)?,
+            ENode::VecAddU32x4(left, right) => {
+                let (left_range, right_range) = (
+                    self.value_range_for_lane(left, VectorLaneWidth::Lane32)?,
+                    self.value_range_for_lane(right, VectorLaneWidth::Lane32)?,
                 );
                 let i32_carrier = ValueRange {
                     min: i128::from(i32::MIN),
                     max: i128::from(i32::MAX),
                 };
-                let lo = ra.min.checked_add(rb.min)?;
-                let hi = ra.max.checked_add(rb.max)?;
+                let low = left_range.min.checked_add(right_range.min)?;
+                let high = left_range.max.checked_add(right_range.max)?;
                 lane32(
-                    (lo >= i32_carrier.min && hi <= i32_carrier.max)
-                        .then(|| ValueRange::new(lo, hi))
+                    (low >= i32_carrier.min && high <= i32_carrier.max)
+                        .then(|| ValueRange::new(low, high))
                         .flatten(),
                 )
             }
-            ENode::VecSubI32x4(a, b) => {
-                let (ra, rb) = (
-                    self.value_range_for_lane(a, VectorLaneWidth::Lane32)?,
-                    self.value_range_for_lane(b, VectorLaneWidth::Lane32)?,
+            ENode::VecSubI32x4(left, right) => {
+                let (left_range, right_range) = (
+                    self.value_range_for_lane(left, VectorLaneWidth::Lane32)?,
+                    self.value_range_for_lane(right, VectorLaneWidth::Lane32)?,
                 );
                 let i32_carrier = ValueRange {
                     min: i128::from(i32::MIN),
                     max: i128::from(i32::MAX),
                 };
-                let lo = ra.min.checked_sub(rb.max)?;
-                let hi = ra.max.checked_sub(rb.min)?;
+                let low = left_range.min.checked_sub(right_range.max)?;
+                let high = left_range.max.checked_sub(right_range.min)?;
                 lane32(
-                    (lo >= i32_carrier.min && hi <= i32_carrier.max)
-                        .then(|| ValueRange::new(lo, hi))
+                    (low >= i32_carrier.min && high <= i32_carrier.max)
+                        .then(|| ValueRange::new(low, high))
                         .flatten(),
                 )
             }
-            ENode::VecMulI32x4(a, b) => {
-                let (ra, rb) = (
-                    self.value_range_for_lane(a, VectorLaneWidth::Lane32)?,
-                    self.value_range_for_lane(b, VectorLaneWidth::Lane32)?,
+            ENode::VecMulI32x4(left, right) => {
+                let (left_range, right_range) = (
+                    self.value_range_for_lane(left, VectorLaneWidth::Lane32)?,
+                    self.value_range_for_lane(right, VectorLaneWidth::Lane32)?,
                 );
                 let i32_carrier = ValueRange {
                     min: i128::from(i32::MIN),
                     max: i128::from(i32::MAX),
                 };
-                let p1 = ra.min.checked_mul(rb.min)?;
-                let p2 = ra.min.checked_mul(rb.max)?;
-                let p3 = ra.max.checked_mul(rb.min)?;
-                let p4 = ra.max.checked_mul(rb.max)?;
-                let lo = p1.min(p2).min(p3).min(p4);
-                let hi = p1.max(p2).max(p3).max(p4);
+                let product1 = left_range.min.checked_mul(right_range.min)?;
+                let product2 = left_range.min.checked_mul(right_range.max)?;
+                let product3 = left_range.max.checked_mul(right_range.min)?;
+                let product4 = left_range.max.checked_mul(right_range.max)?;
+                let low = product1.min(product2).min(product3).min(product4);
+                let high = product1.max(product2).max(product3).max(product4);
                 lane32(
-                    (lo >= i32_carrier.min && hi <= i32_carrier.max)
-                        .then(|| ValueRange::new(lo, hi))
+                    (low >= i32_carrier.min && high <= i32_carrier.max)
+                        .then(|| ValueRange::new(low, high))
                         .flatten(),
                 )
             }
             ENode::VecMulAddI32x4 { lhs, rhs, addend } => {
-                let (rl, rr, ra) = (
+                let (lhs_range, rhs_range, addend_range) = (
                     self.value_range_for_lane(lhs, VectorLaneWidth::Lane32)?,
                     self.value_range_for_lane(rhs, VectorLaneWidth::Lane32)?,
                     self.value_range_for_lane(addend, VectorLaneWidth::Lane32)?,
@@ -2126,136 +2161,145 @@ impl AeGraph {
                     min: i128::from(i32::MIN),
                     max: i128::from(i32::MAX),
                 };
-                let p1 = rl.min.checked_mul(rr.min)?;
-                let p2 = rl.min.checked_mul(rr.max)?;
-                let p3 = rl.max.checked_mul(rr.min)?;
-                let p4 = rl.max.checked_mul(rr.max)?;
-                let p_lo = p1.min(p2).min(p3).min(p4);
-                let p_hi = p1.max(p2).max(p3).max(p4);
-                let lo = p_lo.checked_add(ra.min)?;
-                let hi = p_hi.checked_add(ra.max)?;
+                let product1 = lhs_range.min.checked_mul(rhs_range.min)?;
+                let product2 = lhs_range.min.checked_mul(rhs_range.max)?;
+                let product3 = lhs_range.max.checked_mul(rhs_range.min)?;
+                let product4 = lhs_range.max.checked_mul(rhs_range.max)?;
+                let product_low = product1.min(product2).min(product3).min(product4);
+                let product_high = product1.max(product2).max(product3).max(product4);
+                let low = product_low.checked_add(addend_range.min)?;
+                let high = product_high.checked_add(addend_range.max)?;
                 lane32(
-                    (p_lo >= i32_carrier.min
-                        && p_hi <= i32_carrier.max
-                        && lo >= i32_carrier.min
-                        && hi <= i32_carrier.max)
-                        .then(|| ValueRange::new(lo, hi))
+                    (product_low >= i32_carrier.min
+                        && product_high <= i32_carrier.max
+                        && low >= i32_carrier.min
+                        && high <= i32_carrier.max)
+                        .then(|| ValueRange::new(low, high))
                         .flatten(),
                 )
             }
-            ENode::VecSraI32x4(a, count) if (1..=31).contains(&count) => {
-                let ra = self.value_range_for_lane(a, VectorLaneWidth::Lane32)?;
-                if ra.min >= i128::from(i32::MIN) && ra.max <= i128::from(i32::MAX) {
+            ENode::VecSraI32x4(operand, count) if (1..=31).contains(&count) => {
+                let operand_range = self.value_range_for_lane(operand, VectorLaneWidth::Lane32)?;
+                if operand_range.min >= i128::from(i32::MIN)
+                    && operand_range.max <= i128::from(i32::MAX)
+                {
                     lane32(ValueRange::new(
-                        i128::from((ra.min as i32) >> count),
-                        i128::from((ra.max as i32) >> count),
+                        i128::from((operand_range.min as i32) >> count),
+                        i128::from((operand_range.max as i32) >> count),
                     ))
                 } else {
                     None
                 }
             }
-            ENode::VecAddI16x8(a, b) => {
+            ENode::VecAddI16x8(left, right) => {
                 let i16_carrier = ValueRange {
                     min: i128::from(i16::MIN),
                     max: i128::from(i16::MAX),
                 };
                 lane16(
                     match (
-                        self.value_range_for_lane(a, VectorLaneWidth::Lane16),
-                        self.value_range_for_lane(b, VectorLaneWidth::Lane16),
+                        self.value_range_for_lane(left, VectorLaneWidth::Lane16),
+                        self.value_range_for_lane(right, VectorLaneWidth::Lane16),
                     ) {
-                        (Some(ra), Some(rb)) => Some(ra.add_wrapping(rb, i16_carrier)),
-                        _ => Some(i16_carrier),
-                    },
-                )
-            }
-            ENode::VecSubI16x8(a, b) => {
-                let i16_carrier = ValueRange {
-                    min: i128::from(i16::MIN),
-                    max: i128::from(i16::MAX),
-                };
-                lane16(
-                    match (
-                        self.value_range_for_lane(a, VectorLaneWidth::Lane16),
-                        self.value_range_for_lane(b, VectorLaneWidth::Lane16),
-                    ) {
-                        (Some(ra), Some(rb)) => Some(ra.sub_wrapping(rb, i16_carrier)),
-                        _ => Some(i16_carrier),
-                    },
-                )
-            }
-            ENode::VecMulI16x8(a, b) => {
-                let i16_carrier = ValueRange {
-                    min: i128::from(i16::MIN),
-                    max: i128::from(i16::MAX),
-                };
-                lane16(
-                    match (
-                        self.value_range_for_lane(a, VectorLaneWidth::Lane16),
-                        self.value_range_for_lane(b, VectorLaneWidth::Lane16),
-                    ) {
-                        (Some(ra), Some(rb)) => Some(ra.mul_wrapping(rb, i16_carrier)),
-                        _ => Some(i16_carrier),
-                    },
-                )
-            }
-            ENode::VecSatAddI16x8(a, b) => {
-                let i16_carrier = ValueRange {
-                    min: i128::from(i16::MIN),
-                    max: i128::from(i16::MAX),
-                };
-                lane16(
-                    match (
-                        self.value_range_for_lane(a, VectorLaneWidth::Lane16),
-                        self.value_range_for_lane(b, VectorLaneWidth::Lane16),
-                    ) {
-                        (Some(ra), Some(rb))
-                            if ra.min >= i16_carrier.min
-                                && ra.max <= i16_carrier.max
-                                && rb.min >= i16_carrier.min
-                                && rb.max <= i16_carrier.max =>
-                        {
-                            Some(ra.saturating_add(rb, i16_carrier))
+                        (Some(left_range), Some(right_range)) => {
+                            Some(left_range.add_wrapping(right_range, i16_carrier))
                         }
                         _ => Some(i16_carrier),
                     },
                 )
             }
-            ENode::VecSatSubI16x8(a, b) => {
+            ENode::VecSubI16x8(left, right) => {
                 let i16_carrier = ValueRange {
                     min: i128::from(i16::MIN),
                     max: i128::from(i16::MAX),
                 };
                 lane16(
                     match (
-                        self.value_range_for_lane(a, VectorLaneWidth::Lane16),
-                        self.value_range_for_lane(b, VectorLaneWidth::Lane16),
+                        self.value_range_for_lane(left, VectorLaneWidth::Lane16),
+                        self.value_range_for_lane(right, VectorLaneWidth::Lane16),
                     ) {
-                        (Some(ra), Some(rb))
-                            if ra.min >= i16_carrier.min
-                                && ra.max <= i16_carrier.max
-                                && rb.min >= i16_carrier.min
-                                && rb.max <= i16_carrier.max =>
-                        {
-                            Some(ra.saturating_sub(rb, i16_carrier))
+                        (Some(left_range), Some(right_range)) => {
+                            Some(left_range.sub_wrapping(right_range, i16_carrier))
                         }
                         _ => Some(i16_carrier),
                     },
                 )
             }
-            ENode::VecSraI16x8(a, count) if (1..=16).contains(&count) => {
+            ENode::VecMulI16x8(left, right) => {
                 let i16_carrier = ValueRange {
                     min: i128::from(i16::MIN),
                     max: i128::from(i16::MAX),
                 };
-                if let Some(ra) = self.value_range_for_lane(a, VectorLaneWidth::Lane16)
-                    && ra.min >= i16_carrier.min
-                    && ra.max <= i16_carrier.max
+                lane16(
+                    match (
+                        self.value_range_for_lane(left, VectorLaneWidth::Lane16),
+                        self.value_range_for_lane(right, VectorLaneWidth::Lane16),
+                    ) {
+                        (Some(left_range), Some(right_range)) => {
+                            Some(left_range.mul_wrapping(right_range, i16_carrier))
+                        }
+                        _ => Some(i16_carrier),
+                    },
+                )
+            }
+            ENode::VecSatAddI16x8(left, right) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                lane16(
+                    match (
+                        self.value_range_for_lane(left, VectorLaneWidth::Lane16),
+                        self.value_range_for_lane(right, VectorLaneWidth::Lane16),
+                    ) {
+                        (Some(left_range), Some(right_range))
+                            if left_range.min >= i16_carrier.min
+                                && left_range.max <= i16_carrier.max
+                                && right_range.min >= i16_carrier.min
+                                && right_range.max <= i16_carrier.max =>
+                        {
+                            Some(left_range.saturating_add(right_range, i16_carrier))
+                        }
+                        _ => Some(i16_carrier),
+                    },
+                )
+            }
+            ENode::VecSatSubI16x8(left, right) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                lane16(
+                    match (
+                        self.value_range_for_lane(left, VectorLaneWidth::Lane16),
+                        self.value_range_for_lane(right, VectorLaneWidth::Lane16),
+                    ) {
+                        (Some(left_range), Some(right_range))
+                            if left_range.min >= i16_carrier.min
+                                && left_range.max <= i16_carrier.max
+                                && right_range.min >= i16_carrier.min
+                                && right_range.max <= i16_carrier.max =>
+                        {
+                            Some(left_range.saturating_sub(right_range, i16_carrier))
+                        }
+                        _ => Some(i16_carrier),
+                    },
+                )
+            }
+            ENode::VecSraI16x8(operand, count) if (1..=16).contains(&count) => {
+                let i16_carrier = ValueRange {
+                    min: i128::from(i16::MIN),
+                    max: i128::from(i16::MAX),
+                };
+                if let Some(operand_range) =
+                    self.value_range_for_lane(operand, VectorLaneWidth::Lane16)
+                    && operand_range.min >= i16_carrier.min
+                    && operand_range.max <= i16_carrier.max
                 {
                     let shift = count.min(15);
                     lane16(ValueRange::new(
-                        i128::from((ra.min as i16) >> shift),
-                        i128::from((ra.max as i16) >> shift),
+                        i128::from((operand_range.min as i16) >> shift),
+                        i128::from((operand_range.max as i16) >> shift),
                     ))
                 } else {
                     lane16(Some(i16_carrier))
@@ -2543,7 +2587,7 @@ mod tests {
         let mut graph = AeGraph::with_capacity(16);
         let left = graph.add(ENode::ExternalVec(VirtualRegisterId(0)));
         let right = graph.add(ENode::ExternalVec(VirtualRegisterId(1)));
-        let acc = graph.add(ENode::ExternalVec(VirtualRegisterId(2)));
+        let accumulator = graph.add(ENode::ExternalVec(VirtualRegisterId(2)));
 
         for operation in [ENode::VecAddF64x2, ENode::VecSubF64x2, ENode::VecMulF64x2] {
             let forward = graph.add(operation(left, right));
@@ -2555,12 +2599,12 @@ mod tests {
         let fma32_fwd = graph.add(ENode::VecFmaF32x4 {
             lhs: left,
             rhs: right,
-            acc,
+            acc: accumulator,
         });
         let fma32_rev = graph.add(ENode::VecFmaF32x4 {
             lhs: right,
             rhs: left,
-            acc,
+            acc: accumulator,
         });
         assert_ne!(
             fma32_fwd, fma32_rev,
@@ -2571,19 +2615,19 @@ mod tests {
             graph.add(ENode::VecFmaF32x4 {
                 lhs: right,
                 rhs: left,
-                acc,
+                acc: accumulator,
             })
         );
 
         let fma64_fwd = graph.add(ENode::VecFmaF64x2 {
             lhs: left,
             rhs: right,
-            acc,
+            acc: accumulator,
         });
         let fma64_rev = graph.add(ENode::VecFmaF64x2 {
             lhs: right,
             rhs: left,
-            acc,
+            acc: accumulator,
         });
         assert_ne!(
             fma64_fwd, fma64_rev,
@@ -2594,7 +2638,7 @@ mod tests {
             graph.add(ENode::VecFmaF64x2 {
                 lhs: right,
                 rhs: left,
-                acc,
+                acc: accumulator,
             })
         );
     }

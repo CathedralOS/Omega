@@ -823,11 +823,11 @@ fn collect_called_boundary_traits(
     visited: &mut Vec<usize>,
     out_traits: &mut Vec<u32>,
 ) {
-    let ptr = machine as *const syntax_trees::item::Machine as usize;
-    if visited.contains(&ptr) {
+    let machine_address = machine as *const syntax_trees::item::Machine as usize;
+    if visited.contains(&machine_address) {
         return;
     }
-    visited.push(ptr);
+    visited.push(machine_address);
     let ast = &declarations.syntax.ast;
     for &state_handle in ast.items.state_handles(machine.states) {
         let state = ast.items.state(state_handle);
@@ -1033,8 +1033,8 @@ fn collect_traits_in_expression(
             }
         }
         ExpressionNode::Block(block) => {
-            for &s in ast.statements.block_statements(block.statements) {
-                collect_traits_in_statement(declarations, s, visited, out_traits);
+            for &statement in ast.statements.block_statements(block.statements) {
+                collect_traits_in_statement(declarations, statement, visited, out_traits);
             }
             collect_traits_in_expression(declarations, block.tail, visited, out_traits);
         }
@@ -1375,8 +1375,8 @@ fn project_synthesized_scalar(
         ScalarTerm::Boolean(value) => Some(PackageReviewContractExpression::Boolean(*value)),
         ScalarTerm::Integer { value, .. } => {
             let text = match value {
-                semantic_vocabulary::IntegerValue::Signed(v) => v.to_string(),
-                semantic_vocabulary::IntegerValue::Unsigned(v) => v.to_string(),
+                semantic_vocabulary::IntegerValue::Signed(number) => number.to_string(),
+                semantic_vocabulary::IntegerValue::Unsigned(number) => number.to_string(),
             };
             Some(PackageReviewContractExpression::Integer(text))
         }
@@ -1754,13 +1754,13 @@ fn project_synthesized_place(
             }
             CanonicalStructuralPathSegment::Field(field_id) => {
                 if let Some((case_identity, case_fields, variant, subst)) = pending_case.take() {
-                    let field_decl = case_fields.iter().find(|f| f.id == *field_id)?;
+                    let field_decl = case_fields.iter().find(|field| field.id == *field_id)?;
                     let field_name = module.identities.text(field_decl.identity)?;
                     let ast_field = ast
                         .items
                         .data_payload_fields(variant.payload)
                         .iter()
-                        .find(|f| f.name.as_str(ast) == field_name)?;
+                        .find(|field| field.name.as_str(ast) == field_name)?;
                     let mut member = case_identity.clone();
                     member.path.push_str("::");
                     member.path.push_str(field_name);
@@ -1802,7 +1802,7 @@ fn project_synthesized_place(
                         | terminal_psi::StructuralTypeShape::AtomicCell(_)
                         | terminal_psi::StructuralTypeShape::TypeParameter => return None,
                     };
-                    let field_decl = fields.iter().find(|f| f.id == *field_id)?;
+                    let field_decl = fields.iter().find(|field| field.id == *field_id)?;
                     let field_name = module.identities.text(field_decl.identity)?;
                     let (data, type_args) =
                         resolve_synthesized_data(declarations, current_ast_ref)?;
@@ -1943,7 +1943,11 @@ pub(in crate::planning::package_review) fn body_effects(
     let calls_parameterized_helper = body
         .module_invocations()
         .map(|call| call.inputs.callee)
-        .chain(body.call_formations.iter().filter_map(|f| f.tail_callee))
+        .chain(
+            body.call_formations
+                .iter()
+                .filter_map(|formation| formation.tail_callee),
+        )
         .any(|callee| {
             module
                 .execution

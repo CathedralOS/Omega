@@ -553,10 +553,10 @@ pub(crate) unsafe fn compact_and_fill_non_trivia_with_ends_neon(
                 // Peel the highest set bit so every earlier bit has a guaranteed subsequent
                 // boundary inside `s_mask` (zero branch in the inner loop).
                 let last_bit = 63 - nt_mask.leading_zeros() as usize;
-                let mut rem = nt_mask ^ (1u64 << last_bit);
-                while rem != 0 {
-                    let bit = rem.trailing_zeros() as usize;
-                    rem &= rem - 1;
+                let mut remaining_bits = nt_mask ^ (1u64 << last_bit);
+                while remaining_bits != 0 {
+                    let bit = remaining_bits.trailing_zeros() as usize;
+                    remaining_bits &= remaining_bits - 1;
                     let start = chunk_base + bit as u32;
                     let after = (s_mask >> bit) >> 1;
                     *starts_out = start;
@@ -689,10 +689,10 @@ unsafe fn fill_kinds_neon_inner<const HAS_ENDS: bool>(
                     let word_base = block_start + word_idx * 64;
                     while bits != 0 {
                         let i0 = bits.trailing_zeros() as usize;
-                        let rem = bits & (bits - 1);
-                        if rem != 0 {
-                            let i1 = rem.trailing_zeros() as usize;
-                            bits = rem & (rem - 1);
+                        let remaining_bits = bits & (bits - 1);
+                        if remaining_bits != 0 {
+                            let i1 = remaining_bits.trailing_zeros() as usize;
+                            bits = remaining_bits & (remaining_bits - 1);
                             let t0 = word_base + i0;
                             let t1 = word_base + i1;
                             let s0 = *starts_ptr.add(t0) as usize;
@@ -745,18 +745,18 @@ unsafe fn fill_kinds_neon_inner<const HAS_ENDS: bool>(
                         let local_idx = bits.trailing_zeros() as usize;
                         bits &= bits - 1;
                         let tok_idx = word_base + local_idx;
-                        let s = *starts_ptr.add(tok_idx) as usize;
-                        let e = if HAS_ENDS {
+                        let token_start = *starts_ptr.add(tok_idx) as usize;
+                        let token_end = if HAS_ENDS {
                             *ends_ptr.add(tok_idx)
                         } else {
                             *starts_ptr.add(tok_idx + 1)
                         } as usize;
-                        let first = *bytes_ptr.add(s);
+                        let first = *bytes_ptr.add(token_start);
                         *kinds_ptr.add(tok_idx) = resolve_special_fast(
                             bytes_ptr,
                             tok_idx,
-                            s,
-                            e,
+                            token_start,
+                            token_end,
                             first,
                             &mut resolve_special,
                         );

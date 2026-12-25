@@ -788,32 +788,63 @@ fn storage_usage(
     catalog: &ValidatedPreservationStorageCatalog,
     functions: &[FunctionNonAuthoritativeCalleeSaveStorage],
 ) -> Result<OptimizationWorkUsage, NonAuthoritativeCalleeSaveStorageError> {
-    let f = count_storage(source.functions.len())?;
-    let g = count_storage(catalog.catalog().groups.len())?;
-    let u = catalog
+    let function_count = count_storage(source.functions.len())?;
+    let group_count = count_storage(catalog.catalog().groups.len())?;
+    let preserved_unit_count = catalog
         .catalog()
         .groups
         .iter()
         .try_fold(0_u64, |total, group| {
             add_storage(total, count_storage(group.preserved_units.len())?)
         })?;
-    let m = source.functions.iter().try_fold(0_u64, |total, function| {
+    let modified_unit_count = source.functions.iter().try_fold(0_u64, |total, function| {
         add_storage(total, count_storage(function.modified_units.len())?)
     })?;
-    let w = source
+    let witness_count = source
         .modified_units()
         .try_fold(0_u64, |total, requirement| {
             add_storage(total, count_storage(requirement.witnesses.len())?)
         })?;
-    let s = functions.iter().try_fold(0_u64, |total, function| {
+    let slot_count = functions.iter().try_fold(0_u64, |total, function| {
         add_storage(total, count_storage(function.slots.len())?)
     })?;
     Ok(OptimizationWorkUsage {
-        rule_evaluations: [1, f, m].into_iter().try_fold(0, add_storage)?,
-        candidates: [g, m].into_iter().try_fold(0, add_storage)?,
-        validation_steps: [1, g, u, f, m, w, s].into_iter().try_fold(0, add_storage)?,
-        commits: [1, f, s, m, w].into_iter().try_fold(0, add_storage)?,
-        iterations: [1, g, u, f, m, w].into_iter().try_fold(0, add_storage)?,
+        rule_evaluations: [1, function_count, modified_unit_count]
+            .into_iter()
+            .try_fold(0, add_storage)?,
+        candidates: [group_count, modified_unit_count]
+            .into_iter()
+            .try_fold(0, add_storage)?,
+        validation_steps: [
+            1,
+            group_count,
+            preserved_unit_count,
+            function_count,
+            modified_unit_count,
+            witness_count,
+            slot_count,
+        ]
+        .into_iter()
+        .try_fold(0, add_storage)?,
+        commits: [
+            1,
+            function_count,
+            slot_count,
+            modified_unit_count,
+            witness_count,
+        ]
+        .into_iter()
+        .try_fold(0, add_storage)?,
+        iterations: [
+            1,
+            group_count,
+            preserved_unit_count,
+            function_count,
+            modified_unit_count,
+            witness_count,
+        ]
+        .into_iter()
+        .try_fold(0, add_storage)?,
     })
 }
 

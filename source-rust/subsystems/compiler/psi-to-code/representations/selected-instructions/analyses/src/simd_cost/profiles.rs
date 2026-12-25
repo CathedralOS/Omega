@@ -39,25 +39,25 @@ const P9: ExecutionPortMask = ExecutionPortMask::single(9);
 const P10: ExecutionPortMask = ExecutionPortMask::single(10);
 const P11: ExecutionPortMask = ExecutionPortMask::single(11);
 
-const fn mask2(a: ExecutionPortMask, b: ExecutionPortMask) -> ExecutionPortMask {
-    a.union(b)
+const fn mask2(first: ExecutionPortMask, second: ExecutionPortMask) -> ExecutionPortMask {
+    first.union(second)
 }
 
 const fn mask3(
-    a: ExecutionPortMask,
-    b: ExecutionPortMask,
-    c: ExecutionPortMask,
+    first: ExecutionPortMask,
+    second: ExecutionPortMask,
+    third: ExecutionPortMask,
 ) -> ExecutionPortMask {
-    a.union(b).union(c)
+    first.union(second).union(third)
 }
 
 const fn mask4(
-    a: ExecutionPortMask,
-    b: ExecutionPortMask,
-    c: ExecutionPortMask,
-    d: ExecutionPortMask,
+    first: ExecutionPortMask,
+    second: ExecutionPortMask,
+    third: ExecutionPortMask,
+    fourth: ExecutionPortMask,
 ) -> ExecutionPortMask {
-    a.union(b).union(c).union(d)
+    first.union(second).union(third).union(fourth)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

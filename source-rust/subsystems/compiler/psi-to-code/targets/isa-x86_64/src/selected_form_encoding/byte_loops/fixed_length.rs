@@ -19,46 +19,46 @@ pub struct X86ByteLoopResult {
     pub clobbered_gpr_mask: u16,
 }
 
-fn emit_x86_addr(out: &mut Vec<u8>, reg_field: u8, base: u8, off: u8) {
+fn emit_x86_addr(out: &mut Vec<u8>, reg_field: u8, base: u8, offset: u8) {
     out.push(modrm(1, reg_field, base));
     if (base & 7) == 4 {
         out.push(0x24);
     }
-    out.push(off);
+    out.push(offset);
 }
 
-fn emit_store_zero_reg(out: &mut Vec<u8>, size: u8, zero_reg: u8, dst: u8, off: u8) {
+fn emit_store_zero_reg(out: &mut Vec<u8>, size: u8, zero_reg: u8, destination: u8, offset: u8) {
     match size {
         8 => {
-            out.extend([rex64(zero_reg, 0, dst), 0x89]);
-            emit_x86_addr(out, zero_reg, dst, off);
+            out.extend([rex64(zero_reg, 0, destination), 0x89]);
+            emit_x86_addr(out, zero_reg, destination, offset);
         }
         4 => {
-            let p = rex(false, zero_reg, 0, dst);
-            if p != 0 {
-                out.push(p);
+            let prefix = rex(false, zero_reg, 0, destination);
+            if prefix != 0 {
+                out.push(prefix);
             }
             out.push(0x89);
-            emit_x86_addr(out, zero_reg, dst, off);
+            emit_x86_addr(out, zero_reg, destination, offset);
         }
         2 => {
             out.push(0x66);
-            let p = rex(false, zero_reg, 0, dst);
-            if p != 0 {
-                out.push(p);
+            let prefix = rex(false, zero_reg, 0, destination);
+            if prefix != 0 {
+                out.push(prefix);
             }
             out.push(0x89);
-            emit_x86_addr(out, zero_reg, dst, off);
+            emit_x86_addr(out, zero_reg, destination, offset);
         }
         1 => {
-            let p = rex(false, zero_reg, 0, dst);
-            if p != 0 {
-                out.push(p);
+            let prefix = rex(false, zero_reg, 0, destination);
+            if prefix != 0 {
+                out.push(prefix);
             } else if zero_reg >= 4 {
                 out.push(0x40);
             }
             out.push(0x88);
-            emit_x86_addr(out, zero_reg, dst, off);
+            emit_x86_addr(out, zero_reg, destination, offset);
         }
         _ => unreachable!(),
     }
@@ -74,8 +74,8 @@ fn specialize_scalar_zero_bytes(
     let register = |prefix: u8, operand: u8| ((prefix & 4) << 1) | ((operand >> 3) & 7);
     let cursor = ((bytes[0] & 1) << 3) | (bytes[1] & 7);
     let count = register(bytes[6], bytes[8]);
-    let dst = ((bytes[11] & 1) << 3) | (bytes[14] & 7);
-    let operands = [dst, count, cursor];
+    let destination = ((bytes[11] & 1) << 3) | (bytes[14] & 7);
+    let operands = [destination, count, cursor];
     if operands.contains(&4) || operands[..2].contains(&cursor) {
         return None;
     }
@@ -100,36 +100,36 @@ fn specialize_scalar_zero_bytes(
     let mut out = Vec::with_capacity(48);
     if length <= 80 {
         append_self_clear(&mut out, cursor);
-        let mut off = 0u8;
+        let mut offset = 0u8;
         let mut left = length as u8;
         while left >= 8 {
-            emit_store_zero_reg(&mut out, 8, cursor, dst, off);
-            off += 8;
+            emit_store_zero_reg(&mut out, 8, cursor, destination, offset);
+            offset += 8;
             left -= 8;
         }
         if left >= 4 {
-            emit_store_zero_reg(&mut out, 4, cursor, dst, off);
-            off += 4;
+            emit_store_zero_reg(&mut out, 4, cursor, destination, offset);
+            offset += 4;
             left -= 4;
         }
         if left >= 2 {
-            emit_store_zero_reg(&mut out, 2, cursor, dst, off);
-            off += 2;
+            emit_store_zero_reg(&mut out, 2, cursor, destination, offset);
+            offset += 2;
             left -= 2;
         }
         if left >= 1 {
-            emit_store_zero_reg(&mut out, 1, cursor, dst, off);
+            emit_store_zero_reg(&mut out, 1, cursor, destination, offset);
         }
     } else if length <= 0x7fff_ffff {
         let len_u32 = length as u32;
         let full_bytes = len_u32 & !7;
-        let rem = (len_u32 & 7) as u8;
-        let sib = ((cursor & 7) << 3) | (dst & 7);
+        let remainder = (len_u32 & 7) as u8;
+        let sib = ((cursor & 7) << 3) | (destination & 7);
         append_self_clear(&mut out, cursor);
         let loop_start = out.len();
-        // mov QWORD PTR [dst + cursor + 0], 0
+        // mov QWORD PTR [destination + cursor + 0], 0
         out.extend([
-            rex64(0, cursor, dst),
+            rex64(0, cursor, destination),
             0xc7,
             modrm(1, 0, 4),
             sib,
@@ -147,34 +147,34 @@ fn specialize_scalar_zero_bytes(
         // jb loop_start
         let distance = out.len() + 2 - loop_start;
         out.extend([0x72, (-(distance as i8)) as u8]);
-        // Exact straight-line tail using imm 0 at [dst + cursor + off] (0..=6)
-        let mut off = 0u8;
-        let mut left = rem;
+        // Exact straight-line tail using imm 0 at [destination + cursor + offset] (0..=6)
+        let mut offset = 0u8;
+        let mut left = remainder;
         if left >= 4 {
-            let p = rex(false, 0, cursor, dst);
-            if p != 0 {
-                out.push(p);
+            let prefix = rex(false, 0, cursor, destination);
+            if prefix != 0 {
+                out.push(prefix);
             }
-            out.extend([0xc7, modrm(1, 0, 4), sib, off, 0, 0, 0, 0]);
-            off += 4;
+            out.extend([0xc7, modrm(1, 0, 4), sib, offset, 0, 0, 0, 0]);
+            offset += 4;
             left -= 4;
         }
         if left >= 2 {
             out.push(0x66);
-            let p = rex(false, 0, cursor, dst);
-            if p != 0 {
-                out.push(p);
+            let prefix = rex(false, 0, cursor, destination);
+            if prefix != 0 {
+                out.push(prefix);
             }
-            out.extend([0xc7, modrm(1, 0, 4), sib, off, 0, 0]);
-            off += 2;
+            out.extend([0xc7, modrm(1, 0, 4), sib, offset, 0, 0]);
+            offset += 2;
             left -= 2;
         }
         if left >= 1 {
-            let p = rex(false, 0, cursor, dst);
-            if p != 0 {
-                out.push(p);
+            let prefix = rex(false, 0, cursor, destination);
+            if prefix != 0 {
+                out.push(prefix);
             }
-            out.extend([0xc6, modrm(1, 0, 4), sib, off, 0]);
+            out.extend([0xc6, modrm(1, 0, 4), sib, offset, 0]);
         }
     } else {
         return Some(X86ByteLoopResult {
@@ -401,118 +401,120 @@ impl VectorLoop<'_> {
             return Some(count_index);
         }
         let vector_base = |prefix: u8, sib: u8| ((!prefix & 0x20) >> 2) | (sib & 7);
-        let src = vector_base(self.vectors[1], self.vectors[5]);
-        let dst = vector_base(self.vectors[8], self.vectors[12]);
-        let tmp = ((self.words[0] & 4) << 1) | ((self.words[2] >> 3) & 7);
+        let source = vector_base(self.vectors[1], self.vectors[5]);
+        let destination = vector_base(self.vectors[8], self.vectors[12]);
+        let scratch = ((self.words[0] & 4) << 1) | ((self.words[2] >> 3) & 7);
         let cursor = self.cursor;
-        let emit_addr = |out: &mut Vec<u8>, reg_field: u8, base: u8, off: u8| {
+        let emit_addr = |out: &mut Vec<u8>, reg_field: u8, base: u8, byte_offset: u8| {
             out.push(modrm(1, reg_field, base));
             if (base & 7) == 4 {
                 out.push(0x24);
             }
-            out.push(off);
+            out.push(byte_offset);
         };
-        let emit_vmovdqu_xmm0 = |out: &mut Vec<u8>, is_store: bool, base: u8, off: u8| {
+        let emit_vmovdqu_xmm0 = |out: &mut Vec<u8>, is_store: bool, base: u8, byte_offset: u8| {
             let b_inv = if (base & 8) != 0 { 0x00 } else { 0x20 };
             out.extend([0xc4, 0xc1 | b_inv, 0x7a, if is_store { 0x7f } else { 0x6f }]);
-            emit_addr(out, 0, base, off);
+            emit_addr(out, 0, base, byte_offset);
         };
-        let emit_gpr_load = |out: &mut Vec<u8>, size: u8, reg: u8, base: u8, off: u8| match size {
-            8 => {
-                out.extend([rex64(reg, 0, base), 0x8b]);
-                emit_addr(out, reg, base, off);
-            }
-            4 => {
-                let p = rex(false, reg, 0, base);
-                if p != 0 {
-                    out.push(p);
+        let emit_gpr_load =
+            |out: &mut Vec<u8>, size: u8, reg: u8, base: u8, byte_offset: u8| match size {
+                8 => {
+                    out.extend([rex64(reg, 0, base), 0x8b]);
+                    emit_addr(out, reg, base, byte_offset);
                 }
-                out.push(0x8b);
-                emit_addr(out, reg, base, off);
-            }
-            2 => {
-                out.push(0x66);
-                let p = rex(false, reg, 0, base);
-                if p != 0 {
-                    out.push(p);
+                4 => {
+                    let prefix = rex(false, reg, 0, base);
+                    if prefix != 0 {
+                        out.push(prefix);
+                    }
+                    out.push(0x8b);
+                    emit_addr(out, reg, base, byte_offset);
                 }
-                out.push(0x8b);
-                emit_addr(out, reg, base, off);
-            }
-            1 => {
-                let p = rex(false, reg, 0, base);
-                if p != 0 {
-                    out.push(p);
+                2 => {
+                    out.push(0x66);
+                    let prefix = rex(false, reg, 0, base);
+                    if prefix != 0 {
+                        out.push(prefix);
+                    }
+                    out.push(0x8b);
+                    emit_addr(out, reg, base, byte_offset);
                 }
-                out.extend([0x0f, 0xb6]);
-                emit_addr(out, reg, base, off);
-            }
-            _ => unreachable!(),
-        };
-        let emit_gpr_store = |out: &mut Vec<u8>, size: u8, reg: u8, base: u8, off: u8| match size {
-            8 => {
-                out.extend([rex64(reg, 0, base), 0x89]);
-                emit_addr(out, reg, base, off);
-            }
-            4 => {
-                let p = rex(false, reg, 0, base);
-                if p != 0 {
-                    out.push(p);
+                1 => {
+                    let prefix = rex(false, reg, 0, base);
+                    if prefix != 0 {
+                        out.push(prefix);
+                    }
+                    out.extend([0x0f, 0xb6]);
+                    emit_addr(out, reg, base, byte_offset);
                 }
-                out.push(0x89);
-                emit_addr(out, reg, base, off);
-            }
-            2 => {
-                out.push(0x66);
-                let p = rex(false, reg, 0, base);
-                if p != 0 {
-                    out.push(p);
+                _ => unreachable!(),
+            };
+        let emit_gpr_store =
+            |out: &mut Vec<u8>, size: u8, reg: u8, base: u8, byte_offset: u8| match size {
+                8 => {
+                    out.extend([rex64(reg, 0, base), 0x89]);
+                    emit_addr(out, reg, base, byte_offset);
                 }
-                out.push(0x89);
-                emit_addr(out, reg, base, off);
-            }
-            1 => {
-                let p = rex(false, reg, 0, base);
-                if p != 0 {
-                    out.push(p);
+                4 => {
+                    let prefix = rex(false, reg, 0, base);
+                    if prefix != 0 {
+                        out.push(prefix);
+                    }
+                    out.push(0x89);
+                    emit_addr(out, reg, base, byte_offset);
                 }
-                out.push(0x88);
-                emit_addr(out, reg, base, off);
-            }
-            _ => unreachable!(),
-        };
+                2 => {
+                    out.push(0x66);
+                    let prefix = rex(false, reg, 0, base);
+                    if prefix != 0 {
+                        out.push(prefix);
+                    }
+                    out.push(0x89);
+                    emit_addr(out, reg, base, byte_offset);
+                }
+                1 => {
+                    let prefix = rex(false, reg, 0, base);
+                    if prefix != 0 {
+                        out.push(prefix);
+                    }
+                    out.push(0x88);
+                    emit_addr(out, reg, base, byte_offset);
+                }
+                _ => unreachable!(),
+            };
         let mut out = Vec::with_capacity(40);
         let mut offset = 0u8;
         let mut left = length;
         let has_16 = left >= 16;
         if has_16 {
-            emit_vmovdqu_xmm0(&mut out, false, src, 0);
+            emit_vmovdqu_xmm0(&mut out, false, source, 0);
             offset = 16;
             left -= 16;
         }
         // Cover remaining `0..=15` bytes with at most 2 overlapping GPR loads/stores.
         let plan: [(u8, u8, u8); 2] = match left {
             0 => [(0, 0, 0), (0, 0, 0)],
-            1 => [(1, tmp, offset), (0, 0, 0)],
-            2 => [(2, tmp, offset), (0, 0, 0)],
-            3 => [(2, tmp, offset), (1, cursor, offset + 2)],
-            4 => [(4, tmp, offset), (0, 0, 0)],
-            5..=7 => [(4, tmp, offset), (4, cursor, offset + left - 4)],
-            8 => [(8, tmp, offset), (0, 0, 0)],
-            9..=15 => [(8, tmp, offset), (8, cursor, offset + left - 8)],
+            1 => [(1, scratch, offset), (0, 0, 0)],
+            2 => [(2, scratch, offset), (0, 0, 0)],
+            3 => [(2, scratch, offset), (1, cursor, offset + 2)],
+            4 => [(4, scratch, offset), (0, 0, 0)],
+            5..=7 => [(4, scratch, offset), (4, cursor, offset + left - 4)],
+            8 => [(8, scratch, offset), (0, 0, 0)],
+            9..=15 => [(8, scratch, offset), (8, cursor, offset + left - 8)],
             _ => unreachable!(),
         };
-        for &(size, reg, off) in &plan {
+        for &(size, reg, byte_offset) in &plan {
             if size != 0 {
-                emit_gpr_load(&mut out, size, reg, src, off);
+                emit_gpr_load(&mut out, size, reg, source, byte_offset);
             }
         }
         if has_16 {
-            emit_vmovdqu_xmm0(&mut out, true, dst, 0);
+            emit_vmovdqu_xmm0(&mut out, true, destination, 0);
         }
-        for &(size, reg, off) in &plan {
+        for &(size, reg, byte_offset) in &plan {
             if size != 0 {
-                emit_gpr_store(&mut out, size, reg, dst, off);
+                emit_gpr_store(&mut out, size, reg, destination, byte_offset);
             }
         }
         if out.len() >= bytes.len() {

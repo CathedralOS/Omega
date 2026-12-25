@@ -218,10 +218,12 @@ pub(crate) fn overlap(
                 if let Segment::Field(field) = segment {
                     for other in fields.siblings(field) {
                         let other = Segment::Field(other);
-                        let i = partition(right, right_range.clone(), |path, _| {
+                        let target_index = partition(right, right_range.clone(), |path, _| {
                             path.segments[depth] < other
                         });
-                        if i < right_range.end && right.address(i).segments[depth] == other {
+                        if target_index < right_range.end
+                            && right.address(target_index).segments[depth] == other
+                        {
                             return true;
                         }
                     }
@@ -475,8 +477,8 @@ impl StorageBoundaries {
         entries.resize(raw.len(), raw[0].1);
         for (op_slot, item) in raw {
             let slot = op_slot as usize;
-            let dst = cursors[slot] as usize;
-            entries[dst] = item;
+            let destination = cursors[slot] as usize;
+            entries[destination] = item;
             cursors[slot] += 1;
         }
         (offsets, entries)

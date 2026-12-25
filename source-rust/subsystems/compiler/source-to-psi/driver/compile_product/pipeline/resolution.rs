@@ -47,13 +47,17 @@ pub(in super::super) fn resolve_product(
                 })
             });
         if all_in_build_scope {
-            let activation_span = source.product.policy.activation.map(|a| a.span());
+            let activation_span = source
+                .product
+                .policy
+                .activation
+                .map(|activation| activation.span());
             let mut syntax = resolved.ast;
             let refused_spans: Vec<source_text::SourceSpan> = resolved
                 .side_table
                 .refusals()
                 .iter()
-                .map(|r| r.span)
+                .map(|refusal| refusal.span)
                 .collect();
             let handles = syntax.root_item_handles();
             let mut order: Vec<(usize, source_text::SourceId, usize)> = handles
@@ -89,15 +93,15 @@ pub(in super::super) fn resolve_product(
                     (index, anchor.source_id, anchor.span.start)
                 })
                 .collect();
-            order.sort_unstable_by_key(|&(_, src, start)| (src.0, start));
+            order.sort_unstable_by_key(|&(_, source_id, start)| (source_id.0, start));
             let mut ranges = vec![(source_text::SourceId(0), 0usize, 0usize); handles.len()];
-            for pos in 0..order.len() {
-                let (index, src, start) = order[pos];
+            for order_index in 0..order.len() {
+                let (index, source_id, start) = order[order_index];
                 let end = order
-                    .get(pos + 1)
-                    .filter(|&&(_, next_src, _)| next_src == src)
+                    .get(order_index + 1)
+                    .filter(|&&(_, next_src, _)| next_src == source_id)
                     .map_or(usize::MAX, |&(_, _, next_start)| next_start);
-                ranges[index] = (src, start, end);
+                ranges[index] = (source_id, start, end);
             }
             let kept: Vec<_> = handles
                 .iter()
@@ -113,9 +117,11 @@ pub(in super::super) fn resolve_product(
                     {
                         return true;
                     }
-                    let (src, start, end) = ranges[index];
+                    let (source_id, start, end) = ranges[index];
                     !refused_spans.iter().any(|span| {
-                        span.source_id == src && span.span.start >= start && span.span.end <= end
+                        span.source_id == source_id
+                            && span.span.start >= start
+                            && span.span.end <= end
                     })
                 })
                 .map(|(_, handle)| handle)

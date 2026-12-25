@@ -372,8 +372,8 @@ fn register_boundary_trait_method_with_owner_and_signatures(
                 .ok()?;
         methods
             .into_iter()
-            .find(|m| m.requirement.signature == sig_handle)
-            .map(|m| m.requirement_name)
+            .find(|method| method.requirement.signature == sig_handle)
+            .map(|method| method.requirement_name)
     });
     let base_qualified = if companion == Some(BuildCompanionFile::BuildFilesystem) {
         format!("build::{trait_name}::{method_name}")
@@ -643,7 +643,7 @@ pub(super) fn boundary_result_lifetime_inputs(
             } => {
                 let referent = lifetime.as_ref().is_some_and(|name| {
                     let text = name.as_str(syntax);
-                    result.iter().any(|res| res == text)
+                    result.iter().any(|existing| existing == text)
                 });
                 carried.clear();
                 written_lifetimes(syntax, *referee, &mut carried);
@@ -683,12 +683,12 @@ pub(super) fn find_interned_const_u64(
         .rows
         .iter()
         .enumerate()
-        .find_map(|(idx, row)| {
+        .find_map(|(row_index, row)| {
             (row.kind == typed_trees::side_table::TypeKind::ConstInteger
                 && row.data_first == TypeId::U64.raw()
                 && row.data_second == low
                 && row.data_third == high)
-                .then_some((idx + 1) as u32)
+                .then_some((row_index + 1) as u32)
         })
 }
 
@@ -788,14 +788,14 @@ pub(super) fn substitute_caller_generic_param(
                     .rows
                     .iter()
                     .enumerate()
-                    .find_map(|(idx, candidate)| {
+                    .find_map(|(row_index, candidate)| {
                         (candidate.kind == typed_trees::side_table::TypeKind::GenericInstance
                             && candidate.data_first == row.data_first
                             && typed
                                 .type_pool
                                 .arguments_slice(candidate.data_second, candidate.data_third)
                                 == substituted.as_slice())
-                        .then(|| TypeId::new((idx + 1) as u32))
+                        .then(|| TypeId::new((row_index + 1) as u32))
                         .flatten()
                     })
                     .unwrap_or(ty)
@@ -813,12 +813,12 @@ pub(super) fn substitute_caller_generic_param(
                     .rows
                     .iter()
                     .enumerate()
-                    .find_map(|(idx, candidate)| {
+                    .find_map(|(row_index, candidate)| {
                         (candidate.kind == typed_trees::side_table::TypeKind::Reference
                             && candidate.data_first == next.raw()
                             && candidate.data_second == row.data_second
                             && candidate.data_third == row.data_third)
-                            .then(|| TypeId::new((idx + 1) as u32))
+                            .then(|| TypeId::new((row_index + 1) as u32))
                             .flatten()
                     })
                     .unwrap_or(ty)
@@ -836,10 +836,10 @@ pub(super) fn substitute_caller_generic_param(
                     .rows
                     .iter()
                     .enumerate()
-                    .find_map(|(idx, candidate)| {
+                    .find_map(|(row_index, candidate)| {
                         (candidate.kind == typed_trees::side_table::TypeKind::Slice
                             && candidate.data_first == next.raw())
-                        .then(|| TypeId::new((idx + 1) as u32))
+                        .then(|| TypeId::new((row_index + 1) as u32))
                         .flatten()
                     })
                     .unwrap_or(ty)
@@ -1085,7 +1085,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
         })
         .collect();
 
-    for sites in callers.chunk_by(|a, b| a.0 == b.0) {
+    for sites in callers.chunk_by(|first, second| first.0 == second.0) {
         let call_slot = sites[0].0;
         let Some(call_handle) = context
             .dense_index
@@ -1357,10 +1357,12 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     prepared_source::side_table::decode_spec_const_value(caller_raw)
                 {
                     match context.prepared.const_value(const_id) {
-                        Some(prepared_source::side_table::PreparedConstValue::Uint(v)) => Some(v),
-                        Some(prepared_source::side_table::PreparedConstValue::Int(v)) if v >= 0 => {
-                            Some(v as u64)
-                        }
+                        Some(prepared_source::side_table::PreparedConstValue::Uint(
+                            unsigned_value,
+                        )) => Some(unsigned_value),
+                        Some(prepared_source::side_table::PreparedConstValue::Int(
+                            signed_value,
+                        )) if signed_value >= 0 => Some(signed_value as u64),
                         _ => None,
                     }
                 } else if let Some(cid) = TypeId::new(caller_raw)
@@ -1400,17 +1402,17 @@ pub(super) fn register_specialized_generic_boundary_methods(
 
             // Runtime value parameters travel as trailing call arguments, not static type args.
             for (method_index, &(_, is_value_param, _)) in method_type_params.iter().enumerate() {
-                let idx = receiver_args.len() + method_index;
-                if idx < total_params && is_value_param {
-                    satisfied_erased_const[idx] = true;
+                let param_index = receiver_args.len() + method_index;
+                if param_index < total_params && is_value_param {
+                    satisfied_erased_const[param_index] = true;
                 }
             }
 
             // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`,
             // `BoundedValue::bound::<Maximum>`, `CallbackApply::apply::<identity>`).
             for (method_index, static_arg) in explicit_static_args.iter().enumerate() {
-                let idx = receiver_args.len() + method_index;
-                if idx >= total_params {
+                let param_index = receiver_args.len() + method_index;
+                if param_index >= total_params {
                     break;
                 }
                 let (is_const_param, is_value_param, is_machine_param) = method_type_params
@@ -1418,7 +1420,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     .copied()
                     .unwrap_or((false, false, false));
                 if is_value_param {
-                    satisfied_erased_const[idx] = true;
+                    satisfied_erased_const[param_index] = true;
                     continue;
                 }
                 if !is_machine_param
@@ -1426,17 +1428,17 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         .typed
                         .applied_call_argument(call_slot, method_index as u32)
                 {
-                    type_args[idx] = application.raw();
-                    satisfied_erased_const[idx] = is_const_param;
+                    type_args[param_index] = application.raw();
+                    satisfied_erased_const[param_index] = is_const_param;
                     continue;
                 }
                 if let Some(lit) = &static_arg.const_literal
-                    && let Some(val) = lit.value_u64()
+                    && let Some(literal_value) = lit.value_u64()
                 {
-                    if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
-                        type_args[idx] = const_ty;
+                    if let Some(const_ty) = find_interned_const_u64(context.typed, literal_value) {
+                        type_args[param_index] = const_ty;
                     }
-                    const_overrides.push((idx, val));
+                    const_overrides.push((param_index, literal_value));
                     continue;
                 }
                 if static_arg.type_reference.is_valid()
@@ -1445,10 +1447,10 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     if is_const_param
                         && let Some(row) = context.typed.type_pool.row(raw_ty)
                         && row.kind == typed_trees::side_table::TypeKind::GenericParam
-                        && let Some(val) = caller_const_overrides
+                        && let Some(const_value) = caller_const_overrides
                             .iter()
                             .find(|&&(ci, _)| ci == row.data_second as usize)
-                            .map(|&(_, v)| v)
+                            .map(|&(_, override_value)| override_value)
                             .or_else(|| {
                                 caller_spec_args
                                     .get(row.data_second as usize)
@@ -1456,10 +1458,11 @@ pub(super) fn register_specialized_generic_boundary_methods(
                                     .and_then(decode_caller_const)
                             })
                     {
-                        if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
-                            type_args[idx] = const_ty;
+                        if let Some(const_ty) = find_interned_const_u64(context.typed, const_value)
+                        {
+                            type_args[param_index] = const_ty;
                         }
-                        const_overrides.push((idx, val));
+                        const_overrides.push((param_index, const_value));
                         continue;
                     }
                     let concrete =
@@ -1468,18 +1471,18 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         context.typed.type_pool.kind(concrete),
                         Some(typed_trees::side_table::TypeKind::GenericParam)
                     ) {
-                        type_args[idx] = concrete.raw();
+                        type_args[param_index] = concrete.raw();
                         if let Some(raw_row) = context.typed.type_pool.row(raw_ty)
                             && raw_row.kind == typed_trees::side_table::TypeKind::GenericParam
                             && let Some(&forwarded) =
                                 caller_spec_arg_refs.get(raw_row.data_second as usize)
                             && forwarded.is_valid()
                         {
-                            type_arg_refs[idx] = unwrap_alias_ref(context, forwarded);
+                            type_arg_refs[param_index] = unwrap_alias_ref(context, forwarded);
                         } else {
                             let resolved_ref = unwrap_alias_ref(context, static_arg.type_reference);
                             if context.type_reference_has_constrained_descendant(resolved_ref) {
-                                type_arg_refs[idx] = resolved_ref;
+                                type_arg_refs[param_index] = resolved_ref;
                             }
                         }
                         continue;
@@ -1500,28 +1503,30 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         && (prepared_source::side_table::decode_spec_callable(caller_raw).is_some()
                             || (caller_raw & 0x4000_0000) != 0)
                     {
-                        type_args[idx] = caller_raw;
-                        satisfied_erased_const[idx] = true;
+                        type_args[param_index] = caller_raw;
+                        satisfied_erased_const[param_index] = true;
                         continue;
                     }
                     if is_const_param {
-                        if let Some(val) = caller_const_overrides
+                        if let Some(const_value) = caller_const_overrides
                             .iter()
                             .find(|&&(ci, _)| ci == caller_idx)
-                            .map(|&(_, v)| v)
+                            .map(|&(_, override_value)| override_value)
                             .or_else(|| decode_caller_const(caller_raw))
                         {
-                            if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
-                                type_args[idx] = const_ty;
+                            if let Some(const_ty) =
+                                find_interned_const_u64(context.typed, const_value)
+                            {
+                                type_args[param_index] = const_ty;
                             }
-                            const_overrides.push((idx, val));
+                            const_overrides.push((param_index, const_value));
                             continue;
                         }
                         if prepared_source::side_table::decode_spec_callable(caller_raw).is_some()
                             || (caller_raw & 0x4000_0000) != 0
                         {
-                            type_args[idx] = caller_raw;
-                            satisfied_erased_const[idx] = true;
+                            type_args[param_index] = caller_raw;
+                            satisfied_erased_const[param_index] = true;
                             continue;
                         }
                     } else if let Some(cid) = TypeId::new(caller_raw)
@@ -1530,11 +1535,11 @@ pub(super) fn register_specialized_generic_boundary_methods(
                             Some(typed_trees::side_table::TypeKind::GenericParam)
                         )
                     {
-                        type_args[idx] = cid.raw();
+                        type_args[param_index] = cid.raw();
                         if let Some(&forwarded) = caller_spec_arg_refs.get(caller_idx)
                             && forwarded.is_valid()
                         {
-                            type_arg_refs[idx] = unwrap_alias_ref(context, forwarded);
+                            type_arg_refs[param_index] = unwrap_alias_ref(context, forwarded);
                         }
                         continue;
                     }
@@ -1554,9 +1559,9 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         .symbol_type(symbol.zero_based_index() as u32)
                         .or_else(|| context.type_reference_type(resolved_ref))
                     {
-                        type_args[idx] = alias_ty.raw();
+                        type_args[param_index] = alias_ty.raw();
                         if context.type_reference_has_constrained_descendant(resolved_ref) {
-                            type_arg_refs[idx] = resolved_ref;
+                            type_arg_refs[param_index] = resolved_ref;
                         }
                         continue;
                     }
@@ -1578,7 +1583,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     if let Some(concrete) = declarations.next()
                         && declarations.next().is_none()
                     {
-                        type_args[idx] = concrete.raw();
+                        type_args[param_index] = concrete.raw();
                         continue;
                     }
                 }
@@ -1589,8 +1594,8 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     && let Some(argument) =
                         prepared_source::side_table::encode_spec_symbol(symbol.raw())
                 {
-                    type_args[idx] = argument;
-                    satisfied_erased_const[idx] = true;
+                    type_args[param_index] = argument;
+                    satisfied_erased_const[param_index] = true;
                 }
             }
 
@@ -1618,15 +1623,15 @@ pub(super) fn register_specialized_generic_boundary_methods(
                 };
                 match param_row.kind {
                     typed_trees::side_table::TypeKind::GenericParam => {
-                        let idx = param_row.data_second as usize;
-                        if idx < total_params
-                            && type_args[idx] == 0
+                        let param_index = param_row.data_second as usize;
+                        if param_index < total_params
+                            && type_args[param_index] == 0
                             && !matches!(
                                 context.typed.type_pool.kind(actual_ty),
                                 Some(typed_trees::side_table::TypeKind::GenericParam)
                             )
                         {
-                            type_args[idx] = actual_ty.raw();
+                            type_args[param_index] = actual_ty.raw();
                         }
                     }
                     typed_trees::side_table::TypeKind::Array => {
@@ -1638,9 +1643,9 @@ pub(super) fn register_specialized_generic_boundary_methods(
                                 && p_elem_row.kind
                                     == typed_trees::side_table::TypeKind::GenericParam
                             {
-                                let idx = p_elem_row.data_second as usize;
-                                if idx < total_params && type_args[idx] == 0 {
-                                    type_args[idx] = actual_row.data_first;
+                                let param_index = p_elem_row.data_second as usize;
+                                if param_index < total_params && type_args[param_index] == 0 {
+                                    type_args[param_index] = actual_row.data_first;
                                 }
                             }
                             if let typed_trees::side_table::FixedArrayExtent::ConstParameter {
@@ -1667,10 +1672,10 @@ pub(super) fn register_specialized_generic_boundary_methods(
             }
 
             // Fail closed: every generic parameter must be concretely resolved.
-            let all_resolved = (0..total_params).all(|idx| {
-                type_args[idx] != 0
-                    || const_overrides.iter().any(|&(ci, _)| ci == idx)
-                    || satisfied_erased_const[idx]
+            let all_resolved = (0..total_params).all(|param_index| {
+                type_args[param_index] != 0
+                    || const_overrides.iter().any(|&(ci, _)| ci == param_index)
+                    || satisfied_erased_const[param_index]
             });
             if !all_resolved {
                 continue;
@@ -1766,11 +1771,11 @@ pub(super) fn register_specialized_generic_boundary_methods(
                                 .type_references
                                 .constraints(*constraints)
                                 .len();
-                            for idx in 0..count {
+                            for constraint_index in 0..count {
                                 if let Some(domain_sym) = context.resolved.constraint_domain(
                                     context.dense_index,
                                     resolved_ref,
-                                    idx,
+                                    constraint_index,
                                 ) {
                                     domains.push(domain_sym.raw());
                                 }

@@ -218,79 +218,91 @@ impl TerminalCallableCatalog {
         if destination == actual {
             return false;
         }
-        let (Some(dst), Some(src)) = (self.contract(destination), self.contract(actual)) else {
+        let (Some(target_contract), Some(source_contract)) =
+            (self.contract(destination), self.contract(actual))
+        else {
             return false;
         };
-        if dst.requirement.is_some()
-            || (src.envelope.suspends && !dst.envelope.suspends)
-            || (src.envelope.blocks && !dst.envelope.blocks)
-            || src.scalar_parameters.len() != dst.scalar_parameters.len()
-            || src.structural_parameters.len() != dst.structural_parameters.len()
-            || !src.proof.requires.is_empty()
-            || !dst.proof.requires.is_empty()
-            || !src.proof.source_checked_requires.is_empty()
-            || !dst.proof.source_checked_requires.is_empty()
-            || !src.proof.ensures.is_empty()
-            || !dst.proof.ensures.is_empty()
-            || !src.proof.outcome_specific_ensures.is_empty()
-            || !dst.proof.outcome_specific_ensures.is_empty()
-            || !src.proof.membership_requires.is_empty()
-            || !dst.proof.membership_requires.is_empty()
-            || !src.proof.membership_ensures.is_empty()
-            || !dst.proof.membership_ensures.is_empty()
-            || !src.proof.entry_claims.is_empty()
-            || !dst.proof.entry_claims.is_empty()
-            || !src.proof.content_entry_claims.is_empty()
-            || !dst.proof.content_entry_claims.is_empty()
-            || !src.proof.erased_scalar_formals.is_empty()
-            || !dst.proof.erased_scalar_formals.is_empty()
-            || !src.proof.erased_proof_formals.is_empty()
-            || !dst.proof.erased_proof_formals.is_empty()
-            || src.parameter_order != dst.parameter_order
-            || src.result != dst.result
-            || src.proof_result != dst.proof_result
-            || src.proof.result_lifetimes != dst.proof.result_lifetimes
-            || !published_writes_widen(&dst.proof.published_writes, &src.proof.published_writes)
+        if target_contract.requirement.is_some()
+            || (source_contract.envelope.suspends && !target_contract.envelope.suspends)
+            || (source_contract.envelope.blocks && !target_contract.envelope.blocks)
+            || source_contract.scalar_parameters.len() != target_contract.scalar_parameters.len()
+            || source_contract.structural_parameters.len()
+                != target_contract.structural_parameters.len()
+            || !source_contract.proof.requires.is_empty()
+            || !target_contract.proof.requires.is_empty()
+            || !source_contract.proof.source_checked_requires.is_empty()
+            || !target_contract.proof.source_checked_requires.is_empty()
+            || !source_contract.proof.ensures.is_empty()
+            || !target_contract.proof.ensures.is_empty()
+            || !source_contract.proof.outcome_specific_ensures.is_empty()
+            || !target_contract.proof.outcome_specific_ensures.is_empty()
+            || !source_contract.proof.membership_requires.is_empty()
+            || !target_contract.proof.membership_requires.is_empty()
+            || !source_contract.proof.membership_ensures.is_empty()
+            || !target_contract.proof.membership_ensures.is_empty()
+            || !source_contract.proof.entry_claims.is_empty()
+            || !target_contract.proof.entry_claims.is_empty()
+            || !source_contract.proof.content_entry_claims.is_empty()
+            || !target_contract.proof.content_entry_claims.is_empty()
+            || !source_contract.proof.erased_scalar_formals.is_empty()
+            || !target_contract.proof.erased_scalar_formals.is_empty()
+            || !source_contract.proof.erased_proof_formals.is_empty()
+            || !target_contract.proof.erased_proof_formals.is_empty()
+            || source_contract.parameter_order != target_contract.parameter_order
+            || source_contract.result != target_contract.result
+            || source_contract.proof_result != target_contract.proof_result
+            || source_contract.proof.result_lifetimes != target_contract.proof.result_lifetimes
+            || !published_writes_widen(
+                &target_contract.proof.published_writes,
+                &source_contract.proof.published_writes,
+            )
             || (!matches!(
-                dst.envelope.termination,
+                target_contract.envelope.termination,
                 TerminalCallableTermination::NotGuaranteed
-            ) && (src.envelope.termination != dst.envelope.termination
-                || src.proof.termination_premises != dst.proof.termination_premises))
-            || src.proof.crash_routes != dst.proof.crash_routes
+            ) && (source_contract.envelope.termination != target_contract.envelope.termination
+                || source_contract.proof.termination_premises
+                    != target_contract.proof.termination_premises))
+            || source_contract.proof.crash_routes != target_contract.proof.crash_routes
         {
             return false;
         }
-        src.scalar_parameters
+        source_contract
+            .scalar_parameters
             .iter()
-            .zip(&dst.scalar_parameters)
-            .all(|(s, d)| s.value_type() == d.value_type())
-            && src
+            .zip(&target_contract.scalar_parameters)
+            .all(|(source_parameter, target_parameter)| {
+                source_parameter.value_type() == target_parameter.value_type()
+            })
+            && source_contract
                 .structural_parameters
                 .iter()
-                .zip(&dst.structural_parameters)
-                .all(|(s, d)| {
-                    s.position == d.position
-                        && s.structural_type == d.structural_type
-                        && s.multiplicity == d.multiplicity
-                        && s.access == d.access
-                        && s.qualifications == d.qualifications
-                        && s.projected_qualifications == d.projected_qualifications
-                        && s.additional_input_qualifications == d.additional_input_qualifications
+                .zip(&target_contract.structural_parameters)
+                .all(|(source_parameter, target_parameter)| {
+                    source_parameter.position == target_parameter.position
+                        && source_parameter.structural_type == target_parameter.structural_type
+                        && source_parameter.multiplicity == target_parameter.multiplicity
+                        && source_parameter.access == target_parameter.access
+                        && source_parameter.qualifications == target_parameter.qualifications
+                        && source_parameter.projected_qualifications
+                            == target_parameter.projected_qualifications
+                        && source_parameter.additional_input_qualifications
+                            == target_parameter.additional_input_qualifications
                 })
-            && src.entry_claim_paths == dst.entry_claim_paths
-            && src.result_claim_paths == dst.result_claim_paths
-            && src.result_reference_regions == dst.result_reference_regions
-            && src.evidence_contract == dst.evidence_contract
-            && src
+            && source_contract.entry_claim_paths == target_contract.entry_claim_paths
+            && source_contract.result_claim_paths == target_contract.result_claim_paths
+            && source_contract.result_reference_regions == target_contract.result_reference_regions
+            && source_contract.evidence_contract == target_contract.evidence_contract
+            && source_contract
                 .envelope
                 .service_reach
                 .iter()
-                .all(|service| dst.envelope.service_reach.contains(service))
-            && src
+                .all(|service| target_contract.envelope.service_reach.contains(service))
+            && source_contract
                 .envelope
                 .invocations
                 .iter()
-                .all(|invocation| dst.envelope.invocations.contains(invocation))
+                .all(|invocation| target_contract.envelope.invocations.contains(invocation))
     }
 }
 

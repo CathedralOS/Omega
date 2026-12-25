@@ -14,8 +14,8 @@ mod order_laws;
 pub(super) fn emit_order_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
+    core: IntegerCore,
 ) -> Option<IntegerOrderLaws> {
-    let g = group_laws::emit_group_laws(arena, declarations, c)?;
-    order_laws::emit_order_core_laws(arena, declarations, c, g)
+    let group_laws = group_laws::emit_group_laws(arena, declarations, core)?;
+    order_laws::emit_order_core_laws(arena, declarations, core, group_laws)
 }

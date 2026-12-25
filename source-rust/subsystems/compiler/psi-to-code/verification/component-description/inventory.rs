@@ -296,9 +296,9 @@ pub fn derive_component_inventory(
                 ..
             } = block.terminator
             {
-                let op = terminal_psi::RegisterOperation::PrivilegeExit(kind);
-                register_accesses.push((machine_control, op));
-                register_accesses.push((interrupt_control, op));
+                let operation = terminal_psi::RegisterOperation::PrivilegeExit(kind);
+                register_accesses.push((machine_control, operation));
+                register_accesses.push((interrupt_control, operation));
             }
         }
     }

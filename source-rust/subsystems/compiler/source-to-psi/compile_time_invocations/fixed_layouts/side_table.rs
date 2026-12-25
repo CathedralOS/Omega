@@ -157,7 +157,9 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
     if !layout_schema.cases.is_empty() {
         let placed = super::tagged::placement(layout_schema, &plan)?;
         let mut common_order: Vec<usize> = (0..layout_schema.fields.len()).collect();
-        common_order.sort_unstable_by_key(|&idx| layout_schema.fields[idx].declaration_position);
+        common_order.sort_unstable_by_key(|&field_index| {
+            layout_schema.fields[field_index].declaration_position
+        });
         let mut entries = Vec::with_capacity(common_order.len());
         for (decl_idx, &schema_idx) in common_order.iter().enumerate() {
             let source_field = &layout_schema.fields[schema_idx];
@@ -177,7 +179,8 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
         for case in &layout_schema.cases {
             let placed_case = &placed.cases[case.ordinal as usize];
             let mut payload_order: Vec<usize> = (0..case.fields.len()).collect();
-            payload_order.sort_unstable_by_key(|&idx| case.fields[idx].declaration_position);
+            payload_order
+                .sort_unstable_by_key(|&field_index| case.fields[field_index].declaration_position);
             let mut field_storages = Vec::with_capacity(payload_order.len());
             for (decl_idx, &schema_idx) in payload_order.iter().enumerate() {
                 let payload_field = &case.fields[schema_idx];
@@ -837,14 +840,14 @@ fn substitute_type_param(
     };
     if row.kind == TypeKind::GenericParam {
         let param_sym = row.data_first;
-        for (idx, param) in type_params.iter().enumerate() {
+        for (param_index, param) in type_params.iter().enumerate() {
             let matches_sym = context
                 .resolved
                 .parameter_symbol(param.name.source_span())
-                .map(|s| s.raw())
+                .map(|symbol| symbol.raw())
                 == Some(param_sym);
             if matches_sym
-                && let Some(&arg_raw) = type_args.get(idx)
+                && let Some(&arg_raw) = type_args.get(param_index)
                 && let Some(arg_ty) = TypeId::new(arg_raw)
             {
                 return arg_ty;
@@ -876,16 +879,18 @@ fn type_has_unresolved_generic_param(
             .arguments_slice(row.data_first, row.data_second)
             .iter()
             .any(|&arg| {
-                TypeId::new(arg)
-                    .is_some_and(|t| type_has_unresolved_generic_param(typed, t, depth + 1))
+                TypeId::new(arg).is_some_and(|arg_type| {
+                    type_has_unresolved_generic_param(typed, arg_type, depth + 1)
+                })
             }),
         TypeKind::GenericInstance => typed
             .type_pool
             .arguments_slice(row.data_second, row.data_third)
             .iter()
             .any(|&arg| {
-                TypeId::new(arg)
-                    .is_some_and(|t| type_has_unresolved_generic_param(typed, t, depth + 1))
+                TypeId::new(arg).is_some_and(|arg_type| {
+                    type_has_unresolved_generic_param(typed, arg_type, depth + 1)
+                })
             }),
         _ => false,
     }
@@ -1046,8 +1051,8 @@ fn validate_to_prepared_entry(
             let member_identity = layout_schema
                 .fields
                 .iter()
-                .find(|f| f.key == entry.key)
-                .and_then(|f| f.identity);
+                .find(|field| field.key == entry.key)
+                .and_then(|field| field.identity);
             layout_plans::LayoutFieldEntryReport {
                 field: entry.field_name.clone(),
                 member_identity,
@@ -1405,10 +1410,15 @@ fn types_equal_with_policy_subst(
         let matched = conformance_type_params
             .iter()
             .enumerate()
-            .find_map(|(idx, param)| {
+            .find_map(|(param_index, param)| {
                 let param_sym = resolved.parameter_symbol(param.name.source_span())?;
                 (param_sym.raw() == declared_row.data_first)
-                    .then(|| raw_policy_args.get(idx).copied().and_then(TypeId::new))
+                    .then(|| {
+                        raw_policy_args
+                            .get(param_index)
+                            .copied()
+                            .and_then(TypeId::new)
+                    })
                     .flatten()
             })
             .or_else(|| {

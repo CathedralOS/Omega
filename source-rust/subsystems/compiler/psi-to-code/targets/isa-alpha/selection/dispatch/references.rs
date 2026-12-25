@@ -13,7 +13,7 @@ impl Selector<'_> {
         self.primitive_locals
             .binary_search_by_key(&place, |&(slot, _)| slot)
             .ok()
-            .map(|pos| self.primitive_locals[pos].1)
+            .map(|position| self.primitive_locals[position].1)
     }
 
     pub(super) fn scalar_type_for_place(&self, place: PlaceId) -> Result<ClosedScalarType, String> {
@@ -28,7 +28,7 @@ impl Selector<'_> {
         };
         let decl = resolver
             .declaration(ty)
-            .map_err(|err| format!("unknown Alpha scalar type {ty:?}: {err:?}"))?;
+            .map_err(|error| format!("unknown Alpha scalar type {ty:?}: {error:?}"))?;
         let StructuralTypeShape::PrimitiveScalar(scalar) = decl.shape else {
             return Err(format!("Alpha place {place:?} is not a primitive scalar"));
         };
@@ -77,14 +77,16 @@ impl Selector<'_> {
                         return false;
                     };
                     let resolved = if decl.shape.sum_members().is_some() {
-                        resolve_sum_field(resolver, current_type, active_case.take(), |f| {
-                            f.identity == *identity
+                        resolve_sum_field(resolver, current_type, active_case.take(), |field| {
+                            field.identity == *identity
                         })
                     } else {
                         if active_case.is_some() {
                             return false;
                         }
-                        resolve_record_field(resolver, current_type, |f| f.identity == *identity)
+                        resolve_record_field(resolver, current_type, |field| {
+                            field.identity == *identity
+                        })
                     };
                     let Ok(resolved) = resolved else {
                         return false;
@@ -297,7 +299,7 @@ impl Selector<'_> {
                 .ok_or("missing structural contract for Alpha storage reference")?;
             let decl = resolver
                 .declaration(dest_ty)
-                .map_err(|err| format!("unknown Alpha storage reference type: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha storage reference type: {error:?}"))?;
             match decl.shape {
                 StructuralTypeShape::Reference { access, referent } => (access, referent),
                 StructuralTypeShape::Opaque
@@ -325,11 +327,11 @@ impl Selector<'_> {
                 "Alpha cannot establish a mutable storage reference from a shared borrow".into(),
             );
         }
-        if let Ok(idx) = self
+        if let Ok(type_index) = self
             .value_types
             .binary_search_by_key(&storage.byte_offset, |&(id, _)| id)
         {
-            let offset_type = self.value_types[idx].1;
+            let offset_type = self.value_types[type_index].1;
             if !matches!(
                 offset_type,
                 ClosedScalarType::Integer(integer)
@@ -366,7 +368,7 @@ impl Selector<'_> {
                 .ok_or("missing structural contract for Alpha scalar storage reference")?;
             let referent_decl = resolver
                 .declaration(referent)
-                .map_err(|err| format!("unknown Alpha storage referent type: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha storage referent type: {error:?}"))?;
             let stored = storage
                 .projection_scalar(&referent_decl.shape)
                 .ok_or("Alpha scalar storage reference missing stored scalar type")?;
@@ -426,7 +428,7 @@ impl Selector<'_> {
                 .ok_or("missing structural contract for Alpha EstablishAccessReference")?;
             let decl = resolver
                 .declaration(dest_ty)
-                .map_err(|err| format!("unknown Alpha access reference type: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha access reference type: {error:?}"))?;
             match decl.shape {
                 StructuralTypeShape::Reference { access, referent } => (access, referent),
                 StructuralTypeShape::Opaque
@@ -468,8 +470,8 @@ impl Selector<'_> {
                         .resolver
                         .as_ref()
                         .ok_or("missing structural contract for Alpha resident access reference")?;
-                    let owner_decl = resolver.declaration(backing.owner).map_err(|err| {
-                        format!("unknown Alpha resident access owner type: {err:?}")
+                    let owner_decl = resolver.declaration(backing.owner).map_err(|error| {
+                        format!("unknown Alpha resident access owner type: {error:?}")
                     })?;
                     let StructuralTypeShape::Record { fields, .. } = &owner_decl.shape else {
                         return Err("Alpha resident access owner must be a record".into());
@@ -490,8 +492,8 @@ impl Selector<'_> {
                         .resolver
                         .as_ref()
                         .ok_or("missing structural contract for Alpha resident scalar reference")?;
-                    let referent_decl = resolver.declaration(referent).map_err(|err| {
-                        format!("unknown Alpha resident scalar referent type: {err:?}")
+                    let referent_decl = resolver.declaration(referent).map_err(|error| {
+                        format!("unknown Alpha resident scalar referent type: {error:?}")
                     })?;
                     let StructuralTypeShape::PrimitiveScalar(scalar) = referent_decl.shape else {
                         return Err(
@@ -536,7 +538,7 @@ impl Selector<'_> {
             .ok_or("missing structural contract for Alpha UpgradeMutability")?;
         let decl = resolver
             .declaration(dest_ty)
-            .map_err(|err| format!("unknown Alpha UpgradeMutability type: {err:?}"))?;
+            .map_err(|error| format!("unknown Alpha UpgradeMutability type: {error:?}"))?;
         if matches!(
             decl.shape,
             StructuralTypeShape::ElementView { .. }
@@ -579,7 +581,7 @@ impl Selector<'_> {
                 .ok_or("missing structural contract for Alpha BorrowAt")?;
             let decl = resolver
                 .declaration(dest_ty)
-                .map_err(|err| format!("unknown Alpha BorrowAt type: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha BorrowAt type: {error:?}"))?;
             let StructuralTypeShape::Reference { referent, .. } = decl.shape else {
                 return Err(format!(
                     "Alpha BorrowAt expected reference type {dest_ty:?}"
@@ -587,7 +589,7 @@ impl Selector<'_> {
             };
             let ref_decl = resolver
                 .declaration(referent)
-                .map_err(|err| format!("unknown Alpha BorrowAt referent: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha BorrowAt referent: {error:?}"))?;
             let StructuralTypeShape::PrimitiveScalar(scalar) = ref_decl.shape else {
                 return Err("Alpha scalar BorrowAt referent is not a primitive scalar".into());
             };
@@ -621,7 +623,7 @@ impl Selector<'_> {
         if let Some(resolver) = self.resolver.as_ref() {
             let declaration = resolver
                 .declaration(result_type)
-                .map_err(|err| format!("unknown Alpha activation claim type: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha activation claim type: {error:?}"))?;
             let StructuralTypeShape::Sum { cases } = &declaration.shape else {
                 return Err("Alpha activation claim result is not a sum type".into());
             };
@@ -641,11 +643,11 @@ impl Selector<'_> {
         {
             return Err("Alpha activation claim layout does not match fixed two-case ABI".into());
         }
-        if let Ok(idx) = self
+        if let Ok(type_index) = self
             .value_types
             .binary_search_by_key(&committed, |&(id, _)| id)
         {
-            let committed_type = self.value_types[idx].1;
+            let committed_type = self.value_types[type_index].1;
             if !matches!(
                 committed_type,
                 ClosedScalarType::Integer(integer)

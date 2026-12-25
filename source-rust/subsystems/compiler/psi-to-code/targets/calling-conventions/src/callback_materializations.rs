@@ -165,11 +165,11 @@ pub(crate) fn validate_callback_materializations(
     }
     let mut sorted_demands: Vec<&NativeCallbackDemand> = context.demands.iter().collect();
     if sorted_demands.len() > 1 {
-        if !sorted_demands.is_sorted_by(|a, b| {
-            native_place_key(&a.destination) <= native_place_key(&b.destination)
+        if !sorted_demands.is_sorted_by(|left, right| {
+            native_place_key(&left.destination) <= native_place_key(&right.destination)
         }) {
-            sorted_demands.sort_unstable_by(|a, b| {
-                native_place_key(&a.destination).cmp(&native_place_key(&b.destination))
+            sorted_demands.sort_unstable_by(|left, right| {
+                native_place_key(&left.destination).cmp(&native_place_key(&right.destination))
             });
         }
         if sorted_demands
@@ -205,14 +205,14 @@ pub(crate) fn validate_callback_materializations(
         let demand_pos = match sorted_demands
             .binary_search_by(|entry| native_place_key(&entry.destination).cmp(&row_key))
         {
-            Ok(pos) => {
-                if seen_demands[pos] {
+            Ok(demand_index) => {
+                if seen_demands[demand_index] {
                     return Err(PlanDiagnostic(
                         "callback materializations overlap one native destination".into(),
                     ));
                 }
-                seen_demands[pos] = true;
-                pos
+                seen_demands[demand_index] = true;
+                demand_index
             }
             Err(_) => {
                 if rows[..index]

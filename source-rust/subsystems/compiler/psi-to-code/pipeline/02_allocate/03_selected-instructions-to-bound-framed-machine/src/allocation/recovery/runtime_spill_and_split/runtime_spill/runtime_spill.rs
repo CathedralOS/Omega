@@ -130,10 +130,10 @@ pub(crate) fn is_scalar_float_scratch_def(
         SelectedInstructionKind::PackedCopy128Reg => inst
             .operands
             .first()
-            .and_then(|op| function.virtual_register(op.virtual_register))
-            .is_some_and(|src| {
+            .and_then(|operand| function.virtual_register(operand.virtual_register))
+            .is_some_and(|source| {
                 matches!(
-                    src.scalar_type,
+                    source.scalar_type,
                     semantic_vocabulary::ScalarType::IeeeFloat(_)
                 )
             }),
@@ -547,8 +547,8 @@ mod tests {
                 .views
                 .iter()
                 .filter_map(|&vid| physical.view(vid))
-                .filter(|v| v.allocatable)
-                .flat_map(|v| v.units.iter().copied())
+                .filter(|view| view.allocatable)
+                .flat_map(|view| view.units.iter().copied())
                 .collect();
             all_units.sort_unstable();
             all_units.dedup();

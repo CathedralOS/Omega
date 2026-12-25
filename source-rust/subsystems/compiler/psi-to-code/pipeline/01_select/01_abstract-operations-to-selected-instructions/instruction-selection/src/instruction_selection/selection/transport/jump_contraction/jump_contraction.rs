@@ -89,10 +89,18 @@ impl CopySpec {
 
     fn supports(&self, class: RegisterClassId) -> bool {
         class == self.copy_i64_class
-            || self.copy_float64.is_some_and(|(_, c)| c == class)
-            || self.copy_128.is_some_and(|(_, c)| c == class)
-            || self.copy_256.is_some_and(|(_, c)| c == class)
-            || self.copy_512.is_some_and(|(_, c)| c == class)
+            || self
+                .copy_float64
+                .is_some_and(|(_, reg_class)| reg_class == class)
+            || self
+                .copy_128
+                .is_some_and(|(_, reg_class)| reg_class == class)
+            || self
+                .copy_256
+                .is_some_and(|(_, reg_class)| reg_class == class)
+            || self
+                .copy_512
+                .is_some_and(|(_, reg_class)| reg_class == class)
     }
 
     fn kind_and_key(
@@ -174,8 +182,8 @@ fn prune_unreachable_blocks(
     scratch.id_to_pos.clear();
     scratch.id_to_pos.resize(max_block_id + 1, usize::MAX);
     let id_to_pos = &mut scratch.id_to_pos;
-    for (pos, block) in function.blocks.iter().enumerate() {
-        id_to_pos[block.id.0 as usize] = pos;
+    for (block_pos, block) in function.blocks.iter().enumerate() {
+        id_to_pos[block.id.0 as usize] = block_pos;
     }
     let Some(&entry_pos) = id_to_pos.get(function.entry_block.0 as usize) else {
         return (false, max_block_id);
@@ -191,16 +199,16 @@ fn prune_unreachable_blocks(
     reachable[entry_pos] = true;
     worklist.push(entry_pos);
     let mut reachable_count = 1usize;
-    while let Some(pos) = worklist.pop() {
-        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[pos].terminator) {
-            let dst = id_to_pos
+    while let Some(block_pos) = worklist.pop() {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[block_pos].terminator) {
+            let dest_pos = id_to_pos
                 .get(succ.block.0 as usize)
                 .copied()
                 .unwrap_or(usize::MAX);
-            if dst != usize::MAX && !reachable[dst] {
-                reachable[dst] = true;
+            if dest_pos != usize::MAX && !reachable[dest_pos] {
+                reachable[dest_pos] = true;
                 reachable_count += 1;
-                worklist.push(dst);
+                worklist.push(dest_pos);
             }
         }
     }
@@ -221,14 +229,14 @@ fn prune_unreachable_blocks(
     scratch.removed.clear();
     scratch.removed.resize(function.blocks.len(), false);
     let removed = &mut scratch.removed;
-    for (pos, block) in function.blocks.iter().enumerate() {
-        if reachable[pos] {
+    for (block_pos, block) in function.blocks.iter().enumerate() {
+        if reachable[block_pos] {
             live_blocks[block.id.0 as usize] = true;
             for inst in selected_instructions::compaction::block_instructions(block) {
                 live_insts[inst.id.0 as usize] = true;
             }
         } else {
-            removed[pos] = true;
+            removed[block_pos] = true;
         }
     }
     remove_blocks(&mut function.blocks, removed);
@@ -390,9 +398,9 @@ fn contract_inner(
             scratch.has_mem_access.resize(max_inst_id, false);
             let mut has_block_owner = false;
             for access in &function.memory_accesses {
-                let idx = access.instruction.0 as usize;
-                if idx < scratch.has_mem_access.len() {
-                    scratch.has_mem_access[idx] = true;
+                let inst_index = access.instruction.0 as usize;
+                if inst_index < scratch.has_mem_access.len() {
+                    scratch.has_mem_access[inst_index] = true;
                     if matches!(access.origin, SelectedMemoryAccessOrigin::Block(_)) {
                         has_block_owner = true;
                     }
@@ -402,11 +410,11 @@ fn contract_inner(
                 scratch.block_access_owner.clear();
                 scratch.block_access_owner.resize(max_inst_id, None);
                 for access in &function.memory_accesses {
-                    let idx = access.instruction.0 as usize;
-                    if idx < scratch.block_access_owner.len()
+                    let inst_index = access.instruction.0 as usize;
+                    if inst_index < scratch.block_access_owner.len()
                         && let SelectedMemoryAccessOrigin::Block(owner) = access.origin
                     {
-                        scratch.block_access_owner[idx] = Some(owner);
+                        scratch.block_access_owner[inst_index] = Some(owner);
                     }
                 }
             } else {
@@ -423,9 +431,9 @@ fn contract_inner(
             .has_boundary_settlement
             .resize(max_block_id + 1, false);
         for settlement in &function.boundary_settlements {
-            let idx = settlement.block.0 as usize;
-            if idx < scratch.has_boundary_settlement.len() {
-                scratch.has_boundary_settlement[idx] = true;
+            let block_index = settlement.block.0 as usize;
+            if block_index < scratch.has_boundary_settlement.len() {
+                scratch.has_boundary_settlement[block_index] = true;
             }
         }
     }
@@ -473,35 +481,35 @@ fn contract_inner(
                 fallthrough_claimed.fill(false);
             }
             tables_clean = false;
-            for (pos, block) in function.blocks.iter().enumerate() {
-                if !removed[pos] {
-                    id_to_pos[block.id.0 as usize] = pos;
+            for (block_pos, block) in function.blocks.iter().enumerate() {
+                if !removed[block_pos] {
+                    id_to_pos[block.id.0 as usize] = block_pos;
                 }
             }
-            for (pos, block) in function.blocks.iter().enumerate() {
-                if removed[pos] {
+            for (block_pos, block) in function.blocks.iter().enumerate() {
+                if removed[block_pos] {
                     continue;
                 }
                 let succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator);
                 for succ in &succs {
-                    let dst = id_to_pos
+                    let dest_pos = id_to_pos
                         .get(succ.block.0 as usize)
                         .copied()
                         .unwrap_or(usize::MAX);
-                    if dst != usize::MAX {
-                        pred_counts[dst] = pred_counts[dst].saturating_add(1);
+                    if dest_pos != usize::MAX {
+                        pred_counts[dest_pos] = pred_counts[dest_pos].saturating_add(1);
                     }
                 }
                 if is_conditional_branch(&block.terminator)
                     && let Some(ft) = succs.get(1)
                 {
-                    let dst = id_to_pos
+                    let dest_pos = id_to_pos
                         .get(ft.block.0 as usize)
                         .copied()
                         .unwrap_or(usize::MAX);
-                    if dst != usize::MAX {
-                        fallthrough_next[pos] = dst as u32;
-                        fallthrough_claimed[dst] = true;
+                    if dest_pos != usize::MAX {
+                        fallthrough_next[block_pos] = dest_pos as u32;
+                        fallthrough_claimed[dest_pos] = true;
                     }
                 }
             }
@@ -535,9 +543,9 @@ fn contract_inner(
                         a_pos += 1;
                         continue;
                     }
-                    let a = &function.blocks[a_pos];
+                    let first_block = &function.blocks[a_pos];
                     if matches!(
-                        a.origin,
+                        first_block.origin,
                         SelectedBlockOrigin::EdgeTransfer { .. }
                             | SelectedBlockOrigin::CaseDispatch { .. }
                     ) {
@@ -549,9 +557,9 @@ fn contract_inner(
 
                     // Check conditional branches targeting an empty `EdgeTransfer` block
                     // (for example after constant-boolean join threading removes `MaterializeI64`).
-                    if is_conditional_branch(&a.terminator) {
+                    if is_conditional_branch(&first_block.terminator) {
                         for (succ_idx, a_succ) in
-                            crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&a.terminator).iter().enumerate()
+                            crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&first_block.terminator).iter().enumerate()
                         {
                             if a_succ.role != SelectedSuccessorRole::Semantic
                                 || has_live_value_bindings(a_succ)
@@ -642,7 +650,7 @@ fn contract_inner(
                     } else if let SelectedTerminator::Jump {
                         instruction: a_jump,
                         successor: a_succ,
-                    } = &a.terminator
+                    } = &first_block.terminator
                         && jump_instruction_is_plain(a_jump, has_mem_access)
                         && !has_live_structural_bindings(a_succ)
                         && a_succ.structural_case.is_none()
@@ -662,7 +670,7 @@ fn contract_inner(
                                 ) {
                                     if can_fold_target(
                                         function,
-                                        a,
+                                        first_block,
                                         next,
                                         a_jump,
                                         a_succ,
@@ -697,7 +705,7 @@ fn contract_inner(
                                         .copied()
                                         .unwrap_or(usize::MAX);
                                     if b_pos != usize::MAX && b_pos != next_pos {
-                                        let b = &function.blocks[b_pos];
+                                        let second_block = &function.blocks[b_pos];
                                         // If `E` is completely empty and carries no live bindings, bypass `E`
                                         // directly to `B` even when `B` has multiple predecessors.
                                         let e_has_live_bindings = has_live_value_bindings(e_succ);
@@ -708,7 +716,10 @@ fn contract_inner(
                                         if next.instructions.is_empty()
                                             && !e_has_live_bindings
                                             && !e_has_settlement
-                                            && matches!(b.origin, SelectedBlockOrigin::Source(_))
+                                            && matches!(
+                                                second_block.origin,
+                                                SelectedBlockOrigin::Source(_)
+                                            )
                                             && bypass_empty_edge_work_ok(
                                                 a_jump, a_succ, e_jump, e_succ,
                                             )
@@ -718,17 +729,17 @@ fn contract_inner(
                                                 e_pos: next_pos,
                                             });
                                         } else if b_pos != a_pos
-                                            && b.id != function.entry_block
+                                            && second_block.id != function.entry_block
                                             && pred_counts[b_pos] == 1
                                             && matches!(
-                                                b.origin,
+                                                second_block.origin,
                                                 SelectedBlockOrigin::Source(_)
                                                     | SelectedBlockOrigin::Operation { .. }
                                             )
                                             && can_fold_target(
                                                 function,
-                                                a,
-                                                b,
+                                                first_block,
+                                                second_block,
                                                 e_jump,
                                                 e_succ,
                                                 Some((next, a_jump, a_succ)),
@@ -1170,7 +1181,7 @@ fn contract_inner(
         }
     }
 
-    if removed.iter().any(|&r| r) {
+    if removed.iter().any(|&is_removed| is_removed) {
         remove_blocks(&mut function.blocks, removed);
     }
     // `thread_boolean_joins` can retarget an `EdgeTransfer` block onto a
@@ -1367,17 +1378,16 @@ fn block_has_terminator_settlement(
         return false;
     }
     let inst_len = block.instructions.len();
-    function
-        .boundary_settlements
-        .iter()
-        .any(|s| s.block == block.id && (s.instruction_index as usize) >= inst_len)
+    function.boundary_settlements.iter().any(|settlement| {
+        settlement.block == block.id && (settlement.instruction_index as usize) >= inst_len
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn can_fold_target(
     function: &SelectedFunction,
-    a: &selected_instructions::SelectedBlock,
-    b: &selected_instructions::SelectedBlock,
+    first_block: &selected_instructions::SelectedBlock,
+    second_block: &selected_instructions::SelectedBlock,
     jump_to_b: &SelectedInstruction,
     edge_to_b: &selected_instructions::SelectedSuccessor,
     via_edge: Option<(
@@ -1393,20 +1403,20 @@ fn can_fold_target(
     bound_params: &mut Vec<VirtualRegisterId>,
 ) -> bool {
     if matches!(
-        b.terminator,
+        second_block.terminator,
         SelectedTerminator::OperationTrap { .. }
             | SelectedTerminator::OperationInvokeNoNormal { .. }
     ) {
         return false;
     }
-    if block_has_terminator_settlement(function, a, has_boundary_settlement)
-        || via_edge.is_some_and(|(e, _, _)| {
-            block_has_terminator_settlement(function, e, has_boundary_settlement)
+    if block_has_terminator_settlement(function, first_block, has_boundary_settlement)
+        || via_edge.is_some_and(|(edge, _, _)| {
+            block_has_terminator_settlement(function, edge, has_boundary_settlement)
         })
     {
         return false;
     }
-    if matches!(b.terminator, SelectedTerminator::TailCall { .. })
+    if matches!(second_block.terminator, SelectedTerminator::TailCall { .. })
         && (!jump_to_b.provenance.operations.is_empty()
             || via_edge.is_some_and(|(_, e_jump, _)| !e_jump.provenance.operations.is_empty()))
     {
@@ -1415,9 +1425,9 @@ fn can_fold_target(
 
     // Preserve `OperationContinuation` ownership and `SelectedMemoryAccessOrigin::Block`
     // correspondence (`established_views`) when crossing source-block boundaries.
-    let a_source = a.source_block();
-    if b.source_block() != a_source {
-        if crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&b.terminator).iter().any(|next| {
+    let a_source = first_block.source_block();
+    if second_block.source_block() != a_source {
+        if crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&second_block.terminator).iter().any(|next| {
             matches!(
                 next.role,
                 SelectedSuccessorRole::OperationContinuation { .. }
@@ -1425,7 +1435,7 @@ fn can_fold_target(
         }) {
             return false;
         }
-        if b.instructions.iter().any(|inst| {
+        if second_block.instructions.iter().any(|inst| {
             block_access_owner
                 .get(inst.id.0 as usize)
                 .copied()
@@ -1434,7 +1444,7 @@ fn can_fold_target(
         }) {
             return false;
         }
-        let b_term_id = terminator_instruction(&b.terminator).id.0 as usize;
+        let b_term_id = terminator_instruction(&second_block.terminator).id.0 as usize;
         if block_access_owner
             .get(b_term_id)
             .copied()
@@ -1444,8 +1454,8 @@ fn can_fold_target(
             return false;
         }
     }
-    if let Some((e, _, _)) = via_edge
-        && e.instructions.iter().any(|inst| {
+    if let Some((edge, _, _)) = via_edge
+        && edge.instructions.iter().any(|inst| {
             block_access_owner
                 .get(inst.id.0 as usize)
                 .copied()
@@ -1491,7 +1501,7 @@ fn can_fold_target(
     }
 
     // Every `BlockParameter` of `B` must be bound by this single incoming edge.
-    let b_idx = b.id.0 as usize;
+    let b_idx = second_block.id.0 as usize;
     let b_params = if b_idx + 1 < block_param_offsets.len() {
         let start = block_param_offsets[b_idx] as usize;
         let end = block_param_offsets[b_idx + 1] as usize;
@@ -1534,7 +1544,9 @@ fn can_fold_target(
                 || !a_jump.provenance.values.is_empty()
                 || a_jump.provenance.has_any_obligations()
         });
-    if has_merged_provenance && !has_live_binding && !terminator_accepts_merged_edges(&b.terminator)
+    if has_merged_provenance
+        && !has_live_binding
+        && !terminator_accepts_merged_edges(&second_block.terminator)
     {
         return false;
     }
@@ -1569,7 +1581,7 @@ fn can_fold_target(
                 return false;
             }
         } else {
-            let host_prov = b
+            let host_prov = second_block
                 .instructions
                 .first()
                 .filter(|inst| {
@@ -1582,7 +1594,7 @@ fn can_fold_target(
                     )
                 })
                 .map_or_else(
-                    || &terminator_instruction(&b.terminator).provenance,
+                    || &terminator_instruction(&second_block.terminator).provenance,
                     |inst| &inst.provenance,
                 );
             let mut merged = host_prov.clone();
@@ -1693,7 +1705,10 @@ fn merge_work_settlements(
     extra: impl IntoIterator<Item = operation_evidence::provenance::WorkSettlement>,
 ) {
     for item in extra {
-        if let Some(existing) = target.iter_mut().find(|w| w.site == item.site) {
+        if let Some(existing) = target
+            .iter_mut()
+            .find(|work_item| work_item.site == item.site)
+        {
             existing.units = existing.units.saturating_add(item.units);
         } else {
             target.push(item);

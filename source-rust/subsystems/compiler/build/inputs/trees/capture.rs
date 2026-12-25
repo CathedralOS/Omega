@@ -318,7 +318,7 @@ pub(crate) fn same_file_observation(left: &Metadata, right: &Metadata) -> bool {
         && left.same_identity(right)
         && left.len() == right.len()
         && left.file_attributes() == right.file_attributes()
-        && matches!((left.modified(), right.modified()), (Ok(a), Ok(b)) if a == b)
+        && matches!((left.modified(), right.modified()), (Ok(left_time), Ok(right_time)) if left_time == right_time)
 }
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn same_file_observation(_left: &std::fs::Metadata, _right: &std::fs::Metadata) -> bool {

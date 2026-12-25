@@ -179,7 +179,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
             updated_source: Arc::<str>::from(updated.as_str()),
             edit_deltas: edits
                 .iter()
-                .map(|e| (e.span.start, e.span.end, e.replacement.len()))
+                .map(|edit| (edit.span.start, edit.span.end, edit.replacement.len()))
                 .collect(),
         })
         .collect();

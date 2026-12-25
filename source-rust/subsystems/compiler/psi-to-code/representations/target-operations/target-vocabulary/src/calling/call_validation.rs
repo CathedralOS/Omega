@@ -215,9 +215,9 @@ fn source_claims_unique(
         return true;
     }
     if claim_sources.len() <= 8 {
-        for i in 0..claim_sources.len() {
-            let claim = claim_sources[i].claim;
-            if claim_sources[i + 1..]
+        for claim_index in 0..claim_sources.len() {
+            let claim = claim_sources[claim_index].claim;
+            if claim_sources[claim_index + 1..]
                 .iter()
                 .any(|other| other.claim == claim)
             {

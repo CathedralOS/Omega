@@ -494,8 +494,8 @@ pub(crate) fn match_signed_offset_pair_op(word: u32) -> Option<PairMemOp> {
 
 /// Match 64-bit non-flag-setting `add xd, xn, #imm12` or `sub xd, xn, #imm12` (unshifted).
 pub(crate) fn match_add_sub_imm64(word: u32) -> Option<AddSubImm> {
-    let op = word & 0xffc0_0000;
-    let is_sub = match op {
+    let opcode = word & 0xffc0_0000;
+    let is_sub = match opcode {
         0x9100_0000 => false,
         0xd100_0000 => true,
         _ => return None,
@@ -626,25 +626,25 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
 
 /// Decode a 32-bit AArch64 instruction against a specific `MicroarchModel`.
 pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> DecodedInsn {
-    if let Some(op) = match_single_mem_op(word) {
-        let rt_mask = if op.class.is_gpr() {
-            gpr_or_zr(op.rt)
+    if let Some(mem_op) = match_single_mem_op(word) {
+        let rt_mask = if mem_op.class.is_gpr() {
+            gpr_or_zr(mem_op.rt)
         } else {
-            simd_reg(op.rt)
+            simd_reg(mem_op.rt)
         };
-        let rn_mask = gpr_or_sp(op.rn);
+        let rn_mask = gpr_or_sp(mem_op.rn);
         let loc = MemLoc::BaseOffset {
-            base: op.rn as u8,
-            offset: op.offset,
-            size: op.class.size_bytes(),
+            base: mem_op.rn as u8,
+            offset: mem_op.offset,
+            size: mem_op.class.size_bytes(),
         };
-        let class = match (op.is_load, op.class.is_gpr()) {
+        let class = match (mem_op.is_load, mem_op.class.is_gpr()) {
             (true, true) => InstructionSchedulingClass::ScalarLoad,
             (true, false) => InstructionSchedulingClass::VecLoad,
             (false, true) => InstructionSchedulingClass::ScalarStore,
             (false, false) => InstructionSchedulingClass::VecStore,
         };
-        return if op.is_load {
+        return if mem_op.is_load {
             DecodedInsn::memory_classed(rn_mask, rt_mask, MemAccess::Load(loc), class, model)
         } else {
             DecodedInsn::memory_classed(rn_mask | rt_mask, 0, MemAccess::Store(loc), class, model)
@@ -719,25 +719,25 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
     }
 
     // Signed-offset ldp/stp.
-    if let Some(op) = match_signed_offset_pair_op(word) {
-        let rt_mask = if op.class.is_gpr() {
-            gpr_or_zr(op.rt1) | gpr_or_zr(op.rt2)
+    if let Some(mem_op) = match_signed_offset_pair_op(word) {
+        let rt_mask = if mem_op.class.is_gpr() {
+            gpr_or_zr(mem_op.rt1) | gpr_or_zr(mem_op.rt2)
         } else {
-            simd_reg(op.rt1) | simd_reg(op.rt2)
+            simd_reg(mem_op.rt1) | simd_reg(mem_op.rt2)
         };
-        let rn_mask = gpr_or_sp(op.rn);
+        let rn_mask = gpr_or_sp(mem_op.rn);
         let loc = MemLoc::BaseOffset {
-            base: op.rn as u8,
-            offset: op.offset,
-            size: (op.class.stride_bytes() * 2) as u8,
+            base: mem_op.rn as u8,
+            offset: mem_op.offset,
+            size: (mem_op.class.stride_bytes() * 2) as u8,
         };
-        let class = match (op.is_load, op.class.is_gpr()) {
+        let class = match (mem_op.is_load, mem_op.class.is_gpr()) {
             (true, true) => InstructionSchedulingClass::ScalarLoad,
             (true, false) => InstructionSchedulingClass::VecLoad,
             (false, true) => InstructionSchedulingClass::ScalarStore,
             (false, false) => InstructionSchedulingClass::VecStore,
         };
-        return if op.is_load {
+        return if mem_op.is_load {
             DecodedInsn::memory_classed(rn_mask, rt_mask, MemAccess::Load(loc), class, model)
         } else {
             DecodedInsn::memory_classed(rn_mask | rt_mask, 0, MemAccess::Store(loc), class, model)

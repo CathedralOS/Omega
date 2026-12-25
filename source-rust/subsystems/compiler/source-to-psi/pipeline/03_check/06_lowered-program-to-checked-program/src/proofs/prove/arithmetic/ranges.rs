@@ -153,8 +153,12 @@ impl Prover<'_> {
                 for guard in guards {
                     proofs.push(self.prove_direct_subgoal(&guard).ok()?);
                 }
-                let premises =
-                    Proposition::Conjunction(proofs.iter().map(|p| p.conclusion.clone()).collect());
+                let premises = Proposition::Conjunction(
+                    proofs
+                        .iter()
+                        .map(|proof| proof.conclusion.clone())
+                        .collect(),
+                );
                 let image = map_integer_affine_bound(form, &premises).ok()?;
                 Some((
                     image,
@@ -248,15 +252,15 @@ impl Prover<'_> {
             let mut candidates = BoundFactCursor::default();
             while let Some(index) = self.bound_facts().next(*id, &mut candidates) {
                 let relation = self.facts[index].proposition();
-                let (Proposition::LessThan(a, b)
-                | Proposition::LessOrEqual(a, b)
-                | Proposition::Equal(a, b)) = relation
+                let (Proposition::LessThan(bound_left, bound_right)
+                | Proposition::LessOrEqual(bound_left, bound_right)
+                | Proposition::Equal(bound_left, bound_right)) = relation
                 else {
                     continue;
                 };
-                if a.scalar_type() == left.scalar_type()
-                    && same_input(a)
-                    && same_input(b)
+                if bound_left.scalar_type() == left.scalar_type()
+                    && same_input(bound_left)
+                    && same_input(bound_right)
                     && !guards.contains(&relation)
                 {
                     if guards.len() == proof_admission::MAX_GUARDED_WORD_GUARDS {
@@ -279,7 +283,7 @@ impl Prover<'_> {
             _ => Proposition::Conjunction(
                 indices
                     .iter()
-                    .map(|&i| self.facts[i].proposition().clone())
+                    .map(|&fact_index| self.facts[fact_index].proposition().clone())
                     .collect(),
             ),
         };
@@ -289,7 +293,7 @@ impl Prover<'_> {
         })?;
         let mut proofs = indices
             .into_iter()
-            .map(|i| self.facts[i].proof_arc(&self.facts));
+            .map(|fact_index| self.facts[fact_index].proof_arc(&self.facts));
         let premise = if matches!(premise, Proposition::Conjunction(_)) {
             Arc::new(node(
                 premise,
@@ -592,9 +596,11 @@ impl Prover<'_> {
             IntegerSign::Signed => {
                 let nonneg = match dividend {
                     ScalarTerm::Integer {
-                        value: semantic_vocabulary::IntegerValue::Signed(v),
+                        value: semantic_vocabulary::IntegerValue::Signed(signed_value),
                         ..
-                    } if *v >= 0 => primitive(Proposition::Truth, PrimitiveJudgment::Truth),
+                    } if *signed_value >= 0 => {
+                        primitive(Proposition::Truth, PrimitiveJudgment::Truth)
+                    }
                     ScalarTerm::DeclarationApplication { .. }
                     | ScalarTerm::Application { .. }
                     | ScalarTerm::StructuralRead { .. }
@@ -2605,15 +2611,15 @@ impl Prover<'_> {
             for (fact_index, fact) in self.facts.iter().enumerate() {
                 let prop = fact.proposition();
                 let prem_div = match prop {
-                    Proposition::IntegerMathEqual(l, r) => {
-                        let rem = if is_zero_math(r) {
-                            l
-                        } else if is_zero_math(l) {
-                            r
+                    Proposition::IntegerMathEqual(left_term, right_term) => {
+                        let remainder_term = if is_zero_math(right_term) {
+                            left_term
+                        } else if is_zero_math(left_term) {
+                            right_term
                         } else {
                             continue;
                         };
-                        let IntegerMathTerm::Remainder(d_term, m_term) = rem else {
+                        let IntegerMathTerm::Remainder(d_term, m_term) = remainder_term else {
                             continue;
                         };
                         if d_term.as_ref() != &math_var {
@@ -2621,14 +2627,16 @@ impl Prover<'_> {
                         }
                         closed_math_big(m_term)
                     }
-                    Proposition::Equal(l, r) => {
-                        let is_zero_scalar = |s: &ScalarTerm| {
-                            s.integer_big().is_some_and(|(_, value)| value.is_zero())
+                    Proposition::Equal(left_term, right_term) => {
+                        let is_zero_scalar = |scalar: &ScalarTerm| {
+                            scalar
+                                .integer_big()
+                                .is_some_and(|(_, value)| value.is_zero())
                         };
-                        let rem = if is_zero_scalar(r) {
-                            l
-                        } else if is_zero_scalar(l) {
-                            r
+                        let remainder_term = if is_zero_scalar(right_term) {
+                            left_term
+                        } else if is_zero_scalar(left_term) {
+                            right_term
                         } else {
                             continue;
                         };
@@ -2636,7 +2644,7 @@ impl Prover<'_> {
                             scalar_type,
                             left: d_term,
                             right: m_term,
-                        } = rem
+                        } = remainder_term
                         else {
                             continue;
                         };
@@ -2675,7 +2683,7 @@ impl Prover<'_> {
                     && !prem_d.is_zero()
                     && prem_d
                         .div_rem(&divisor_big)
-                        .is_some_and(|(_, rem)| rem.is_zero())
+                        .is_some_and(|(_, remainder)| remainder.is_zero())
                 {
                     found_divisible = Some(fact_index);
                     break;
@@ -2697,11 +2705,11 @@ impl Prover<'_> {
                     continue;
                 }
                 match fact.proposition() {
-                    Proposition::IntegerMathEqual(l, r) => {
-                        let other = if l == &math_var && r != &math_var {
-                            r
-                        } else if r == &math_var && l != &math_var {
-                            l
+                    Proposition::IntegerMathEqual(left_term, right_term) => {
+                        let other = if left_term == &math_var && right_term != &math_var {
+                            right_term
+                        } else if right_term == &math_var && left_term != &math_var {
+                            left_term
                         } else {
                             continue;
                         };
@@ -2721,11 +2729,11 @@ impl Prover<'_> {
                             }
                         }
                     }
-                    Proposition::Equal(l, r) => {
-                        let other = if l == &scalar_var && r != &scalar_var {
-                            r
-                        } else if r == &scalar_var && l != &scalar_var {
-                            l
+                    Proposition::Equal(left_term, right_term) => {
+                        let other = if left_term == &scalar_var && right_term != &scalar_var {
+                            right_term
+                        } else if right_term == &scalar_var && left_term != &scalar_var {
+                            left_term
                         } else {
                             continue;
                         };

@@ -123,8 +123,8 @@ impl AliasIndex {
             Arc::make_mut(&mut self.indirect).push(location.clone());
             return;
         }
-        if let Err(pos) = self.indirect.binary_search(location) {
-            Arc::make_mut(&mut self.indirect).insert(pos, location.clone());
+        if let Err(insert_index) = self.indirect.binary_search(location) {
+            Arc::make_mut(&mut self.indirect).insert(insert_index, location.clone());
         }
     }
 
@@ -432,8 +432,8 @@ impl Slots {
             Arc::make_mut(&mut self.unknown_projected_roots).push(root);
             return;
         }
-        if let Err(pos) = self.unknown_projected_roots.binary_search(&root) {
-            Arc::make_mut(&mut self.unknown_projected_roots).insert(pos, root);
+        if let Err(insert_index) = self.unknown_projected_roots.binary_search(&root) {
+            Arc::make_mut(&mut self.unknown_projected_roots).insert(insert_index, root);
         }
     }
 

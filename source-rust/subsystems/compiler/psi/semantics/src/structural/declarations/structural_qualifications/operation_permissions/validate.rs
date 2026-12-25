@@ -151,7 +151,7 @@ pub(super) fn closed_callers(
         .machines
         .iter()
         .flat_map(|machine| machine.operations())
-        .filter_map(|op| match op.kind {
+        .filter_map(|operation| match operation.kind {
             OperationKind::MachineAddress { machine } => Some(machine),
             _ => None,
         });
@@ -182,7 +182,7 @@ pub(super) fn closed_callers(
     let has_dynamic_call = module.machines.iter().any(|machine| {
         machine
             .operations()
-            .any(|op| matches!(op.kind, OperationKind::CallMachine { .. }))
+            .any(|operation| matches!(operation.kind, OperationKind::CallMachine { .. }))
     });
     if !has_dynamic_call {
         let analyses = rows.analyses().ok()?;
@@ -211,8 +211,8 @@ pub(super) fn closed_callers(
             block_queue.push(entry_index);
             while let Some(block_idx) = block_queue.pop() {
                 let block = &machine.blocks[block_idx];
-                for op in &block.operations {
-                    if let Some(call) = op.module_invocation() {
+                for operation in &block.operations {
+                    if let Some(call) = operation.module_invocation() {
                         let callee_slot = machine_slots.slot(call.callee)?;
                         if !visited[callee_slot] {
                             visited[callee_slot] = true;
@@ -491,7 +491,7 @@ pub(super) fn validate_collecting(
         private_helpers.sort_unstable();
         private_helpers.dedup();
     }
-    let mut ctx = PermissionsContext {
+    let mut context = PermissionsContext {
         shared_callers: (0..256).map(|_| std::cell::RefCell::default()).collect(),
         unrestricted: UnrestrictedBranches::new(module.machines.len()),
         module,
@@ -509,7 +509,7 @@ pub(super) fn validate_collecting(
     let applications = std::cell::OnceCell::new();
     for caller in &by_id {
         for (position, call) in caller.known_invocations() {
-            let original = ctx.original_call(caller.id, *position, call.owner);
+            let original = context.original_call(caller.id, *position, call.owner);
             // A public result is described by its requirement, but a selected
             // call still executes one concrete body on these actual arguments.
             let selected = original
@@ -555,24 +555,24 @@ pub(super) fn validate_collecting(
                     .map_err(|detail| failure(caller.id, detail))?;
                     Ok(Some(PublicRequirement::Checked(public.id)))
                 });
-                ctx.incoming.push((
+                context.incoming.push((
                     callee,
                     caller.id,
                     *position,
                     call.owner,
                     IncomingAccess::Direct(invocation, call.actual_inputs()),
                 ));
-            } else if let Some(op) = ctx
+            } else if let Some(call_operation) = context
                 .block(caller.id, position.0)?
                 .operations
                 .get(position.1 as usize)
-                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
-                && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
+                && call.owner == terminal_psi::InvocationOwner::Operation(call_operation.id)
+                && let OperationKind::BoundaryCall { boundary, .. } = &call_operation.kind
                 && let Some(bodies) =
-                    boundary_accesses::routed_bodies(&ctx.routed_providers, *boundary)
+                    boundary_accesses::routed_bodies(&context.routed_providers, *boundary)
             {
                 for &(_, callee) in bodies {
-                    ctx.incoming.push((
+                    context.incoming.push((
                         callee,
                         caller.id,
                         *position,
@@ -602,7 +602,7 @@ pub(super) fn validate_collecting(
                         failure(caller.id, "preparation has no retained stack contents")
                     })?
                     .1;
-                ctx.incoming.push((
+                context.incoming.push((
                     worker,
                     caller.id,
                     *position,
@@ -613,17 +613,17 @@ pub(super) fn validate_collecting(
         }
     }
     if let Some(live) = &live {
-        ctx.incoming.retain(|(callee, caller, ..)| {
+        context.incoming.retain(|(callee, caller, ..)| {
             sorted_index_by_u64_id(live, callee.get(), |row| row.get()).is_none()
                 || sorted_index_by_u64_id(live, caller.get(), |row| row.get()).is_some()
         });
-    } else if !ctx.private_helpers.is_empty() {
+    } else if !context.private_helpers.is_empty() {
         // A private helper folded into an enclosing SCC can leave an uncalled
         // body whose stale calls would otherwise look like unauthorized callers
         // of the SCC entry (both in package mode and in entry/witness closures
         // when `closed_callers` returns `None`). Keep only private helpers
         // reachable from an entry, provider, callback, or separately callable root.
-        let mut edges: Vec<(MachineId, MachineId)> = ctx
+        let mut edges: Vec<(MachineId, MachineId)> = context
             .incoming
             .iter()
             .map(|&(callee, caller, ..)| (caller, callee))
@@ -646,7 +646,7 @@ pub(super) fn validate_collecting(
         let mut reachable_machines = vec![false; machine_ids.len()];
         let mut worklist: Vec<MachineId> = Vec::new();
         for machine in &module.machines {
-            if sorted_index_by_u64_id(&ctx.private_helpers, machine.id.get(), |row| row.get())
+            if sorted_index_by_u64_id(&context.private_helpers, machine.id.get(), |row| row.get())
                 .is_none()
                 && let Some(machine_index) =
                     sorted_index_by_u64_id(&machine_ids, machine.id.get(), |row| row.get())
@@ -668,22 +668,25 @@ pub(super) fn validate_collecting(
                 }
             }
         }
-        ctx.incoming.retain(|(_, caller, ..)| {
-            sorted_index_by_u64_id(&ctx.private_helpers, caller.get(), |row| row.get()).is_none()
+        context.incoming.retain(|(_, caller, ..)| {
+            sorted_index_by_u64_id(&context.private_helpers, caller.get(), |row| row.get())
+                .is_none()
                 || sorted_index_by_u64_id(&machine_ids, caller.get(), |row| row.get())
                     .is_some_and(|machine_index| reachable_machines[machine_index])
         });
         roots.retain(|id| {
-            sorted_index_by_u64_id(&ctx.private_helpers, id.get(), |row| row.get()).is_none()
+            sorted_index_by_u64_id(&context.private_helpers, id.get(), |row| row.get()).is_none()
                 || sorted_index_by_u64_id(&machine_ids, id.get(), |row| row.get())
                     .is_some_and(|machine_index| reachable_machines[machine_index])
         });
     }
-    if !ctx
+    if !context
         .incoming
         .is_sorted_by_key(|row| (row.0, row.1, row.2, row.3))
     {
-        ctx.incoming.sort_by_key(|row| (row.0, row.1, row.2, row.3));
+        context
+            .incoming
+            .sort_by_key(|row| (row.0, row.1, row.2, row.3));
     }
     // A dependency used only to recover the worker's eventual result is not
     // an executing helper. Charge the worker's own accesses only when stepped.
@@ -716,17 +719,17 @@ pub(super) fn validate_collecting(
                             .all(|param| boundary_accesses::non_address_scalar(param.scalar_type))
                 )
         };
-    let mut checked_declarations = vec![false; ctx.declarations.len()];
+    let mut checked_declarations = vec![false; context.declarations.len()];
     let mut checked_missing: Vec<MachineId> = Vec::new();
     let mut work = Vec::new();
     while let Some(identity) = roots.pop() {
-        match ctx.declaration(identity) {
+        match context.declaration(identity) {
             Ok(declaration_index) => {
                 if checked_declarations[declaration_index] {
                     continue;
                 }
                 checked_declarations[declaration_index] = true;
-                if ctx.declarations[declaration_index].0.blocks.is_empty() {
+                if context.declarations[declaration_index].0.blocks.is_empty() {
                     continue;
                 }
             }
@@ -739,7 +742,7 @@ pub(super) fn validate_collecting(
             }
         }
         work.push(Ok(identity));
-        let Ok(machine) = ctx.descriptor(identity) else {
+        let Ok(machine) = context.descriptor(identity) else {
             continue;
         };
         for (position, call) in machine.known_invocations() {
@@ -751,7 +754,7 @@ pub(super) fn validate_collecting(
                 if passes_storage_or_handle(callee, call) {
                     roots.push(callee);
                 }
-            } else if let Ok(source) = ctx.original_call(identity, *position, call.owner)
+            } else if let Ok(source) = context.original_call(identity, *position, call.owner)
                 && source.required_contract.is_some()
                 && passes_storage_or_handle(source.callee, call)
             {
@@ -759,13 +762,14 @@ pub(super) fn validate_collecting(
             }
         }
     }
-    ctx.unrestricted.parameters = BareParameters::new(&ctx);
-    let ctx = &ctx;
+    context.unrestricted.parameters = BareParameters::new(&context);
+    let context = &context;
     #[cfg(feature = "publication-profile")]
     drop(setup);
     let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
-    let new_permissions = || Permissions::new(ctx, new_analysis().with_permission_states(&states));
+    let new_permissions =
+        || Permissions::new(context, new_analysis().with_permission_states(&states));
     {
         let mut permissions = new_permissions();
         for entry in work {

@@ -942,10 +942,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let (owner_name, sig_handle) = &matches[0];
         let sig = syntax.items.state_signature(*sig_handle);
         let params = syntax.items.state_parameters(sig.parameters);
-        let Some((decl_pos, &param_handle)) = params
-            .iter()
-            .enumerate()
-            .find(|(_, p)| syntax.items.state_parameter(**p).name.as_str(syntax) == param_name)
+        let Some((decl_pos, &param_handle)) =
+            params.iter().enumerate().find(|(_, param_handle)| {
+                syntax
+                    .items
+                    .state_parameter(**param_handle)
+                    .name
+                    .as_str(syntax)
+                    == param_name
+            })
         else {
             return Err(reject_kind());
         };
@@ -1085,7 +1090,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let subject_members = self.context.syntax.items.data_members(subject_def.members);
         if subject_members
             .iter()
-            .any(|m| matches!(m, syntax_trees::item::DataMember::Variant(_)))
+            .any(|member| matches!(member, syntax_trees::item::DataMember::Variant(_)))
         {
             return Err(refuse(
                 self.machine_id,
@@ -1715,7 +1720,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         operand.result,
                         Some(ValueType::Record(rec_id, _, _))
                             if matches!(
-                                self.context.records.get(rec_id).map(|r| &r.shape),
+                                self.context.records.get(rec_id).map(|record| &record.shape),
                                 Some(
                                     StorageShape::Reference { .. }
                                         | StorageShape::ByteSequence(_)
@@ -1764,7 +1769,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let resolved_result = match raw_result {
             ValueType::Record(rec_id, _, _)
                 if matches!(
-                    self.context.records.get(rec_id).map(|r| &r.shape),
+                    self.context.records.get(rec_id).map(|record| &record.shape),
                     Some(
                         StorageShape::Reference { .. }
                             | StorageShape::ByteSequence(_)
@@ -2221,10 +2226,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
                     return Ok(None);
                 };
-                let val = lower_resident(self, arg_handles[0])?;
+                let stored_value = lower_resident(self, arg_handles[0])?;
                 (
                     terminal_psi::AtomicAccessEvent::Store { value: 0, ordering },
-                    vec![val],
+                    vec![stored_value],
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
                     None,
                 )
@@ -2236,10 +2241,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
                     return Ok(None);
                 };
-                let val = lower_resident(self, arg_handles[0])?;
+                let swapped_value = lower_resident(self, arg_handles[0])?;
                 (
                     terminal_psi::AtomicAccessEvent::Swap { value: 0, ordering },
-                    vec![val],
+                    vec![swapped_value],
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
                     Some(resident_ty),
                 )
@@ -2255,15 +2260,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
                     return Ok(None);
                 };
-                let mut val = self.lower_expression(arg_handles[0])?;
+                let mut operand_value = self.lower_expression(arg_handles[0])?;
                 let operand_type = ValueType::plain(cell.scalar_type());
-                if val.result != Some(operand_type) {
-                    self.coerce_literal_expression(arg_handles[0], &mut val, operand_type);
+                if operand_value.result != Some(operand_type) {
+                    self.coerce_literal_expression(
+                        arg_handles[0],
+                        &mut operand_value,
+                        operand_type,
+                    );
                 }
-                if val.result != Some(operand_type) {
+                if operand_value.result != Some(operand_type) {
                     return Err(crate::reject(
                         self.machine_id,
-                        val.source,
+                        operand_value.source,
                         "atomic update needs a bare carrier operand",
                     ));
                 }
@@ -2280,7 +2289,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         operand: 0,
                         ordering,
                     },
-                    vec![val],
+                    vec![operand_value],
                     language_core::atomic::AtomicExpressionResultCustody::Scalar,
                     Some(resident_ty),
                 )
@@ -2544,8 +2553,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 return Ok(None);
             };
-            let kind = if let Some(val) = compact {
-                ExpressionKind::Integer(val)
+            let kind = if let Some(bound_value) = compact {
+                ExpressionKind::Integer(bound_value)
             } else {
                 let Some(big) = big else {
                     return Ok(None);

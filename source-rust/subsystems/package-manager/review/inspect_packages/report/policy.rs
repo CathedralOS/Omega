@@ -542,8 +542,8 @@ pub(super) fn unsafe_authority(
                 }
             }
             write!(output, " along ")?;
-            for (i, call) in path.calls.iter().enumerate() {
-                if i != 0 {
+            for (call_index, call) in path.calls.iter().enumerate() {
+                if call_index != 0 {
                     write!(output, " -> ")?;
                 }
                 write!(output, "{}", names.name(call))?;

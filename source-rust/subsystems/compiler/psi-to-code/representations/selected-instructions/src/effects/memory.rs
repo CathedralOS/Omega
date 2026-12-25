@@ -9,32 +9,32 @@ use register_model::RegisterViewId;
 const MAX_ENCODED_MEMORY_EFFECT_BYTES: usize = 16;
 
 trait Field: Sized {
-    fn write_to(self, buf: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize);
+    fn write_to(self, buffer: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize);
 }
 
 impl Field for u16 {
-    fn write_to(self, buf: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
-        buf[*len..*len + 2].copy_from_slice(&self.to_le_bytes());
+    fn write_to(self, buffer: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
+        buffer[*len..*len + 2].copy_from_slice(&self.to_le_bytes());
         *len += 2;
     }
 }
 
 impl Field for u32 {
-    fn write_to(self, buf: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
-        buf[*len..*len + 4].copy_from_slice(&self.to_le_bytes());
+    fn write_to(self, buffer: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
+        buffer[*len..*len + 4].copy_from_slice(&self.to_le_bytes());
         *len += 4;
     }
 }
 
 impl Field for RegisterViewId {
-    fn write_to(self, buf: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
-        self.0.write_to(buf, len);
+    fn write_to(self, buffer: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
+        self.0.write_to(buffer, len);
     }
 }
 
 impl Field for AtomicForm {
-    fn write_to(self, buf: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
-        buf[*len] = self.ordinal();
+    fn write_to(self, buffer: &mut [u8; MAX_ENCODED_MEMORY_EFFECT_BYTES], len: &mut usize) {
+        buffer[*len] = self.ordinal();
         *len += 1;
     }
 }
@@ -52,15 +52,15 @@ macro_rules! memory_effects {
 
         impl MachineEncodedMemoryEffect {
             pub(super) fn encode(self, bytes: &mut (impl MachineIdentityBytes + ?Sized)) {
-                let mut buf = [0u8; MAX_ENCODED_MEMORY_EFFECT_BYTES];
+                let mut buffer = [0u8; MAX_ENCODED_MEMORY_EFFECT_BYTES];
                 let mut len = 1usize;
                 match self {
                     $(Self::$effect $( { $($field),+ } )? => {
-                        buf[0] = $tag;
-                        $($( $field.write_to(&mut buf, &mut len); )+)?
+                        buffer[0] = $tag;
+                        $($( $field.write_to(&mut buffer, &mut len); )+)?
                     },)+
                 }
-                bytes.identity_bytes(&buf[..len]);
+                bytes.identity_bytes(&buffer[..len]);
             }
         }
     };

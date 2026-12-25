@@ -475,30 +475,30 @@ fn component_indices_into(
         let mut found: Option<(usize, &RuntimeComponent)> = None;
         if let Some(indexed) = component_index {
             let key = (provision.boundary, *candidate, *application_commitment);
-            let lo = indexed.partition_point(|row| row.0 < key);
-            for &(row_key, idx) in &indexed[lo..] {
+            let start = indexed.partition_point(|row| row.0 < key);
+            for &(row_key, product_index) in &indexed[start..] {
                 if row_key != key {
                     break;
                 }
-                let component = products[idx];
+                let component = products[product_index];
                 if matches_component(component) {
                     if found.is_some() {
                         return Err(
                             "component runtime roster ambiguously duplicates an admitted independent native call",
                         );
                     }
-                    found = Some((idx, component));
+                    found = Some((product_index, component));
                 }
             }
         } else {
-            for (idx, &component) in products.iter().enumerate() {
+            for (product_index, &component) in products.iter().enumerate() {
                 if matches_component(component) {
                     if found.is_some() {
                         return Err(
                             "component runtime roster ambiguously duplicates an admitted independent native call",
                         );
                     }
-                    found = Some((idx, component));
+                    found = Some((product_index, component));
                 }
             }
         }

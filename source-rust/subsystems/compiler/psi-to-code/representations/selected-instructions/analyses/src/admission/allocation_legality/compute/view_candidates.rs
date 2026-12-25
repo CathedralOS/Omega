@@ -316,7 +316,9 @@ impl<'a> CandidateViews<'a> {
             match slot {
                 CellCandidates::AllBaseViews => false,
                 CellCandidates::SingleBlock(stored_block, _) => *stored_block != block,
-                CellCandidates::PerBlock(bucket) => !bucket.iter().any(|(b, _)| *b == block),
+                CellCandidates::PerBlock(bucket) => {
+                    !bucket.iter().any(|(entry_block, _)| *entry_block == block)
+                }
                 CellCandidates::Unknown => unreachable!(),
             }
         };
@@ -352,7 +354,7 @@ impl<'a> CandidateViews<'a> {
             CellCandidates::SingleBlock(_, stored_views) => Ok(stored_views),
             CellCandidates::PerBlock(bucket) => Ok(&bucket
                 .iter()
-                .find(|(b, _)| *b == block)
+                .find(|(entry_block, _)| *entry_block == block)
                 .expect("inserted cell candidate")
                 .1),
             CellCandidates::Unknown => unreachable!(),
@@ -372,8 +374,8 @@ impl<'a> CandidateViews<'a> {
         } else {
             &mut self.mask_views
         };
-        if let Some(pos) = table.iter().rposition(|(mask, _)| *mask == active_mask) {
-            return &table[pos].1;
+        if let Some(entry_position) = table.iter().rposition(|(mask, _)| *mask == active_mask) {
+            return &table[entry_position].1;
         }
         let masks = self
             .base
@@ -460,8 +462,11 @@ fn fill_merged_read_runs(
         } else if mask == last_mask {
             Arc::clone(&last_views)
         } else {
-            let resolved = if let Some(pos) = mask_views.iter().position(|(m, _)| *m == mask) {
-                Arc::clone(&mask_views[pos].1)
+            let resolved = if let Some(entry_position) = mask_views
+                .iter()
+                .position(|(entry_mask, _)| *entry_mask == mask)
+            {
+                Arc::clone(&mask_views[entry_position].1)
             } else {
                 let filtered: Arc<[RegisterViewId]> = base
                     .views
@@ -502,8 +507,11 @@ fn resolve_mask_views(
     mask: RegisterMask,
     mask_views: &mut Vec<(RegisterMask, Arc<[RegisterViewId]>)>,
 ) -> Arc<[RegisterViewId]> {
-    if let Some(pos) = mask_views.iter().position(|(m, _)| *m == mask) {
-        return Arc::clone(&mask_views[pos].1);
+    if let Some(entry_position) = mask_views
+        .iter()
+        .position(|(entry_mask, _)| *entry_mask == mask)
+    {
+        return Arc::clone(&mask_views[entry_position].1);
     }
     let masks = base
         .masks
@@ -531,8 +539,8 @@ fn fill_disjoint_cell_masks(
         return false;
     }
     let mut prev_end = LiveRangePoint(0);
-    for (idx, domain) in domains.iter().enumerate() {
-        if domain.start >= domain.end || (idx > 0 && domain.start < prev_end) {
+    for (domain_index, domain) in domains.iter().enumerate() {
+        if domain.start >= domain.end || (domain_index > 0 && domain.start < prev_end) {
             return false;
         }
         prev_end = domain.end;
@@ -576,7 +584,7 @@ fn fill_disjoint_cell_masks(
                 cell_masks.clear();
                 return false;
             }
-            let lo = bound_cursor + 1;
+            let low = bound_cursor + 1;
             let mut end_cursor = bound_cursor;
             while end_cursor < boundaries.len() && boundaries[end_cursor] < fragment.end {
                 end_cursor += 1;
@@ -585,8 +593,8 @@ fn fill_disjoint_cell_masks(
                 cell_masks.clear();
                 return false;
             }
-            let hi = end_cursor + 1;
-            for slot in &mut cell_masks[lo..hi] {
+            let high = end_cursor + 1;
+            for slot in &mut cell_masks[low..high] {
                 *slot |= mask;
             }
             bound_cursor = end_cursor;

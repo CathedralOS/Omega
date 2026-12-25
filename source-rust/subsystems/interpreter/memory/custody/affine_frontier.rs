@@ -107,12 +107,12 @@ pub(crate) fn remove_affine_root(
     place: PlaceId,
 ) -> bool {
     let entries = frontier.as_slice();
-    let pos = place_lower_bound(entries, place);
+    let entry_index = place_lower_bound(entries, place);
     if entries
-        .get(pos)
+        .get(entry_index)
         .is_some_and(|entry| entry.place == place && entry.path.is_empty())
     {
-        frontier.remove_at(pos);
+        frontier.remove_at(entry_index);
         return true;
     }
     false

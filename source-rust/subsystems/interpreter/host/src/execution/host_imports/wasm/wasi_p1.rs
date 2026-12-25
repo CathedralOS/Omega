@@ -112,7 +112,9 @@ impl WasiP1Op {
             Self::FdClose => {
                 let fd = scalar_i32(args, 0)?;
                 match u32::try_from(fd) {
-                    Ok(u) => fs::fd_close(state, u).err().unwrap_or(WASI_ESUCCESS),
+                    Ok(descriptor) => fs::fd_close(state, descriptor)
+                        .err()
+                        .unwrap_or(WASI_ESUCCESS),
                     Err(_) => WASI_EBADF,
                 }
             }
@@ -120,7 +122,7 @@ impl WasiP1Op {
                 let fd = scalar_i32(args, 0)?;
                 let data_only = matches!(self, Self::FdDatasync);
                 match u32::try_from(fd) {
-                    Ok(u) => fs::fd_sync(state, u, data_only)
+                    Ok(descriptor) => fs::fd_sync(state, descriptor, data_only)
                         .err()
                         .unwrap_or(WASI_ESUCCESS),
                     Err(_) => WASI_EBADF,
@@ -128,11 +130,11 @@ impl WasiP1Op {
             }
             Self::FdFilestatGet => {
                 let fd = scalar_i32(args, 0)?;
-                let buf = scalar_u32(args, 1)?;
+                let buffer_ptr = scalar_u32(args, 1)?;
                 match u32::try_from(fd) {
-                    Ok(u) => match fs::fd_stat(state, u) {
-                        Ok(st) => write_filestat(state, guest_memory, buf, st)?,
-                        Err(e) => e,
+                    Ok(descriptor) => match fs::fd_stat(state, descriptor) {
+                        Ok(st) => write_filestat(state, guest_memory, buffer_ptr, st)?,
+                        Err(errno) => errno,
                     },
                     Err(_) => WASI_EBADF,
                 }
@@ -141,7 +143,7 @@ impl WasiP1Op {
                 let fd = scalar_i32(args, 0)?;
                 let size = scalar_u64(args, 1)?;
                 match u32::try_from(fd) {
-                    Ok(u) => fs::fd_set_size(state, u, size)
+                    Ok(descriptor) => fs::fd_set_size(state, descriptor, size)
                         .err()
                         .unwrap_or(WASI_ESUCCESS),
                     Err(_) => WASI_EBADF,
@@ -159,7 +161,7 @@ impl WasiP1Op {
                     return i32_result(WASI_EINVAL);
                 }
                 match u32::try_from(fd) {
-                    Ok(u) => fs::fd_set_times(state, u, atim, mtim, fst_flags)
+                    Ok(descriptor) => fs::fd_set_times(state, descriptor, atim, mtim, fst_flags)
                         .err()
                         .unwrap_or(WASI_ESUCCESS),
                     Err(_) => WASI_EBADF,
@@ -172,18 +174,18 @@ impl WasiP1Op {
                 let flags = scalar_i32(args, 1)?;
                 let path_ptr = scalar_u32(args, 2)?;
                 let path_len = scalar_u32(args, 3)?;
-                let buf = scalar_u32(args, 4)?;
+                let buffer_ptr = scalar_u32(args, 4)?;
                 match (
                     u32::try_from(dir_fd),
                     read_guest_utf8(state, guest_memory, path_ptr, path_len),
                 ) {
                     (Ok(dfd), Ok(path)) => match fs::path_stat(state, dfd, &path, (flags & 1) != 0)
                     {
-                        Ok(st) => write_filestat(state, guest_memory, buf, st)?,
-                        Err(e) => e,
+                        Ok(st) => write_filestat(state, guest_memory, buffer_ptr, st)?,
+                        Err(errno) => errno,
                     },
                     (Err(_), _) => WASI_EBADF,
-                    (_, Err(e)) => e,
+                    (_, Err(errno)) => errno,
                 }
             }
             Self::PathCreateDirectory => {
@@ -198,7 +200,7 @@ impl WasiP1Op {
                         .err()
                         .unwrap_or(WASI_ESUCCESS),
                     (Err(_), _) => WASI_EBADF,
-                    (_, Err(e)) => e,
+                    (_, Err(errno)) => errno,
                 }
             }
             Self::PathUnlinkFile => {
@@ -213,7 +215,7 @@ impl WasiP1Op {
                         .err()
                         .unwrap_or(WASI_ESUCCESS),
                     (Err(_), _) => WASI_EBADF,
-                    (_, Err(e)) => e,
+                    (_, Err(errno)) => errno,
                 }
             }
             Self::PathRemoveDirectory => {
@@ -228,7 +230,7 @@ impl WasiP1Op {
                         .err()
                         .unwrap_or(WASI_ESUCCESS),
                     (Err(_), _) => WASI_EBADF,
-                    (_, Err(e)) => e,
+                    (_, Err(errno)) => errno,
                 }
             }
             Self::PathRename => {
@@ -244,13 +246,13 @@ impl WasiP1Op {
                     read_guest_utf8(state, guest_memory, old_ptr, old_len),
                     read_guest_utf8(state, guest_memory, new_ptr, new_len),
                 ) {
-                    (Ok(ofd), Ok(nfd), Ok(op), Ok(np)) => {
-                        fs::path_rename(state, ofd, &op, nfd, &np)
+                    (Ok(ofd), Ok(nfd), Ok(old_path), Ok(new_path)) => {
+                        fs::path_rename(state, ofd, &old_path, nfd, &new_path)
                             .err()
                             .unwrap_or(WASI_ESUCCESS)
                     }
                     (Err(_), _, _, _) | (_, Err(_), _, _) => WASI_EBADF,
-                    (_, _, Err(e), _) | (_, _, _, Err(e)) => e,
+                    (_, _, Err(errno), _) | (_, _, _, Err(errno)) => errno,
                 }
             }
             Self::PathSymlink => {
@@ -264,18 +266,20 @@ impl WasiP1Op {
                     read_guest_utf8(state, guest_memory, old_ptr, old_len),
                     read_guest_utf8(state, guest_memory, new_ptr, new_len),
                 ) {
-                    (Ok(dfd), Ok(op), Ok(np)) => fs::path_symlink(state, &op, dfd, &np)
-                        .err()
-                        .unwrap_or(WASI_ESUCCESS),
+                    (Ok(dfd), Ok(old_path), Ok(new_path)) => {
+                        fs::path_symlink(state, &old_path, dfd, &new_path)
+                            .err()
+                            .unwrap_or(WASI_ESUCCESS)
+                    }
                     (Err(_), _, _) => WASI_EBADF,
-                    (_, Err(e), _) | (_, _, Err(e)) => e,
+                    (_, Err(errno), _) | (_, _, Err(errno)) => errno,
                 }
             }
             Self::PathReadlink => {
                 let dir_fd = scalar_i32(args, 0)?;
                 let path_ptr = scalar_u32(args, 1)?;
                 let path_len = scalar_u32(args, 2)?;
-                let buf = scalar_u32(args, 3)?;
+                let buffer_ptr = scalar_u32(args, 3)?;
                 let buf_len = scalar_u32(args, 4)?;
                 let bufused = scalar_u32(args, 5)?;
                 match (
@@ -284,18 +288,26 @@ impl WasiP1Op {
                 ) {
                     (Ok(dfd), Ok(path)) => {
                         let bounded_len = (buf_len as usize).min(MAXIMUM_WASI_READLINK_BYTES);
-                        let mut tmp = vec![0u8; bounded_len];
-                        match fs::path_readlink(state, dfd, &path, &mut tmp) {
-                            Ok(n) => {
-                                state.write_guest(guest_memory, u64::from(buf), &tmp[..n])?;
-                                state.write_u32(guest_memory, u64::from(bufused), n as u32)?;
+                        let mut readlink_buffer = vec![0u8; bounded_len];
+                        match fs::path_readlink(state, dfd, &path, &mut readlink_buffer) {
+                            Ok(bytes_read) => {
+                                state.write_guest(
+                                    guest_memory,
+                                    u64::from(buffer_ptr),
+                                    &readlink_buffer[..bytes_read],
+                                )?;
+                                state.write_u32(
+                                    guest_memory,
+                                    u64::from(bufused),
+                                    bytes_read as u32,
+                                )?;
                                 WASI_ESUCCESS
                             }
-                            Err(e) => e,
+                            Err(errno) => errno,
                         }
                     }
                     (Err(_), _) => WASI_EBADF,
-                    (_, Err(e)) => e,
+                    (_, Err(errno)) => errno,
                 }
             }
             Self::PathLink => {
@@ -312,13 +324,13 @@ impl WasiP1Op {
                     read_guest_utf8(state, guest_memory, old_ptr, old_len),
                     read_guest_utf8(state, guest_memory, new_ptr, new_len),
                 ) {
-                    (Ok(ofd), Ok(nfd), Ok(op), Ok(np)) => {
-                        fs::path_link(state, ofd, &op, nfd, &np, (old_flags & 1) != 0)
+                    (Ok(ofd), Ok(nfd), Ok(old_path), Ok(new_path)) => {
+                        fs::path_link(state, ofd, &old_path, nfd, &new_path, (old_flags & 1) != 0)
                             .err()
                             .unwrap_or(WASI_ESUCCESS)
                     }
                     (Err(_), _, _, _) | (_, Err(_), _, _) => WASI_EBADF,
-                    (_, _, Err(e), _) | (_, _, _, Err(e)) => e,
+                    (_, _, Err(errno), _) | (_, _, _, Err(errno)) => errno,
                 }
             }
             Self::ArgsSizesGet => {
@@ -396,8 +408,8 @@ impl WasiP1Op {
                 let _precision = scalar_u64(args, 1)?;
                 let time_ptr = scalar_u32(args, 2)?;
                 let (mono, wall) = wasi_clock_now(state.clock.as_ref(), clock_id)?;
-                let val = if clock_id == 0 { wall } else { mono };
-                state.write_u64(guest_memory, u64::from(time_ptr), val)?;
+                let timestamp = if clock_id == 0 { wall } else { mono };
+                state.write_u64(guest_memory, u64::from(time_ptr), timestamp)?;
                 WASI_ESUCCESS
             }
             Self::PollOneoff => {
@@ -412,9 +424,9 @@ impl WasiP1Op {
                     WASI_EINVAL
                 } else {
                     // @Volatile: WASI Preview 1 `subscription` is 48 bytes and `event` is 32 bytes.
-                    for i in 0..nsubs {
+                    for subscription_index in 0..nsubs {
                         let sub_offset = u64::from(in_subs)
-                            .checked_add(u64::from(i) * 48)
+                            .checked_add(u64::from(subscription_index) * 48)
                             .ok_or_else(|| {
                                 TerminalEffectRejection::new(
                                     "WASI poll subscription address overflow",
@@ -440,7 +452,7 @@ impl WasiP1Op {
                         event[0..8].copy_from_slice(userdata);
                         event[10] = tag;
                         let event_offset = u64::from(out_events)
-                            .checked_add(u64::from(i) * 32)
+                            .checked_add(u64::from(subscription_index) * 32)
                             .ok_or_else(|| {
                                 TerminalEffectRejection::new("WASI poll event address overflow")
                             })?;
@@ -476,16 +488,20 @@ fn exec_fd_write(
 
     let mut chunks = Vec::with_capacity((iovs_len as usize).min(64));
     let mut collected_bytes = 0usize;
-    for i in 0..iovs_len {
+    for vector_index in 0..iovs_len {
         let remaining = MAXIMUM_WASI_TRANSFER_BYTES.saturating_sub(collected_bytes);
         if remaining == 0 {
             break;
         }
-        let entry = state.read_guest(guest_memory, u64::from(iovs) + u64::from(i) * 8, 8)?;
-        let ptr = u32::from_le_bytes(entry[0..4].try_into().unwrap());
+        let entry = state.read_guest(
+            guest_memory,
+            u64::from(iovs) + u64::from(vector_index) * 8,
+            8,
+        )?;
+        let buffer_ptr = u32::from_le_bytes(entry[0..4].try_into().unwrap());
         let len = (u32::from_le_bytes(entry[4..8].try_into().unwrap()) as usize).min(remaining);
         if len > 0 {
-            chunks.push(state.read_guest(guest_memory, u64::from(ptr), len)?);
+            chunks.push(state.read_guest(guest_memory, u64::from(buffer_ptr), len)?);
             collected_bytes += len;
         }
     }
@@ -505,16 +521,16 @@ fn exec_fd_write(
     let mut cur_off = offset;
     for chunk in chunks {
         match fs::fd_write(state, ufd, &chunk, cur_off) {
-            Ok(n) => {
-                total += n;
-                if let Some(o) = cur_off.as_mut() {
-                    *o = o.saturating_add(n as u64);
+            Ok(bytes_written) => {
+                total += bytes_written;
+                if let Some(current_offset) = cur_off.as_mut() {
+                    *current_offset = current_offset.saturating_add(bytes_written as u64);
                 }
-                if n < chunk.len() {
+                if bytes_written < chunk.len() {
                     break;
                 }
             }
-            Err(e) if total == 0 => return Ok(e),
+            Err(errno) if total == 0 => return Ok(errno),
             Err(_) => break,
         }
     }
@@ -544,25 +560,29 @@ fn exec_fd_read(
     let mut total = 0usize;
     let mut cur_off = offset;
     let mut read_scratch = Vec::new();
-    for i in 0..iovs_len {
+    for vector_index in 0..iovs_len {
         let remaining = MAXIMUM_WASI_TRANSFER_BYTES.saturating_sub(total);
         if remaining == 0 {
             break;
         }
-        let entry = state.read_guest(guest_memory, u64::from(iovs) + u64::from(i) * 8, 8)?;
-        let ptr = u32::from_le_bytes(entry[0..4].try_into().unwrap());
+        let entry = state.read_guest(
+            guest_memory,
+            u64::from(iovs) + u64::from(vector_index) * 8,
+            8,
+        )?;
+        let buffer_ptr = u32::from_le_bytes(entry[0..4].try_into().unwrap());
         let len = (u32::from_le_bytes(entry[4..8].try_into().unwrap()) as usize).min(remaining);
         if len == 0 {
             continue;
         }
         if !positional && fd == 0 {
             let got = state.read_stdin_bytes(len)?;
-            let n = got.len();
-            if n > 0 {
-                state.write_guest(guest_memory, u64::from(ptr), &got)?;
-                total += n;
+            let bytes_read = got.len();
+            if bytes_read > 0 {
+                state.write_guest(guest_memory, u64::from(buffer_ptr), &got)?;
+                total += bytes_read;
             }
-            if n < len {
+            if bytes_read < len {
                 break;
             }
         } else {
@@ -573,19 +593,23 @@ fn exec_fd_read(
                 read_scratch.resize(len, 0u8);
             }
             match fs::fd_read(state, ufd, &mut read_scratch[..len], cur_off) {
-                Ok(n) => {
-                    if n > 0 {
-                        state.write_guest(guest_memory, u64::from(ptr), &read_scratch[..n])?;
-                        total += n;
-                        if let Some(o) = cur_off.as_mut() {
-                            *o = o.saturating_add(n as u64);
+                Ok(bytes_read) => {
+                    if bytes_read > 0 {
+                        state.write_guest(
+                            guest_memory,
+                            u64::from(buffer_ptr),
+                            &read_scratch[..bytes_read],
+                        )?;
+                        total += bytes_read;
+                        if let Some(current_offset) = cur_off.as_mut() {
+                            *current_offset = current_offset.saturating_add(bytes_read as u64);
                         }
                     }
-                    if n < len {
+                    if bytes_read < len {
                         break;
                     }
                 }
-                Err(e) if total == 0 => return Ok(e),
+                Err(errno) if total == 0 => return Ok(errno),
                 Err(_) => break,
             }
         }
@@ -620,8 +644,8 @@ fn exec_path_open(
         return Ok(WASI_EBADF);
     };
     let path = match read_guest_utf8(state, guest_memory, path_ptr, path_len) {
-        Ok(p) => p,
-        Err(e) => return Ok(e),
+        Ok(path) => path,
+        Err(errno) => return Ok(errno),
     };
     let read = (rights_base & (1 << 1)) != 0; // RIGHT_FD_READ
     let write = (rights_base & (1 << 6)) != 0; // RIGHT_FD_WRITE
@@ -641,7 +665,7 @@ fn exec_path_open(
             state.write_u32(guest_memory, u64::from(opened_fd_ptr), fd)?;
             Ok(WASI_ESUCCESS)
         }
-        Err(e) => Ok(e),
+        Err(errno) => Ok(errno),
     }
 }
 
@@ -659,8 +683,8 @@ fn exec_fd_readdir(
         return Ok(WASI_EBADF);
     };
     let entries = match fs::list_directory(state, ufd) {
-        Ok(e) => e,
-        Err(e) => return Ok(e),
+        Ok(entries) => entries,
+        Err(errno) => return Ok(errno),
     };
     let effective_buf_len = (buf_len as usize).min(MAXIMUM_WASI_TRANSFER_BYTES);
     let mut out = Vec::with_capacity(effective_buf_len.min(4096));
@@ -679,7 +703,7 @@ fn exec_fd_readdir(
         let needed = out
             .len()
             .checked_add(24)
-            .and_then(|n| n.checked_add(name_bytes.len()));
+            .and_then(|size| size.checked_add(name_bytes.len()));
         if needed.is_some_and(|total| total <= effective_buf_len) {
             out.extend_from_slice(&header);
             out.extend_from_slice(name_bytes);
@@ -687,8 +711,8 @@ fn exec_fd_readdir(
             let space = effective_buf_len.saturating_sub(out.len());
             if space >= 24 {
                 out.extend_from_slice(&header);
-                let rem = space - 24;
-                out.extend_from_slice(&name_bytes[..rem.min(name_bytes.len())]);
+                let remaining_space = space - 24;
+                out.extend_from_slice(&name_bytes[..remaining_space.min(name_bytes.len())]);
             }
             break;
         }
@@ -705,18 +729,18 @@ fn exec_fd_readdir(
 fn write_filestat(
     state: &mut WasmHostState<'_>,
     guest_memory: &mut (impl TerminalGuestMemory + ?Sized),
-    buf_ptr: u32,
-    st: WasiStat,
+    buffer_pointer: u32,
+    stat: WasiStat,
 ) -> Result<i32, TerminalEffectRejection> {
-    let mut buf = [0u8; 64];
-    buf[0..8].copy_from_slice(&st.dev.to_le_bytes());
-    buf[8..16].copy_from_slice(&st.ino.to_le_bytes());
-    buf[16] = st.filetype;
-    buf[24..32].copy_from_slice(&st.nlink.to_le_bytes());
-    buf[32..40].copy_from_slice(&st.size.to_le_bytes());
-    buf[40..48].copy_from_slice(&st.atime_ns.to_le_bytes());
-    buf[48..56].copy_from_slice(&st.mtime_ns.to_le_bytes());
-    buf[56..64].copy_from_slice(&st.ctime_ns.to_le_bytes());
-    state.write_guest(guest_memory, u64::from(buf_ptr), &buf)?;
+    let mut buffer = [0u8; 64];
+    buffer[0..8].copy_from_slice(&stat.dev.to_le_bytes());
+    buffer[8..16].copy_from_slice(&stat.ino.to_le_bytes());
+    buffer[16] = stat.filetype;
+    buffer[24..32].copy_from_slice(&stat.nlink.to_le_bytes());
+    buffer[32..40].copy_from_slice(&stat.size.to_le_bytes());
+    buffer[40..48].copy_from_slice(&stat.atime_ns.to_le_bytes());
+    buffer[48..56].copy_from_slice(&stat.mtime_ns.to_le_bytes());
+    buffer[56..64].copy_from_slice(&stat.ctime_ns.to_le_bytes());
+    state.write_guest(guest_memory, u64::from(buffer_pointer), &buffer)?;
     Ok(WASI_ESUCCESS)
 }

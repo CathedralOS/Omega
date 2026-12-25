@@ -34,18 +34,18 @@ pub(super) fn analyze_slots(
             let max_block_id = function
                 .blocks
                 .iter()
-                .map(|b| b.id.0 as usize + 1)
+                .map(|block| block.id.0 as usize + 1)
                 .chain(
                     function
                         .boundary_settlements
                         .iter()
-                        .map(|s| s.block.0 as usize + 1),
+                        .map(|settlement| settlement.block.0 as usize + 1),
                 )
                 .max()
                 .unwrap_or(0);
             let mut settlements = vec![false; max_block_id];
-            for s in &function.boundary_settlements {
-                settlements[s.block.0 as usize] = true;
+            for settlement in &function.boundary_settlements {
+                settlements[settlement.block.0 as usize] = true;
             }
             settlements
         };
@@ -54,8 +54,8 @@ pub(super) fn analyze_slots(
     let max_source_block = function
         .blocks
         .iter()
-        .filter_map(|b| match b.origin {
-            SelectedBlockOrigin::Source(src) => Some(src.get() as usize + 1),
+        .filter_map(|block| match block.origin {
+            SelectedBlockOrigin::Source(source_block) => Some(source_block.get() as usize + 1),
             SelectedBlockOrigin::Operation { .. }
             | SelectedBlockOrigin::CaseDispatch { .. }
             | SelectedBlockOrigin::EdgeTransfer { .. } => None,
@@ -63,9 +63,9 @@ pub(super) fn analyze_slots(
         .max()
         .unwrap_or(0);
     let mut source_block_idx: Vec<u32> = vec![NONE_INDEX; max_source_block];
-    for (idx, block) in function.blocks.iter().enumerate() {
+    for (block_index, block) in function.blocks.iter().enumerate() {
         if let SelectedBlockOrigin::Source(src_block) = block.origin {
-            source_block_idx[src_block.get() as usize] = idx as u32;
+            source_block_idx[src_block.get() as usize] = block_index as u32;
         }
     }
 
@@ -79,7 +79,7 @@ pub(super) fn analyze_slots(
         let max_inst_id = function
             .memory_accesses
             .iter()
-            .map(|a| a.instruction.0 as usize + 1)
+            .map(|access| access.instruction.0 as usize + 1)
             .max()
             .unwrap_or(0);
         let mut read_place: Vec<Option<(BlockId, PlaceId)>> = vec![None; max_inst_id];
@@ -226,8 +226,9 @@ pub(super) fn analyze_slots(
                         if block_addr_local.get(inst.id.0 as usize).copied().flatten()
                             == Some((block, slot))
                         {
-                            if let Some((_, existing)) =
-                                entry_addr_by_slot.iter_mut().find(|(s, _)| *s == slot)
+                            if let Some((_, existing)) = entry_addr_by_slot
+                                .iter_mut()
+                                .find(|(slot_id, _)| *slot_id == slot)
                             {
                                 *existing = EntryAddrMatch::Multiple;
                             } else {
@@ -271,8 +272,10 @@ pub(super) fn analyze_slots(
                 }
             }
         }
-        if entry_addr_by_slot.len() > 1 && !entry_addr_by_slot.is_sorted_by_key(|(s, _)| *s) {
-            entry_addr_by_slot.sort_unstable_by_key(|(s, _)| *s);
+        if entry_addr_by_slot.len() > 1
+            && !entry_addr_by_slot.is_sorted_by_key(|(slot_id, _)| *slot_id)
+        {
+            entry_addr_by_slot.sort_unstable_by_key(|(slot_id, _)| *slot_id);
         }
     }
 
@@ -305,7 +308,7 @@ pub(super) fn analyze_slots(
         let mut address_promotable = false;
         if local_slot.byte_size == 8
             && let Ok(addr_pos) =
-                entry_addr_by_slot.binary_search_by_key(&local_slot.id, |(s, _)| *s)
+                entry_addr_by_slot.binary_search_by_key(&local_slot.id, |(slot_id, _)| *slot_id)
             && let EntryAddrMatch::Single(addr_inst, addr_reg) = entry_addr_by_slot[addr_pos].1
             && reg_stats.total_uses(addr_reg) == 1
             && let Some(EntryLoadMatch::Single {
@@ -338,12 +341,12 @@ pub(super) fn analyze_slots(
         }
 
         let is_unwritten = write_summary.is_unwritten(local_slot.id, place, decl.access);
-        let idx = slots.len() as u32;
-        slot_to_idx.push((local_slot.id, idx));
+        let slot_index = slots.len() as u32;
+        slot_to_idx.push((local_slot.id, slot_index));
         if let SlotKind::Address { referent_reg, .. } = kind
             && let Some(slot_entry) = referent_to_slot_idx.get_mut(referent_reg.0 as usize)
         {
-            *slot_entry = idx;
+            *slot_entry = slot_index;
         }
         slots.push(SlotInfo {
             slot_id: local_slot.id,
@@ -364,7 +367,7 @@ pub(super) fn analyze_slots(
         slot_to_idx
             .binary_search_by_key(&slot, |(id, _)| *id)
             .ok()
-            .map(|pos| slot_to_idx[pos].1)
+            .map(|position| slot_to_idx[position].1)
     };
 
     // Collect incoming edges into a flat CSR and record case-dispatch references across the CFG.
@@ -374,10 +377,10 @@ pub(super) fn analyze_slots(
         for successor in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&row.terminator) {
             if let Some(case) = &successor.structural_case
                 && let SelectedCaseDispatchSource::Local { slot } = case.source
-                && let Some(idx) = lookup_slot_idx(slot)
+                && let Some(slot_index) = lookup_slot_idx(slot)
             {
-                slots[idx as usize].has_case_dispatch = true;
-                slots[idx as usize].address_promotable = false;
+                slots[slot_index as usize].has_case_dispatch = true;
+                slots[slot_index as usize].address_promotable = false;
             }
             let edge_has_work = successor_edge_has_work(successor.psi_edge, edges_with_work);
             for binding in &successor.structural_bindings {
@@ -427,18 +430,18 @@ pub(super) fn analyze_slots(
                                 EdgeSource::Opaque
                             }
                         }
-                        SelectedAddressBase::Register(ptr) => {
+                        SelectedAddressBase::Register(pointer_reg) => {
                             let src_idx = referent_to_slot_idx
-                                .get(ptr.0 as usize)
+                                .get(pointer_reg.0 as usize)
                                 .copied()
                                 .unwrap_or(NONE_INDEX);
                             if src_idx != NONE_INDEX {
                                 EdgeSource::BlockSlot(src_idx)
                             } else if !entry_has_preds
-                                && reg_stats.is_entry_invariant(function, ptr)
-                                && same_register_class(function, ptr, referent_reg)
+                                && reg_stats.is_entry_invariant(function, pointer_reg)
+                                && same_register_class(function, pointer_reg, referent_reg)
                             {
-                                EdgeSource::Invariant(InvariantSource::Register(ptr))
+                                EdgeSource::Invariant(InvariantSource::Register(pointer_reg))
                             } else {
                                 EdgeSource::Opaque
                             }
@@ -563,16 +566,16 @@ fn build_slot_consumer_csr(analysis: &SlotAnalysis) -> (Vec<u32>, Vec<u32>) {
 }
 
 pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
-    let n = analysis.slots.len();
+    let slot_count = analysis.slots.len();
     // Pass 1: find function-invariant single-root equivalence classes.
-    let mut pass1 = vec![Lattice::Top; n];
+    let mut pass1 = vec![Lattice::Top; slot_count];
     let mut has_pass1_non_bottom = false;
     let mut has_any_invariant_edge = false;
-    for (i, slot) in analysis.slots.iter().enumerate() {
-        let incoming = analysis.incoming(i);
+    for (current_slot_index, slot) in analysis.slots.iter().enumerate() {
+        let incoming = analysis.incoming(current_slot_index);
         if !slot.unwritten || slot.has_case_dispatch || incoming.is_empty() || slot.has_opaque_edge
         {
-            pass1[i] = Lattice::Bottom;
+            pass1[current_slot_index] = Lattice::Bottom;
         } else {
             has_pass1_non_bottom = true;
             if !has_any_invariant_edge
@@ -592,8 +595,8 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
     if has_pass1_non_bottom && has_any_invariant_edge {
         let (consumer_offsets, consumer_targets) =
             consumer_csr.get_or_insert_with(|| build_slot_consumer_csr(analysis));
-        in_worklist.resize(n, false);
-        for slot_index in 0..n {
+        in_worklist.resize(slot_count, false);
+        for slot_index in 0..slot_count {
             if pass1[slot_index] == Lattice::Bottom {
                 let start = consumer_offsets[slot_index] as usize;
                 let end = consumer_offsets[slot_index + 1] as usize;
@@ -626,8 +629,12 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
             for &edge in analysis.incoming(slot_index) {
                 let contrib = match edge {
                     EdgeSource::Invariant(inv) => Lattice::Single(Root::Invariant(inv)),
-                    EdgeSource::BlockSlot(j) if j as usize == slot_index => Lattice::Top,
-                    EdgeSource::BlockSlot(j) => pass1[j as usize],
+                    EdgeSource::BlockSlot(source_slot_index)
+                        if source_slot_index as usize == slot_index =>
+                    {
+                        Lattice::Top
+                    }
+                    EdgeSource::BlockSlot(source_slot_index) => pass1[source_slot_index as usize],
                     EdgeSource::Opaque => Lattice::Bottom,
                 };
                 next = next.meet(contrib);
@@ -652,28 +659,32 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
 
     // Pass 2: for slots that did not converge to a function-invariant root,
     // solve single-anchor equivalence classes (`AnchorSlot(anchor_idx)`).
-    let mut pass2 = vec![Lattice::Top; n];
-    let mut is_anchor = vec![false; n];
+    let mut pass2 = vec![Lattice::Top; slot_count];
+    let mut is_anchor = vec![false; slot_count];
     let mut has_any_anchor = false;
     let mut has_propagatable_pass2 = false;
-    for (i, slot) in analysis.slots.iter().enumerate() {
-        if matches!(pass1[i], Lattice::Single(Root::Invariant(_))) {
-            pass2[i] = pass1[i];
+    for (current_slot_index, slot) in analysis.slots.iter().enumerate() {
+        if matches!(
+            pass1[current_slot_index],
+            Lattice::Single(Root::Invariant(_))
+        ) {
+            pass2[current_slot_index] = pass1[current_slot_index];
             continue;
         }
-        let incoming = analysis.incoming(i);
+        let incoming = analysis.incoming(current_slot_index);
         if !slot.unwritten || slot.has_case_dispatch || incoming.is_empty() {
-            pass2[i] = Lattice::Bottom;
+            pass2[current_slot_index] = Lattice::Bottom;
             continue;
         }
         // Any unwritten slot with an opaque or external edge that failed Pass 1
         // acts as an anchor for downstream blocks that only pass its slot along.
         let has_non_slot_edge = incoming
             .iter()
-            .any(|e| !matches!(e, EdgeSource::BlockSlot(_)));
+            .any(|edge_source| !matches!(edge_source, EdgeSource::BlockSlot(_)));
         if has_non_slot_edge {
-            pass2[i] = Lattice::Single(Root::AnchorSlot(i as u32));
-            is_anchor[i] = true;
+            pass2[current_slot_index] =
+                Lattice::Single(Root::AnchorSlot(current_slot_index as u32));
+            is_anchor[current_slot_index] = true;
             has_any_anchor = true;
         } else {
             has_propagatable_pass2 = true;
@@ -685,14 +696,14 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
             consumer_csr.get_or_insert_with(|| build_slot_consumer_csr(analysis));
         worklist.clear();
         if in_worklist.is_empty() {
-            in_worklist.resize(n, false);
+            in_worklist.resize(slot_count, false);
         }
         let is_propagatable = |slot_index: usize, state: &[Lattice]| -> bool {
             !is_anchor[slot_index]
                 && state[slot_index] != Lattice::Bottom
                 && !matches!(pass1[slot_index], Lattice::Single(Root::Invariant(_)))
         };
-        for src_slot in 0..n {
+        for src_slot in 0..slot_count {
             if pass2[src_slot] == Lattice::Top {
                 continue;
             }
@@ -717,8 +728,12 @@ pub(super) fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
             let mut next = Lattice::Top;
             for &edge in analysis.incoming(slot_index) {
                 let contrib = match edge {
-                    EdgeSource::BlockSlot(j) if j as usize == slot_index => Lattice::Top,
-                    EdgeSource::BlockSlot(j) => pass2[j as usize],
+                    EdgeSource::BlockSlot(source_slot_index)
+                        if source_slot_index as usize == slot_index =>
+                    {
+                        Lattice::Top
+                    }
+                    EdgeSource::BlockSlot(source_slot_index) => pass2[source_slot_index as usize],
                     EdgeSource::Invariant(_) | EdgeSource::Opaque => Lattice::Bottom,
                 };
                 next = next.meet(contrib);
@@ -762,7 +777,7 @@ pub(super) fn apply_address_promotions(
     let mut next_inst_id: u32 = function
         .blocks
         .iter()
-        .map(|b| b.instructions.len() + 1)
+        .map(|block| block.instructions.len() + 1)
         .sum::<usize>()
         .try_into()
         .map_err(|_| error())?;
@@ -977,15 +992,15 @@ pub(super) fn apply_address_promotions(
             {
                 continue;
             }
-            for op in &mut inst.operands {
-                if op.access == RegisterOperandAccess::Use {
-                    subst(&mut op.virtual_register);
+            for operand in &mut inst.operands {
+                if operand.access == RegisterOperandAccess::Use {
+                    subst(&mut operand.virtual_register);
                 }
             }
         }
-        for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
-            if op.access == RegisterOperandAccess::Use {
-                subst(&mut op.virtual_register);
+        for operand in &mut terminator_instruction_mut(&mut block.terminator).operands {
+            if operand.access == RegisterOperandAccess::Use {
+                subst(&mut operand.virtual_register);
             }
         }
         for successor in terminator_successors_mut(&mut block.terminator) {
@@ -1105,7 +1120,7 @@ pub(super) fn clear_noop_edge_bindings(
             is_noop.clear();
             is_noop.resize(successor.structural_bindings.len(), false);
             let mut any_noop = false;
-            for (idx, binding) in successor.structural_bindings.iter().enumerate() {
+            for (binding_index, binding) in successor.structural_bindings.iter().enumerate() {
                 match binding.transport {
                     SelectedStructuralTransport::WholeValue {
                         argument,
@@ -1113,16 +1128,16 @@ pub(super) fn clear_noop_edge_bindings(
                         destination,
                         ..
                     } if addresses.of_regs(registers, argument) == Some(destination) => {
-                        is_noop[idx] = true;
+                        is_noop[binding_index] = true;
                         any_noop = true;
                     }
                     SelectedStructuralTransport::Address {
-                        base: SelectedAddressBase::Register(ptr),
+                        base: SelectedAddressBase::Register(pointer_reg),
                         byte_offset: 0,
                         destination,
                         ..
-                    } if loaded_ptrs.of_regs(registers, ptr) == Some(destination) => {
-                        is_noop[idx] = true;
+                    } if loaded_ptrs.of_regs(registers, pointer_reg) == Some(destination) => {
+                        is_noop[binding_index] = true;
                         any_noop = true;
                     }
                     SelectedStructuralTransport::WholeValue { destination, .. }
@@ -1136,17 +1151,17 @@ pub(super) fn clear_noop_edge_bindings(
             if !any_noop {
                 continue;
             }
-            for (idx, binding) in successor.structural_bindings.iter_mut().enumerate() {
-                if !is_noop[idx] {
+            for (binding_index, binding) in successor.structural_bindings.iter_mut().enumerate() {
+                if !is_noop[binding_index] {
                     continue;
                 }
-                let dst = match binding.transport {
+                let destination = match binding.transport {
                     SelectedStructuralTransport::WholeValue { destination, .. }
                     | SelectedStructuralTransport::Address { destination, .. } => destination,
                     SelectedStructuralTransport::Unused
                     | SelectedStructuralTransport::ScalarReference { .. } => continue,
                 };
-                if !overwritten_slots.contains(&dst) {
+                if !overwritten_slots.contains(&destination) {
                     binding.transport = SelectedStructuralTransport::Unused;
                 }
             }

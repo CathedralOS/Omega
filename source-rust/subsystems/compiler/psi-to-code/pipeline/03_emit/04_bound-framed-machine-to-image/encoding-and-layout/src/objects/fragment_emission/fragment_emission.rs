@@ -104,7 +104,12 @@ pub(super) fn emit_functions(
             .iter()
             .zip(&layout.functions)
             .zip(&protocol.functions)
-            .all(|((s, l), p)| s.machine == l.machine && s.machine == p.machine);
+            .all(
+                |((selected_function, layout_function), protocol_function)| {
+                    selected_function.machine == layout_function.machine
+                        && selected_function.machine == protocol_function.machine
+                },
+            );
     let (layout_by_machine, protocol_by_machine, selected_machines) = if aligned_roster {
         (None, None, None)
     } else {
@@ -121,7 +126,11 @@ pub(super) fn emit_functions(
             .map(|row| (row.machine, row))
             .collect();
         protocol_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
-        let mut selected_machines: Vec<_> = source.functions.iter().map(|f| f.machine).collect();
+        let mut selected_machines: Vec<_> = source
+            .functions
+            .iter()
+            .map(|function| function.machine)
+            .collect();
         selected_machines.sort_unstable();
         selected_machines.dedup();
         (
@@ -131,11 +140,11 @@ pub(super) fn emit_functions(
         )
     };
     let frame_aligned = program.frame.functions.len() == source.functions.len()
-        && source
-            .functions
-            .iter()
-            .zip(&program.frame.functions)
-            .all(|(s, f)| s.machine == f.machine);
+        && source.functions.iter().zip(&program.frame.functions).all(
+            |(selected_function, frame_function)| {
+                selected_function.machine == frame_function.machine
+            },
+        );
     let frame_sorted =
         !frame_aligned && program.frame.functions.is_sorted_by_key(|row| row.machine);
     let frame_by_machine = (!frame_aligned && !frame_sorted).then(|| {
@@ -189,7 +198,7 @@ pub(super) fn emit_functions(
             let layout_by_machine = layout_by_machine.as_deref().unwrap_or(&[]);
             layout_by_machine
                 .binary_search_by_key(&function.machine, |(machine, _)| *machine)
-                .map(|pos| layout_by_machine[pos].1)
+                .map(|position| layout_by_machine[position].1)
                 .map_err(|_| ResolvedFragmentEmissionError::MissingFunction(function.machine))?
         };
         let row = if aligned_roster {
@@ -199,14 +208,15 @@ pub(super) fn emit_functions(
             match protocol_by_machine
                 .binary_search_by_key(&function.machine, |(machine, _)| *machine)
             {
-                Ok(pos) => {
-                    let duplicate = (pos > 0 && protocol_by_machine[pos - 1].0 == function.machine)
-                        || (pos + 1 < protocol_by_machine.len()
-                            && protocol_by_machine[pos + 1].0 == function.machine);
+                Ok(position) => {
+                    let duplicate = (position > 0
+                        && protocol_by_machine[position - 1].0 == function.machine)
+                        || (position + 1 < protocol_by_machine.len()
+                            && protocol_by_machine[position + 1].0 == function.machine);
                     if duplicate {
                         return Err(FrameError::FunctionRosterMismatch.into());
                     }
-                    protocol_by_machine[pos].1
+                    protocol_by_machine[position].1
                 }
                 Err(_) => return Err(FrameError::MissingFunction(function.machine).into()),
             }
@@ -247,13 +257,13 @@ pub(super) fn emit_functions(
                 .functions
                 .binary_search_by_key(&function.machine, |row| row.machine)
                 .ok()
-                .map(|pos| &program.frame.functions[pos])
+                .map(|position| &program.frame.functions[position])
         } else {
             let frame_by_machine = frame_by_machine.as_deref().unwrap_or(&[]);
             frame_by_machine
                 .binary_search_by_key(&function.machine, |(machine, _)| *machine)
                 .ok()
-                .map(|pos| frame_by_machine[pos].1)
+                .map(|position| frame_by_machine[position].1)
         };
         // Checked-assembly functions (`assembly_return` or `assembly_hardware_entry`)
         // carry exact hand-verified machine sequences that post-alloc rewrites must not alter.
@@ -395,7 +405,7 @@ fn emit_function_from_selected(
         let selected_block = if let Some(candidate) = selected
             .blocks
             .get(block_index)
-            .filter(|b| b.id == resolved_block.block)
+            .filter(|block| block.id == resolved_block.block)
         {
             candidate
         } else {
@@ -404,13 +414,13 @@ fn emit_function_from_selected(
                     .blocks
                     .iter()
                     .enumerate()
-                    .map(|(pos, b)| (b.id, pos))
+                    .map(|(position, block)| (block.id, position))
                     .collect();
                 entries.sort_unstable_by_key(|&(id, _)| id);
                 entries
             });
-            let pos = index.partition_point(|&(id, _)| id < resolved_block.block);
-            match index.get(pos) {
+            let position = index.partition_point(|&(id, _)| id < resolved_block.block);
+            match index.get(position) {
                 Some(&(id, row_index)) if id == resolved_block.block => &selected.blocks[row_index],
                 _ => {
                     return Err(
@@ -697,13 +707,13 @@ impl<'a> BlockOriginLookup<'a> {
                 {
                     return Some(block);
                 }
-                let pos = blocks.partition_point(|block| block.id < id);
-                blocks.get(pos).filter(|block| block.id == id)
+                let position = blocks.partition_point(|block| block.id < id);
+                blocks.get(position).filter(|block| block.id == id)
             }
             Self::SmallLinear(blocks) => blocks.iter().find(|block| block.id == id),
             Self::SortedIndex { blocks, index } => {
-                let pos = index.partition_point(|&(candidate, _)| candidate < id);
-                let &(found_id, block_index) = index.get(pos)?;
+                let position = index.partition_point(|&(candidate, _)| candidate < id);
+                let &(found_id, block_index) = index.get(position)?;
                 (found_id == id).then_some(&blocks[block_index])
             }
         }

@@ -824,12 +824,12 @@ fn zeroed_sum_summary(
     current: StructuralTypeId,
     measured: &mut [Option<Option<(usize, usize, bool)>>],
 ) -> Option<(usize, usize, bool)> {
-    let pos = index.position(current)?;
-    if let Some(entry) = measured[pos] {
+    let position = index.position(current)?;
+    if let Some(entry) = measured[position] {
         return entry;
     }
     let result = (|| {
-        let declaration = index.get(pos);
+        let declaration = index.get(position);
         let mut cells = usize::from(!matches!(
             declaration.shape,
             StructuralTypeShape::PrimitiveScalar(_)
@@ -924,7 +924,7 @@ fn zeroed_sum_summary(
             has_selection,
         ))
     })();
-    measured[pos] = Some(result);
+    measured[position] = Some(result);
     result
 }
 

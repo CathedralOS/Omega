@@ -28,86 +28,86 @@ const fn write_const_u32(bytes: &mut [u8], offset: usize, value: u32) {
 
 const fn write_const_u64(bytes: &mut [u8], offset: usize, value: u64) {
     let le = value.to_le_bytes();
-    let mut i = 0;
-    while i < 8 {
-        bytes[offset + i] = le[i];
-        i += 1;
+    let mut index = 0;
+    while index < 8 {
+        bytes[offset + index] = le[index];
+        index += 1;
     }
 }
 
-const fn write_const_slice(bytes: &mut [u8], offset: usize, src: &[u8]) {
-    let mut i = 0;
-    while i < src.len() {
-        bytes[offset + i] = src[i];
-        i += 1;
+const fn write_const_slice(bytes: &mut [u8], offset: usize, source: &[u8]) {
+    let mut index = 0;
+    while index < source.len() {
+        bytes[offset + index] = source[index];
+        index += 1;
     }
 }
 
 // @Volatile: template layout and fixed RVAs must stay byte-exact with
 // `tests/fixtures/windows-internet-provider/expected.pe`.
 const HEADER_TEMPLATE: [u8; 0x200] = {
-    let mut h = [0u8; 0x200];
-    h[0] = b'M';
-    h[1] = b'Z';
-    write_const_u32(&mut h, 0x3C, 0x80);
-    write_const_slice(&mut h, 0x80, b"PE\0\0");
-    write_const_u16(&mut h, 0x84, 0x8664);
-    write_const_u16(&mut h, 0x86, 2);
-    write_const_u16(&mut h, 0x94, 240);
-    write_const_u16(&mut h, 0x96, 0x2000 | 0x0002 | 0x0020);
+    let mut header = [0u8; 0x200];
+    header[0] = b'M';
+    header[1] = b'Z';
+    write_const_u32(&mut header, 0x3C, 0x80);
+    write_const_slice(&mut header, 0x80, b"PE\0\0");
+    write_const_u16(&mut header, 0x84, 0x8664);
+    write_const_u16(&mut header, 0x86, 2);
+    write_const_u16(&mut header, 0x94, 240);
+    write_const_u16(&mut header, 0x96, 0x2000 | 0x0002 | 0x0020);
     let opt = 0x98;
-    write_const_u16(&mut h, opt, 0x20B);
-    h[opt + 2] = 14;
-    write_const_u32(&mut h, opt + 8, RDATA_RAW_LEN as u32);
-    write_const_u32(&mut h, opt + 20, 0x1000);
-    write_const_u64(&mut h, opt + 24, 0x1_8000_0000);
-    write_const_u32(&mut h, opt + 32, 0x1000);
-    write_const_u32(&mut h, opt + 36, 0x200);
-    write_const_u16(&mut h, opt + 40, 6);
-    write_const_u16(&mut h, opt + 48, 6);
-    write_const_u32(&mut h, opt + 56, 0x3000);
-    write_const_u32(&mut h, opt + 60, 0x200);
-    write_const_u16(&mut h, opt + 68, 3);
-    write_const_u16(&mut h, opt + 70, 0x0160);
-    write_const_u64(&mut h, opt + 72, 0x100000);
-    write_const_u64(&mut h, opt + 80, 0x1000);
-    write_const_u64(&mut h, opt + 88, 0x100000);
-    write_const_u64(&mut h, opt + 96, 0x1000);
-    write_const_u32(&mut h, opt + 108, 16);
-    write_const_u32(&mut h, opt + 112, 0x2000);
-    write_const_u32(&mut h, opt + 116, RDATA_LEN as u32);
+    write_const_u16(&mut header, opt, 0x20B);
+    header[opt + 2] = 14;
+    write_const_u32(&mut header, opt + 8, RDATA_RAW_LEN as u32);
+    write_const_u32(&mut header, opt + 20, 0x1000);
+    write_const_u64(&mut header, opt + 24, 0x1_8000_0000);
+    write_const_u32(&mut header, opt + 32, 0x1000);
+    write_const_u32(&mut header, opt + 36, 0x200);
+    write_const_u16(&mut header, opt + 40, 6);
+    write_const_u16(&mut header, opt + 48, 6);
+    write_const_u32(&mut header, opt + 56, 0x3000);
+    write_const_u32(&mut header, opt + 60, 0x200);
+    write_const_u16(&mut header, opt + 68, 3);
+    write_const_u16(&mut header, opt + 70, 0x0160);
+    write_const_u64(&mut header, opt + 72, 0x100000);
+    write_const_u64(&mut header, opt + 80, 0x1000);
+    write_const_u64(&mut header, opt + 88, 0x100000);
+    write_const_u64(&mut header, opt + 96, 0x1000);
+    write_const_u32(&mut header, opt + 108, 16);
+    write_const_u32(&mut header, opt + 112, 0x2000);
+    write_const_u32(&mut header, opt + 116, RDATA_LEN as u32);
 
-    write_const_slice(&mut h, 0x188, b".text\0\0\0");
-    write_const_u32(&mut h, 0x188 + 12, 0x1000);
-    write_const_u32(&mut h, 0x188 + 20, 0x200);
-    write_const_u32(&mut h, 0x188 + 36, 0x6000_0020);
+    write_const_slice(&mut header, 0x188, b".text\0\0\0");
+    write_const_u32(&mut header, 0x188 + 12, 0x1000);
+    write_const_u32(&mut header, 0x188 + 20, 0x200);
+    write_const_u32(&mut header, 0x188 + 36, 0x6000_0020);
 
-    write_const_slice(&mut h, 0x188 + 40, b".rdata\0\0");
-    write_const_u32(&mut h, 0x188 + 40 + 8, RDATA_LEN as u32);
-    write_const_u32(&mut h, 0x188 + 40 + 12, 0x2000);
-    write_const_u32(&mut h, 0x188 + 40 + 16, RDATA_RAW_LEN as u32);
-    write_const_u32(&mut h, 0x188 + 40 + 36, 0x4000_0040);
-    h
+    write_const_slice(&mut header, 0x188 + 40, b".rdata\0\0");
+    write_const_u32(&mut header, 0x188 + 40 + 8, RDATA_LEN as u32);
+    write_const_u32(&mut header, 0x188 + 40 + 12, 0x2000);
+    write_const_u32(&mut header, 0x188 + 40 + 16, RDATA_RAW_LEN as u32);
+    write_const_u32(&mut header, 0x188 + 40 + 36, 0x4000_0040);
+    header
 };
 
 const RDATA_TEMPLATE: [u8; RDATA_LEN] = {
-    let mut r = [0u8; RDATA_LEN];
-    write_const_u32(&mut r, 12, 0x2000 + STR_DLL as u32);
-    write_const_u32(&mut r, 16, 1);
-    write_const_u32(&mut r, 20, 2);
-    write_const_u32(&mut r, 24, 2);
-    write_const_u32(&mut r, 28, 0x2000 + 40);
-    write_const_u32(&mut r, 32, 0x2000 + NAMES_OFF as u32);
-    write_const_u32(&mut r, 36, 0x2000 + ORDINALS_OFF as u32);
-    write_const_u32(&mut r, 44, 0x1000);
-    write_const_u32(&mut r, NAMES_OFF, 0x2000 + STR_LNA as u32);
-    write_const_u32(&mut r, NAMES_OFF + 4, 0x2000 + STR_MAKE as u32);
-    write_const_u16(&mut r, ORDINALS_OFF, 0);
-    write_const_u16(&mut r, ORDINALS_OFF + 2, 1);
-    write_const_slice(&mut r, STR_LNA, NAME_LNA);
-    write_const_slice(&mut r, STR_MAKE, NAME_MAKE);
-    write_const_slice(&mut r, STR_DLL, DLL_NAME);
-    r
+    let mut rdata = [0u8; RDATA_LEN];
+    write_const_u32(&mut rdata, 12, 0x2000 + STR_DLL as u32);
+    write_const_u32(&mut rdata, 16, 1);
+    write_const_u32(&mut rdata, 20, 2);
+    write_const_u32(&mut rdata, 24, 2);
+    write_const_u32(&mut rdata, 28, 0x2000 + 40);
+    write_const_u32(&mut rdata, 32, 0x2000 + NAMES_OFF as u32);
+    write_const_u32(&mut rdata, 36, 0x2000 + ORDINALS_OFF as u32);
+    write_const_u32(&mut rdata, 44, 0x1000);
+    write_const_u32(&mut rdata, NAMES_OFF, 0x2000 + STR_LNA as u32);
+    write_const_u32(&mut rdata, NAMES_OFF + 4, 0x2000 + STR_MAKE as u32);
+    write_const_u16(&mut rdata, ORDINALS_OFF, 0);
+    write_const_u16(&mut rdata, ORDINALS_OFF + 2, 1);
+    write_const_slice(&mut rdata, STR_LNA, NAME_LNA);
+    write_const_slice(&mut rdata, STR_MAKE, NAME_MAKE);
+    write_const_slice(&mut rdata, STR_DLL, DLL_NAME);
+    rdata
 };
 
 pub fn emit_windows_internet_provider(code: &machine_code::WindowsInternetProviderCode) -> Vec<u8> {

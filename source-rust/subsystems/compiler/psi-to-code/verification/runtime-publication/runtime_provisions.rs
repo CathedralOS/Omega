@@ -281,18 +281,20 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                 continue;
             };
             let boundary = if let Some(indexed) = &boundary_index {
-                let pos = indexed.partition_point(|row| row.0 < provision.boundary);
-                let Some(&(_, idx)) = indexed.get(pos).filter(|row| row.0 == provision.boundary)
+                let entry_position = indexed.partition_point(|row| row.0 < provision.boundary);
+                let Some(&(_, boundary_index)) = indexed
+                    .get(entry_position)
+                    .filter(|row| row.0 == provision.boundary)
                 else {
                     return Err("runtime host provision lost its exact boundary declaration".into());
                 };
                 if indexed
-                    .get(pos + 1)
+                    .get(entry_position + 1)
                     .is_some_and(|next| next.0 == provision.boundary)
                 {
                     return Err("runtime host provision repeats its boundary declaration".into());
                 }
-                &boundaries[idx]
+                &boundaries[boundary_index]
             } else {
                 let mut matching = boundaries
                     .iter()
@@ -341,15 +343,18 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
             }
             let abi = module.calling_abi_identity(provision.boundary)?;
             let native_row = if let Some(indexed) = &native_row_index {
-                let pos = indexed.partition_point(|row| row.0 < boundary.id);
-                if let Some(&(_, idx)) = indexed.get(pos).filter(|row| row.0 == boundary.id) {
+                let entry_position = indexed.partition_point(|row| row.0 < boundary.id);
+                if let Some(&(_, row_index)) = indexed
+                    .get(entry_position)
+                    .filter(|row| row.0 == boundary.id)
+                {
                     if indexed
-                        .get(pos + 1)
+                        .get(entry_position + 1)
                         .is_some_and(|next| next.0 == boundary.id)
                     {
                         return Err("runtime host provision has competing native bindings".into());
                     }
-                    Some(&native.bindings.rows[idx])
+                    Some(&native.bindings.rows[row_index])
                 } else {
                     None
                 }
@@ -380,18 +385,23 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
                     }
                 };
                 let application = if let Some(indexed) = &native_calling_index {
-                    let pos = indexed.partition_point(|row| row.0 < &abi);
-                    let Some(&(_, idx)) = indexed.get(pos).filter(|row| row.0 == &abi) else {
+                    let entry_position = indexed.partition_point(|row| row.0 < &abi);
+                    let Some(&(_, calling_index)) =
+                        indexed.get(entry_position).filter(|row| row.0 == &abi)
+                    else {
                         return Err(
                             "runtime native binding lost its unique calling application".into()
                         );
                     };
-                    if indexed.get(pos + 1).is_some_and(|next| next.0 == &abi) {
+                    if indexed
+                        .get(entry_position + 1)
+                        .is_some_and(|next| next.0 == &abi)
+                    {
                         return Err(
                             "runtime native binding lost its unique calling application".into()
                         );
                     }
-                    &native.calling[idx]
+                    &native.calling[calling_index]
                 } else {
                     let mut applications = native
                         .calling
@@ -519,11 +529,11 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
 impl<A> TerminalRuntimeHostProvisions<A> {
     fn first_requirement(&self, boundary: BoundaryMachineId) -> Option<&RuntimeHostRequirement<A>> {
         if self.requirements_sorted_by_boundary {
-            let pos = self
+            let entry_position = self
                 .host_requirements
                 .partition_point(|row| row.boundary < boundary);
             self.host_requirements
-                .get(pos)
+                .get(entry_position)
                 .filter(|row| row.boundary == boundary)
         } else {
             self.host_requirements
@@ -537,15 +547,15 @@ impl<A> TerminalRuntimeHostProvisions<A> {
         boundary: BoundaryMachineId,
     ) -> Option<&RuntimeHostRequirement<A>> {
         if self.requirements_sorted_by_boundary {
-            let pos = self
+            let entry_position = self
                 .host_requirements
                 .partition_point(|row| row.boundary < boundary);
             let row = self
                 .host_requirements
-                .get(pos)
+                .get(entry_position)
                 .filter(|row| row.boundary == boundary)?;
             self.host_requirements
-                .get(pos + 1)
+                .get(entry_position + 1)
                 .is_none_or(|next| next.boundary != boundary)
                 .then_some(row)
         } else {

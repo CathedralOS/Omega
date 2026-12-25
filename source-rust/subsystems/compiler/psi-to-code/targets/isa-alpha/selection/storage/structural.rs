@@ -12,7 +12,7 @@ fn resolve_container_field(
 ) -> Result<layout::ResolvedField, String> {
     let decl = resolver
         .declaration(ty)
-        .map_err(|err| format!("unknown Alpha container type {ty:?}: {err:?}"))?;
+        .map_err(|error| format!("unknown Alpha container type {ty:?}: {error:?}"))?;
     if decl.shape.sum_members().is_some() {
         resolve_sum_field(resolver, ty, case, matches)
     } else if case.is_some() {
@@ -27,7 +27,7 @@ impl Selector<'_> {
         let index = self
             .locals
             .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|pos| self.locals[pos].1)
+            .map(|position| self.locals[position].1)
             .map_err(|_| format!("unknown Alpha primitive local {place:?}"))?;
         self.code.push(Instruction::LocalAddress(index));
         Ok(())
@@ -46,7 +46,7 @@ impl Selector<'_> {
     pub(super) fn place_type(&self, place: PlaceId) -> Result<StructuralTypeId, String> {
         self.place_types
             .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|pos| self.place_types[pos].1)
+            .map(|position| self.place_types[position].1)
             .map_err(|_| format!("unknown Alpha structural place type {place:?}"))
     }
 
@@ -90,7 +90,7 @@ impl Selector<'_> {
         } else {
             resolver
                 .shape(root_type)
-                .map_err(|err| format!("invalid Alpha root shape for {root_type:?}: {err:?}"))?
+                .map_err(|error| format!("invalid Alpha root shape for {root_type:?}: {error:?}"))?
                 .byte_size
         };
         // Accumulate consecutive static offsets in `pending_static` and flush
@@ -108,7 +108,7 @@ impl Selector<'_> {
                 StructuralPathSegment::Case(case_id) => {
                     let decl = resolver
                         .declaration(ty)
-                        .map_err(|err| format!("unknown Alpha sum type {ty:?}: {err:?}"))?;
+                        .map_err(|error| format!("unknown Alpha sum type {ty:?}: {error:?}"))?;
                     if decl.shape.sum_members().is_none() {
                         return Err(format!("Alpha Case segment on non-sum type {ty:?}"));
                     }
@@ -118,8 +118,8 @@ impl Selector<'_> {
                 }
                 StructuralPathSegment::Field(identity) => {
                     let resolved =
-                        resolve_container_field(resolver, ty, active_case.take(), |f| {
-                            f.identity == *identity
+                        resolve_container_field(resolver, ty, active_case.take(), |field| {
+                            field.identity == *identity
                         })?;
                     pending_static = pending_static
                         .checked_add(resolved.offset)
@@ -138,7 +138,7 @@ impl Selector<'_> {
                     }
                     let decl = resolver
                         .declaration(ty)
-                        .map_err(|err| format!("unknown Alpha array type {ty:?}: {err:?}"))?;
+                        .map_err(|error| format!("unknown Alpha array type {ty:?}: {error:?}"))?;
                     let (element, is_view) = match decl.shape {
                         StructuralTypeShape::FixedArray { element, length } => {
                             let extent = length
@@ -166,7 +166,7 @@ impl Selector<'_> {
                     };
                     let elem_shape = resolver
                         .shape(element)
-                        .map_err(|err| format!("invalid Alpha array element shape: {err:?}"))?;
+                        .map_err(|error| format!("invalid Alpha array element shape: {error:?}"))?;
                     let stride = calling_conventions::terminal_layout::checked_align_up_u32(
                         elem_shape.byte_size,
                         u32::from(elem_shape.alignment),
@@ -174,7 +174,7 @@ impl Selector<'_> {
                     .ok_or("Alpha array stride overflow")?;
                     let delta = u32::try_from(*ordinal)
                         .ok()
-                        .and_then(|idx| idx.checked_mul(stride))
+                        .and_then(|index| index.checked_mul(stride))
                         .ok_or("Alpha FixedIndex byte offset overflow")?;
                     if is_view {
                         if pending_static != 0 {
@@ -222,7 +222,7 @@ impl Selector<'_> {
                     }
                     let decl = resolver
                         .declaration(ty)
-                        .map_err(|err| format!("unknown Alpha array type {ty:?}: {err:?}"))?;
+                        .map_err(|error| format!("unknown Alpha array type {ty:?}: {error:?}"))?;
                     let (element, is_view) = match decl.shape {
                         StructuralTypeShape::FixedArray { element, .. } => (element, false),
                         StructuralTypeShape::ElementView { element, .. } => (element, true),
@@ -242,7 +242,7 @@ impl Selector<'_> {
                     };
                     let elem_shape = resolver
                         .shape(element)
-                        .map_err(|err| format!("invalid Alpha array element shape: {err:?}"))?;
+                        .map_err(|error| format!("invalid Alpha array element shape: {error:?}"))?;
                     let stride = calling_conventions::terminal_layout::checked_align_up_u32(
                         elem_shape.byte_size,
                         u32::from(elem_shape.alignment),
@@ -290,9 +290,9 @@ impl Selector<'_> {
                     if active_case.is_some() {
                         return Err("Alpha Case segment followed by Referent".into());
                     }
-                    let decl = resolver
-                        .declaration(ty)
-                        .map_err(|err| format!("unknown Alpha reference type {ty:?}: {err:?}"))?;
+                    let decl = resolver.declaration(ty).map_err(|error| {
+                        format!("unknown Alpha reference type {ty:?}: {error:?}")
+                    })?;
                     let StructuralTypeShape::Reference { referent, .. } = decl.shape else {
                         return Err(format!("Alpha Referent on non-reference type {ty:?}"));
                     };
@@ -326,7 +326,7 @@ impl Selector<'_> {
                     } else {
                         resolver
                             .shape(referent)
-                            .map_err(|err| format!("invalid Alpha referent shape: {err:?}"))?
+                            .map_err(|error| format!("invalid Alpha referent shape: {error:?}"))?
                             .byte_size
                     };
                 }
@@ -403,7 +403,7 @@ impl Selector<'_> {
         }
         let width = u8::try_from(projected.leaf_byte_size)
             .ok()
-            .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
+            .filter(|width| matches!(width, 1 | 2 | 4 | 8 | 16))
             .ok_or("unsupported Alpha projected scalar read width")?;
         self.load_le_bytes(destination, width, closed)
     }
@@ -445,7 +445,7 @@ impl Selector<'_> {
     pub(super) fn array_storage(&self, place: PlaceId) -> Result<ScalarArrayStorage, String> {
         self.array_locals
             .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|pos| self.array_locals[pos].1)
+            .map(|position| self.array_locals[position].1)
             .map_err(|_| format!("unsupported Alpha non-local scalar array {place:?}"))
     }
 
@@ -564,7 +564,7 @@ impl Selector<'_> {
     ) -> Result<FieldLayout, String> {
         self.record_fields
             .binary_search_by_key(&(place, case, field), |&(key, _)| key)
-            .map(|pos| self.record_fields[pos].1)
+            .map(|position| self.record_fields[position].1)
             .map_err(|_| {
                 format!("unsupported Alpha local structural field ({place:?}, {case:?}, {field:?})")
             })
@@ -577,7 +577,7 @@ impl Selector<'_> {
     ) -> Result<usize, String> {
         self.sum_cases
             .binary_search_by_key(&(place, case), |&(key, _)| key)
-            .map(|pos| self.sum_cases[pos].1)
+            .map(|position| self.sum_cases[position].1)
             .map_err(|_| format!("unknown Alpha local sum case ({place:?}, {case:?})"))
     }
 
@@ -591,13 +591,15 @@ impl Selector<'_> {
             if matches!(init.value, RecordFieldValue::Uninitialized) {
                 continue;
             }
-            let layout = self.field_layout(place, case, init.field).or_else(|err| {
-                if case.is_some() {
-                    self.field_layout(place, None, init.field)
-                } else {
-                    Err(err)
-                }
-            })?;
+            let layout = self
+                .field_layout(place, case, init.field)
+                .or_else(|error| {
+                    if case.is_some() {
+                        self.field_layout(place, None, init.field)
+                    } else {
+                        Err(error)
+                    }
+                })?;
             match &init.value {
                 RecordFieldValue::Uninitialized => unreachable!(),
                 RecordFieldValue::Scalar { value, .. }
@@ -962,7 +964,7 @@ impl Selector<'_> {
                 let shape = calling_conventions::terminal_layout::scalar_shape(
                     payload.scalar_type.as_checking(),
                 )
-                .map_err(|err| format!("invalid Alpha case payload scalar shape: {err:?}"))?;
+                .map_err(|error| format!("invalid Alpha case payload scalar shape: {error:?}"))?;
                 let width = u8::try_from(shape.byte_size)
                     .map_err(|_| "Alpha case payload exceeds 16 bytes")?;
                 self.emit_case_base_address(place, pointer_slots, indices)?;
@@ -1099,7 +1101,7 @@ impl Selector<'_> {
             .resolver
             .as_ref()
             .ok_or("missing structural contract for Alpha projected field")?;
-        let resolved = resolve_container_field(resolver, ty, case, |f| f.id == field)?;
+        let resolved = resolve_container_field(resolver, ty, case, |member| member.id == field)?;
         let static_offset = container
             .static_offset
             .map(|base| {

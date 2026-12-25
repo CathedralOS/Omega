@@ -21,7 +21,7 @@ impl<'a> ProtocolLookup<'a> {
             && source
                 .iter()
                 .zip(protocol)
-                .all(|(src, row)| src.machine == row.machine);
+                .all(|(source, row)| source.machine == row.machine);
         if aligned {
             return Self::Aligned(protocol);
         }
@@ -42,26 +42,27 @@ impl<'a> ProtocolLookup<'a> {
         match self {
             Self::Aligned(rows) => Ok(&rows[index]),
             Self::Direct(rows) => {
-                let pos = rows
+                let position = rows
                     .binary_search_by_key(&machine, |row| row.machine)
                     .map_err(|_| FunctionFragmentFrameApplicationError::MissingFunction(machine))?;
-                if (pos > 0 && rows[pos - 1].machine == machine)
-                    || (pos + 1 < rows.len() && rows[pos + 1].machine == machine)
+                if (position > 0 && rows[position - 1].machine == machine)
+                    || (position + 1 < rows.len() && rows[position + 1].machine == machine)
                 {
                     return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
                 }
-                Ok(&rows[pos])
+                Ok(&rows[position])
             }
             Self::Sorted(sorted_protocols) => {
-                let pos = sorted_protocols
+                let position = sorted_protocols
                     .binary_search_by_key(&machine, |&(candidate, _)| candidate)
                     .map_err(|_| FunctionFragmentFrameApplicationError::MissingFunction(machine))?;
-                if (pos > 0 && sorted_protocols[pos - 1].0 == machine)
-                    || (pos + 1 < sorted_protocols.len() && sorted_protocols[pos + 1].0 == machine)
+                if (position > 0 && sorted_protocols[position - 1].0 == machine)
+                    || (position + 1 < sorted_protocols.len()
+                        && sorted_protocols[position + 1].0 == machine)
                 {
                     return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
                 }
-                Ok(sorted_protocols[pos].1)
+                Ok(sorted_protocols[position].1)
             }
         }
     }
@@ -96,11 +97,11 @@ impl<'a> FrameLookup<'a> {
             Self::Direct(rows) => rows
                 .binary_search_by_key(&machine, |row| row.machine)
                 .ok()
-                .map(|idx| &rows[idx]),
+                .map(|index| &rows[index]),
             Self::Sorted(rows) => rows
                 .binary_search_by_key(&machine, |&(candidate, _)| candidate)
                 .ok()
-                .map(|idx| rows[idx].1),
+                .map(|index| rows[index].1),
         }
     }
 }
@@ -460,12 +461,12 @@ fn validate_function(
                                 .blocks
                                 .binary_search_by_key(&block, |entry| entry.block)
                                 .ok()
-                                .map(|pos| candidate.blocks[pos].offset)
+                                .map(|position| candidate.blocks[position].offset)
                         } else {
                             block_offsets
                                 .binary_search_by_key(&block, |&(id, _)| id)
                                 .ok()
-                                .map(|pos| block_offsets[pos].1)
+                                .map(|position| block_offsets[position].1)
                         }
                     },
                 )?;

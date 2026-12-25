@@ -13,7 +13,7 @@ pub(crate) fn footprint(
         register_reads: operands[..usize::from(form.input_count())].to_vec(),
         register_writes: form
             .output_operands()
-            .map(|o| operands[usize::from(o)])
+            .map(|operand_index| operands[usize::from(operand_index)])
             .collect(),
         writes_nzcv: matches!(
             form.operation,
@@ -41,10 +41,10 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
         .operation
         .retries_until_commit(target::Architecture::Aarch64)
         && regs != expected_fixed)
-        || regs.iter().any(|r| *r > 30)
-        || form
-            .output_operands()
-            .any(|o| regs[..usize::from(o)].contains(&regs[usize::from(o)]))
+        || regs.iter().any(|register| *register > 30)
+        || form.output_operands().any(|operand_index| {
+            regs[..usize::from(operand_index)].contains(&regs[usize::from(operand_index)])
+        })
     {
         return Err(Error::EncodedFormMismatch);
     }
@@ -107,13 +107,13 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 enc::DMB_ISH,
             ]);
         }
-        op @ Op::FetchAdd
-        | op @ Op::FetchSub
-        | op @ Op::FetchAnd
-        | op @ Op::FetchOr
-        | op @ Op::FetchXor
-        | op @ Op::Swap => {
-            let alu = match op {
+        atomic_operation @ Op::FetchAdd
+        | atomic_operation @ Op::FetchSub
+        | atomic_operation @ Op::FetchAnd
+        | atomic_operation @ Op::FetchOr
+        | atomic_operation @ Op::FetchXor
+        | atomic_operation @ Op::Swap => {
+            let alu = match atomic_operation {
                 Op::FetchAdd => 0x0b00_0000_u32,
                 Op::FetchSub => 0x4b00_0000,
                 Op::Swap | Op::FetchOr => 0x2a00_0000,
@@ -124,7 +124,7 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 }
             };
             let wide = u32::from(form.width == W::Bits64) << 31;
-            let left = if op == Op::Swap { 31 } else { 11 };
+            let left = if atomic_operation == Op::Swap { 31 } else { 11 };
             words.extend_slice(&[
                 enc::DMB_ISH,
                 ldxr(11, 9),

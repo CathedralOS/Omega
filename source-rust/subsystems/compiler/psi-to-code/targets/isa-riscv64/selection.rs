@@ -172,9 +172,11 @@ impl<'a> Selector<'a> {
                 let decls = contract.structural_types.as_slice();
                 let inputs = contract.structural_types.storage_inputs();
                 let resolver = StructuralLayoutResolver::with_storage_inputs(decls, inputs)
-                    .map_err(|err| format!("invalid RISC-V structural type catalog: {err:?}"))?;
+                    .map_err(|error| {
+                        format!("invalid RISC-V structural type catalog: {error:?}")
+                    })?;
                 let layouts = StructuralLayouts::with_storage_inputs(decls, inputs)
-                    .map_err(|err| format!("invalid RISC-V structural layouts: {err:?}"))?;
+                    .map_err(|error| format!("invalid RISC-V structural layouts: {error:?}"))?;
                 (Some(resolver), Some(layouts))
             }
             None => (None, None),
@@ -269,8 +271,8 @@ impl<'a> Selector<'a> {
                 let is_view_descriptor = matches!(
                     resolver
                         .as_ref()
-                        .and_then(|r| r.declaration(param.structural_type).ok())
-                        .map(|d| &d.shape),
+                        .and_then(|resolver| resolver.declaration(param.structural_type).ok())
+                        .map(|declaration| &declaration.shape),
                     Some(
                         terminal_psi::StructuralTypeShape::ElementView { .. }
                             | terminal_psi::StructuralTypeShape::ByteSequence(
@@ -284,7 +286,7 @@ impl<'a> Selector<'a> {
                 } else {
                     resolver
                         .as_ref()
-                        .and_then(|r| r.shape(param.structural_type).ok())
+                        .and_then(|resolver| resolver.shape(param.structural_type).ok())
                         .unwrap_or_else(|| calling_conventions::ValueShape::integer(8, 8))
                 };
                 let kind = if matches!(
@@ -394,7 +396,7 @@ impl<'a> Selector<'a> {
                 Kind::EstablishByteSequenceConcatenation { result, .. } => {
                     let shape = resolver
                         .as_ref()
-                        .and_then(|r| r.shape(result.structural_type).ok())
+                        .and_then(|resolver| resolver.shape(result.structural_type).ok())
                         .unwrap_or_else(|| calling_conventions::ValueShape::integer(16, 8));
                     reserve_place(
                         result.place,
@@ -405,23 +407,23 @@ impl<'a> Selector<'a> {
                     );
                 }
                 Kind::Call(call) => {
-                    if let Some(res) = &call.structural_result {
+                    if let Some(structural_result) = &call.structural_result {
                         let shape = call
                             .result_placement
                             .as_ref()
-                            .map(|p| p.shape)
+                            .map(|placement| placement.shape)
                             .or_else(|| {
-                                resolver
-                                    .as_ref()
-                                    .and_then(|r| r.shape(res.structural_type).ok())
+                                resolver.as_ref().and_then(|resolver| {
+                                    resolver.shape(structural_result.structural_type).ok()
+                                })
                             })
                             .unwrap_or_else(|| calling_conventions::ValueShape::integer(0, 1));
                         reserve_place(
-                            res.place,
+                            structural_result.place,
                             shape.byte_size,
                             u32::from(shape.alignment),
                             PlaceKind::Owned,
-                            Some(res.structural_type),
+                            Some(structural_result.structural_type),
                         );
                     }
                 }
@@ -512,17 +514,19 @@ impl<'a> Selector<'a> {
                 | Kind::BitwiseNot { .. }
                 | Kind::BitOp { .. }
                 | Kind::Compare { .. } => {
-                    if let Some(res) = instruction.kind.get_structural_result() {
+                    if let Some(structural_result) = instruction.kind.get_structural_result() {
                         let shape = resolver
                             .as_ref()
-                            .and_then(|r| r.shape(res.structural_type).ok())
+                            .and_then(|resolver| {
+                                resolver.shape(structural_result.structural_type).ok()
+                            })
                             .unwrap_or_else(|| calling_conventions::ValueShape::integer(8, 8));
                         reserve_place(
-                            res.place,
+                            structural_result.place,
                             shape.byte_size,
                             u32::from(shape.alignment),
                             PlaceKind::Owned,
-                            Some(res.structural_type),
+                            Some(structural_result.structural_type),
                         );
                     }
                 }

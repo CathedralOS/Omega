@@ -209,8 +209,8 @@ impl<'plan> PlanApplicationIndex<'plan> {
         scratch.clear();
         let push_range = |table: &[(&str, usize)], key: &str, out: &mut Vec<usize>| {
             let start = table.partition_point(|&(text, _)| text < key);
-            for &(_, idx) in table[start..].iter().take_while(|&&(text, _)| text == key) {
-                out.push(idx);
+            for &(_, entry_index) in table[start..].iter().take_while(|&&(text, _)| text == key) {
+                out.push(entry_index);
             }
         };
         match invoked {
@@ -351,10 +351,21 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                     .methods
                     .iter()
                     .enumerate()
-                    .map(|(idx, method)| (method.name.as_str(), method.requirement_identity, idx))
+                    .map(|(method_index, method)| {
+                        (
+                            method.name.as_str(),
+                            method.requirement_identity,
+                            method_index,
+                        )
+                    })
                     .collect();
-                if rows.len() > 1 && !rows.is_sorted_by_key(|&(name, req, idx)| (name, req, idx)) {
-                    rows.sort_unstable_by_key(|&(name, req, idx)| (name, req, idx));
+                if rows.len() > 1
+                    && !rows
+                        .is_sorted_by_key(|&(name, req, method_index)| (name, req, method_index))
+                {
+                    rows.sort_unstable_by_key(|&(name, req, method_index)| {
+                        (name, req, method_index)
+                    });
                 }
                 rows
             });
@@ -371,12 +382,12 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 {
                     let key = (binding.method.as_str(), req_id);
                     let start = method_index.partition_point(|&(name, req, _)| (name, req) < key);
-                    for &(_, _, idx) in method_index[start..]
+                    for &(_, _, method_pos) in method_index[start..]
                         .iter()
                         .take_while(|&&(name, req, _)| (name, req) == key)
                     {
                         if first_method.is_none() {
-                            first_method = Some(&source.schema.declaration.methods[idx]);
+                            first_method = Some(&source.schema.declaration.methods[method_pos]);
                         }
                         method_count += 1;
                     }
@@ -472,12 +483,14 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                                     .iter()
                                     .copied()
                                     .enumerate()
-                                    .map(|(i, digest)| (digest, i))
+                                    .map(|(entry_index, digest)| (digest, entry_index))
                                     .collect::<Vec<_>>(),
                                 _ => selected
                                     .iter()
                                     .enumerate()
-                                    .map(|(i, target)| (target.identity_digest(), i))
+                                    .map(|(entry_index, target)| {
+                                        (target.identity_digest(), entry_index)
+                                    })
                                     .collect::<Vec<_>>(),
                             };
                             if entries.len() > 1

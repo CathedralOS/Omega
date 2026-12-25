@@ -36,8 +36,8 @@ pub(crate) fn encode(operation: RegisterOperation, regs: &[u8]) -> Result<Vec<u8
         return Err(Error::AlternativeMismatch);
     }
     let (base, reg) = match operation {
-        RegisterOperation::SystemRead(r) => (0xd520_0000_u32, r),
-        RegisterOperation::SystemWrite(r) => (0xd500_0000_u32, r),
+        RegisterOperation::SystemRead(system_register) => (0xd520_0000_u32, system_register),
+        RegisterOperation::SystemWrite(system_register) => (0xd500_0000_u32, system_register),
         RegisterOperation::CpuPause
         | RegisterOperation::PrefetchRead { .. }
         | RegisterOperation::ProcessorHalt
@@ -66,8 +66,8 @@ pub(crate) fn encode(operation: RegisterOperation, regs: &[u8]) -> Result<Vec<u8
     };
     let sel = SYSREG_TABLE
         .iter()
-        .find(|(r, _)| *r == reg)
-        .map(|(_, s)| *s)
+        .find(|(system_register, _)| *system_register == reg)
+        .map(|(_, encoding)| *encoding)
         .ok_or(Error::AlternativeMismatch)?;
     Ok((base | (u32::from(sel) << 5) | u32::from(*operand))
         .to_le_bytes()

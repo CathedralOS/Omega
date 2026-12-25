@@ -36,10 +36,10 @@ fn encode_constraint_key_into<Sink: MachineIdentityBytes + ?Sized>(
     bytes: &mut Sink,
     key: RegisterConstraintKey,
 ) {
-    let mut buf = [0u8; 5];
-    buf[0] = key.family.tag();
-    buf[1..5].copy_from_slice(&key.variant.to_le_bytes());
-    bytes.identity_bytes(&buf);
+    let mut buffer = [0u8; 5];
+    buffer[0] = key.family.tag();
+    buffer[1..5].copy_from_slice(&key.variant.to_le_bytes());
+    bytes.identity_bytes(&buffer);
 }
 
 pub fn machine_effect_catalog_identity(
@@ -248,59 +248,59 @@ pub fn encode_machine_alternative_identity<Sink: MachineIdentityBytes + ?Sized>(
     match alternative.applicability {
         MachineAlternativeApplicability::Always => bytes.identity_bytes(&[0]),
         MachineAlternativeApplicability::ResultAliasesOperand { result, operand } => {
-            let mut buf = [0u8; 5];
-            buf[0] = 1;
-            buf[1..3].copy_from_slice(&result.to_le_bytes());
-            buf[3..5].copy_from_slice(&operand.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 5];
+            buffer[0] = 1;
+            buffer[1..3].copy_from_slice(&result.to_le_bytes());
+            buffer[3..5].copy_from_slice(&operand.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
         MachineAlternativeApplicability::ResultAliasesOperandAndDistinctFromOperand {
             result,
             aliased_operand,
             distinct_operand,
         } => {
-            let mut buf = [0u8; 7];
-            buf[0] = 2;
-            buf[1..3].copy_from_slice(&result.to_le_bytes());
-            buf[3..5].copy_from_slice(&aliased_operand.to_le_bytes());
-            buf[5..7].copy_from_slice(&distinct_operand.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 7];
+            buffer[0] = 2;
+            buffer[1..3].copy_from_slice(&result.to_le_bytes());
+            buffer[3..5].copy_from_slice(&aliased_operand.to_le_bytes());
+            buffer[5..7].copy_from_slice(&distinct_operand.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
         MachineAlternativeApplicability::ResultAliasesOperands {
             result,
             left,
             right,
         } => {
-            let mut buf = [0u8; 7];
-            buf[0] = 3;
-            buf[1..3].copy_from_slice(&result.to_le_bytes());
-            buf[3..5].copy_from_slice(&left.to_le_bytes());
-            buf[5..7].copy_from_slice(&right.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 7];
+            buffer[0] = 3;
+            buffer[1..3].copy_from_slice(&result.to_le_bytes());
+            buffer[3..5].copy_from_slice(&left.to_le_bytes());
+            buffer[5..7].copy_from_slice(&right.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
         MachineAlternativeApplicability::ResultDistinctFromOperands {
             result,
             left,
             right,
         } => {
-            let mut buf = [0u8; 7];
-            buf[0] = 4;
-            buf[1..3].copy_from_slice(&result.to_le_bytes());
-            buf[3..5].copy_from_slice(&left.to_le_bytes());
-            buf[5..7].copy_from_slice(&right.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 7];
+            buffer[0] = 4;
+            buffer[1..3].copy_from_slice(&result.to_le_bytes());
+            buffer[3..5].copy_from_slice(&left.to_le_bytes());
+            buffer[5..7].copy_from_slice(&right.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
         MachineAlternativeApplicability::AtLeastOneOperandDoesNotAliasView {
             left,
             right,
             excluded_view,
         } => {
-            let mut buf = [0u8; 7];
-            buf[0] = 5;
-            buf[1..3].copy_from_slice(&left.to_le_bytes());
-            buf[3..5].copy_from_slice(&right.to_le_bytes());
-            buf[5..7].copy_from_slice(&excluded_view.0.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 7];
+            buffer[0] = 5;
+            buffer[1..3].copy_from_slice(&left.to_le_bytes());
+            buffer[3..5].copy_from_slice(&right.to_le_bytes());
+            buffer[5..7].copy_from_slice(&excluded_view.0.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
         MachineAlternativeApplicability::OptimizationSelected { optimization } => {
             bytes.identity_bytes(&[6, optimization as u8]);
@@ -311,8 +311,8 @@ pub fn encode_machine_alternative_identity<Sink: MachineIdentityBytes + ?Sized>(
     };
     match alternative.size {
         MachineSizeKnowledge::ExactBytes(count) => {
-            let c = count.to_le_bytes();
-            bytes.identity_bytes(&[0, c[0], c[1], latency_tag]);
+            let count_bytes = count.to_le_bytes();
+            bytes.identity_bytes(&[0, count_bytes[0], count_bytes[1], latency_tag]);
         }
         MachineSizeKnowledge::EncoderResolved {
             minimum_bytes,
@@ -347,32 +347,32 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
             stack_pointer,
             byte_count,
         } => {
-            let mut buf = [0u8; 5];
-            buf[0] = 3;
-            buf[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
-            buf[3..5].copy_from_slice(&byte_count.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 5];
+            buffer[0] = 3;
+            buffer[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
+            buffer[3..5].copy_from_slice(&byte_count.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
         MachineEncodedStackEffect::UnchangedV1 => bytes.identity_bytes(&[0]),
         MachineEncodedStackEffect::PopBytesV1 {
             stack_pointer,
             byte_count,
         } => {
-            let mut buf = [0u8; 5];
-            buf[0] = 1;
-            buf[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
-            buf[3..5].copy_from_slice(&byte_count.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 5];
+            buffer[0] = 1;
+            buffer[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
+            buffer[3..5].copy_from_slice(&byte_count.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
         MachineEncodedStackEffect::CallReturnAddressLifecycleV1 {
             stack_pointer,
             return_address_byte_count,
         } => {
-            let mut buf = [0u8; 5];
-            buf[0] = 2;
-            buf[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
-            buf[3..5].copy_from_slice(&return_address_byte_count.to_le_bytes());
-            bytes.identity_bytes(&buf);
+            let mut buffer = [0u8; 5];
+            buffer[0] = 2;
+            buffer[1..3].copy_from_slice(&stack_pointer.0.to_le_bytes());
+            buffer[3..5].copy_from_slice(&return_address_byte_count.to_le_bytes());
+            bytes.identity_bytes(&buffer);
         }
     }
     let trap_tag = match effects.trap {
@@ -385,8 +385,8 @@ pub fn encode_machine_encoded_effects_identity<Sink: MachineIdentityBytes + ?Siz
     };
     match effects.control {
         MachineEncodedControlEffect::ReturnIndirectRegisterV1 { target } => {
-            let t = target.0.to_le_bytes();
-            bytes.identity_bytes(&[trap_tag, 3, t[0], t[1]]);
+            let target_bytes = target.0.to_le_bytes();
+            bytes.identity_bytes(&[trap_tag, 3, target_bytes[0], target_bytes[1]]);
         }
         MachineEncodedControlEffect::CrashV1 => bytes.identity_bytes(&[trap_tag, 9]),
         MachineEncodedControlEffect::FallThroughOrTrapV1 => bytes.identity_bytes(&[trap_tag, 10]),

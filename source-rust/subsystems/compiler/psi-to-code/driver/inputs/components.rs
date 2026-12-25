@@ -34,7 +34,7 @@ pub(crate) fn supplier(
     suppliers
         .binary_search_by_key(&package, |(key, _)| *key)
         .ok()
-        .map(|pos| &suppliers[pos].1)
+        .map(|supplier_position| &suppliers[supplier_position].1)
 }
 
 pub(crate) struct Supplier {
@@ -81,7 +81,7 @@ pub(super) fn verify(
                                 ),
                         ]);
                     }
-                    Err(pos) => open.insert(pos, package),
+                    Err(open_position) => open.insert(open_position, package),
                 }
                 let component = publish(package, profile)?;
                 if component.package != package {
@@ -129,11 +129,11 @@ pub(super) fn verify(
                     .collect::<Result<Vec<_>, _>>()?;
                 let result = verify_publication(*component, profile, descriptions)?;
                 match verified.binary_search_by_key(&package, |(key, _)| *key) {
-                    Ok(pos) => verified[pos].1 = result,
-                    Err(pos) => verified.insert(pos, (package, result)),
+                    Ok(verified_position) => verified[verified_position].1 = result,
+                    Err(verified_position) => verified.insert(verified_position, (package, result)),
                 }
-                if let Ok(pos) = open.binary_search(&package) {
-                    open.remove(pos);
+                if let Ok(open_position) = open.binary_search(&package) {
+                    open.remove(open_position);
                 }
             }
         }

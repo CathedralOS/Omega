@@ -563,7 +563,7 @@ impl SystemTopologyImport {
 
 fn host_logical_cpus() -> u64 {
     std::thread::available_parallelism()
-        .map(|n| n.get() as u64)
+        .map(|count| count.get() as u64)
         .unwrap_or(1)
         .max(1)
 }
@@ -722,7 +722,7 @@ impl TerminalEffectHandler for SystemTopologyImport {
                     name_len,
                     StorageTransfer::Observe,
                 )?;
-                let Some(nul) = name_buf.bytes.iter().position(|&b| b == 0) else {
+                let Some(nul) = name_buf.bytes.iter().position(|&byte| byte == 0) else {
                     return self.i32_result(-1);
                 };
                 let Ok(key) = std::str::from_utf8(&name_buf.bytes[..nul]) else {

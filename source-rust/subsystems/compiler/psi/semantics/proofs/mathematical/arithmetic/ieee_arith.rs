@@ -128,89 +128,91 @@ pub struct IeeeDivSqrtOps {
     pub ieee_sqrt_fin_eq: u32, // Pure-binary `Refl` witness-verification lemma for finite `ieee_sqrt`.
 }
 
-fn count_lit(b: &Builder<'_>, cz: u32, cs: u32, n: u32) -> TermHandle {
-    let mut t = b.c0(cz);
-    for _ in 0..n {
-        t = b.app1(cs, t);
+fn count_lit(builder: &Builder<'_>, cz: u32, cs: u32, count: u32) -> TermHandle {
+    let mut term = builder.c0(cz);
+    for _ in 0..count {
+        term = builder.app1(cs, term);
     }
-    t
+    term
 }
 
-fn pos_lit(b: &Builder<'_>, bin: BinaryOps, n: u128) -> TermHandle {
-    let mut arena = b.arena.borrow_mut();
-    bin_pos_literal(&mut arena, bin, n)
+fn pos_lit(builder: &Builder<'_>, bin: BinaryOps, value: u128) -> TermHandle {
+    let mut arena = builder.arena.borrow_mut();
+    bin_pos_literal(&mut arena, bin, value)
 }
 
-fn bi_lit(b: &Builder<'_>, bin: BinaryOps, neg: bool, mag: u128) -> TermHandle {
-    let mut arena = b.arena.borrow_mut();
+fn bi_lit(builder: &Builder<'_>, bin: BinaryOps, neg: bool, mag: u128) -> TermHandle {
+    let mut arena = builder.arena.borrow_mut();
     bin_int_literal(&mut arena, bin, neg, mag)
 }
 
-fn two_not(b: &Builder<'_>, x: TermHandle) -> TermHandle {
-    let m = b.lam("_", b.two(), |b| b.two());
-    b.case_two(m, b.two_one(), b.two_zero(), x)
+fn two_not(builder: &Builder<'_>, bit: TermHandle) -> TermHandle {
+    let motive = builder.lam("_", builder.two(), |builder| builder.two());
+    builder.case_two(motive, builder.two_one(), builder.two_zero(), bit)
 }
 
-fn two_and(b: &Builder<'_>, x: TermHandle, y: TermHandle) -> TermHandle {
-    let m = b.lam("_", b.two(), |b| b.two());
-    b.case_two(m, b.two_zero(), y, x)
+fn two_and(builder: &Builder<'_>, left_bit: TermHandle, right_bit: TermHandle) -> TermHandle {
+    let motive = builder.lam("_", builder.two(), |builder| builder.two());
+    builder.case_two(motive, builder.two_zero(), right_bit, left_bit)
 }
 
-fn two_or(b: &Builder<'_>, x: TermHandle, y: TermHandle) -> TermHandle {
-    let m = b.lam("_", b.two(), |b| b.two());
-    b.case_two(m, y, b.two_one(), x)
+fn two_or(builder: &Builder<'_>, left_bit: TermHandle, right_bit: TermHandle) -> TermHandle {
+    let motive = builder.lam("_", builder.two(), |builder| builder.two());
+    builder.case_two(motive, right_bit, builder.two_one(), left_bit)
 }
 
-fn two_xor(b: &Builder<'_>, x: TermHandle, y: TermHandle) -> TermHandle {
-    let m = b.lam("_", b.two(), |b| b.two());
-    b.case_two(m, y, two_not(b, y), x)
+fn two_xor(builder: &Builder<'_>, left_bit: TermHandle, right_bit: TermHandle) -> TermHandle {
+    let motive = builder.lam("_", builder.two(), |builder| builder.two());
+    builder.case_two(motive, right_bit, two_not(builder, right_bit), left_bit)
 }
 
 fn bind_pis(
-    b: &Builder<'_>,
+    builder: &Builder<'_>,
     binders: &[(&'static str, TermHandle)],
     body: impl FnOnce(&Builder<'_>) -> TermHandle,
 ) -> TermHandle {
     match binders {
-        [] => body(b),
-        [(name, ty), rest @ ..] => b.pi(name, *ty, |b| bind_pis(b, rest, body)),
+        [] => body(builder),
+        [(name, ty), rest @ ..] => builder.pi(name, *ty, |builder| bind_pis(builder, rest, body)),
     }
 }
 
 fn bind_lams(
-    b: &Builder<'_>,
+    builder: &Builder<'_>,
     binders: &[(&'static str, TermHandle)],
     body: impl FnOnce(&Builder<'_>) -> TermHandle,
 ) -> TermHandle {
     match binders {
-        [] => body(b),
-        [(name, ty), rest @ ..] => b.lam(name, *ty, |b| bind_lams(b, rest, body)),
+        [] => body(builder),
+        [(name, ty), rest @ ..] => builder.lam(name, *ty, |builder| bind_lams(builder, rest, body)),
     }
 }
 
 fn bind_lams_shifted(
-    b: &Builder<'_>,
+    builder: &Builder<'_>,
     binders: &[(&'static str, TermHandle)],
     depth: u32,
     body: impl FnOnce(&Builder<'_>) -> TermHandle,
 ) -> TermHandle {
     match binders {
-        [] => body(b),
+        [] => body(builder),
         [(name, ty), rest @ ..] => {
             let shifted = if depth == 0 {
                 *ty
             } else {
-                b.shift(*ty, 0, depth)
+                builder.shift(*ty, 0, depth)
             };
-            b.lam(name, shifted, |b| {
-                bind_lams_shifted(b, rest, depth + 1, body)
+            builder.lam(name, shifted, |builder| {
+                bind_lams_shifted(builder, rest, depth + 1, body)
             })
         }
     }
 }
 
-fn fold_arrows(b: &Builder<'_>, hyps: &[TermHandle], goal: TermHandle) -> TermHandle {
-    hyps.iter().rev().fold(goal, |acc, &h| b.arrow(h, acc))
+fn fold_arrows(builder: &Builder<'_>, hyps: &[TermHandle], goal: TermHandle) -> TermHandle {
+    hyps.iter().rev().fold(goal, |accumulator, &hypothesis| {
+        builder.arrow(hypothesis, accumulator)
+    })
 }
 
 mod arith_ops;
