@@ -550,8 +550,8 @@ fn a_prepared_build_library_can_import_a_later_frozen_file() {
         panic!("missing imported file: {pending:?}")
     };
     assert_eq!(missing.target.root, None);
-    assert_eq!(missing.target.path, "value.omg");
-    assert_eq!(missing.target.alias, "value");
+    assert_eq!(missing.target.path.as_ref(), "value.omg");
+    assert_eq!(missing.target.alias.as_ref(), "value");
     assert_eq!(missing.declarations.len(), 1);
     let collision = assemble(vec![generated("authored.omg", "public data Other {}")]).unwrap_err();
     assert!(

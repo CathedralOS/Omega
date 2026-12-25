@@ -105,7 +105,7 @@ pub struct SideTableBuildInterval {
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
     pub build_sources: Vec<SourceId>,
     pub(crate) entry: source_text::SourceSpan,
-    pub(crate) build_file_aliases: Vec<(SourceId, String, SourceId)>,
+    pub(crate) build_file_aliases: Vec<(SourceId, Box<str>, SourceId)>,
     pub(crate) imports: Vec<crate::source_symbols::SourceScopedTopLevelBinding>,
 }
 
@@ -394,7 +394,7 @@ impl SideTableBuildInterval {
         let (entry_name, entry_span, build_receiver_validation) =
             match self.program.ast.root_item(entry_item) {
                 Item::Machine(machine) => (
-                    machine.name.as_str(&self.program.ast).to_owned(),
+                    Arc::from(machine.name.as_str(&self.program.ast)),
                     machine.name.source_span(),
                     validate_side_table_build_receiver(&self.program, entry_item, machine),
                 ),
@@ -1080,18 +1080,18 @@ fn collect_evaluated_constant_reads(
 /// Stage 05 AST cliff.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedBuildProviderBacking {
-    pub operand_path: String,
+    pub operand_path: Box<str>,
     pub package: PackageKeyIdentity,
-    pub declaration_path: String,
-    pub requirement: String,
-    pub application: String,
+    pub declaration_path: Box<str>,
+    pub requirement: Box<str>,
+    pub application: Box<str>,
 }
 
 fn resolve_build_provider_readiness_backings(
     elaboration: &terminal_check_tables::program::Elaboration,
     program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     files: &crate::source_inputs::SourceMap,
-    build_file_aliases: &[(SourceId, String, SourceId)],
+    build_file_aliases: &[(SourceId, Box<str>, SourceId)],
 ) -> Result<Vec<ResolvedBuildProviderBacking>, Vec<Diagnostic>> {
     use language_core::build_operations::BuildOperation;
     use syntax_trees::item::Item;
@@ -1127,7 +1127,9 @@ fn resolve_build_provider_readiness_backings(
             .join("::");
         if resolved_backings
             .iter()
-            .any(|existing: &ResolvedBuildProviderBacking| existing.operand_path == operand_path)
+            .any(|existing: &ResolvedBuildProviderBacking| {
+                existing.operand_path.as_ref() == operand_path.as_str()
+            })
         {
             continue;
         }
@@ -1157,7 +1159,8 @@ fn resolve_build_provider_readiness_backings(
             let mut targets: Vec<SourceId> = build_file_aliases
                 .iter()
                 .filter_map(|(importer, name, target)| {
-                    (*importer == operand_span.source_id && name == alias).then_some(*target)
+                    (*importer == operand_span.source_id && name.as_ref() == alias)
+                        .then_some(*target)
                 })
                 .collect();
             targets.sort_unstable_by_key(|id| id.0);
@@ -1309,11 +1312,11 @@ fn resolve_build_provider_readiness_backings(
                         (canonical_declaration, trait_name)
                     });
                 Some(ResolvedBuildProviderBacking {
-                    operand_path: operand_path.clone(),
+                    operand_path: Box::from(operand_path.as_str()),
                     package,
-                    declaration_path: target_name.clone(),
-                    requirement,
-                    application,
+                    declaration_path: Box::from(target_name.as_str()),
+                    requirement: requirement.into_boxed_str(),
+                    application: application.into_boxed_str(),
                 })
             });
         let found = match (matches.next(), matches.next()) {
@@ -1334,9 +1337,10 @@ fn resolve_build_provider_readiness_backings(
 pub struct SideTableBuildInvocation {
     pub accepted: Arc<crate::publication::AcceptedTerminalSummary>,
     pub produced: ProducedTerminalProgram,
-    pub entry_name: String,
+    pub entry_name: Arc<str>,
     pub entry_span: source_text::SourceSpan,
-    pub build_receiver_validation: Result<symbol_resolved_trees::side_table::SymbolId, String>,
+    pub build_receiver_validation:
+        Result<symbol_resolved_trees::side_table::SymbolId, &'static str>,
     pub rejoinable_constants: Vec<(source_admission::SourceFile, Span, u64)>,
     pub evaluated_constants: Vec<ConstantRead>,
     pub resolved_provider_backings: Vec<ResolvedBuildProviderBacking>,
@@ -1346,7 +1350,7 @@ fn validate_side_table_build_receiver(
     program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     entry_item: syntax_trees::declarations::ItemHandle,
     machine: &syntax_trees::declarations::Machine,
-) -> Result<symbol_resolved_trees::side_table::SymbolId, String> {
+) -> Result<symbol_resolved_trees::side_table::SymbolId, &'static str> {
     use typed_trees::side_table::{REFERENCE_ACCESS_MUTABLE, TypeId, TypeKind};
 
     if machine.attached_data.is_some()
@@ -1356,7 +1360,7 @@ fn validate_side_table_build_receiver(
             .item_symbol(&program.dense_index, entry_item)
             .is_none()
     {
-        return Err("Build entry must be a free machine in the selected Build source".into());
+        return Err("Build entry must be a free machine in the selected Build source");
     }
     let entry = program
         .ast
@@ -1366,7 +1370,7 @@ fn validate_side_table_build_receiver(
         .ok_or("Build entry has no source entry state")?;
     let state = program.ast.items.state(*entry);
     let [parameter] = program.ast.items.state_parameters(state.parameters) else {
-        return Err("Build activation requires its one original BuildPlan parameter".into());
+        return Err("Build activation requires its one original BuildPlan parameter");
     };
     let parameter = program.ast.items.state_parameter(*parameter);
     let pool = &program.typed.type_pool;
@@ -1390,7 +1394,7 @@ fn validate_side_table_build_receiver(
         .resolved
         .unique_intrinsic(symbol_resolved_trees::side_table::IntrinsicDeclaration::BuildPlan)
         .filter(|plan| plan.raw() == referent.data_first)
-        .ok_or_else(|| invalid.into())
+        .ok_or(invalid)
 }
 
 /// Complete zero-`TypedTrees` Build compilation judgment carrying the published

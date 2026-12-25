@@ -314,9 +314,9 @@ pub(crate) fn prepare_build_evaluation(
         default_source,
     } = request;
     let mut invocation = judgment.invocation;
-    if let Err(reason) = &invocation.build_receiver_validation {
+    if let Err(reason) = invocation.build_receiver_validation {
         return Err(vec![
-            Diagnostic::error(reason.clone())
+            Diagnostic::error(reason)
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
                 .with_source_span(invocation.entry_span),
         ]
@@ -445,7 +445,7 @@ pub(crate) fn prepare_build_evaluation(
             subject: restricted_build_grants
                 .as_ref()
                 .and_then(|grants| grants.subject()),
-            entry: Arc::from(invocation.entry_name.as_str()),
+            entry: Arc::clone(&invocation.entry_name),
             program: *program.view().identity().program_fingerprint.as_bytes(),
         };
         let mut pending = Vec::new();
@@ -731,7 +731,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
                 .invocation_scope()
                 .is_some()
         );
-        assert_eq!(judgment.invocation.entry_name, "build");
+        assert_eq!(judgment.invocation.entry_name.as_ref(), "build");
 
         let evaluated = run_self_contained(judgment)
             .expect("execute SideTableBuildInvocation through TerminalBuildHost");

@@ -368,13 +368,13 @@ impl BuildStageSource {
         })
     }
 
-    pub(super) fn file_aliases(&self) -> Vec<(SourceId, String, SourceId)> {
+    pub(super) fn file_aliases(&self) -> Vec<(SourceId, Box<str>, SourceId)> {
         self.parsed
             .imports
             .iter()
             .filter_map(|binding| {
                 let (alias, target) = binding.file_alias_target()?;
-                Some((binding.reference_source(), alias.to_owned(), target))
+                Some((binding.reference_source(), Box::from(alias), target))
             })
             .collect()
     }

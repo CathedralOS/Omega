@@ -4,7 +4,7 @@ use arena::{Arena, HandleSpan};
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{DependencyScope, SourceOrigin};
 use source_text::{SourceId, SourceSpan};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::Path, sync::Arc};
 use syntax_trees::{SyntaxTrees, item::Item};
 
 use std::sync::OnceLock;
@@ -17,16 +17,16 @@ pub(crate) struct RetainedParseSummary {
     pub(crate) imports: Vec<SourceImport>,
     pub(crate) build_machines: Vec<source_text::Span>,
     pub(crate) build_data: bool,
-    pub(crate) item_identities: Vec<(u8, Vec<(String, u64, u64)>)>,
+    pub(crate) item_identities: Vec<(u8, Vec<(Box<str>, u64, u64)>)>,
     pub(crate) float_literal_spans: Vec<source_text::Span>,
-    pub(crate) free_machines: Vec<(String, source_text::Span)>,
+    pub(crate) free_machines: Vec<(Box<str>, source_text::Span)>,
     pub(crate) declares_operator_family: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeferredParsedUnit {
     pub(crate) id: SourceId,
-    pub(crate) path: PathBuf,
+    pub(crate) path: Box<Path>,
     pub(crate) source: Arc<str>,
     pub(crate) scope: DependencyScope,
     pub(crate) origin: Option<SourceOrigin>,
@@ -77,14 +77,45 @@ impl record_storage::Record for SourceSyntax {
 }
 
 /// File and item coordinates issued together by the parser.
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedFile {
     id: SourceId,
-    path: PathBuf,
+    path: Box<Path>,
     source: Arc<str>,
     scope: DependencyScope,
     origin: Option<SourceOrigin>,
     items: SourceItems,
+}
+
+impl record_storage::Record for ParsedFile {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.id.write(output)?;
+            self.path.to_path_buf().write(output)?;
+            self.source.write(output)?;
+            self.scope.write(output)?;
+            self.origin.write(output)?;
+            self.items.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            Ok(Self {
+                id: SourceId::read(input)?,
+                path: std::path::PathBuf::read(input)?.into_boxed_path(),
+                source: Arc::<str>::read(input)?,
+                scope: DependencyScope::read(input)?,
+                origin: Option::<SourceOrigin>::read(input)?,
+                items: SourceItems::read(input)?,
+            })
+        })
+    }
 }
 
 impl SourceSyntax {
@@ -150,7 +181,7 @@ impl SourceSyntax {
         let mut summary = if let Some(retained_summary) = unit.summary_or_compute() {
             ParsedSourceSummary {
                 source_id: file.source_id,
-                path: file.path.clone(),
+                path: file.path.clone().into_boxed_path(),
                 source: Arc::clone(&file.source),
                 origin: file.origin,
                 root_items: SourceItems {
@@ -189,7 +220,7 @@ impl SourceSyntax {
         });
         self.deferred.push(DeferredParsedUnit {
             id: file.source_id,
-            path: file.path.clone(),
+            path: file.path.clone().into_boxed_path(),
             source: Arc::clone(&file.source),
             scope: file.scope,
             origin: file.origin,
@@ -211,7 +242,7 @@ impl SourceSyntax {
         for entry in deferred {
             loaded.push(source_files::LoadedSource {
                 source_id: entry.id,
-                path: entry.path,
+                path: entry.path.into_path_buf(),
                 source: entry.source,
                 origin: entry.origin,
                 scope: entry.scope,
@@ -319,7 +350,7 @@ impl SourceSyntax {
         for unit in self.files.drain(..) {
             let selected = files.get(unit.id).is_some_and(|file| {
                 files.source_is_selected(unit.id)
-                    && file.path == unit.path
+                    && file.path.as_path() == unit.path.as_ref()
                     && file.source == unit.source
                     && file.dependency_scope == unit.scope
                     && Some(file.origin) == unit.origin
@@ -602,10 +633,10 @@ impl SourceImport {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
 pub struct SourceImportTarget {
-    pub root: Option<String>,
+    pub root: Option<Box<str>>,
     /// The admitted logical filename always uses slash separators.
-    pub path: String,
-    pub alias: String,
+    pub path: Box<str>,
+    pub alias: Box<str>,
 }
 
 impl std::fmt::Display for SourceImportTarget {
@@ -617,15 +648,29 @@ impl std::fmt::Display for SourceImportTarget {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSourceSummary {
     pub source_id: SourceId,
-    pub path: PathBuf,
+    pub path: Box<Path>,
     pub source: Arc<str>,
     pub origin: Option<SourceOrigin>,
     pub root_items: SourceItems,
     pub imports: Vec<SourceImport>,
     pub scope: DependencyScope,
+}
+
+impl Default for ParsedSourceSummary {
+    fn default() -> Self {
+        Self {
+            source_id: SourceId::default(),
+            path: Path::new("").into(),
+            source: Arc::from(""),
+            origin: None,
+            root_items: SourceItems::default(),
+            imports: Vec::new(),
+            scope: DependencyScope::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -636,7 +681,7 @@ pub struct ParsedSourceBatch {
 fn format_import_path(
     syntax: &SyntaxTrees,
     components: arena::HandleSpan<syntax_trees::identifier::Identifier>,
-) -> String {
+) -> Box<str> {
     let members = syntax.items.identifier_path_members(components);
     let total_len: usize = members
         .iter()
@@ -652,7 +697,7 @@ fn format_import_path(
         path.push_str(name.as_str(syntax));
     }
     path.push_str(".omg");
-    path
+    path.into_boxed_str()
 }
 
 fn project_imports(
@@ -671,9 +716,9 @@ fn project_imports(
                     root: import
                         .root
                         .as_ref()
-                        .map(|name| name.as_str(syntax).to_owned()),
+                        .map(|name| Box::from(name.as_str(syntax))),
                     path: format_import_path(syntax, import.components),
-                    alias: import.alias.as_str(syntax).to_owned(),
+                    alias: Box::from(import.alias.as_str(syntax)),
                 },
                 qualifiers: syntax.items.file_qualifiers(import.qualifiers).into(),
             }),
@@ -716,7 +761,7 @@ impl ParsedSourceSummary {
         }
         Self {
             source_id,
-            path: path.to_path_buf(),
+            path: Box::from(path),
             source: Arc::clone(source),
             origin,
             root_items,
@@ -863,7 +908,7 @@ impl RetainedSourceParse {
         let id_tuple = |ident: &syntax_trees::identifier::Identifier| {
             let span = ident.source_span();
             (
-                ident.as_str(syntax).to_owned(),
+                Box::from(ident.as_str(syntax)),
                 span.span.start as u64,
                 span.span.end as u64,
             )
@@ -905,7 +950,7 @@ impl RetainedSourceParse {
                         if name == "build" {
                             build_machines.push(span);
                         }
-                        free_machines.push((name.to_owned(), span));
+                        free_machines.push((Box::from(name), span));
                     }
                 }
                 Item::Data(data) if data.name.as_str(syntax) == "BuildPlan" => {
@@ -965,7 +1010,7 @@ impl RetainedSourceParse {
             summary
                 .free_machines
                 .iter()
-                .map(|(name, span)| (name.as_str(), *span))
+                .map(|(name, span)| (name.as_ref(), *span))
         });
         let parsed = if self.summary.get().is_none() {
             self.parsed_unit().ok()

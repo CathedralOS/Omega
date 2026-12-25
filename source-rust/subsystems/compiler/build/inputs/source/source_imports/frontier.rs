@@ -1950,7 +1950,7 @@ mod tests {
                 .sources
                 .insert_many(loaded.into_iter().map(|loaded| ParsedSourceSummary {
                     source_id: loaded.source_id,
-                    path: loaded.path,
+                    path: loaded.path.into_boxed_path(),
                     source: loaded.source,
                     origin: loaded.origin,
                     root_items: Default::default(),

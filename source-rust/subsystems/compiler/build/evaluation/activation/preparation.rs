@@ -73,7 +73,7 @@ impl PreparedBuildExecution {
                 resolved_provider_backings: invocation.resolved_provider_backings,
             },
             account,
-            entry_name: invocation.entry_name.into(),
+            entry_name: invocation.entry_name,
             entry_span: invocation.entry_span,
             filesystem_reachable,
             filesystem_scope,
