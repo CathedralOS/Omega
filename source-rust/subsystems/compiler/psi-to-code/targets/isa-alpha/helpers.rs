@@ -646,23 +646,33 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
         }
         AlphaRuntimeHelper::Popcnt64 => {
             // IN: SCRATCH = value; OUT: SCRATCH = number of set bits.
-            // Shifts left until SCRATCH == 0, incrementing TEMP1 whenever bit 63 is set.
-            let loop_head = e.label();
+            // Clear bit 63 (if set) so SCRATCH >= 0, then consume 2 bits per iteration:
+            // for r = SCRATCH % 4 in {0, 1, 2, 3}, popcnt(r) == (r + 1) / 2 (branchless).
             let is_neg = e.label();
-            let next_bit = e.label();
+            let positive = e.label();
+            let loop_head = e.label();
             let done = e.label();
             e.out.extend([
                 Instruction::Imm(TEMP1, 0),
                 Instruction::Imm(TEMP3, 0),
+                Instruction::JumpLess(SCRATCH, TEMP3, is_neg),
+                Instruction::Jump(positive),
+                Instruction::Label(is_neg),
+                Instruction::Imm(AUXILIARY, 1u64 << 63),
+                Instruction::Add(SCRATCH, AUXILIARY),
+                Instruction::Imm(TEMP1, 1),
+                Instruction::Label(positive),
+                Instruction::Imm(TEMP2, 4),
+                Instruction::Imm(TEMP3, 2),
                 Instruction::Imm(TEMP4, 1),
                 Instruction::Label(loop_head),
                 Instruction::JumpZero(SCRATCH, done),
-                Instruction::JumpLess(SCRATCH, TEMP3, is_neg),
-                Instruction::Jump(next_bit),
-                Instruction::Label(is_neg),
-                Instruction::Add(TEMP1, TEMP4),
-                Instruction::Label(next_bit),
-                Instruction::Add(SCRATCH, SCRATCH),
+                Instruction::Mov(AUXILIARY, SCRATCH),
+                Instruction::Mod(AUXILIARY, TEMP2),
+                Instruction::Div(SCRATCH, TEMP2),
+                Instruction::Add(AUXILIARY, TEMP4),
+                Instruction::Div(AUXILIARY, TEMP3),
+                Instruction::Add(TEMP1, AUXILIARY),
                 Instruction::Jump(loop_head),
                 Instruction::Label(done),
                 Instruction::Mov(SCRATCH, TEMP1),
