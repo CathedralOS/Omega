@@ -939,8 +939,21 @@ machine retain_no_wrap_args(
             let base_subj: |ir|::GuardSubject = |pb_lin|::subject(tables, resolved, typed, prepared, program, param_owner, base_idx - 1);
             let len_subj: |ir|::GuardSubject = |pb_lin|::subject(tables, resolved, typed, prepared, program, param_owner, len_idx - 1);
             let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32;
-            let machine_ok: bool8 = !(owner in |pb_root|::Target::Record) && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
-                && len_subj.field == 0u32;
+            let is_machine_requires: bool8 = match owner {
+                |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
+                |pb_root|::Target::Record { .. } -> false,
+                |pb_root|::Target::Boundary { .. } -> false,
+                |pb_root|::Target::Domain { .. } -> false
+            };
+            let base_field_ok: bool8 = !base_subj.is_length && (base_subj.field == 0u32 || (is_machine_requires && base_subj.field < 65536u32
+                && |pb_lin|::record_parameter_or_ref(program, typed, base_subj)));
+            let len_field_ok: bool8 = !len_subj.is_length && (len_subj.field == 0u32 || (is_machine_requires && len_subj.field < 65536u32 && |pb_lin|::record_parameter_or_ref(
+                program,
+                typed,
+                len_subj
+            )));
+            let machine_ok: bool8 = !(owner in |pb_root|::Target::Record) && base_subj.local != 0u32 && len_subj.local != 0u32 && base_field_ok
+                && len_field_ok;
             (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, false)
         }
     }

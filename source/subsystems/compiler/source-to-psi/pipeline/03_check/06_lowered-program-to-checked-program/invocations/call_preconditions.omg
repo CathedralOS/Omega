@@ -10704,6 +10704,7 @@ machine comparison_pass4_holds(
         program,
         facts,
         workspace,
+        verdict,
         block,
         eff_left,
         eff_left_length,
@@ -10757,13 +10758,18 @@ machine comparison_pass4_holds(
     // and `resize_zeroed_in_place` + `as_mut_slice`
     let len_len_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && is_le && eff_left_length && eff_right_length
         && has_dom && cp_len_le_window_or_resize_holds(program, facts, workspace, block, eff_left, eff_right);
-    conj_ok || lt_add_ok || lower_efb_ok || lt_plus1_le_ok || win_col_ok || len_len_ok
+    // Rule H (Pass 5, sub=331): `end = start + count` with dominating `count <= limit - start`
+    // and `limit` (direct or min OP_BLOCK_PARAM) `<= eff_right`, or direct min OP_BLOCK_PARAM `<= eff_right`
+    let min_bp_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !len_len_ok && is_le && !eff_left_length
+        && has_dom && cp_add_le_min_block_param_holds(program, facts, workspace, verdict, caller_machine_idx, block, eff_left, eff_right, eff_right_length);
+    conj_ok || lt_add_ok || lower_efb_ok || lt_plus1_le_ok || win_col_ok || len_len_ok || min_bp_ok
 }
 
 machine cp_conj_branch_proves_cmp(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     block: u64,
     eff_left: u32,
     eff_left_length: bool8,
@@ -10772,11 +10778,23 @@ machine cp_conj_branch_proves_cmp(
     need_strict: bool8
 ) -> bool8
     requires block < workspace.dominators.length {
-    scan_conj_set(program, facts, workspace, @workspace.dominators[block].positive, true, eff_left, eff_left_length, eff_right, eff_right_length, need_strict)
-        || scan_conj_set(
+    scan_conj_set(
         program,
         facts,
         workspace,
+        verdict,
+        @workspace.dominators[block].positive,
+        true,
+        eff_left,
+        eff_left_length,
+        eff_right,
+        eff_right_length,
+        need_strict
+    ) || scan_conj_set(
+        program,
+        facts,
+        workspace,
+        verdict,
         @workspace.dominators[block].negative,
         false,
         eff_left,
@@ -10813,10 +10831,30 @@ machine cp_conj_branch_proves_cmp(
         }
     }
 
+    machine sub_upper_matches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        expr_id: u32,
+        target_val: u32,
+        is_length: bool8
+    ) -> bool8 {
+        let sub_id: u32 = |branch_bounds|::unique_immutable_init(program, expr_id);
+        let sub_inst: |lpir|::LoweredInst = cp_inst(program, sub_id);
+        let sub_slot: u64 = (sub_id as u64) -| 1u64;
+        let sub_carrier: u32 = |branch_bounds|::unwrap_integer_carrier(facts, sub_inst.type_id as u32);
+        let unsigned_exact: bool8 = sub_id > 0u32 && sub_inst.op == |lpir|::OP_SUB && sub_inst.imm_u64 == 0u64 && sub_slot < verdict.exact_arithmetic_proved.length
+            && verdict.exact_arithmetic_proved[sub_slot] && |lowered_types|::type_kind(@facts.pool, sub_carrier) == |lowered_types|::TY_KIND_INT
+            && |lowered_types|::type_data_a(@facts.pool, sub_carrier) == 0u32 && |lowered_types|::type_data_b(@facts.pool, sub_carrier) <= 64u32;
+        unsigned_exact && operand_matches(program, facts, workspace, sub_inst.arg_a, target_val, is_length)
+    }
+
     machine conj_atom_holds(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         op: u8,
         arg_a: u32,
         arg_b: u32,
@@ -10832,22 +10870,26 @@ machine cp_conj_branch_proves_cmp(
         let is_gt: bool8 = (truth && op == |lpir|::OP_GT) || (!truth && op == |lpir|::OP_LE);
         let is_ge: bool8 = (truth && op == |lpir|::OP_GE) || (!truth && op == |lpir|::OP_LT);
         let is_eq: bool8 = (truth && op == |lpir|::OP_EQ) || (!truth && op == |lpir|::OP_NE);
-        let fwd: bool8 = operand_matches(program, facts, workspace, arg_a, eff_left, eff_left_length) && operand_matches(
+        let left_is_a: bool8 = operand_matches(program, facts, workspace, arg_a, eff_left, eff_left_length);
+        let left_is_b: bool8 = !left_is_a && operand_matches(program, facts, workspace, arg_b, eff_left, eff_left_length);
+        let fwd: bool8 = left_is_a && (operand_matches(program, facts, workspace, arg_b, eff_right, eff_right_length) || sub_upper_matches(
             program,
             facts,
             workspace,
+            verdict,
             arg_b,
             eff_right,
             eff_right_length
-        );
-        let rev: bool8 = !fwd && operand_matches(program, facts, workspace, arg_b, eff_left, eff_left_length) && operand_matches(
+        ));
+        let rev: bool8 = left_is_b && (operand_matches(program, facts, workspace, arg_a, eff_right, eff_right_length) || sub_upper_matches(
             program,
             facts,
             workspace,
+            verdict,
             arg_a,
             eff_right,
             eff_right_length
-        );
+        ));
         (fwd && (is_lt || (!need_strict && (is_le || is_eq)))) || (rev && (is_gt || (!need_strict && (is_ge || is_eq))))
     }
 
@@ -10855,6 +10897,7 @@ machine cp_conj_branch_proves_cmp(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         set: @|branch_bounds|::BlockSet,
         truth: bool8,
         eff_left: u32,
@@ -10863,13 +10906,14 @@ machine cp_conj_branch_proves_cmp(
         eff_right_length: bool8,
         need_strict: bool8
     ) -> bool8 {
-        loop_conj(program, facts, workspace, set, 0u64, set.limit, truth, eff_left, eff_left_length, eff_right, eff_right_length, need_strict)
+        loop_conj(program, facts, workspace, verdict, set, 0u64, set.limit, truth, eff_left, eff_left_length, eff_right, eff_right_length, need_strict)
     }
 
     machine loop_conj(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         set: @|branch_bounds|::BlockSet,
         slot: u64,
         limit: u64,
@@ -10890,6 +10934,7 @@ machine cp_conj_branch_proves_cmp(
                     program,
                     facts,
                     workspace,
+                    verdict,
                     branch_row.op,
                     branch_row.left_value,
                     branch_row.right_value,
@@ -10899,7 +10944,7 @@ machine cp_conj_branch_proves_cmp(
                     eff_right,
                     eff_right_length,
                     need_strict
-                ) || walk_conj(program, facts, workspace, branch_row, truth, eff_left, eff_left_length, eff_right, eff_right_length, need_strict));
+                ) || walk_conj(program, facts, workspace, verdict, branch_row, truth, eff_left, eff_left_length, eff_right, eff_right_length, need_strict));
                 match hit {
                     true -> true,
                     false ->
@@ -10907,6 +10952,7 @@ machine cp_conj_branch_proves_cmp(
                             program,
                             facts,
                             workspace,
+                            verdict,
                             set,
                             slot + 1u64,
                             limit,
@@ -10926,6 +10972,7 @@ machine cp_conj_branch_proves_cmp(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         branch_row: |branch_bounds|::Branch,
         truth: bool8,
         eff_left: u32,
@@ -10940,6 +10987,7 @@ machine cp_conj_branch_proves_cmp(
             program,
             facts,
             workspace,
+            verdict,
             @mutable stack[..],
             count,
             32u64,
@@ -10955,6 +11003,7 @@ machine cp_conj_branch_proves_cmp(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         stack: @mutable [CpConjItem],
         count: u64,
         fuel: u64,
@@ -10975,6 +11024,7 @@ machine cp_conj_branch_proves_cmp(
                     program,
                     facts,
                     workspace,
+                    verdict,
                     inst.op,
                     inst.arg_a,
                     inst.arg_b,
@@ -10993,6 +11043,7 @@ machine cp_conj_branch_proves_cmp(
                             program,
                             facts,
                             workspace,
+                            verdict,
                             stack,
                             rest + 1u64,
                             fuel - 1u64,
@@ -11010,6 +11061,7 @@ machine cp_conj_branch_proves_cmp(
                             program,
                             facts,
                             workspace,
+                            verdict,
                             stack,
                             rest + 2u64,
                             fuel - 1u64,
@@ -11020,7 +11072,21 @@ machine cp_conj_branch_proves_cmp(
                             need_strict
                         )
                     },
-                    _ -> drain_conj(program, facts, workspace, stack, rest, fuel - 1u64, eff_left, eff_left_length, eff_right, eff_right_length, need_strict)
+                    _ ->
+                        drain_conj(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            stack,
+                            rest,
+                            fuel - 1u64,
+                            eff_left,
+                            eff_left_length,
+                            eff_right,
+                            eff_right_length,
+                            need_strict
+                        )
                 }
             }
         }
@@ -11069,6 +11135,7 @@ machine cp_lt_add_holds(
                 program,
                 facts,
                 workspace,
+                verdict,
                 block,
                 eff_left,
                 false,
@@ -11487,14 +11554,8 @@ machine cp_right_window_or_fixed_holds(
         false -> 0u32
     };
     let prefix_ok: bool8 = is_prefix && ((!need_strict && cp_same_scalar(program, facts, workspace, eff_left, end_val)) || (block < workspace.dominators.length
-        && (cp_conj_branch_proves_cmp(program, facts, workspace, block, eff_left, false, end_val, false, need_strict) || (!need_strict && cp_eq_sum_bounds_left(
-        program,
-        facts,
-        workspace,
-        block,
-        eff_left,
-        end_val
-    )))));
+        && (cp_conj_branch_proves_cmp(program, facts, workspace, verdict, block, eff_left, false, end_val, false, need_strict) || (!need_strict
+        && cp_eq_sum_bounds_left(program, facts, workspace, block, eff_left, end_val)))));
     // 3. Full window `@col[..]`: length == col.length, check caller LengthBound / Ordered guard on `(eff_left, col)`
     let is_full: bool8 = !fixed_ok && !prefix_ok && ri.op == |lpir|::OP_COLLECTION_WINDOW && ri.arg_b == 0u32 && ri.imm_u64 == 0u64;
     let full_ok: bool8 = is_full && caller_machine_idx != 0u32 && cp_caller_guard_bounds_field_to_col(
@@ -12644,5 +12705,457 @@ machine prove_indexed_param_field_bound(
     match bound.index_param != 0u32 && idx_val == 0u32 {
         true -> false,
         false -> |parameter_indices|::param_index_bound_holds(program, block_idx, machine_idx, workspace, verdict, arg_value, idx_val, bound)
+    }
+}
+
+// ============================================================================
+// Shard 1 Pass 5 helpers:
+// cp_add_le_min_block_param_holds: proves `end <= eff_right(.length)` when:
+//   1. `end` is a `min`-like OP_BLOCK_PARAM whose every predecessor arm proves
+//      `arm <= eff_right(.length)` (either matching directly or via dominating
+//      branch at the predecessor block), OR
+//   2. `end = exact OP_ADD(start, count)` and a dominating branch conjunct proves
+//      `count <= limit - start` (exact OP_SUB) where `limit <= eff_right(.length)`
+//      via direct match, dominating branch, or `min`-like OP_BLOCK_PARAM.
+// ============================================================================
+
+machine cp_val_matches_target(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    expr_id: u32,
+    target_val: u32,
+    target_is_length: bool8
+) -> bool8 {
+    match target_is_length {
+        false -> cp_same_scalar(program, facts, workspace, expr_id, target_val),
+        true -> {
+            let expr_inst: |lpir|::LoweredInst = cp_inst(program, |branch_bounds|::unique_immutable_init(program, expr_id));
+            expr_inst.op == |lpir|::OP_COLLECTION_LENGTH && (expr_inst.arg_a == target_val || |index_bounds|::same_collection_source(
+                program,
+                facts,
+                workspace,
+                expr_inst.arg_a,
+                target_val
+            ) || (|branch_bounds|::stable_collection_local(program, facts, expr_inst.arg_a) != 0u32 && |branch_bounds|::stable_collection_local(
+                program,
+                facts,
+                expr_inst.arg_a
+            ) == |branch_bounds|::stable_collection_local(program, facts, target_val)))
+        }
+    }
+}
+
+machine cp_limit_le_target_via_bp(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    block: u64,
+    limit_val: u32,
+    eff_right: u32,
+    eff_right_length: bool8
+) -> bool8
+    requires block < workspace.dominators.length {
+    let direct_match: bool8 = cp_val_matches_target(program, facts, workspace, limit_val, eff_right, eff_right_length);
+    let dom_match: bool8 = !direct_match && cp_conj_branch_proves_cmp(
+        program,
+        facts,
+        workspace,
+        verdict,
+        block,
+        limit_val,
+        false,
+        eff_right,
+        eff_right_length,
+        false
+    );
+    transition direct_match || dom_match {
+        true -> true,
+        false -> {
+            let limit_init: u32 = |branch_bounds|::unique_immutable_init(program, limit_val);
+            let limit_inst: |lpir|::LoweredInst = cp_inst(program, limit_init);
+            transition limit_init == 0u32 || limit_inst.op != |lpir|::OP_BLOCK_PARAM {
+                true -> false,
+                false -> {
+                    mutable pending: [PendingUpper; 32];
+                    let arm_count: u64 = push_block_param_predecessors(program, workspace, caller_machine_idx, limit_init as u64, @mutable pending[..], 0u64);
+                    arm_count > 0u64 && arm_count <= pending.length && check_all_limit_arms(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        @pending[..],
+                        0u64,
+                        arm_count,
+                        eff_right,
+                        eff_right_length
+                    )
+                }
+            }
+        }
+    }
+
+    machine check_all_limit_arms(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        pending: @[PendingUpper],
+        index: u64,
+        count: u64,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8
+        requires index <= count && count <= pending.length
+        terminates by count - index {
+        transition index == count {
+            true -> true,
+            false -> {
+                let arm: PendingUpper = pending[index];
+                let arm_ok: bool8 = cp_val_matches_target(program, facts, workspace, arm.left, eff_right, eff_right_length) || (arm.block < workspace.dominators.length
+                    && cp_conj_branch_proves_cmp(program, facts, workspace, verdict, arm.block, arm.left, false, eff_right, eff_right_length, false));
+                match arm_ok {
+                    false -> false,
+                    true -> check_all_limit_arms(program, facts, workspace, verdict, pending, index + 1u64, count, eff_right, eff_right_length)
+                }
+            }
+        }
+    }
+}
+
+machine cp_extract_sub_limit(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    op: u8,
+    arg_a: u32,
+    arg_b: u32,
+    truth: bool8,
+    add_first: u32,
+    add_second: u32
+) -> u32 {
+    let is_le: bool8 = (truth && (op == |lpir|::OP_LE || op == |lpir|::OP_LT || op == |lpir|::OP_EQ)) || (!truth && (op == |lpir|::OP_GT || op == |lpir|::OP_GE
+        || op == |lpir|::OP_NE));
+    let is_ge: bool8 = (truth && (op == |lpir|::OP_GE || op == |lpir|::OP_GT || op == |lpir|::OP_EQ)) || (!truth && (op == |lpir|::OP_LT || op == |lpir|::OP_LE
+        || op == |lpir|::OP_NE));
+    let small_side: u32 = match {
+        is_le -> arg_a,
+        is_ge -> arg_b,
+        _ -> 0u32
+    };
+    let diff_side: u32 = match {
+        is_le -> arg_b,
+        is_ge -> arg_a,
+        _ -> 0u32
+    };
+    let diff_id: u32 = match diff_side != 0u32 {
+        true -> |branch_bounds|::unique_immutable_init(program, diff_side),
+        false -> 0u32
+    };
+    let diff_inst: |lpir|::LoweredInst = cp_inst(program, diff_id);
+    let diff_slot: u64 = (diff_id as u64) -| 1u64;
+    let diff_carrier: u32 = |branch_bounds|::unwrap_integer_carrier(facts, diff_inst.type_id as u32);
+    let diff_ok: bool8 = small_side != 0u32 && diff_id > 0u32 && diff_inst.op == |lpir|::OP_SUB && diff_inst.imm_u64 == 0u64 && diff_slot < verdict.exact_arithmetic_proved.length
+        && verdict.exact_arithmetic_proved[diff_slot] && |lowered_types|::type_kind(@facts.pool, diff_carrier) == |lowered_types|::TY_KIND_INT
+        && |lowered_types|::type_data_a(@facts.pool, diff_carrier) == 0u32 && |lowered_types|::type_data_b(@facts.pool, diff_carrier) <= 64u32;
+    let pair_matches: bool8 = diff_ok && ((cp_same_scalar(program, facts, workspace, small_side, add_first) && cp_same_scalar(
+        program,
+        facts,
+        workspace,
+        diff_inst.arg_b,
+        add_second
+    )) || (cp_same_scalar(program, facts, workspace, small_side, add_second) && cp_same_scalar(program, facts, workspace, diff_inst.arg_b, add_first)));
+    match pair_matches {
+        true -> diff_inst.arg_a,
+        false -> 0u32
+    }
+}
+
+machine cp_add_le_min_block_param_holds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    block: u64,
+    eff_left: u32,
+    eff_right: u32,
+    eff_right_length: bool8
+) -> bool8
+    requires block < workspace.dominators.length {
+    let direct_bp_ok: bool8 = cp_limit_le_target_via_bp(program, facts, workspace, verdict, caller_machine_idx, block, eff_left, eff_right, eff_right_length);
+    transition direct_bp_ok {
+        true -> true,
+        false -> {
+            let add_id: u32 = |branch_bounds|::unique_immutable_init(program, eff_left);
+            let add_inst: |lpir|::LoweredInst = cp_inst(program, add_id);
+            let add_slot: u64 = (add_id as u64) -| 1u64;
+            let add_carrier: u32 = |branch_bounds|::unwrap_integer_carrier(facts, add_inst.type_id as u32);
+            let add_ok: bool8 = add_id > 0u32 && add_inst.op == |lpir|::OP_ADD && add_inst.imm_u64 == 0u64 && add_slot < verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[add_slot] && |lowered_types|::type_kind(@facts.pool, add_carrier) == |lowered_types|::TY_KIND_INT
+                && |lowered_types|::type_data_a(@facts.pool, add_carrier) == 0u32 && |lowered_types|::type_data_b(@facts.pool, add_carrier) <= 64u32;
+            add_ok && (scan_add_limit_set(
+                program,
+                facts,
+                workspace,
+                verdict,
+                caller_machine_idx,
+                block,
+                @workspace.dominators[block].positive,
+                true,
+                0u64,
+                workspace.dominators[block].positive.limit,
+                add_inst.arg_a,
+                add_inst.arg_b,
+                eff_right,
+                eff_right_length
+            ) || scan_add_limit_set(
+                program,
+                facts,
+                workspace,
+                verdict,
+                caller_machine_idx,
+                block,
+                @workspace.dominators[block].negative,
+                false,
+                0u64,
+                workspace.dominators[block].negative.limit,
+                add_inst.arg_a,
+                add_inst.arg_b,
+                eff_right,
+                eff_right_length
+            ))
+        }
+    }
+
+    machine scan_add_limit_set(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
+        edge_set: @|branch_bounds|::BlockSet,
+        truth: bool8,
+        slot: u64,
+        limit: u64,
+        add_first: u32,
+        add_second: u32,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8
+        requires block < workspace.dominators.length && slot <= limit
+        terminates by limit - slot {
+        transition slot == limit || slot >= workspace.branches.length {
+            true -> false,
+            false -> {
+                let edge: |branch_bounds|::Branch = workspace.branches[slot];
+                let hit: bool8 = |branch_bounds|::has_block(edge_set, slot) && check_add_limit_branch(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    caller_machine_idx,
+                    block,
+                    edge,
+                    truth,
+                    add_first,
+                    add_second,
+                    eff_right,
+                    eff_right_length
+                );
+                match hit {
+                    true -> true,
+                    false ->
+                        scan_add_limit_set(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            caller_machine_idx,
+                            block,
+                            edge_set,
+                            truth,
+                            slot + 1u64,
+                            limit,
+                            add_first,
+                            add_second,
+                            eff_right,
+                            eff_right_length
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_add_limit_branch(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
+        edge: |branch_bounds|::Branch,
+        truth: bool8,
+        add_first: u32,
+        add_second: u32,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8
+        requires block < workspace.dominators.length {
+        let direct_limit: u32 = cp_extract_sub_limit(
+            program,
+            facts,
+            workspace,
+            verdict,
+            edge.op,
+            edge.left_value,
+            edge.right_value,
+            truth,
+            add_first,
+            add_second
+        );
+        let direct_ok: bool8 = direct_limit != 0u32 && cp_limit_le_target_via_bp(
+            program,
+            facts,
+            workspace,
+            verdict,
+            caller_machine_idx,
+            block,
+            direct_limit,
+            eff_right,
+            eff_right_length
+        );
+        transition direct_ok {
+            true -> true,
+            false -> {
+                mutable stack: [CpConjItem; 16];
+                let count: u64 = cp_seed_branch(edge, truth, @mutable stack[..]);
+                count > 0u64 && drain_add_limit(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    caller_machine_idx,
+                    block,
+                    @mutable stack[..],
+                    count,
+                    32u64,
+                    add_first,
+                    add_second,
+                    eff_right,
+                    eff_right_length
+                )
+            }
+        }
+    }
+
+    machine drain_add_limit(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
+        stack: @mutable [CpConjItem],
+        count: u64,
+        fuel: u64,
+        add_first: u32,
+        add_second: u32,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8
+        requires block < workspace.dominators.length
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 || count > stack.length {
+            true -> false,
+            false -> {
+                let item: CpConjItem = stack[count - 1u64];
+                let rest: u64 = count - 1u64;
+                let inst: |lpir|::LoweredInst = cp_inst(program, |branch_bounds|::unique_immutable_init(program, item.expr_id));
+                let cand_limit: u32 = cp_extract_sub_limit(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    inst.op,
+                    inst.arg_a,
+                    inst.arg_b,
+                    item.truth,
+                    add_first,
+                    add_second
+                );
+                let hit: bool8 = cand_limit != 0u32 && cp_limit_le_target_via_bp(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    caller_machine_idx,
+                    block,
+                    cand_limit,
+                    eff_right,
+                    eff_right_length
+                );
+                transition {
+                    hit -> true,
+                    inst.op == |lpir|::OP_LOG_NOT && inst.arg_a != 0u32 && rest < stack.length -> {
+                        stack[rest] = CpConjItem { expr_id: inst.arg_a, truth: !item.truth };
+                        drain_add_limit(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            caller_machine_idx,
+                            block,
+                            stack,
+                            rest + 1u64,
+                            fuel - 1u64,
+                            add_first,
+                            add_second,
+                            eff_right,
+                            eff_right_length
+                        )
+                    },
+                    ((item.truth && inst.op == |lpir|::OP_LOG_AND) || (!item.truth && inst.op == |lpir|::OP_LOG_OR)) && inst.arg_a != 0u32 && inst.arg_b != 0u32 && stack.length >= 2u64 && rest <= stack.length - 2u64 -> {
+                        stack[rest] = CpConjItem { expr_id: inst.arg_a, truth: item.truth };
+                        stack[rest + 1u64] = CpConjItem { expr_id: inst.arg_b, truth: item.truth };
+                        drain_add_limit(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            caller_machine_idx,
+                            block,
+                            stack,
+                            rest + 2u64,
+                            fuel - 1u64,
+                            add_first,
+                            add_second,
+                            eff_right,
+                            eff_right_length
+                        )
+                    },
+                    _ ->
+                        drain_add_limit(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            caller_machine_idx,
+                            block,
+                            stack,
+                            rest,
+                            fuel - 1u64,
+                            add_first,
+                            add_second,
+                            eff_right,
+                            eff_right_length
+                        )
+                }
+            }
+        }
     }
 }

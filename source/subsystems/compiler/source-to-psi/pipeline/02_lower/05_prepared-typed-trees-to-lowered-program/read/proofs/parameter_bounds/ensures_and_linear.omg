@@ -790,7 +790,7 @@ machine record_parameter(
     }
 }
 
-machine record_parameter_or_ref(
+public machine record_parameter_or_ref(
     program: @|ir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     value: |ir|::GuardSubject
