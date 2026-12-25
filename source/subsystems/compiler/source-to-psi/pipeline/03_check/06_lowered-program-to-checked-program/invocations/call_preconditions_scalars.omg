@@ -57,7 +57,11 @@ machine scalar_range_extra_holds(
             // Tighten from caller ParameterFieldBound if actual is OP_FIELD_READ(param, field)
             let b1: |cp_shared|::CpInterval = tighten_from_field_read(program, facts, caller_machine_idx, peeled, b0);
             // Tighten from caller ParameterComparison + dominating != (`index <= count && index != count && count <= MAX`)
-            let b2: |cp_shared|::CpInterval = tighten_from_caller_comparisons(program, facts, workspace, verdict, caller_machine_idx, block, actual, b1);
+            let b2_cmp: |cp_shared|::CpInterval = tighten_from_caller_comparisons(program, facts, workspace, verdict, caller_machine_idx, block, actual, b1);
+            // Pass 11 (P11-5/6): tighten from caller EntryGuards (SubConstUpper, Ordered, Window, NotEqual)
+            // and call-result `is_ensures` EMBED_REL_EQ subtraction (`rest_len + ba == total` & `ba < total` => `rest_len >= 1`).
+            let b2_g: |cp_shared|::CpInterval = tighten_from_caller_entry_guards(program, facts, caller_machine_idx, peeled, b2_cmp);
+            let b2: |cp_shared|::CpInterval = tighten_from_call_ensures_sub(program, facts, caller_machine_idx, peeled, b2_g);
             // Tighten from dominating compound branch conjuncts (`&&` / `!||` / `!`)
             let b3: |cp_shared|::CpInterval = match block < workspace.dominators.length {
                 true -> {
@@ -3457,6 +3461,398 @@ machine cp_same_cast_branch_fits(
                     }
                 };
                 scan_cast_br(program, facts, workspace, verdict, set, truth, want_src, want_src_ty, want_dst_ty, slot + 1u64, limit, next_iv)
+            }
+        }
+    }
+}
+
+// Pass 11 (P11-5/P11-6): tighten scalar interval from caller EntryGuards:
+//   - SubConstUpper(v, u, delta) on u64: `u >= max(0, min(v)) + delta`, `v <= max(u) - delta`
+//   - Ordered(lo, hi, prefix=0): `hi >= min(lo)`, `lo <= max(hi)`
+//   - Window(_, buf, count): `buf.length >= count`
+//   - NotEqual(subj, val): tightens matching min/max endpoint by 1
+machine cp_subject_matches_val(
+    program: @|lpir|::LoweredProgram,
+    val: u32,
+    subj: |lpir|::GuardSubject
+) -> bool8 {
+    let inst: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, val);
+    transition {
+        subj.local == 0u32 || val == 0u32 -> false,
+        subj.is_length && subj.field == 0u32 -> inst.op == |lpir|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_local(program, inst.arg_a) == subj.local,
+        !subj.is_length && subj.field == 0u32 -> |branch_bounds|::stable_local(program, val) == subj.local,
+        !subj.is_length && subj.field > 0u32 && subj.field < 65536u32 ->
+            inst.op == |lpir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == subj.field - 1u32 && |branch_bounds|::stable_local(program, inst.arg_a) == subj.local,
+        _ -> false
+    }
+}
+
+machine cp_subject_entry_range(
+    program: @|lpir|::LoweredProgram,
+    subj: |lpir|::GuardSubject
+) -> |lpir|::EntryRange {
+    let slot: u64 = (subj.local as u64) -| 1u64;
+    match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && slot < program.locals.length {
+        true -> |lpir|::local_entry_range_at(program, slot),
+        false -> |lpir|::EntryRange::Unrestricted
+    }
+}
+
+machine tighten_from_caller_entry_guards(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    caller_machine_idx: u32,
+    peeled: u32,
+    base: |cp_shared|::CpInterval
+) -> |cp_shared|::CpInterval {
+    let lim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    transition caller_machine_idx == 0u32 || peeled == 0u32 {
+        true -> base,
+        false -> scan_guards(program, facts, caller_machine_idx, peeled, 0u64, lim, base)
+    }
+
+    machine step_guard(
+        program: @|lpir|::LoweredProgram,
+        g: |lpir|::EntryGuard,
+        peeled: u32,
+        acc: |cp_shared|::CpInterval
+    ) -> |cp_shared|::CpInterval {
+        match g.predicate {
+            |lpir|::ScalarGuard::SubConstUpper { value, upper, delta } -> {
+                let is_u64: bool8 = g.carrier == |lowered_types|::TYPE_U64;
+                let on_upper: bool8 = is_u64 && cp_subject_matches_val(program, peeled, upper);
+                let on_val: bool8 = is_u64 && cp_subject_matches_val(program, peeled, value);
+                let acc1: |cp_shared|::CpInterval = match on_upper {
+                    false -> acc,
+                    true -> {
+                        let lo_min: i128 = match cp_subject_entry_range(program, value) {
+                            |lpir|::EntryRange::Bounded { minimum,.. } if minimum > 0i128 -> minimum,
+                            _ -> 0i128
+                        };
+                        |cp_shared|::cp_merge_interval(acc, true, lo_min +% (delta as i128), false, 0i128)
+                    }
+                };
+                match on_val {
+                    false -> acc1,
+                    true ->
+                        match cp_subject_entry_range(program, upper) {
+                            |lpir|::EntryRange::Bounded { maximum,.. } if maximum >= (delta as i128) ->
+                                |cp_shared|::cp_merge_interval(acc1, false, 0i128, true, maximum -% (delta as i128)),
+                            _ -> acc1
+                        }
+                }
+            },
+            |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
+                let acc1: |cp_shared|::CpInterval = match upper_prefix == 0u32 && cp_subject_matches_val(program, peeled, upper) {
+                    false -> acc,
+                    true ->
+                        match cp_subject_entry_range(program, lower) {
+                            |lpir|::EntryRange::Bounded { minimum,.. } -> |cp_shared|::cp_merge_interval(acc, true, minimum, false, 0i128),
+                            |lpir|::EntryRange::Unrestricted -> acc
+                        }
+                };
+                match upper_prefix == 0u32 && cp_subject_matches_val(program, peeled, lower) {
+                    false -> acc1,
+                    true ->
+                        match cp_subject_entry_range(program, upper) {
+                            |lpir|::EntryRange::Bounded { maximum,.. } -> |cp_shared|::cp_merge_interval(acc1, false, 0i128, true, maximum),
+                            |lpir|::EntryRange::Unrestricted -> acc1
+                        }
+                }
+            },
+            |lpir|::ScalarGuard::Window { start as _, buffer, count } -> {
+                let pi: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, peeled);
+                match g.carrier == |lowered_types|::TYPE_U64 && pi.op == |lpir|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_local(program, pi.arg_a) == buffer {
+                    true -> |cp_shared|::cp_merge_interval(acc, true, count as i128, false, 0i128),
+                    false -> acc
+                }
+            },
+            |lpir|::ScalarGuard::NotEqual { subject, value } -> {
+                match cp_subject_matches_val(program, peeled, subject) {
+                    false -> acc,
+                    true -> {
+                        let a1: |cp_shared|::CpInterval = match acc.has_min && acc.min_val == value && value < 170141183460469231731687303715884105727i128 {
+                            true -> |cp_shared|::cp_merge_interval(acc, true, value +% 1i128, false, 0i128),
+                            false -> acc
+                        };
+                        match a1.has_max && a1.max_val == value && value > - 170141183460469231731687303715884105727i128 {
+                            true -> |cp_shared|::cp_merge_interval(a1, false, 0i128, true, value -% 1i128),
+                            false -> a1
+                        }
+                    }
+                }
+            },
+            _ -> acc
+        }
+    }
+
+    machine scan_guards(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        caller_mid: u32,
+        peeled: u32,
+        idx: u64,
+        lim: u64,
+        acc: |cp_shared|::CpInterval
+    ) -> |cp_shared|::CpInterval
+        requires idx <= lim && lim <= program.guards.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> acc,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[idx];
+                let next_acc: |cp_shared|::CpInterval = match g.machine_id == caller_mid {
+                    true -> step_guard(program, g, peeled, acc),
+                    false -> acc
+                };
+                scan_guards(program, facts, caller_mid, peeled, idx + 1u64, lim, next_acc)
+            }
+        }
+    }
+}
+
+// Pass 11 (P11-5d): if `peeled` is a call result (or field of a call result) whose callee
+// has an `is_ensures: true` 3-term `EMBED_REL_EQ` `res_field + X - Y == 0`, and the caller
+// has `ScalarGuard::SubConstUpper(X_arg, Y_arg, delta)` (e.g. `ba < storage.length`, delta=1),
+// then `peeled = Y_arg - X_arg >= delta` (proves `rest.length > 0u64` in `split_chunk2/4/8`).
+data CallSubOrigin [copy] {
+    valid: bool8;
+    call_id: u32;
+    callee_mid: u32;
+    field_one_based: u32;
+}
+
+machine tighten_from_call_ensures_sub(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    caller_machine_idx: u32,
+    peeled: u32,
+    base: |cp_shared|::CpInterval
+) -> |cp_shared|::CpInterval {
+    let orig: CallSubOrigin = resolve_origin(program, peeled);
+    let eq_lim: u64 = match program.embed_equation_count <= program.embed_equations.length {
+        true -> program.embed_equation_count,
+        false -> program.embed_equations.length
+    };
+    transition caller_machine_idx == 0u32 || !orig.valid {
+        true -> base,
+        false ->
+            scan_ensures(
+                program,
+                facts,
+                caller_machine_idx,
+                |cp_shared|::cp_inst(program, orig.call_id),
+                orig.callee_mid,
+                orig.field_one_based,
+                0u64,
+                eq_lim,
+                base
+            )
+    }
+
+    machine resolve_origin(
+        program: @|lpir|::LoweredProgram,
+        val: u32
+    ) -> CallSubOrigin {
+        let init: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let inst: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, init);
+        transition {
+            inst.op == |lpir|::OP_CALL -> {
+                let mid: u32 = |lpir|::find_machine_by_spec(program, inst.arg_a);
+                match mid != 0u32 {
+                    true -> CallSubOrigin {
+                            valid: true,
+                            call_id: init,
+                            callee_mid: mid,
+                            field_one_based: 0u32
+                        },
+                    false -> CallSubOrigin { .. }
+                }
+            },
+            inst.op == |lpir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b < 65535u32 -> {
+                let recv: u32 = |branch_bounds|::unique_immutable_init(program, inst.arg_a);
+                let ri: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, recv);
+                match ri.op == |lpir|::OP_CALL {
+                    true -> {
+                        let mid: u32 = |lpir|::find_machine_by_spec(program, ri.arg_a);
+                        match mid != 0u32 {
+                            true -> CallSubOrigin {
+                                    valid: true,
+                                    call_id: recv,
+                                    callee_mid: mid,
+                                    field_one_based: inst.arg_b + 1u32
+                                },
+                            false -> CallSubOrigin { .. }
+                        }
+                    },
+                    false -> CallSubOrigin { .. }
+                }
+            },
+            _ -> CallSubOrigin { .. }
+        }
+    }
+
+    machine atom_to_caller_subject(
+        program: @|lpir|::LoweredProgram,
+        src_call: |lpir|::LoweredInst,
+        src_mid: u32,
+        atom: |lpir|::EmbedAtom
+    ) -> |lpir|::GuardSubject {
+        let midx: u64 = (src_mid as u64) -| 1u64;
+        transition atom.kind != |lpir|::EMBED_ATOM_PARAM || atom.local == 0u32 || src_mid == 0u32 || midx >= program.machines.length {
+            true -> |lpir|::GuardSubject { .. },
+            false -> {
+                let m: |lpir|::LoweredMachine = program.machines[midx];
+                let pstart: u64 = m.param_start as u64;
+                let pslot: u64 = (atom.local as u64) -| 1u64;
+                let pos: u64 = pslot -| pstart;
+                let aidx: u64 = (src_call.arg_b as u64) +| pos;
+                transition pslot >= pstart && pos < (m.param_count as u64) && aidx < program.arg_count && aidx < program.args.length {
+                    false -> |lpir|::GuardSubject { .. },
+                    true -> {
+                        let av: u32 = |branch_bounds|::unique_immutable_init(program, program.args[aidx]);
+                        let ai: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, av);
+                        let loc: u32 = |branch_bounds|::stable_local(program, av);
+                        transition {
+                            loc != 0u32 -> |lpir|::GuardSubject { local: loc, field: atom.field, is_length: false },
+                            atom.field == 0u32 && ai.op == |lpir|::OP_FIELD_READ && ai.imm_u64 == 0u64 && ai.arg_b < 65535u32 -> {
+                                let rloc: u32 = |branch_bounds|::stable_local(program, ai.arg_a);
+                                match rloc != 0u32 {
+                                    true -> |lpir|::GuardSubject { local: rloc, field: ai.arg_b + 1u32, is_length: false },
+                                    false -> |lpir|::GuardSubject { .. }
+                                }
+                            },
+                            _ -> |lpir|::GuardSubject { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_caller_scu_delta(
+        program: @|lpir|::LoweredProgram,
+        caller_mid: u32,
+        lo_subj: |lpir|::GuardSubject,
+        hi_subj: |lpir|::GuardSubject,
+        idx: u64,
+        lim: u64
+    ) -> u64
+        requires idx <= lim && lim <= program.guards.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> 0u64,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[idx];
+                let d: u64 = match g.machine_id == caller_mid && g.carrier == |lowered_types|::TYPE_U64 {
+                    false -> 0u64,
+                    true ->
+                        match g.predicate {
+                            |lpir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                                match !value.is_length && !upper.is_length && value.local == lo_subj.local && value.field == lo_subj.field && upper.local == hi_subj.local
+                                        && upper.field == hi_subj.field {
+                                    true -> delta,
+                                    false -> 0u64
+                                },
+                            _ -> 0u64
+                        }
+                };
+                transition d > 0u64 {
+                    true -> d,
+                    false -> find_caller_scu_delta(program, caller_mid, lo_subj, hi_subj, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine check_perm_sub(
+        program: @|lpir|::LoweredProgram,
+        caller_mid: u32,
+        src_call: |lpir|::LoweredInst,
+        src_mid: u32,
+        res_f: u32,
+        tr: |lpir|::EmbedMonomial,
+        tx: |lpir|::EmbedMonomial,
+        ty: |lpir|::EmbedMonomial
+    ) -> u64 {
+        let ok: bool8 = tr.second.kind == |lpir|::EMBED_ATOM_RESULT && tr.second.field == res_f && tx.coeff == tr.coeff && ty.coeff == 0i64 -% tr.coeff;
+        transition !ok {
+            true -> 0u64,
+            false -> {
+                let xs: |lpir|::GuardSubject = atom_to_caller_subject(program, src_call, src_mid, tx.second);
+                let ys: |lpir|::GuardSubject = atom_to_caller_subject(program, src_call, src_mid, ty.second);
+                let glim: u64 = match program.guard_count <= program.guards.length {
+                    true -> program.guard_count,
+                    false -> program.guards.length
+                };
+                match xs.local != 0u32 && ys.local != 0u32 {
+                    true -> find_caller_scu_delta(program, caller_mid, xs, ys, 0u64, glim),
+                    false -> 0u64
+                }
+            }
+        }
+    }
+
+    machine eq_delta(
+        program: @|lpir|::LoweredProgram,
+        caller_mid: u32,
+        src_call: |lpir|::LoweredInst,
+        src_mid: u32,
+        res_f: u32,
+        row: |lpir|::EmbedEquation
+    ) -> u64 {
+        let t0: |lpir|::EmbedMonomial = row.terms[0];
+        let t1: |lpir|::EmbedMonomial = row.terms[1];
+        let t2: |lpir|::EmbedMonomial = row.terms[2];
+        let ok: bool8 = row.is_ensures && row.machine_id == src_mid && row.relation == |lpir|::EMBED_REL_EQ && row.guard_kind == |lpir|::EMBED_GUARD_NONE
+            && row.term_count == 3u8 && t0.first.kind == |lpir|::EMBED_ATOM_NONE && t1.first.kind == |lpir|::EMBED_ATOM_NONE && t2.first.kind == |lpir|::EMBED_ATOM_NONE
+            && (t0.coeff == 1i64 || t0.coeff == -1i64) && (t1.coeff == 1i64 || t1.coeff == -1i64) && (t2.coeff == 1i64 || t2.coeff == -1i64);
+        transition !ok {
+            true -> 0u64,
+            false -> {
+                let d0: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, t0, t1, t2);
+                let d1: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, t0, t2, t1);
+                let d2: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, t1, t0, t2);
+                let d3: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, t1, t2, t0);
+                let d4: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, t2, t0, t1);
+                let d5: u64 = check_perm_sub(program, caller_mid, src_call, src_mid, res_f, t2, t1, t0);
+                match {
+                    d0 > 0u64 -> d0,
+                    d1 > 0u64 -> d1,
+                    d2 > 0u64 -> d2,
+                    d3 > 0u64 -> d3,
+                    d4 > 0u64 -> d4,
+                    _ -> d5
+                }
+            }
+        }
+    }
+
+    machine scan_ensures(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        caller_mid: u32,
+        src_call: |lpir|::LoweredInst,
+        src_mid: u32,
+        res_f: u32,
+        idx: u64,
+        lim: u64,
+        acc: |cp_shared|::CpInterval
+    ) -> |cp_shared|::CpInterval
+        requires idx <= lim && lim <= program.embed_equations.length
+        terminates by lim - idx {
+        transition idx == lim {
+            true -> acc,
+            false -> {
+                let d: u64 = eq_delta(program, caller_mid, src_call, src_mid, res_f, program.embed_equations[idx]);
+                let next_acc: |cp_shared|::CpInterval = match d > 0u64 {
+                    true -> |cp_shared|::cp_merge_interval(acc, true, d as i128, false, 0i128),
+                    false -> acc
+                };
+                scan_ensures(program, facts, caller_mid, src_call, src_mid, res_f, idx + 1u64, lim, next_acc)
             }
         }
     }

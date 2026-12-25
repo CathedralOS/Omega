@@ -3050,6 +3050,153 @@ public machine retain_linear_relation(
         }
     }
 
+    // Pass 11 (P11-1): peel left-associated unsigned subtraction chains `a < r - b1 - b2 [- b3]`
+    // (`1 <= k <= 3` subtractions) into exact `EMBED_REL_LE`: `a + b1 + ... + bk - r + 1 <= 0`.
+    machine emit_chained_strict_sub_embed_le(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        a_subj: |ir|::GuardSubject,
+        rhs_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        match target {
+            |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && machine_index < 4294967294u64 -> {
+                mutable subs: [|ir|::GuardSubject; 3];
+                let count: u64 = peel_sub_chain(tables, resolved, typed, prepared, program, target, rhs_slot, @mutable subs[..], 0u64, 4u64);
+                let root_slot: u64 = find_sub_root(tables, typed, rhs_slot, count);
+                transition count == 0u64 || count > 3u64 || root_slot >= tables.expressions.nodes.length {
+                    true -> false,
+                    false -> {
+                        let r_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, root_slot);
+                        transition r_subj.local == 0u32 || r_subj.is_length {
+                            true -> false,
+                            false -> {
+                                let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+                                mutable row: |ir|::EmbedEquation = |ir|::EmbedEquation {
+                                    machine_id: (machine_index + 1u64) as u32,
+                                    record_sym: 0u32,
+                                    is_ensures: false,
+                                    relation: |ir|::EMBED_REL_LE,
+                                    guard_kind: |ir|::EMBED_GUARD_NONE,
+                                    guard_field: 0u32,
+                                    term_count: (count + 3u64) as u8,
+                                    ..
+                                };
+                                row.terms[0] = |ir|::EmbedMonomial {
+                                    coeff: 1i64,
+                                    first: empty,
+                                    second: |ir|::EmbedAtom {
+                                        kind: |ir|::EMBED_ATOM_PARAM,
+                                        local: a_subj.local,
+                                        field: a_subj.field,
+                                        ..
+                                    }
+                                };
+                                row.terms[1] = |ir|::EmbedMonomial {
+                                    coeff: -1i64,
+                                    first: empty,
+                                    second: |ir|::EmbedAtom {
+                                        kind: |ir|::EMBED_ATOM_PARAM,
+                                        local: r_subj.local,
+                                        field: r_subj.field,
+                                        ..
+                                    }
+                                };
+                                row.terms[2] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: empty };
+                                fill_sub_terms(@mutable row, @subs[..], 0u64, count);
+                                |ir|::append_embed_equation(program, row, program.machines[machine_index].sym_id)
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+
+        machine peel_sub_chain(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|rside|::ResolvedSyntaxSideTable,
+            typed: @|tside|::TypedSyntaxSideTable,
+            prepared: @|pside|::PreparedSyntaxSideTable,
+            program: @|ir|::LoweredProgram,
+            target: |pb_root|::Target,
+            slot: u64,
+            subs: @mutable [|ir|::GuardSubject],
+            count: u64,
+            fuel: u64
+        ) -> u64
+            terminates by fuel {
+            transition fuel == 0u64 || count > subs.length {
+                true -> 0u64,
+                false -> {
+                    let pair: Pair = binary_pair(tables, typed, slot);
+                    transition pair.valid && pair.suffix == 0u64 && (pair.operator in |exprs|::BinaryOperator::Subtract) {
+                        false -> count,
+                        true -> {
+                            let bs: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, pair.right);
+                            transition bs.local == 0u32 || bs.is_length || count >= subs.length {
+                                true -> 0u64,
+                                false -> {
+                                    subs[count] = bs;
+                                    peel_sub_chain(tables, resolved, typed, prepared, program, target, pair.left, subs, count + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_sub_root(
+            tables: @|trees|::SyntaxTreeTables,
+            typed: @|tside|::TypedSyntaxSideTable,
+            slot: u64,
+            steps: u64
+        ) -> u64
+            terminates by steps {
+            transition steps == 0u64 {
+                true -> slot,
+                false -> {
+                    let pair: Pair = binary_pair(tables, typed, slot);
+                    match pair.valid && pair.suffix == 0u64 && (pair.operator in |exprs|::BinaryOperator::Subtract) {
+                        true -> find_sub_root(tables, typed, pair.left, steps - 1u64),
+                        false -> tables.expressions.nodes.length
+                    }
+                }
+            }
+        }
+
+        machine fill_sub_terms(
+            row: @mutable |ir|::EmbedEquation,
+            subs: @[|ir|::GuardSubject],
+            idx: u64,
+            count: u64
+        )
+            requires idx <= count && count <= 3u64 && count <= subs.length
+            terminates by count - idx {
+            transition idx == count {
+                true -> {},
+                false -> {
+                    let s: |ir|::GuardSubject = subs[idx];
+                    row.terms[3u64 + idx] = |ir|::EmbedMonomial {
+                        coeff: 1i64,
+                        first: |ir|::EmbedAtom { .. },
+                        second: |ir|::EmbedAtom {
+                            kind: |ir|::EMBED_ATOM_PARAM,
+                            local: s.local,
+                            field: s.field,
+                            ..
+                        }
+                    };
+                    fill_sub_terms(row, subs, idx + 1u64, count)
+                }
+            }
+        }
+    }
+
     machine emit_strict_sub_embed_le(
         program: @mutable |ir|::LoweredProgram,
         target: |pb_root|::Target,
@@ -3123,7 +3270,18 @@ public machine retain_linear_relation(
         let lt: LinearTerm = parse_term(tables, resolved, typed, prepared, program, target, carrier, lhs_slot);
         let rt: LinearTerm = parse_term(tables, resolved, typed, prepared, program, target, carrier, rhs_slot);
         transition !lt.valid || !rt.valid {
-            true -> false,
+            true ->
+                carrier == |tside|::TYPE_U64 && !is_eq && strict && lt.valid && !lt.is_sub && lt.var_a.local != 0u32 && lt.var_b.local == 0u32
+                    && lt.constant == 0u64 && !lt.var_a.is_length && emit_chained_strict_sub_embed_le(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    target,
+                    lt.var_a,
+                    rhs_slot,
+                    program
+                ),
             false ->
                 match {
                     // Case -1: Record-field equality (`a.f == b.g`) -> `LinearRelation(equal: true)`
