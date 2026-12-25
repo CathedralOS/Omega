@@ -24,6 +24,7 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/scalar_syntax.omg as syntax;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MULTI_FILE_OK: u8 = 0u8;
@@ -642,12 +643,60 @@ machine lower_loaded_with_typed(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     lowered: @mutable |ir|::LoweredProgram
 ) -> bool8
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length
+    reaches |vm|::OsPageMemory {
+    transition |lower|::stage_page_scratch_create() {
+        |lower|::StagePageScratchOutcome::Failed -> false,
+        |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
+            mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
+            let prior_slice: @mutable [|type_batch|::TypedPage] = |vm_pages|::as_mut_slice::<|type_batch|::TypedPage>(@mutable pages_scratch.prior);
+            let prior_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.prior_facts);
+            let scratch_types_slice: @mutable [|type_batch|::TypedPage] = |vm_pages|::as_mut_slice::<|type_batch|::TypedPage>(@mutable pages_scratch.scratch_types);
+            let scratch_facts_slice: @mutable [|prepare|::PreparedPage] = |vm_pages|::as_mut_slice::<|prepare|::PreparedPage>(@mutable pages_scratch.scratch_facts);
+            let ok: bool8 = match prior_slice.length > 0u64 && prior_facts_slice.length > 0u64 && scratch_types_slice.length > 0u64 && scratch_facts_slice.length > 0u64 {
+                false -> false,
+                true ->
+                    lower_loaded_with_pages(
+                        bytes,
+                        source,
+                        entry,
+                        count,
+                        blocks,
+                        imports,
+                        width,
+                        scratch,
+                        typed,
+                        lowered,
+                        @mutable prior_slice[0u64],
+                        @mutable prior_facts_slice[0u64],
+                        @mutable scratch_types_slice[0u64],
+                        @mutable scratch_facts_slice[0u64]
+                    )
+            };
+            |lower|::stage_page_scratch_release(move pages_scratch);
+            ok
+        }
+    }
+}
+
+machine lower_loaded_with_pages(
+    bytes: @[u8],
+    source: @[u8],
+    entry: |custody|::SourceFile,
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    lowered: @mutable |ir|::LoweredProgram,
+    prior: @mutable |type_batch|::TypedPage,
+    prior_facts: @mutable |prepare|::PreparedPage,
+    scratch_types: @mutable |type_batch|::TypedPage,
+    scratch_facts: @mutable |prepare|::PreparedPage
+) -> bool8
     requires count <= width.bindings.length && imports <= width.queue.bindings.length {
     let empty_adapters: [|adapter_requests|::Request; 0] = [];
-    mutable prior: |type_batch|::TypedPage;
-    mutable prior_facts: |prepare|::PreparedPage;
-    mutable scratch_types: |type_batch|::TypedPage;
-    mutable scratch_facts: |prepare|::PreparedPage;
     let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
     let resolved: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imports(
         source,
@@ -680,7 +729,7 @@ machine lower_loaded_with_typed(
                 @mutable width.typed_pages[..],
                 false,
                 scratch,
-                @mutable scratch_types
+                scratch_types
             ) in |type_batch|::ModuleResult::Complete;
             transition typed_ok {
                 false -> false,
@@ -696,10 +745,10 @@ machine lower_loaded_with_typed(
                         @mutable width.prepared,
                         @mutable width.prepared_pages[..],
                         @empty_adapters[..],
-                        @mutable prior,
+                        prior,
                         scratch,
-                        @mutable scratch_types,
-                        @mutable scratch_facts
+                        scratch_types,
+                        scratch_facts
                     ) in |prepare|::ModuleResult::Complete;
                     transition prepared_ok {
                         false -> false,
@@ -717,11 +766,11 @@ machine lower_loaded_with_typed(
                                 typed,
                                 @mutable width.prepared,
                                 lowered,
-                                @mutable prior,
-                                @mutable prior_facts,
+                                prior,
+                                prior_facts,
                                 scratch,
-                                @mutable scratch_types,
-                                @mutable scratch_facts
+                                scratch_types,
+                                scratch_facts
                             ) in |lower|::ModuleResult::Complete
                     }
                 }
