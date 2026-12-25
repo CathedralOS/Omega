@@ -519,7 +519,9 @@ impl CanonicalTerminalArtifact {
         let closed = ClosedTerminalModule::decode_within(semantic_bytes, &mut account, seals)
             .map_err(|error| {
                 if let CodecError::InvalidOperationEvidence(reason) = error {
-                    CanonicalTerminalArtifactError::Publication(reason.into())
+                    CanonicalTerminalArtifactError::Publication(std::sync::Arc::from(
+                        reason.as_ref(),
+                    ))
                 } else {
                     CanonicalTerminalArtifactError::Semantic(error)
                 }

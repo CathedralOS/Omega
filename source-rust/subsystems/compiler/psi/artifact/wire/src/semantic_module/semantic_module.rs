@@ -234,7 +234,7 @@ pub fn decode_closed_parts_within(
             | crate::EvidenceSealValidationError::DuplicateSeal { .. }
             | crate::EvidenceSealValidationError::UnownedSeal { .. }
             | crate::EvidenceSealValidationError::SealMismatch { .. }) => {
-                CodecError::InvalidOperationEvidence(refusal.to_string())
+                CodecError::InvalidOperationEvidence(refusal.to_string().into())
             }
         }
     })?;

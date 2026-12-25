@@ -46,7 +46,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         relation
             .application
             .validate_identity_encoding()
-            .map_err(CodecError::NativeLayout)?;
+            .map_err(|error| CodecError::NativeLayout(error.into()))?;
         let checked_copy = relation.application.copy_disposition
             == OpaqueRepresentationCopyDisposition::CheckedSemanticCopy;
         if checked_copy
@@ -80,12 +80,12 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     .layouts
                     .native_layouts
                     .fields(left)
-                    .map_err(CodecError::NativeLayout)?;
+                    .map_err(|error| CodecError::NativeLayout(error.into()))?;
                 let right_fields = module
                     .layouts
                     .native_layouts
                     .fields(right)
-                    .map_err(CodecError::NativeLayout)?;
+                    .map_err(|error| CodecError::NativeLayout(error.into()))?;
                 if left.data_identity != right.data_identity
                     || left.policy_identity != right.policy_identity
                     || left.semantic_identity != right.semantic_identity
@@ -97,12 +97,12 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                         .layouts
                         .native_layouts
                         .realizations(left)
-                        .map_err(CodecError::NativeLayout)?
+                        .map_err(|error| CodecError::NativeLayout(error.into()))?
                         != module
                             .layouts
                             .native_layouts
                             .realizations(right)
-                            .map_err(CodecError::NativeLayout)?
+                            .map_err(|error| CodecError::NativeLayout(error.into()))?
                 {
                     return malformed(
                         "opaque representation changed its selected native layout provenance",
