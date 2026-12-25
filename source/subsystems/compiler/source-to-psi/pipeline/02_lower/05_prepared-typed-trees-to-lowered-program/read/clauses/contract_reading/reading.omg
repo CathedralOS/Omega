@@ -100,6 +100,52 @@ public data PredicateScanResult [copy] {
     matched: bool8;
 }
 
+machine push_clause_children(
+    exprs: @[ClauseExpr],
+    node: ClauseExpr,
+    stack: @mutable [u64],
+    next_sp: u64,
+    next_steps: u64
+) -> PredicateScanResult
+    requires next_sp <= stack.length
+    terminates by next_steps {
+    match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
+        false -> PredicateScanResult { ok: false, matched: false },
+        true -> {
+            stack[next_sp] = node.right;
+            stack[next_sp + 1u64] = node.left;
+            is_clause_predicate_loop(exprs, stack, next_sp + 2u64, next_steps)
+        }
+    }
+}
+
+machine step_clause_predicate_binary(
+    exprs: @[ClauseExpr],
+    node: ClauseExpr,
+    stack: @mutable [u64],
+    next_sp: u64,
+    next_steps: u64
+) -> PredicateScanResult
+    requires next_sp <= stack.length
+    terminates by next_steps {
+    match node.op {
+        1u64 -> PredicateScanResult { ok: true, matched: true },
+        2u64 -> PredicateScanResult { ok: true, matched: true },
+        3u64 -> PredicateScanResult { ok: true, matched: true },
+        4u64 ->
+            match node.right < exprs.length {
+                false -> PredicateScanResult { ok: false, matched: false },
+                true ->
+                    match exprs[node.right].kind == EXPR_NAMED_CASE {
+                        true -> PredicateScanResult { ok: true, matched: true },
+                        false -> push_clause_children(exprs, node, stack, next_sp, next_steps)
+                    }
+            },
+        5u64 -> push_clause_children(exprs, node, stack, next_sp, next_steps),
+        _ -> is_clause_predicate_loop(exprs, stack, next_sp, next_steps)
+    }
+}
+
 machine is_clause_predicate_loop(
     exprs: @[ClauseExpr],
     stack: @mutable [u64],
@@ -121,39 +167,7 @@ machine is_clause_predicate_loop(
                         true -> {
                             let node: ClauseExpr = exprs[index];
                             match node.kind {
-                                1u64 ->
-                                    match node.op {
-                                        1u64 -> PredicateScanResult { ok: true, matched: true },
-                                        2u64 -> PredicateScanResult { ok: true, matched: true },
-                                        3u64 -> PredicateScanResult { ok: true, matched: true },
-                                        4u64 ->
-                                            match node.right < exprs.length {
-                                                false -> PredicateScanResult { ok: false, matched: false },
-                                                true ->
-                                                    match exprs[node.right].kind == EXPR_NAMED_CASE {
-                                                        true -> PredicateScanResult { ok: true, matched: true },
-                                                        false ->
-                                                            match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
-                                                                false -> PredicateScanResult { ok: false, matched: false },
-                                                                true -> {
-                                                                    stack[next_sp] = node.right;
-                                                                    stack[next_sp + 1u64] = node.left;
-                                                                    is_clause_predicate_loop(exprs, stack, next_sp + 2u64, steps_left - 1u64)
-                                                                }
-                                                            }
-                                                    }
-                                            },
-                                        5u64 ->
-                                            match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
-                                                false -> PredicateScanResult { ok: false, matched: false },
-                                                true -> {
-                                                    stack[next_sp] = node.right;
-                                                    stack[next_sp + 1u64] = node.left;
-                                                    is_clause_predicate_loop(exprs, stack, next_sp + 2u64, steps_left - 1u64)
-                                                }
-                                            },
-                                        _ -> is_clause_predicate_loop(exprs, stack, next_sp, steps_left - 1u64)
-                                    },
+                                1u64 -> step_clause_predicate_binary(exprs, node, stack, next_sp, steps_left - 1u64),
                                 2u64 -> {
                                     stack[next_sp] = node.left;
                                     is_clause_predicate_loop(exprs, stack, sp, steps_left - 1u64)
@@ -178,10 +192,7 @@ public machine is_clause_predicate(
         false -> PredicateScanResult { ok: false, matched: false },
         true -> {
             stack[0u64] = root;
-            let max_steps: u64 = match exprs.length <= 1048576u64 {
-                true -> exprs.length * 2u64 + 1u64,
-                false -> exprs.length
-            };
+            let max_steps: u64 = (exprs.length *| 2u64) +| 1u64;
             is_clause_predicate_loop(exprs, stack, 1u64, max_steps)
         }
     }
@@ -242,10 +253,7 @@ public machine has_guarded_false_disjunct(
         false -> PredicateScanResult { ok: false, matched: false },
         true -> {
             stack[0u64] = root;
-            let max_steps: u64 = match exprs.length <= 1048576u64 {
-                true -> exprs.length * 2u64 + 1u64,
-                false -> exprs.length
-            };
+            let max_steps: u64 = (exprs.length *| 2u64) +| 1u64;
             has_guarded_false_loop(exprs, OP_OR, stack, 1u64, max_steps)
         }
     }
@@ -272,29 +280,17 @@ machine connective_parts_loop(
                 false -> {
                     let next_sp: u64 = sp - 1u64;
                     let index: u64 = stack[next_sp];
-                    match index < exprs.length {
-                        true -> {
-                            let node: ClauseExpr = exprs[index];
-                            match node.kind == EXPR_BINARY && node.op == connective {
-                                true ->
-                                    match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
-                                        false -> FlattenResult { ok: false, out_len: out_len },
-                                        true -> {
-                                            stack[next_sp] = node.right;
-                                            stack[next_sp + 1u64] = node.left;
-                                            connective_parts_loop(exprs, connective, stack, next_sp + 2u64, out, out_len, steps_left - 1u64)
-                                        }
-                                    },
-                                false ->
-                                    match out_len < out.length {
-                                        false -> FlattenResult { ok: false, out_len: out_len },
-                                        true -> {
-                                            out[out_len] = index;
-                                            connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64, steps_left - 1u64)
-                                        }
-                                    }
-                            }
-                        },
+                    match index < exprs.length && exprs[index].kind == EXPR_BINARY && exprs[index].op == connective {
+                        true ->
+                            match stack.length >= 2u64 && next_sp <= stack.length - 2u64 {
+                                false -> FlattenResult { ok: false, out_len: out_len },
+                                true -> {
+                                    let node: ClauseExpr = exprs[index];
+                                    stack[next_sp] = node.right;
+                                    stack[next_sp + 1u64] = node.left;
+                                    connective_parts_loop(exprs, connective, stack, next_sp + 2u64, out, out_len, steps_left - 1u64)
+                                }
+                            },
                         false ->
                             match out_len < out.length {
                                 false -> FlattenResult { ok: false, out_len: out_len },
@@ -322,10 +318,7 @@ public machine connective_parts(
         false -> FlattenResult { ok: false, out_len: 0u64 },
         true -> {
             stack[0u64] = root;
-            let max_steps: u64 = match exprs.length <= 1048576u64 {
-                true -> exprs.length * 2u64 + 1u64,
-                false -> exprs.length
-            };
+            let max_steps: u64 = (exprs.length *| 2u64) +| 1u64;
             connective_parts_loop(exprs, connective, stack, 1u64, out, 0u64, max_steps)
         }
     }

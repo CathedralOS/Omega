@@ -175,6 +175,79 @@ public machine unpack_untyped_array_index(
     }
 }
 
+machine step_formation_constructed(
+    count: FormationNode,
+    index: u64,
+    stack: @mutable [u64],
+    top: @mutable u64,
+    status: @mutable u64
+) -> bool8
+    requires index < stack.length {
+    match count.child_count {
+        0u64 -> true,
+        1u64 -> {
+            stack[index] = count.child0;
+            $top = index + 1u64;
+            true
+        },
+        2u64 ->
+            match index + 1u64 < stack.length {
+                true -> {
+                    stack[index] = count.child0;
+                    stack[index + 1u64] = count.child1;
+                    $top = index + 2u64;
+                    true
+                },
+                false -> {
+                    $status = hlp_err_capacity();
+                    false
+                }
+            },
+        _ -> {
+            $status = hlp_err_unformed_element();
+            false
+        }
+    }
+}
+
+machine step_formation_node(
+    count: FormationNode,
+    index: u64,
+    stack: @mutable [u64],
+    top: @mutable u64,
+    retained: @mutable u64,
+    status: @mutable u64
+) -> bool8
+    requires index < stack.length {
+    match count.kind == term_scalar() {
+        true -> {
+            let range_value: u64 = $retained;
+            match range_value < 18446744073709551615u64 {
+                true -> {
+                    $retained = range_value + 1u64;
+                    true
+                },
+                false -> {
+                    $status = hlp_err_capacity();
+                    false
+                }
+            }
+        },
+        false ->
+            match count.kind == term_place() {
+                true -> true,
+                false ->
+                    match count.kind == term_constructed() {
+                        true -> step_formation_constructed(count, index, stack, top, status),
+                        false -> {
+                            $status = hlp_err_unformed_element();
+                            false
+                        }
+                    }
+            }
+    }
+}
+
 machine step_formation_stack(
     nodes: @[FormationNode],
     node_count: u64,
@@ -195,68 +268,7 @@ machine step_formation_stack(
                     $status = hlp_err_unformed_element();
                     false
                 },
-                true -> {
-                    let count: FormationNode = nodes[nid];
-                    match count.kind == term_scalar() {
-                        true -> {
-                            let range_value: u64 = $retained;
-                            match range_value < 18446744073709551615u64 {
-                                true -> {
-                                    $retained = range_value + 1u64;
-                                    true
-                                },
-                                false -> {
-                                    $status = hlp_err_capacity();
-                                    false
-                                }
-                            }
-                        },
-                        false ->
-                            match count.kind == term_place() {
-                                true -> true,
-                                false ->
-                                    match count.kind == term_constructed() {
-                                        true -> {
-                                            match count.child_count == 0u64 {
-                                                true -> true,
-                                                false ->
-                                                    match count.child_count == 1u64 {
-                                                        true -> {
-                                                            stack[index] = count.child0;
-                                                            $top = index + 1u64;
-                                                            true
-                                                        },
-                                                        false ->
-                                                            match count.child_count == 2u64 {
-                                                                true ->
-                                                                    match index + 1u64 < stack.length {
-                                                                        true -> {
-                                                                            stack[index] = count.child0;
-                                                                            stack[index + 1u64] = count.child1;
-                                                                            $top = index + 2u64;
-                                                                            true
-                                                                        },
-                                                                        false -> {
-                                                                            $status = hlp_err_capacity();
-                                                                            false
-                                                                        }
-                                                                    },
-                                                                false -> {
-                                                                    $status = hlp_err_unformed_element();
-                                                                    false
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                        },
-                                        false -> {
-                                            $status = hlp_err_unformed_element();
-                                            false
-                                        }
-                                    }
-                            }
-                    }
-                }
+                true -> step_formation_node(nodes[nid], index, stack, top, retained, status)
             }
         }
     }
@@ -287,6 +299,38 @@ machine formation_stack_loop(
                         false -> false
                     }
             }
+    }
+}
+
+machine retain_constructed_into(
+    nodes: @[FormationNode],
+    node_count: u64,
+    root: u64,
+    stack: @mutable [u64]
+) -> FormationResult {
+    match stack.length == 0u64 {
+        true -> FormationResult {
+                status: hlp_err_capacity(),
+                retained_scalars: 0u64,
+                skipped_stack_alloc: false
+            },
+        false -> {
+            stack[0u64] = root;
+            mutable top: u64 = 1u64;
+            mutable retained: u64 = 0u64;
+            mutable status: u64 = hlp_ok();
+            let effective_nodes: u64 = match node_count <= nodes.length {
+                true -> node_count,
+                false -> nodes.length
+            };
+            let step_budget: u64 = (effective_nodes *| 2u64) +| 2u64;
+            _ = formation_stack_loop(nodes, node_count, stack, @mutable top, @mutable retained, @mutable status, step_budget);
+            FormationResult {
+                status: status,
+                retained_scalars: retained,
+                skipped_stack_alloc: false
+            }
+        }
     }
 }
 
@@ -322,38 +366,11 @@ public machine retain_formation_terms_into(
                             },
                         false ->
                             match count.kind == term_constructed() {
+                                true -> retain_constructed_into(nodes, node_count, root, stack),
                                 false -> FormationResult {
                                         status: hlp_err_unformed_element(),
                                         retained_scalars: 0u64,
                                         skipped_stack_alloc: true
-                                    },
-                                true ->
-                                    match stack.length == 0u64 {
-                                        true -> FormationResult {
-                                                status: hlp_err_capacity(),
-                                                retained_scalars: 0u64,
-                                                skipped_stack_alloc: false
-                                            },
-                                        false -> {
-                                            stack[0u64] = root;
-                                            mutable top: u64 = 1u64;
-                                            mutable retained: u64 = 0u64;
-                                            mutable status: u64 = hlp_ok();
-                                            let effective_nodes: u64 = match node_count <= nodes.length {
-                                                true -> node_count,
-                                                false -> nodes.length
-                                            };
-                                            let step_budget: u64 = match effective_nodes <= 1048576u64 {
-                                                true -> effective_nodes * 2u64 + 2u64,
-                                                false -> 2097154u64
-                                            };
-                                            _ = formation_stack_loop(nodes, node_count, stack, @mutable top, @mutable retained, @mutable status, step_budget);
-                                            FormationResult {
-                                                status: status,
-                                                retained_scalars: retained,
-                                                skipped_stack_alloc: false
-                                            }
-                                        }
                                     }
                             }
                     }
