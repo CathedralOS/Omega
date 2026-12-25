@@ -479,3 +479,76 @@ fn scalar_schedule_keeps_the_last_flag_writer_even_when_ready_first() {
 
 #[path = "vector_tests.rs"]
 mod vector;
+
+#[test]
+fn scalar_schedule_keeps_edge_transfer_argument_defs_as_barriers() {
+    let mut function = load_fold();
+    // Construct a register `arg_reg` defined at the end of the block (after
+    // `v0`'s last use) by an independent `MaterializeI64` that has zero data
+    // dependencies on earlier instructions, and pass `arg_reg -> v0` on an
+    // outgoing jump edge. Without treating edge-transfer argument definitions
+    // as scheduling barriers, `dag::schedule` can reorder `arg_reg` ahead of
+    // `v0`'s last use, creating `UnsupportedEdgeTransfer` interference.
+    let target_block = function.blocks[0].id;
+    let source_block = function.blocks[0].source_block();
+    let param_reg = VirtualRegisterId(0);
+    let last_row = function.blocks[0].instructions.last_mut().unwrap();
+    let arg_reg = last_row.vreg_defs().next().unwrap();
+    last_row.kind = Kind::MaterializeI64 {
+        value: semantic_vocabulary::IntegerValue::Unsigned(0),
+    };
+    let def_op = *last_row.operands.last().unwrap();
+    last_row.operands = selected_instructions::SelectedOperands::from_slice(&[def_op]);
+    let scalar_type = function.virtual_registers[arg_reg.0 as usize].scalar_type;
+    let jump_inst =
+        selected_instructions::terminator_instruction(&function.blocks[0].terminator).clone();
+    function.blocks[0].terminator = selected_instructions::SelectedTerminator::Jump {
+        instruction: jump_inst,
+        successor: selected_instructions::SelectedSuccessor {
+            role: selected_instructions::SelectedSuccessorRole::Semantic,
+            psi_edge: Some(semantic_vocabulary::EdgeId::new(236).unwrap()),
+            block: target_block,
+            source_target: source_block,
+            bindings: vec![selected_instructions::SelectedValueBinding {
+                semantic: target_vocabulary::ValueBinding {
+                    argument: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    parameter: semantic_vocabulary::ValueId::new(2).unwrap(),
+                    scalar_type,
+                },
+                transport: selected_instructions::SelectedValueTransport::Registers {
+                    argument: arg_reg,
+                    parameter: param_reg,
+                },
+            }],
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    let original_last = function.blocks[0].instructions.last().unwrap().kind;
+    let _ = dag::schedule(
+        &mut function,
+        &Capacity::scalar(14),
+        &mut 65536,
+        &mut 65536,
+        &mut 8,
+    );
+    let arg_def_pos = function.blocks[0]
+        .instructions
+        .iter()
+        .position(|row| row.vreg_defs().any(|v| v == arg_reg))
+        .unwrap();
+    let last_param_use_pos = function.blocks[0]
+        .instructions
+        .iter()
+        .rposition(|row| row.vreg_uses().any(|v| v == param_reg))
+        .unwrap();
+    assert_eq!(
+        function.blocks[0].instructions[arg_def_pos].kind,
+        original_last
+    );
+    assert!(
+        arg_def_pos > last_param_use_pos,
+        "edge-transfer arg def ({arg_def_pos}) moved ahead of param use ({last_param_use_pos})"
+    );
+}
