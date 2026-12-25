@@ -542,7 +542,9 @@ public machine import_tokens(
     terminates?
     reaches |vm_api|::OsPageMemory {
     let spellings: |dyn|::StringList = match |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Failed -> { crash Abort; },
+        |dyn|::StringListOutcome::Failed -> {
+            crash Abort;
+        },
         |dyn|::StringListOutcome::Ok { list } -> move list
     };
     match |dyn|::u64_list_new(64) {
@@ -644,23 +646,8 @@ public machine check_source_text(
                 };
                 match depth == 0 && item_start {
                     true ->
-                        check_top_level(
-                            rel_path,
-                            tokens,
-                            token_index,
-                            tok,
-                            prev_tok,
-                            line,
-                            has_next1,
-                            has_next2,
-                            has_next3,
-                            next1,
-                            next2,
-                            next3,
-                            move checked
-                        ),
-                    false ->
-                        check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move checked)
+                        check_top_level(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, has_next3, next1, next2, next3, move checked),
+                    false -> check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move checked)
                 }
             }
         }
@@ -956,43 +943,58 @@ public machine check_source_text(
                 scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
             },
             false ->
-                match |byte_helpers|::slice_equal(tok, "assembly") && has_next1 && |byte_helpers|::slice_equal(next1, "{") {
+                match |byte_helpers|::slice_equal(tok, "asm") && has_next1 && |byte_helpers|::slice_equal(next1, "machine") {
                     true -> {
                         let next_v: |dyn|::StringList = emit_subset_violation(
                             move violations,
                             rel_path,
                             line,
-                            "inline `assembly { ... }` is outside the self-host subset",
+                            "`asm machine` declaration is outside the self-host subset",
                             "",
                             ""
                         );
                         scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
                     },
                     false ->
-                        match |byte_helpers|::slice_equal(tok, "Build") && has_next1 && |byte_helpers|::slice_equal(next1, "::") && has_next2
-                                && |byte_helpers|::slice_equal(next2, "enable_unsafe") {
+                        match |byte_helpers|::slice_equal(tok, "assembly") && has_next1 && |byte_helpers|::slice_equal(next1, "{") {
                             true -> {
                                 let next_v: |dyn|::StringList = emit_subset_violation(
                                     move violations,
                                     rel_path,
                                     line,
-                                    "`Build::enable_unsafe` is outside the self-host subset",
+                                    "inline `assembly { ... }` is outside the self-host subset",
                                     "",
                                     ""
                                 );
-                                scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
+                                scan_tokens(rel_path, tokens, token_index +| 2, move next_v)
                             },
-                            false -> {
-                                let is_unsafe_reach: bool8 = match |byte_helpers|::slice_equal(tok, "Unsafe") && token_index > 0 {
-                                    false -> false,
-                                    true -> |byte_helpers|::slice_equal(prev_tok, "reaches") || |byte_helpers|::slice_equal(prev_tok, "::")
-                                };
-                                let next_v: |dyn|::StringList = match is_unsafe_reach {
-                                    true -> emit_subset_violation(move violations, rel_path, line, "`Unsafe` reach is outside the self-host subset", "", ""),
-                                    false -> move violations
-                                };
-                                scan_tokens(rel_path, tokens, token_index +| 1, move next_v)
-                            }
+                            false ->
+                                match |byte_helpers|::slice_equal(tok, "Build") && has_next1 && |byte_helpers|::slice_equal(next1, "::") && has_next2
+                                        && |byte_helpers|::slice_equal(next2, "enable_unsafe") {
+                                    true -> {
+                                        let next_v: |dyn|::StringList = emit_subset_violation(
+                                            move violations,
+                                            rel_path,
+                                            line,
+                                            "`Build::enable_unsafe` is outside the self-host subset",
+                                            "",
+                                            ""
+                                        );
+                                        scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
+                                    },
+                                    false -> {
+                                        let is_unsafe_reach: bool8 = match |byte_helpers|::slice_equal(tok, "Unsafe") && token_index > 0 {
+                                            false -> false,
+                                            true -> |byte_helpers|::slice_equal(prev_tok, "reaches") || |byte_helpers|::slice_equal(prev_tok, "::")
+                                        };
+                                        let next_v: |dyn|::StringList = match is_unsafe_reach {
+                                            true ->
+                                                emit_subset_violation(move violations, rel_path, line, "`Unsafe` reach is outside the self-host subset", "", ""),
+                                            false -> move violations
+                                        };
+                                        scan_tokens(rel_path, tokens, token_index +| 1, move next_v)
+                                    }
+                                }
                         }
                 }
         }

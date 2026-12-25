@@ -649,7 +649,6 @@ machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_sta
     self.machine_parameter_has_more = 0;
     self.machine_path_member_count = 0;
     self.machine_is_public = 0;
-    self.assembly_machine = 0;
     self.machine_has_target = 0;
     self.machine_target_start = 0;
     self.machine_target_end = 0;
@@ -1096,12 +1095,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             187 -> trait_parent_argument()
             188 -> trait_parent_argument_end()
             189 -> trait_parent_end()
-            190 -> assembly_machine_keyword()
-            224 -> assembly_return_separator()
-            225 -> assembly_close()
-            191 -> assembly_instruction()
-            192 -> assembly_operand()
-            209 -> assembly_first_token()
             210 -> callback_name()
             211 -> callback_from()
             212 -> callback_binder()
@@ -1116,10 +1109,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             221 -> nested_match_arm_delimiter()
             222 -> stack_demand_count()
             223 -> stack_demand_unit()
-            193 -> assembly_operand_tail()
             207 -> next_type_argument()
             208 -> value_argument_end()
-            194 -> assembly_member()
             195 -> machine_binder_tail()
             196 -> integer_match_next_pattern()
             197 -> binding_separator()
@@ -1143,7 +1134,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             203 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             204 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
             205 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedPathMember, source.len, source.len)
-            209 -> assembly_eof()
             210 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
             211 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
             212 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineParameter, source.len, source.len)
@@ -1658,13 +1648,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             187 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, source.len, source.len)
             188 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, source.len, source.len)
             189 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
-            190 -> assembly_eof()
-            224 -> assembly_eof()
-            225 -> assembly_eof()
-            191 -> assembly_eof()
-            192 -> assembly_eof()
-            193 -> assembly_eof()
-            194 -> assembly_eof()
             165 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedInvokesBinding, source.len, source.len)
             166 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBody, source.len, source.len)
             222 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStackDemand, source.len, source.len)
@@ -2018,29 +2001,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine identifier_root(is_public: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "asm") {
-            1 -> assembly_declaration(is_public)
+            1 -> incomplete_root()
             _ -> ordinary_identifier_root(is_public)
         }
-    }
-    machine assembly_declaration(is_public: i32) {
-        self.machine_is_public = is_public;
-        transition true { true -> assembly_next(190) }
-    }
-    machine assembly_machine_keyword() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Keyword -> assembly_machine_start()
-            _ -> assembly_error()
-        }
-    }
-    machine assembly_machine_start() {
-        transition self.scan.keyword {
-            OmegaKeywordKind::Machine -> begin_assembly_machine()
-            _ -> assembly_error()
-        }
-    }
-    machine begin_assembly_machine() {
-        self.assembly_machine = 1;
-        transition true { true -> begin_unscoped_machine(self.machine_is_public) }
     }
     machine ordinary_identifier_root(is_public: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "domain") {
@@ -4482,12 +4445,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine finish_machine_declaration() {
-        transition self.assembly_machine {
-            1 -> assembly_error()
-            _ -> finish_non_assembly_declaration()
-        }
-    }
-    machine finish_non_assembly_declaration() {
         transition self.callable_alias_start >= 0 {
             true -> admit_callable_signature()
             _ -> finish_named_declaration()
@@ -4588,10 +4545,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine enter_current_state_body() {
         self.cursor = self.scan.next_cursor;
-        transition self.assembly_machine {
-            1 -> scan_semantic(191)
-            _ -> enter_ordinary_body()
-        }
+        transition true { true -> enter_ordinary_body() }
     }
     machine enter_ordinary_body() {
         transition (self.defer_free_bodies >= 1) && (self.in_implementation == 0) &&
@@ -4698,268 +4652,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine state_body_identifier() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "asm") {
-            1 -> assembly_error()
+            1 -> incomplete_root()
             _ -> ordinary_statement_identifier()
         }
-    }
-    // Record the authored instruction and its operands. Checking selects
-    // any output places once the mnemonic and its arity are known.
-    machine assembly_next(purpose: i32) {
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(purpose) }
-    }
-    machine assembly_instruction() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Identifier -> assembly_mnemonic()
-            _ -> assembly_error()
-        }
-    }
-    machine assembly_mnemonic() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "ret") {
-            1 -> assembly_next(224)
-            _ -> assembly_start()
-        }
-    }
-    // This subset supports a single straight-line unit body. The checked
-    // return closes the state, it has no packed-byte result to retain.
-    machine assembly_return_separator() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Punctuation -> assembly_return_semicolon()
-            _ -> assembly_error()
-        }
-    }
-    machine assembly_return_semicolon() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::Semicolon -> assembly_next(225)
-            _ -> assembly_error()
-        }
-    }
-    machine assembly_close() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Punctuation -> assembly_end()
-            _ -> assembly_error()
-        }
-    }
-    machine assembly_end() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::RightBrace -> finish_assembly()
-            _ -> assembly_error()
-        }
-    }
-    machine assembly_start() {
-        self.state_has_body_syntax = 1;
-        self.assembly_name.start = self.scan.token_start;
-        self.assembly_name.end = self.scan.token_end;
-        self.assembly_first_operand = self.expression_count;
-        self.assembly_first_unary = self.unary_expression_count;
-        transition true { true -> assembly_next(209) }
-    }
-    machine assembly_first_token() {
-        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_empty() _ -> assembly_operand() }
-    }
-    machine assembly_empty() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::Dollar -> assembly_reference()
-            OmegaPunctuationKind::Semicolon -> assembly_result()
-            OmegaPunctuationKind::RightBrace -> assembly_result()
-            _ -> operand_error()
-        }
-    }
-    machine assembly_operand() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Integer -> assembly_immediate()
-            OmegaTokenKind::Punctuation -> assembly_prefix()
-            _ -> assembly_place_start()
-        }
-    }
-    machine assembly_prefix() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::Dollar -> assembly_reference()
-            _ -> operand_error()
-        }
-    }
-    machine assembly_reference() {
-        transition (self.expression_count < self.body_row_limit) && (self.unary_expression_count < 16384) {
-            true -> reference_name(self.scan.token_start, self.scan.token_end)
-            _ -> assembly_expressions_full()
-        }
-    }
-    machine reference_name(start: i32, end: i32) {
-        self.cursor = self.scan.next_cursor;
-        transition self.scan_significant_token(source) {
-            OmegaParserScanResult::Token -> reference_token(start, end)
-            OmegaParserScanResult::End -> assembly_eof()
-            _ -> internal_failure()
-        }
-    }
-    machine reference_token(start: i32, end: i32) {
-        transition self.ordinary_name_token() {
-            1 -> reference_member(start, end)
-            _ -> operand_error()
-        }
-    }
-    machine reference_member(start: i32, end: i32) {
-        transition self.path_rows_fit(1) {
-            1 -> write_reference(start, end)
-            _ -> path_rows_exhausted(1)
-        }
-    }
-    // Keep instruction operands contiguous. Until the list closes, a
-    // dereference points at its sole member. Then write the path children
-    // after the list and replace each member index with its expression ID.
-    machine write_reference(start: i32, end: i32) {
-        self.expression_result = self.member_count;
-        self.members[self.member_count].start = self.scan.token_start;
-        self.members[self.member_count].end = self.scan.token_end;
-        self.member_count = self.member_count + 1;
-        self.append_unary_expression(OmegaUnaryOperatorKind::Dereference, start, end);
-        transition true { true -> assembly_delimiter() }
-    }
-    machine assembly_immediate() {
-        transition self.expression_count < self.body_row_limit {
-            true -> assembly_digits()
-            _ -> assembly_expressions_full()
-        }
-    }
-    machine assembly_digits() {
-        transition self.scan.numeric_empty_digits == 0 {
-            true -> write_assembly_integer()
-            _ -> operand_error()
-        }
-    }
-    machine write_assembly_integer() {
-        self.write_numeric_node(OmegaExpressionKind::Integer);
-        transition true { true -> assembly_delimiter() }
-    }
-    machine assembly_delimiter() {
-        self.cursor = self.scan.next_cursor;
-        transition self.scan_significant_token(source) {
-            OmegaParserScanResult::Token -> immediate_delimiter()
-            OmegaParserScanResult::End -> assembly_eof()
-            _ -> internal_failure()
-        }
-    }
-    machine immediate_delimiter() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Punctuation -> immediate_separator()
-            _ -> operand_error()
-        }
-    }
-    machine immediate_separator() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::Comma -> assembly_next(192)
-            OmegaPunctuationKind::Semicolon -> assembly_result()
-            OmegaPunctuationKind::RightBrace -> assembly_result()
-            _ -> operand_error()
-        }
-    }
-    machine assembly_place_start() {
-        self.assembly_first_member = self.member_count;
-        transition true { true -> assembly_member() }
-    }
-    machine assembly_member() {
-        transition self.ordinary_name_token() { 1 -> assembly_capacity() _ -> operand_error() }
-    }
-    machine assembly_capacity() {
-        transition self.path_rows_fit(1) == 1 { true -> append_member()
-            _ -> path_rows_exhausted(1) }
-    }
-    machine append_member() {
-        self.members[self.member_count].start = self.scan.token_start;
-        self.members[self.member_count].end = self.scan.token_end;
-        self.member_count = self.member_count + 1;
-        transition true { true -> assembly_next(193) }
-    }
-    machine assembly_operand_tail() {
-        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_separator() _ -> operand_error() }
-    }
-    machine assembly_separator() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::Dot -> assembly_next(194)
-            OmegaPunctuationKind::Comma -> assembly_place()
-            OmegaPunctuationKind::Semicolon -> assembly_place()
-            OmegaPunctuationKind::RightBrace -> assembly_place()
-            _ -> incomplete_root()
-        }
-    }
-    machine assembly_place() {
-        transition self.expression_count < self.body_row_limit {
-            true -> assembly_path(self.member_count - self.assembly_first_member)
-            _ -> assembly_expressions_full()
-        }
-    }
-    machine assembly_path(count: i32) {
-        transition count == 1 { true -> write_assembly_path(count, OmegaPathExpressionKind::Name)
-            _ -> write_assembly_path(count, OmegaPathExpressionKind::Member) }
-    }
-    machine write_assembly_path(count: i32, kind: OmegaPathExpressionKind) {
-        self.write_path_expression(self.assembly_first_member, count, kind, 0, 1);
-        self.expression_count = self.expression_count + 1;
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::Comma -> assembly_next(192)
-            _ -> assembly_result()
-        }
-    }
-    machine assembly_result() {
-        transition self.expression_count < self.body_row_limit { true -> assembly_statement_capacity() _ -> assembly_expressions_full() }
-    }
-    machine assembly_statement_capacity() {
-        transition self.statement_count < 16384 {
-            true -> assembly_children(self.assembly_first_unary, self.expression_count)
-            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
-        }
-    }
-    machine assembly_children(index: i32, end: i32) {
-        transition self.expression_count < self.body_row_limit {
-            true -> assembly_child(index, end)
-            _ -> assembly_expressions_full()
-        }
-    }
-    machine assembly_child(index: i32, end: i32) {
-        transition index < self.unary_expression_count {
-            true -> reference_path(index, end)
-            _ -> append_assembly_result(self.expression_count, end)
-        }
-    }
-    machine reference_path(index: i32, end: i32) {
-        self.write_path_expression(self.unary_expressions[index].operand, 1, OmegaPathExpressionKind::Name, 0, 1);
-        self.unary_expressions[index].operand = self.expression_count;
-        self.expression_count = self.expression_count + 1;
-        transition true { true -> assembly_children(index + 1, end) }
-    }
-    machine append_assembly_result(value: i32, end: i32) {
-        let instruction: OmegaExpressionSyntax = self.expressions[value];
-        instruction.kind = OmegaExpressionKind::AssemblyInstruction;
-        instruction.payload0 = self.assembly_name.start;
-        instruction.payload1 = self.assembly_name.end;
-        instruction.payload2 = self.assembly_first_operand;
-        instruction.payload3 = end - self.assembly_first_operand;
-        self.expressions[value] = instruction;
-        self.expression_count = value + 1;
-        self.statements[self.statement_count].kind = OmegaStatementKind::Assembly;
-        self.statements[self.statement_count].item_index = value;
-        self.statement_count = self.statement_count + 1;
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::Semicolon -> assembly_next(191)
-            _ -> assembly_error()
-        }
-    }
-    machine finish_assembly() {
-        self.assembly_machine = 0;
-        self.state_has_body_syntax = 1;
-        transition true { true -> finish_current_state() }
-    }
-    machine operand_error() {
-        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssemblyOperand, self.scan.token_start, self.scan.token_end) }
-    }
-    machine assembly_error() {
-        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssemblyInstruction, self.scan.token_start, self.scan.token_end) }
-    }
-    machine assembly_eof() {
-        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssemblyInstruction, source.len, source.len) }
-    }
-    machine assembly_expressions_full() {
-        transition true { true -> expression_rows_full(1) }
     }
 
     machine ordinary_statement_identifier() {

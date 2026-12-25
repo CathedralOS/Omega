@@ -395,7 +395,7 @@ public machine test_bootstrap_subset_source_checks()
     require_eq_u64(clean_v.count, 0);
     |dyn|::string_list_release(move clean_v);
 
-    let bad_sources: [@[u8]; 14] = [
+    let bad_sources: [@[u8]; 15] = [
         "public trait Reader { machine read() -> u8; }",
         "public boundary trait HostIo {}",
         "public boundary data Handle;",
@@ -407,11 +407,12 @@ public machine test_bootstrap_subset_source_checks()
         "public machine id<'a>(x: @'a u64) -> @'a u64 { x }",
         "public data Cb = machine(x: u8) -> u8;",
         "public lemma triv() {}",
+        "public asm machine lane_eq() { ret; }",
         "machine low() { assembly { nop } }",
         "machine b() { Build::enable_unsafe::<Unsafe>(builder); }",
         "machine u() reaches Unsafe {}"
     ];
-    let bad_needles: [@[u8]; 14] = [
+    let bad_needles: [@[u8]; 15] = [
         "trait",
         "boundary trait",
         "boundary data",
@@ -423,6 +424,7 @@ public machine test_bootstrap_subset_source_checks()
         "machine id<...>",
         "callable alias",
         "lemma",
+        "asm machine",
         "assembly",
         "enable_unsafe",
         "Unsafe"
@@ -1619,7 +1621,12 @@ public machine test_alpha_application_imports()
     require_eq_u64(growth.count, 2);
     let added: |dyn|::StringList = |application|::check_file("app/new.omg", "machine run<'a>() {}", @baseline, move growth);
     require_eq_u64(added.count, 3);
-    let uses: |dyn|::StringList = |application|::check_file("source/application/new.omg", "machine f() { let store: |pages|::PageBuffer<u8> = make::<u8>(); }", @baseline, new_list());
+    let uses: |dyn|::StringList = |application|::check_file(
+        "source/application/new.omg",
+        "machine f() { let store: |pages|::PageBuffer<u8> = make::<u8>(); }",
+        @baseline,
+        new_list()
+    );
     require_eq_u64(uses.count, 2);
     |dyn|::string_list_release(move uses);
     |dyn|::string_list_release(move added);

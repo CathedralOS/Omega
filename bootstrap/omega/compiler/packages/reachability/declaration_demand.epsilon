@@ -317,7 +317,6 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
             OmegaExpressionKind::Projection -> expr_one(row.payload0)
             OmegaExpressionKind::ValueCall{callee} -> expr_value_call(callee, row.payload0, row.payload1)
             OmegaExpressionKind::ArrayLiteral -> expr_arg_list(row.payload0, row.payload1)
-            OmegaExpressionKind::AssemblyInstruction -> expr_span_list(row.payload2, row.payload3)
             OmegaExpressionKind::TypeExpression -> type_inner(row.payload0)
             OmegaExpressionKind::Match -> expr_match(row)
             OmegaExpressionKind::CaseMatch -> expr_case_match(row)
@@ -666,7 +665,6 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
         OmegaStatementKind::Discard -> expr_stmt(stmt.item_index)
         OmegaStatementKind::ArmResult -> expr_stmt(stmt.item_index)
         OmegaStatementKind::MatchTest -> expr_stmt(stmt.item_index)
-        OmegaStatementKind::Assembly -> expr_stmt(stmt.item_index)
         _ -> {}
     }
     machine call_stmt(row: OmegaCallStatementSyntax) {
