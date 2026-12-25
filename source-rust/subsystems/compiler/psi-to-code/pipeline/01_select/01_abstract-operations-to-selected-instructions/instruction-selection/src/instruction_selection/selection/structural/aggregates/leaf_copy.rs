@@ -153,19 +153,22 @@ pub(crate) fn copy(
         return Ok(());
     }
     if let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
-        && *byte_offset == 0
         && indices.is_empty()
+        && (*byte_offset).is_multiple_of(vec_spec.chunk_bytes)
         && (shape.byte_size == vec_spec.total_bytes
-            || builder
-                .transport
-                .vector_ssa
-                .view_length(result.place)
-                .is_some())
+            || (*byte_offset == 0
+                && builder
+                    .transport
+                    .vector_ssa
+                    .view_length(result.place)
+                    .is_some()))
     {
-        if builder
-            .transport
-            .forward_packed_vectors(*source, result.place)
-        {
+        if builder.transport.forward_packed_vector_slice(
+            *source,
+            *byte_offset,
+            vec_spec.total_bytes,
+            result.place,
+        ) {
             builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
@@ -218,7 +221,7 @@ pub(crate) fn copy(
                 CopyEnd {
                     place: *source,
                     pointer: input,
-                    byte_offset: 0,
+                    byte_offset: *byte_offset,
                     elements: &[],
                 },
                 result.place,
@@ -1177,12 +1180,14 @@ pub(crate) fn project_operand<'indices>(
             "aggregate operand lost its readable projection or selectors",
         ));
     }
+    let referent_field_path = matches!(
+        argument.path.first(),
+        Some(terminal_psi::StructuralPathSegment::Referent)
+    ) && argument.path[1..]
+        .iter()
+        .all(|segment| matches!(segment, terminal_psi::StructuralPathSegment::Field(_)));
     if (geometry.pointer_slots.is_empty()
-        || (matches!(
-            argument.path.as_slice(),
-            [terminal_psi::StructuralPathSegment::Referent]
-        ) && geometry.pointer_slots.len() == 1
-            && geometry.byte_offset == 0))
+        || (referent_field_path && geometry.pointer_slots.len() == 1))
         && indices.is_empty()
         && builder.transport.has_packed_vector(argument.place)
     {

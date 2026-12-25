@@ -1857,6 +1857,74 @@ pub(crate) fn emit(
         });
     }
 
+    if let LegalizedScalarInstructionKind::PackedIntegerUnary {
+        operation:
+            deinterleave_op @ (PackedIntegerUnaryOperation::Deinterleave3U8x16
+            | PackedIntegerUnaryOperation::Deinterleave4U8x16),
+        ..
+    } = &row.kind
+        && let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && vec_spec.chunk_bytes == 16
+        && vec_spec.total_bytes == result_shape.byte_size
+        && let [
+            PackedInput::Memory {
+                pointer,
+                place,
+                offset,
+                bytes,
+            },
+        ] = inputs.as_slice()
+    {
+        let (deinterleave_kind, deinterleave_semantic, plane_count) =
+            if *deinterleave_op == PackedIntegerUnaryOperation::Deinterleave3U8x16 {
+                (
+                    SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs,
+                    selected_instructions::MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs,
+                    3usize,
+                )
+            } else {
+                (
+                    SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs,
+                    selected_instructions::MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs,
+                    4usize,
+                )
+            };
+        let deinterleave_key = builder
+            .constraints
+            .for_semantic(deinterleave_semantic)
+            .ok_or_else(invalid)?;
+        let vector_type = vec_u128_scalar_type();
+        let mut deinterleave_operands = [VirtualRegisterId(0); 5];
+        deinterleave_operands[0] = *pointer;
+        for plane_index in 0..plane_count {
+            deinterleave_operands[1 + plane_index] =
+                push_typed_scratch(builder, deinterleave_key, 1 + plane_index, vector_type)?;
+        }
+        memory(
+            builder,
+            row,
+            *place,
+            *offset,
+            *bytes,
+            SelectedMemoryAccessRole::ReadPlace,
+        )?;
+        builder.emit(
+            deinterleave_kind,
+            deinterleave_key,
+            &deinterleave_operands[..1 + plane_count],
+            provenance(row),
+        )?;
+        for plane_index in 0..plane_count {
+            builder.transport.push_packed_vector(
+                result.place,
+                (plane_index as u32) * 16,
+                16,
+                deinterleave_operands[1 + plane_index],
+            );
+        }
+        return Ok(());
+    }
+
     // On AArch64, NEON `ldr q/d/s`, `str q/d/s`, `Packed*Reg`, `fmov x, d`,
     // and `umov x, v.d[1]` are baseline ARMv8-A instructions. On x86-64, admit
     // the register/GPR-pair path only for primitives satisfied by the baseline

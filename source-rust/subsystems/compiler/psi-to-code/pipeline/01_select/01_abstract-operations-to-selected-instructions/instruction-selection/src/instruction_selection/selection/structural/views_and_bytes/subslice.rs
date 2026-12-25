@@ -152,10 +152,16 @@ pub(crate) fn create(
     if indices.is_empty()
         && source.path.is_empty()
         && source.access == terminal_psi::StructuralAccess::SharedBorrow
-        && builder.transport.vector_ssa.spec(result.place).is_some()
-        && builder
-            .transport
-            .forward_packed_vectors(source.place, result.place)
+        && let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && {
+            let slice_offset = builder.transport.vector_ssa.slice_offset(result.place);
+            builder.transport.forward_packed_vector_slice(
+                source.place,
+                slice_offset,
+                vec_spec.total_bytes,
+                result.place,
+            )
+        }
     {
         builder.pending_provenance.operations.push(row.operation);
         builder.pending_provenance.obligations.push(*obligation);

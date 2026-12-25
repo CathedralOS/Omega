@@ -41,7 +41,8 @@ pub(super) fn successor_with_known_condition(
             .copied()
         {
             let chunk_count = usize::from(promoted.chunk_count);
-            let mut arg_regs = [VirtualRegisterId(0); 2];
+            let mut arg_regs =
+                [VirtualRegisterId(0); super::super::structural::vector_ssa::MAX_VECTOR_CHUNKS];
             if builder.transport.has_packed_vector(semantic.argument.place) {
                 for (chunk_idx, slot) in arg_regs.iter_mut().take(chunk_count).enumerate() {
                     let cursor = (chunk_idx as u32) * promoted.spec.chunk_bytes;

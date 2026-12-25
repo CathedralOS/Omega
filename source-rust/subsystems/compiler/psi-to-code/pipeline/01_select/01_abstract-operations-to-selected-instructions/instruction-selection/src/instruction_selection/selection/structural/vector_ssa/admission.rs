@@ -5,7 +5,7 @@ use super::super::scalars::packed_f32x8::is_f32x8_op;
 use super::super::scalars::packed_int256::is_int256_op;
 use super::super::{LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId};
 use super::emission::avx2_packed_input_chunk_bytes;
-use super::{CandidateKind, VectorSsaSpec};
+use super::{CandidateKind, MAX_VECTOR_CHUNKS, VectorSsaSpec};
 use crate::instruction_selection::native_geometry::NativeFunction;
 use legalized_operations::LegalizedScalarTerminator;
 use selected_instructions::{MachineSemanticKind, SelectedConstraintKeys};
@@ -22,7 +22,8 @@ pub(super) fn is_defining_mention(
     match kind {
         CandidateKind::PackedOp { def_op, .. }
         | CandidateKind::WrapperRecord { def_op, .. }
-        | CandidateKind::WholeLeafCopy { def_op, .. }
+        | CandidateKind::MultiFieldVectorRecord { def_op, .. }
+        | CandidateKind::LeafCopy { def_op, .. }
         | CandidateKind::HomogeneousSplat { def_op, .. }
         | CandidateKind::Gpr64Pair { def_op, .. }
         | CandidateKind::ZeroedVector { def_op, .. }
@@ -136,6 +137,180 @@ pub(super) fn supports_broadcast_gpr(
         }
         _ => false,
     }
+}
+
+pub(super) fn vector_slice_compatible(
+    source_spec: VectorSsaSpec,
+    slice_spec: VectorSsaSpec,
+    byte_offset: u32,
+) -> bool {
+    source_spec.chunk_bytes == slice_spec.chunk_bytes
+        && byte_offset.is_multiple_of(source_spec.chunk_bytes)
+        && byte_offset
+            .checked_add(slice_spec.total_bytes)
+            .is_some_and(|slice_end| slice_end <= source_spec.total_bytes)
+}
+
+pub(super) fn ordinary_vector_leaf_copy_path(
+    path: &operation_operands::structural_stores::StructuralCopyPath,
+) -> bool {
+    match path {
+        operation_operands::structural_stores::StructuralCopyPath::Ordinary(segments) => {
+            segments.is_empty()
+                || segments
+                    .iter()
+                    .all(|segment| matches!(segment, terminal_psi::StructuralPathSegment::Field(_)))
+                || (matches!(
+                    segments.first(),
+                    Some(terminal_psi::StructuralPathSegment::Referent)
+                ) && segments[1..].iter().all(|segment| {
+                    matches!(segment, terminal_psi::StructuralPathSegment::Field(_))
+                }))
+        }
+        operation_operands::structural_stores::StructuralCopyPath::Case(_) => false,
+    }
+}
+
+pub(super) fn element_view_stride(
+    source: &NativeFunction<'_>,
+    view_type: semantic_vocabulary::StructuralTypeId,
+) -> Option<u64> {
+    let declaration = source.geometry().declaration(view_type).ok()?;
+    let terminal_psi::StructuralTypeShape::ElementView { element, .. } = declaration.shape else {
+        return None;
+    };
+    let element_shape = source.geometry().shape(element).ok()?;
+    let stride =
+        crate::instruction_selection::structural_inputs::structural_reference_input::align(
+            element_shape.byte_size,
+            element_shape.alignment,
+        )?;
+    (stride > 0).then_some(u64::from(stride))
+}
+
+pub(super) fn projected_element_view_window(
+    source: &NativeFunction<'_>,
+    argument: &terminal_psi::StructuralArgument,
+) -> Option<(u32, u32)> {
+    let root_type = crate::instruction_selection::selection::reference_input::root_type(
+        source,
+        argument.place,
+    )?;
+    let geometry =
+        crate::instruction_selection::structural_inputs::structural_reference_input::reference_formation_geometry_at(
+            root_type,
+            crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                source,
+                argument.place,
+            ),
+            &argument.path,
+            source.geometry(),
+        )?;
+    if !geometry.readable || !geometry.elements.is_empty() {
+        return None;
+    }
+    let referent_field_path = matches!(
+        argument.path.first(),
+        Some(terminal_psi::StructuralPathSegment::Referent)
+    ) && argument.path[1..]
+        .iter()
+        .all(|segment| matches!(segment, terminal_psi::StructuralPathSegment::Field(_)));
+    if !(geometry.pointer_slots.is_empty()
+        || (referent_field_path && geometry.pointer_slots.len() == 1))
+    {
+        return None;
+    }
+    let selected_id = terminal_semantics::runtime_structural_copy_type(
+        source.geometry().iter(),
+        root_type,
+        &argument.path,
+        None,
+    )?;
+    let selected_shape = source.geometry().shape(selected_id).ok()?;
+    Some((geometry.byte_offset, selected_shape.byte_size))
+}
+
+pub(super) fn multi_field_vector_record_sources(
+    source: &NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    spec: VectorSsaSpec,
+) -> Option<([PlaceId; MAX_VECTOR_CHUNKS], usize)> {
+    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &row.kind else {
+        return None;
+    };
+    let chunk_count = spec.chunk_count();
+    if shape.byte_size != spec.total_bytes
+        || chunk_count <= 1
+        || chunk_count > MAX_VECTOR_CHUNKS
+        || fields.len() != chunk_count
+    {
+        return None;
+    }
+    let record_fields = crate::instruction_selection::selection::record_input::fields(source, row)?;
+    if record_fields.len() != chunk_count {
+        return None;
+    }
+    let placeholder = PlaceId::new(1)?;
+    let mut ordered_sources = [placeholder; MAX_VECTOR_CHUNKS];
+    let mut covered_mask = 0u8;
+    for (field_init, &(field_offset, field_shape, _)) in fields.iter().zip(record_fields.iter()) {
+        if field_shape.byte_size != spec.chunk_bytes
+            || !field_offset.is_multiple_of(spec.chunk_bytes)
+        {
+            return None;
+        }
+        let chunk_index = usize::try_from(field_offset / spec.chunk_bytes).ok()?;
+        if chunk_index >= chunk_count || (covered_mask & (1u8 << chunk_index)) != 0 {
+            return None;
+        }
+        let RecordFieldValue::Structural(field_argument) = &field_init.value else {
+            return None;
+        };
+        if field_argument.access != StructuralAccess::Owned || !field_argument.path.is_empty() {
+            return None;
+        }
+        ordered_sources[chunk_index] = field_argument.place;
+        covered_mask |= 1u8 << chunk_index;
+    }
+    let expected_mask = (1u8 << chunk_count) - 1;
+    (covered_mask == expected_mask).then_some((ordered_sources, chunk_count))
+}
+
+pub(crate) fn argument_projects_vector_chunk_bytes(
+    source: &NativeFunction<'_>,
+    argument: &terminal_psi::StructuralArgument,
+    expected_chunk_bytes: u32,
+) -> bool {
+    if argument_projects_vector_whole_zero(source, argument, expected_chunk_bytes) {
+        return true;
+    }
+    let Some((byte_offset, selected_bytes)) = projected_element_view_window(source, argument)
+    else {
+        return false;
+    };
+    selected_bytes == expected_chunk_bytes && byte_offset.is_multiple_of(expected_chunk_bytes)
+}
+
+fn argument_projects_vector_chunk(
+    source: &NativeFunction<'_>,
+    argument: &terminal_psi::StructuralArgument,
+    spec: VectorSsaSpec,
+    expected_chunk_bytes: u32,
+) -> bool {
+    if spec.total_bytes == expected_chunk_bytes
+        && argument_projects_vector_whole_zero(source, argument, expected_chunk_bytes)
+    {
+        return true;
+    }
+    let Some((byte_offset, selected_bytes)) = projected_element_view_window(source, argument)
+    else {
+        return false;
+    };
+    selected_bytes == expected_chunk_bytes
+        && byte_offset.is_multiple_of(spec.chunk_bytes)
+        && byte_offset
+            .checked_add(selected_bytes)
+            .is_some_and(|chunk_end| chunk_end <= spec.total_bytes)
 }
 
 pub(crate) fn argument_projects_vector_whole_zero(
@@ -391,10 +566,16 @@ pub(super) fn instruction_admits_vector_place(
         | LegalizedScalarInstructionKind::ElementViewSubslice { result, .. }
         | LegalizedScalarInstructionKind::ByteSequenceSubslice { result, .. }
         | LegalizedScalarInstructionKind::ElementViewFixedArray { result, .. } => {
-            if let Some((res_spec, CandidateKind::SharedRefAlias { source_place, .. })) =
-                lookup(result.place)
+            if let Some((
+                res_spec,
+                CandidateKind::SharedRefAlias {
+                    source_place,
+                    byte_offset,
+                    ..
+                },
+            )) = lookup(result.place)
             {
-                source_place == place && res_spec == spec
+                source_place == place && vector_slice_compatible(spec, res_spec, byte_offset)
             } else {
                 false
             }
@@ -409,28 +590,52 @@ pub(super) fn instruction_admits_vector_place(
             if result.place == place {
                 return false;
             }
-            if fields.len() != 1 || shape.byte_size != spec.total_bytes {
-                return false;
+            if fields.len() == 1 && shape.byte_size == spec.total_bytes {
+                let Some(record_fields) =
+                    crate::instruction_selection::selection::record_input::fields(source, inst)
+                else {
+                    return false;
+                };
+                let [(offset, field_shape, _)] = record_fields.as_slice() else {
+                    return false;
+                };
+                if *offset != 0 || field_shape.byte_size != spec.total_bytes {
+                    return false;
+                }
+                return lookup(result.place).is_some_and(|(res_spec, _)| res_spec == spec)
+                    && matches!(
+                        &fields[0].value,
+                        RecordFieldValue::Structural(arg)
+                            if arg.place == place
+                                && arg.access == StructuralAccess::Owned
+                                && arg.path.is_empty()
+                    );
             }
-            let Some(record_fields) =
-                crate::instruction_selection::selection::record_input::fields(source, inst)
-            else {
-                return false;
-            };
-            let [(offset, field_shape, _)] = record_fields.as_slice() else {
-                return false;
-            };
-            if *offset != 0 || field_shape.byte_size != spec.total_bytes {
-                return false;
+            if let Some((
+                res_spec,
+                CandidateKind::MultiFieldVectorRecord {
+                    field_count,
+                    field_sources,
+                    ..
+                },
+            )) = lookup(result.place)
+            {
+                let count = usize::from(field_count);
+                return spec.total_bytes == res_spec.chunk_bytes
+                    && spec.chunk_bytes == res_spec.chunk_bytes
+                    && shape.byte_size == res_spec.total_bytes
+                    && fields.len() == count
+                    && field_sources[..count].contains(&place)
+                    && fields.iter().all(|field_init| {
+                        matches!(
+                            &field_init.value,
+                            RecordFieldValue::Structural(field_argument)
+                                if field_argument.access == StructuralAccess::Owned
+                                    && field_argument.path.is_empty()
+                        )
+                    });
             }
-            lookup(result.place).is_some_and(|(res_spec, _)| res_spec == spec)
-                && matches!(
-                    &fields[0].value,
-                    RecordFieldValue::Structural(arg)
-                        if arg.place == place
-                            && arg.access == StructuralAccess::Owned
-                            && arg.path.is_empty()
-                )
+            false
         }
 
         LegalizedScalarInstructionKind::StructuralLeafCopy {
@@ -444,24 +649,21 @@ pub(super) fn instruction_admits_vector_place(
         } => {
             result.place != place
                 && *src == place
-                && *byte_offset == 0
                 && indices.is_empty()
                 && lookup(result.place).is_some_and(|(res_spec, res_kind)| {
-                    res_spec == spec
-                        && (shape.byte_size == spec.total_bytes
-                            || matches!(
-                                res_kind,
-                                CandidateKind::SharedRefAlias { source_place, .. }
-                                    if source_place == place
-                            ))
+                    vector_slice_compatible(spec, res_spec, *byte_offset)
+                        && (shape.byte_size == res_spec.total_bytes
+                            || (*byte_offset == 0
+                                && matches!(
+                                    res_kind,
+                                    CandidateKind::SharedRefAlias {
+                                        source_place,
+                                        byte_offset: 0,
+                                        ..
+                                    } if source_place == place && res_spec == spec
+                                )))
                 })
-                && matches!(
-                    path,
-                    operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
-                        if p.is_empty()
-                            || p.iter()
-                                .all(|seg| matches!(seg, terminal_psi::StructuralPathSegment::Field(_)))
-                )
+                && ordinary_vector_leaf_copy_path(path)
         }
 
         LegalizedScalarInstructionKind::StoreStructuralField {
@@ -748,10 +950,10 @@ pub(super) fn packed_op_admits_vector_input(
     if arg.place != place || arg.access != StructuralAccess::SharedBorrow {
         return false;
     }
-    if !argument_projects_vector_whole_zero(source, arg, spec.total_bytes) {
-        return false;
-    }
     if is_int256_op(&inst.kind) {
+        if !argument_projects_vector_whole_zero(source, arg, spec.total_bytes) {
+            return false;
+        }
         // 64B ZMM ops expect 64B chunks; AVX2 ops expect 32B chunks except
         // 16B-input widen/concat/f16 ops (16B chunks), MovemaskU8x32 (32B when
         // `packed_movemask_u8x32_reg` is present, else 16B), and memory-only ops.
@@ -803,6 +1005,9 @@ pub(super) fn packed_op_admits_vector_input(
         return spec.chunk_bytes == 16;
     }
     if is_f32x8_op(&inst.kind) {
+        if !argument_projects_vector_whole_zero(source, arg, spec.total_bytes) {
+            return false;
+        }
         let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features);
         if uses_zmm {
             return spec.chunk_bytes == 64;
@@ -823,9 +1028,11 @@ pub(super) fn packed_op_admits_vector_input(
                 }
             );
     }
-    // 128-bit packed op in `packed_integer.rs`:
-    spec.total_bytes == 16
-        && spec.chunk_bytes == 16
+    // 128-bit packed op in `packed_integer.rs`: admit either a whole 16-byte
+    // vector or a chunk-aligned 16-byte field projection inside a multi-chunk
+    // (32/48/64-byte) 16-byte-chunked vector record.
+    spec.chunk_bytes == 16
+        && argument_projects_vector_chunk(source, arg, spec, 16)
         && super::super::scalars::packed_primitive_map::packed_consumer_admits_vector(
             source,
             inst,

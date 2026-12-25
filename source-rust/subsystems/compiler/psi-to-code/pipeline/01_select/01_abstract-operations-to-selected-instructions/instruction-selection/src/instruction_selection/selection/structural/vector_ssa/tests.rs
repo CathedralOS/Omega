@@ -106,3 +106,92 @@ fn avx2_packed_input_chunk_bytes_matches_consumer_width() {
         assert_eq!(avx2_packed_input_chunk_bytes(&memory_only, true), None);
     }
 }
+
+#[test]
+fn vector_slice_compatible_enforces_alignment_bounds_and_chunk_width() {
+    use super::{VectorSsaSpec, vector_slice_compatible};
+
+    let triple_128 = VectorSsaSpec {
+        total_bytes: 48,
+        chunk_bytes: 16,
+    };
+    let quad_128 = VectorSsaSpec {
+        total_bytes: 64,
+        chunk_bytes: 16,
+    };
+    let single_128 = VectorSsaSpec {
+        total_bytes: 16,
+        chunk_bytes: 16,
+    };
+    let pair_128 = VectorSsaSpec {
+        total_bytes: 32,
+        chunk_bytes: 16,
+    };
+    let quad_256 = VectorSsaSpec {
+        total_bytes: 64,
+        chunk_bytes: 32,
+    };
+
+    assert!(vector_slice_compatible(triple_128, single_128, 0));
+    assert!(vector_slice_compatible(triple_128, single_128, 16));
+    assert!(vector_slice_compatible(triple_128, single_128, 32));
+    assert!(vector_slice_compatible(quad_128, single_128, 48));
+    assert!(vector_slice_compatible(quad_128, pair_128, 16));
+    assert!(vector_slice_compatible(quad_128, pair_128, 32));
+    assert!(vector_slice_compatible(quad_128, quad_128, 0));
+
+    // Fail closed on unaligned offsets, out-of-range slices, mismatched chunks, and overflow.
+    assert!(!vector_slice_compatible(triple_128, single_128, 8));
+    assert!(!vector_slice_compatible(triple_128, single_128, 48));
+    assert!(!vector_slice_compatible(triple_128, pair_128, 32));
+    assert!(!vector_slice_compatible(quad_256, single_128, 0));
+    assert!(!vector_slice_compatible(quad_128, single_128, u32::MAX));
+}
+
+#[test]
+fn forward_packed_vector_slice_rebases_chunks_and_fails_closed() {
+    use super::super::Transport;
+    use selected_instructions::VirtualRegisterId;
+
+    let mut transport = Transport::default();
+    let quad_place = PlaceId::new(10).expect("nonzero place");
+    let plane0_place = PlaceId::new(11).expect("nonzero place");
+    let plane2_place = PlaceId::new(12).expect("nonzero place");
+    let mid_pair_place = PlaceId::new(13).expect("nonzero place");
+    let bad_place = PlaceId::new(14).expect("nonzero place");
+    for chunk_index in 0u32..4 {
+        transport.push_packed_vector(
+            quad_place,
+            chunk_index * 16,
+            16,
+            VirtualRegisterId(100 + chunk_index),
+        );
+    }
+
+    assert!(transport.forward_packed_vector_slice(quad_place, 0, 16, plane0_place));
+    assert_eq!(
+        transport.packed_vector_chunk(plane0_place, 0, 16),
+        Some(VirtualRegisterId(100))
+    );
+    assert!(transport.forward_packed_vector_slice(quad_place, 32, 16, plane2_place));
+    assert_eq!(
+        transport.packed_vector_chunk(plane2_place, 0, 16),
+        Some(VirtualRegisterId(102))
+    );
+    assert!(transport.forward_packed_vector_slice(quad_place, 16, 32, mid_pair_place));
+    assert_eq!(
+        transport.packed_vector_chunk(mid_pair_place, 0, 16),
+        Some(VirtualRegisterId(101))
+    );
+    assert_eq!(
+        transport.packed_vector_chunk(mid_pair_place, 16, 16),
+        Some(VirtualRegisterId(102))
+    );
+
+    let before_failed_count = transport.packed_vectors.len();
+    assert!(!transport.forward_packed_vector_slice(quad_place, 0, 0, bad_place));
+    assert!(!transport.forward_packed_vector_slice(quad_place, 8, 16, bad_place));
+    assert!(!transport.forward_packed_vector_slice(quad_place, 48, 32, bad_place));
+    assert!(!transport.forward_packed_vector_slice(quad_place, 64, 16, bad_place));
+    assert_eq!(transport.packed_vectors.len(), before_failed_count);
+}

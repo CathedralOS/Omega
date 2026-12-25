@@ -275,6 +275,69 @@ impl Transport {
         forwarded
     }
 
+    pub(crate) fn forward_packed_vector_slice(
+        &mut self,
+        source: PlaceId,
+        source_byte_offset: u32,
+        byte_width: u32,
+        destination: PlaceId,
+    ) -> bool {
+        let Some(slice_end) = source_byte_offset.checked_add(byte_width) else {
+            return false;
+        };
+        if byte_width == 0 {
+            return false;
+        }
+        let mut matched_chunks = [vector_ssa::PackedVectorChunk {
+            place: destination,
+            byte_offset: 0,
+            byte_width: 0,
+            register: VirtualRegisterId(0),
+        }; vector_ssa::MAX_VECTOR_CHUNKS];
+        let mut matched_count = 0usize;
+        for &chunk in &self.packed_vectors {
+            if chunk.place != source {
+                continue;
+            }
+            let Some(chunk_end) = chunk.byte_offset.checked_add(chunk.byte_width) else {
+                continue;
+            };
+            if chunk.byte_offset < source_byte_offset || chunk_end > slice_end {
+                continue;
+            }
+            if matched_count >= vector_ssa::MAX_VECTOR_CHUNKS {
+                return false;
+            }
+            matched_chunks[matched_count] = vector_ssa::PackedVectorChunk {
+                place: destination,
+                byte_offset: chunk.byte_offset - source_byte_offset,
+                byte_width: chunk.byte_width,
+                register: chunk.register,
+            };
+            matched_count += 1;
+        }
+        if matched_count == 0 {
+            return false;
+        }
+        matched_chunks[..matched_count].sort_unstable_by_key(|chunk| chunk.byte_offset);
+        let mut covered = 0u32;
+        for chunk in &matched_chunks[..matched_count] {
+            if chunk.byte_offset != covered {
+                return false;
+            }
+            let Some(next_covered) = covered.checked_add(chunk.byte_width) else {
+                return false;
+            };
+            covered = next_covered;
+        }
+        if covered != byte_width {
+            return false;
+        }
+        self.packed_vectors
+            .extend_from_slice(&matched_chunks[..matched_count]);
+        true
+    }
+
     pub(crate) fn slice_words(&self, place: PlaceId) -> Option<[VirtualRegisterId; 2]> {
         self.direct_slices
             .iter()

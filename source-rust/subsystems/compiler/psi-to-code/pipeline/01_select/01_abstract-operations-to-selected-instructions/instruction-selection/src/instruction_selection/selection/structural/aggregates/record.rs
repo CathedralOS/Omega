@@ -116,6 +116,106 @@ pub(crate) fn establish(
             return Ok(());
         }
     }
+    if let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
+        && shape.byte_size == vec_spec.total_bytes
+        && fields.len() == vec_spec.chunk_count()
+        && fields.len() > 1
+        && fields.len() == initializers.len()
+        && fields.len() <= super::super::vector_ssa::MAX_VECTOR_CHUNKS
+    {
+        let mut field_entries: [Option<(u32, &terminal_psi::StructuralArgument)>;
+            super::super::vector_ssa::MAX_VECTOR_CHUNKS] =
+            [None; super::super::vector_ssa::MAX_VECTOR_CHUNKS];
+        let mut all_fields_valid = true;
+        for (initializer, &(field_offset, field_shape, _)) in initializers.iter().zip(fields.iter())
+        {
+            if field_shape.byte_size != vec_spec.chunk_bytes
+                || !field_offset.is_multiple_of(vec_spec.chunk_bytes)
+            {
+                all_fields_valid = false;
+                break;
+            }
+            let chunk_index = (field_offset / vec_spec.chunk_bytes) as usize;
+            let terminal_psi::RecordFieldValue::Structural(field_argument) = &initializer.value
+            else {
+                all_fields_valid = false;
+                break;
+            };
+            if chunk_index >= fields.len()
+                || field_entries[chunk_index].is_some()
+                || field_argument.access != terminal_psi::StructuralAccess::Owned
+                || !field_argument.path.is_empty()
+            {
+                all_fields_valid = false;
+                break;
+            }
+            field_entries[chunk_index] = Some((field_offset, field_argument));
+        }
+        if all_fields_valid
+            && field_entries[..fields.len()]
+                .iter()
+                .all(|entry| entry.is_some())
+        {
+            let instructions_before = builder.instructions.len();
+            let single_chunk_spec = super::super::vector_ssa::VectorSsaSpec {
+                total_bytes: vec_spec.chunk_bytes,
+                chunk_bytes: vec_spec.chunk_bytes,
+            };
+            let mut assembled_chunks: [(u32, VirtualRegisterId);
+                super::super::vector_ssa::MAX_VECTOR_CHUNKS] =
+                [(0, VirtualRegisterId(0)); super::super::vector_ssa::MAX_VECTOR_CHUNKS];
+            for (chunk_index, entry) in field_entries[..fields.len()].iter().enumerate() {
+                let (field_offset, field_argument) = entry.ok_or_else(invalid)?;
+                let chunk_register = if let Some(existing_register) = builder
+                    .transport
+                    .packed_vector_chunk(field_argument.place, 0, vec_spec.chunk_bytes)
+                {
+                    existing_register
+                } else {
+                    let projected = super::leaf_copy::project_operand(
+                        source,
+                        row,
+                        builder,
+                        field_argument,
+                        &[],
+                    )?;
+                    let pointer = projected.pointer.ok_or_else(invalid)?;
+                    let load_provenance = if builder.instructions.len() == instructions_before {
+                        super::super::provenance_for(builder, row)
+                    } else {
+                        SelectedInstructionProvenance::default()
+                    };
+                    let loaded_chunks = super::super::vector_ssa::load_chunks_from_memory(
+                        builder,
+                        crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
+                        load_provenance,
+                        field_argument.place,
+                        pointer,
+                        projected.byte_offset,
+                        single_chunk_spec,
+                    )?;
+                    loaded_chunks[0]
+                };
+                assembled_chunks[chunk_index] = (field_offset, chunk_register);
+            }
+            for &(field_offset, chunk_register) in &assembled_chunks[..fields.len()] {
+                builder.transport.push_packed_vector(
+                    result.place,
+                    field_offset,
+                    vec_spec.chunk_bytes,
+                    chunk_register,
+                );
+            }
+            if builder.instructions.len() == instructions_before {
+                builder.pending_provenance.operations.push(row.operation);
+                builder
+                    .pending_provenance
+                    .work
+                    .extend(row.work.iter().cloned());
+            }
+            return Ok(());
+        }
+    }
     // A single-field zero-offset wrapper record whose field covers the entire
     // record with compatible alignment reuses its immutable source pointer
     // directly instead of allocating a new stack slot and copying the bytes.
