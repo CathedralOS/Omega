@@ -8,6 +8,7 @@ pub(super) mod declaration_forms;
 pub(super) mod entry_contracts;
 pub(super) mod provider_contracts;
 pub(super) mod provider_selections;
+#[path = "roots_lowering/roots_lowering.rs"]
 pub(super) mod roots_lowering;
 
 pub(super) use callbacks_and_closed_reach::*;
