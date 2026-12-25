@@ -1,3 +1,5 @@
+use window/platforms/windows/desktop_io.omg as windows_desktop_io;
+use window/platforms/darwin/desktop_io.omg as darwin_desktop_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use window/desktop.omg;
 use window/platforms/windows/desktop.omg as win;
@@ -8,7 +10,7 @@ machine configure(
 ) {
     Build::select_provider::<|desktop|::Desktop, |mac|::Provider>(builder, macos_x86_64);
     Build::select_provider::<|desktop|::ClipboardRead, |mac|::Reader>(builder, macos_x86_64);
-    Build::bind_native::<|mac|::Native::main_display>(
+    Build::bind_native::<|darwin_desktop_io|::Native::main_display>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -18,7 +20,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::width>(
+    Build::bind_native::<|darwin_desktop_io|::Native::width>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -28,7 +30,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::height>(
+    Build::bind_native::<|darwin_desktop_io|::Native::height>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -38,7 +40,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::string>(
+    Build::bind_native::<|darwin_desktop_io|::Native::string>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -48,7 +50,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::release>(
+    Build::bind_native::<|darwin_desktop_io|::Native::release>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -58,7 +60,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::data>(
+    Build::bind_native::<|darwin_desktop_io|::Native::data>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -68,7 +70,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::length>(
+    Build::bind_native::<|darwin_desktop_io|::Native::length>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -78,7 +80,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::bytes>(
+    Build::bind_native::<|darwin_desktop_io|::Native::bytes>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -88,7 +90,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::copy>(
+    Build::bind_native::<|darwin_desktop_io|::Native::copy>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -98,7 +100,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::create>(
+    Build::bind_native::<|darwin_desktop_io|::Native::create>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -108,7 +110,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::synchronize>(
+    Build::bind_native::<|darwin_desktop_io|::Native::synchronize>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -118,7 +120,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::item>(
+    Build::bind_native::<|darwin_desktop_io|::Native::item>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -128,7 +130,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::get>(
+    Build::bind_native::<|darwin_desktop_io|::Native::get>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -138,7 +140,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::clear>(
+    Build::bind_native::<|darwin_desktop_io|::Native::clear>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -148,7 +150,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::set>(
+    Build::bind_native::<|darwin_desktop_io|::Native::set>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -160,7 +162,7 @@ machine configure(
     );
     Build::select_provider::<|desktop|::Desktop, |mac|::Provider>(builder, macos_arm64);
     Build::select_provider::<|desktop|::ClipboardRead, |mac|::Reader>(builder, macos_arm64);
-    Build::bind_native::<|mac|::Native::main_display>(
+    Build::bind_native::<|darwin_desktop_io|::Native::main_display>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -170,7 +172,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::width>(
+    Build::bind_native::<|darwin_desktop_io|::Native::width>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -180,7 +182,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::height>(
+    Build::bind_native::<|darwin_desktop_io|::Native::height>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -190,7 +192,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::string>(
+    Build::bind_native::<|darwin_desktop_io|::Native::string>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -200,7 +202,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::release>(
+    Build::bind_native::<|darwin_desktop_io|::Native::release>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -210,7 +212,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::data>(
+    Build::bind_native::<|darwin_desktop_io|::Native::data>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -220,7 +222,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::length>(
+    Build::bind_native::<|darwin_desktop_io|::Native::length>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -230,7 +232,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::bytes>(
+    Build::bind_native::<|darwin_desktop_io|::Native::bytes>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -240,7 +242,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::copy>(
+    Build::bind_native::<|darwin_desktop_io|::Native::copy>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -250,7 +252,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::create>(
+    Build::bind_native::<|darwin_desktop_io|::Native::create>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -260,7 +262,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::synchronize>(
+    Build::bind_native::<|darwin_desktop_io|::Native::synchronize>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -270,7 +272,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::item>(
+    Build::bind_native::<|darwin_desktop_io|::Native::item>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -280,7 +282,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::get>(
+    Build::bind_native::<|darwin_desktop_io|::Native::get>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -290,7 +292,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::clear>(
+    Build::bind_native::<|darwin_desktop_io|::Native::clear>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -300,7 +302,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|mac|::Native::set>(
+    Build::bind_native::<|darwin_desktop_io|::Native::set>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -312,98 +314,98 @@ machine configure(
     );
     Build::select_provider::<|desktop|::Desktop, |win|::Provider>(builder, windows_x86_64);
     Build::select_provider::<|desktop|::ClipboardRead, |win|::Reader>(builder, windows_x86_64);
-    Build::bind_native::<|win|::Native::metric>(
+    Build::bind_native::<|windows_desktop_io|::Native::metric>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetSystemMetrics" }
         }
     );
-    Build::bind_native::<|win|::Native::open>(
+    Build::bind_native::<|windows_desktop_io|::Native::open>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "OpenClipboard" }
         }
     );
-    Build::bind_native::<|win|::Native::close>(
+    Build::bind_native::<|windows_desktop_io|::Native::close>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "CloseClipboard" }
         }
     );
-    Build::bind_native::<|win|::Native::empty>(
+    Build::bind_native::<|windows_desktop_io|::Native::empty>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "EmptyClipboard" }
         }
     );
-    Build::bind_native::<|win|::Native::get>(
+    Build::bind_native::<|windows_desktop_io|::Native::get>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetClipboardData" }
         }
     );
-    Build::bind_native::<|win|::Native::set>(
+    Build::bind_native::<|windows_desktop_io|::Native::set>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetClipboardData" }
         }
     );
-    Build::bind_native::<|win|::Native::lock>(
+    Build::bind_native::<|windows_desktop_io|::Native::lock>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalLock" }
         }
     );
-    Build::bind_native::<|win|::Native::unlock>(
+    Build::bind_native::<|windows_desktop_io|::Native::unlock>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalUnlock" }
         }
     );
-    Build::bind_native::<|win|::Native::size>(
+    Build::bind_native::<|windows_desktop_io|::Native::size>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalSize" }
         }
     );
-    Build::bind_native::<|win|::Native::allocate>(
+    Build::bind_native::<|windows_desktop_io|::Native::allocate>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalAlloc" }
         }
     );
-    Build::bind_native::<|win|::Native::free>(
+    Build::bind_native::<|windows_desktop_io|::Native::free>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalFree" }
         }
     );
-    Build::bind_native::<|win|::Native::length>(
+    Build::bind_native::<|windows_desktop_io|::Native::length>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ucrtbase.dll", export: "wcsnlen" }
         }
     );
-    Build::bind_native::<|win|::Native::encode>(
+    Build::bind_native::<|windows_desktop_io|::Native::encode>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
         }
     );
-    Build::bind_native::<|win|::Native::decode>(
+    Build::bind_native::<|windows_desktop_io|::Native::decode>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -412,98 +414,98 @@ machine configure(
     );
     Build::select_provider::<|desktop|::Desktop, |win|::Provider>(builder, windows_arm64);
     Build::select_provider::<|desktop|::ClipboardRead, |win|::Reader>(builder, windows_arm64);
-    Build::bind_native::<|win|::Native::metric>(
+    Build::bind_native::<|windows_desktop_io|::Native::metric>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetSystemMetrics" }
         }
     );
-    Build::bind_native::<|win|::Native::open>(
+    Build::bind_native::<|windows_desktop_io|::Native::open>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "OpenClipboard" }
         }
     );
-    Build::bind_native::<|win|::Native::close>(
+    Build::bind_native::<|windows_desktop_io|::Native::close>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "CloseClipboard" }
         }
     );
-    Build::bind_native::<|win|::Native::empty>(
+    Build::bind_native::<|windows_desktop_io|::Native::empty>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "EmptyClipboard" }
         }
     );
-    Build::bind_native::<|win|::Native::get>(
+    Build::bind_native::<|windows_desktop_io|::Native::get>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetClipboardData" }
         }
     );
-    Build::bind_native::<|win|::Native::set>(
+    Build::bind_native::<|windows_desktop_io|::Native::set>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetClipboardData" }
         }
     );
-    Build::bind_native::<|win|::Native::lock>(
+    Build::bind_native::<|windows_desktop_io|::Native::lock>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalLock" }
         }
     );
-    Build::bind_native::<|win|::Native::unlock>(
+    Build::bind_native::<|windows_desktop_io|::Native::unlock>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalUnlock" }
         }
     );
-    Build::bind_native::<|win|::Native::size>(
+    Build::bind_native::<|windows_desktop_io|::Native::size>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalSize" }
         }
     );
-    Build::bind_native::<|win|::Native::allocate>(
+    Build::bind_native::<|windows_desktop_io|::Native::allocate>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalAlloc" }
         }
     );
-    Build::bind_native::<|win|::Native::free>(
+    Build::bind_native::<|windows_desktop_io|::Native::free>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GlobalFree" }
         }
     );
-    Build::bind_native::<|win|::Native::length>(
+    Build::bind_native::<|windows_desktop_io|::Native::length>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "ucrtbase.dll", export: "wcsnlen" }
         }
     );
-    Build::bind_native::<|win|::Native::encode>(
+    Build::bind_native::<|windows_desktop_io|::Native::encode>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
         }
     );
-    Build::bind_native::<|win|::Native::decode>(
+    Build::bind_native::<|windows_desktop_io|::Native::decode>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

@@ -1,0 +1,15 @@
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+public boundary trait PosixCanonicalLibc {
+    machine resolve(
+        path: @[u8; 4096],
+        output: @mutable [u8; 4096]
+    ) -> u64
+        reaches |authority|::FilesystemMetadataQuery;
+}
+
+public boundary trait PosixErrno {
+    machine slot(
+    ) -> @i32
+        reaches none;
+}

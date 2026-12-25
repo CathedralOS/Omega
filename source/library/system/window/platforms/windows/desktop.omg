@@ -1,103 +1,6 @@
+use window/platforms/windows/desktop_io.omg as windows_desktop_io;
 use window/desktop.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
-
-boundary trait Native {
-    machine metric(
-        index: i32
-    ) -> i32
-        reaches |presentation|::WindowManagement;
-
-    machine open(
-        owner: u64
-    ) -> i32
-        blocks?
-        reaches none;
-
-    machine close(
-    ) -> i32
-        blocks?
-        reaches none;
-
-    machine empty(
-    ) -> i32
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-
-    machine get(
-        format: u32
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine set(
-        format: u32,
-        handle: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-
-    machine lock(
-        handle: u64
-    ) -> u64
-        blocks?
-        reaches none;
-
-    machine unlock(
-        handle: u64
-    ) -> i32
-        blocks?
-        reaches none;
-
-    machine size(
-        handle: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine allocate(
-        flags: u32,
-        count: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-
-    machine free(
-        handle: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-
-    machine length(
-        source: u64,
-        limit: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine encode(
-        page: u32,
-        flags: u32,
-        source: u64,
-        units: i32,
-        output: u64,
-        capacity: i32,
-        fallback: u64,
-        used: u64
-    ) -> i32
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine decode(
-        page: u32,
-        flags: u32,
-        source: u64,
-        count: i32,
-        output: u64,
-        capacity: i32
-    ) -> i32
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-}
 
 Reader satisfies |desktop|::ClipboardRead {
     machine try_read_text(
@@ -113,8 +16,8 @@ Provider satisfies |desktop|::Desktop {
     machine primary_display(
     ) -> |desktop|::Size
         reaches |presentation|::WindowManagement {
-        let width: i32 = Native::metric(0);
-        let height: i32 = Native::metric(1);
+        let width: i32 = |windows_desktop_io|::Native::metric(0);
+        let height: i32 = |windows_desktop_io|::Native::metric(1);
         transition width > 0 && height > 0 {
             true -> |desktop|::Size { width: width as u64, height: height as u64 },
             false -> |desktop|::Size { width: 0, height: 0 }
@@ -142,14 +45,14 @@ Provider satisfies |desktop|::Desktop {
                 let source: u64 = address_of(@text[0]) as u64;
                 // GMEM_MOVEABLE | GMEM_ZEROINIT. UTF-16 never needs more
                 // code units than UTF-8 bytes; leave a zero terminator.
-                let handle: u64 = blocks? Native::allocate(66, (text.length + 1) * 2);
+                let handle: u64 = blocks? |windows_desktop_io|::Native::allocate(66, (text.length + 1) * 2);
                 transition handle != 0 {
                     true -> {
                         let published: bool8 = blocks? publish(owner, handle, source, count);
                         match published {
                             true -> {},
                             false -> {
-                                _ = blocks? Native::free(handle);
+                                _ = blocks? |windows_desktop_io|::Native::free(handle);
                             }
                         };
                         published
@@ -168,11 +71,11 @@ Provider satisfies |desktop|::Desktop {
         ) -> bool8
             blocks?
             reaches |desktop|::ClipboardWrite {
-            let output: u64 = blocks? Native::lock(handle);
+            let output: u64 = blocks? |windows_desktop_io|::Native::lock(handle);
             transition output != 0 {
                 true -> {
-                    let units: i32 = blocks? Native::decode(65001, 8, source, count, output, count);
-                    _ = blocks? Native::unlock(handle);
+                    let units: i32 = blocks? |windows_desktop_io|::Native::decode(65001, 8, source, count, output, count);
+                    _ = blocks? |windows_desktop_io|::Native::unlock(handle);
                     transition units > 0 {
                         true -> blocks? transfer(owner, handle),
                         false -> false
@@ -188,15 +91,15 @@ Provider satisfies |desktop|::Desktop {
         ) -> bool8
             blocks?
             reaches |desktop|::ClipboardWrite {
-            let opened: i32 = blocks? Native::open(owner);
+            let opened: i32 = blocks? |windows_desktop_io|::Native::open(owner);
             transition opened != 0 {
                 true -> {
-                    let cleared: i32 = blocks? Native::empty();
+                    let cleared: i32 = blocks? |windows_desktop_io|::Native::empty();
                     let taken: u64 = match cleared != 0 {
-                        true -> blocks? Native::set(13, handle),
+                        true -> blocks? |windows_desktop_io|::Native::set(13, handle),
                         false -> 0
                     };
-                    _ = blocks? Native::close();
+                    _ = blocks? |windows_desktop_io|::Native::close();
                     taken != 0
                 },
                 false -> false
@@ -212,15 +115,15 @@ machine read_clipboard(
     reaches |desktop|::ClipboardRead {
     transition output.length > 0 {
         true -> {
-            let opened: i32 = blocks? Native::open(0);
+            let opened: i32 = blocks? |windows_desktop_io|::Native::open(0);
             transition opened != 0 {
                 true -> {
-                    let handle: u64 = blocks? Native::get(13);
+                    let handle: u64 = blocks? |windows_desktop_io|::Native::get(13);
                     let copied: |desktop|::TextRead = match handle != 0 {
                         true -> blocks? read_handle(handle, output),
                         false -> |desktop|::TextRead::NoText
                     };
-                    _ = blocks? Native::close();
+                    _ = blocks? |windows_desktop_io|::Native::close();
                     copied
                 },
                 false -> |desktop|::TextRead::Failed
@@ -236,23 +139,32 @@ machine read_clipboard(
         requires output.length > 0
         blocks?
         reaches |desktop|::ClipboardRead {
-        let size: u64 = blocks? Native::size(handle);
+        let size: u64 = blocks? |windows_desktop_io|::Native::size(handle);
         let limit: u64 = size >> 1;
-        let source: u64 = blocks? Native::lock(handle);
+        let source: u64 = blocks? |windows_desktop_io|::Native::lock(handle);
         transition source != 0 {
             true -> {
                 // Do not scan past the allocated block even for a malformed producer.
-                let units: u64 = blocks? Native::length(source, limit);
+                let units: u64 = blocks? |windows_desktop_io|::Native::length(source, limit);
                 let copied: |desktop|::TextRead = match {
                     units >= limit || units > 2147483647 -> |desktop|::TextRead::Failed,
                     units == 0 -> |desktop|::TextRead::Copied { length: 0 },
                     _ -> {
-                        let required: i32 = blocks? Native::encode(65001, 128, source, units as i32, 0, 0, 0, 0);
+                        let required: i32 = blocks? |windows_desktop_io|::Native::encode(65001, 128, source, units as i32, 0, 0, 0, 0);
                         match {
                             required <= 0 -> |desktop|::TextRead::Failed,
                             (required as u64) > output.length -> |desktop|::TextRead::NeedsSpace { required: required as u64 },
                             _ -> {
-                                let count: i32 = blocks? Native::encode(65001, 128, source, units as i32, address_of(@mutable output[0]) as u64, required, 0, 0);
+                                let count: i32 = blocks? |windows_desktop_io|::Native::encode(
+                                    65001,
+                                    128,
+                                    source,
+                                    units as i32,
+                                    address_of(@mutable output[0]) as u64,
+                                    required,
+                                    0,
+                                    0
+                                );
                                 match count == required {
                                     true -> |desktop|::TextRead::Copied { length: count as u64 },
                                     false -> |desktop|::TextRead::Failed
@@ -261,7 +173,7 @@ machine read_clipboard(
                         }
                     }
                 };
-                _ = blocks? Native::unlock(handle);
+                _ = blocks? |windows_desktop_io|::Native::unlock(handle);
                 copied
             },
             false -> |desktop|::TextRead::Failed

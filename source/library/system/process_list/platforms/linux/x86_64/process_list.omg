@@ -1,38 +1,6 @@
+use process_list/platforms/linux/x86_64/process_list_io.omg as linux_x86_proc_io;
 use process_list/process_list.omg as listing;
 use process_list/platforms/linux/process_list.omg as proc;
-use calling/calling.omg as abi;
-use calling/platforms/posix/byte_view_calling.omg as byte_views;
-
-boundary trait X86ProcIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine getpid(
-    ) -> u32
-        reaches |listing|::ProcessListHost;
-
-    machine openat(
-        directory: i32,
-        path: @[u8; 16],
-        flags: i32,
-        mode: i32
-    ) -> i32
-        reaches |listing|::ProcessListHost;
-
-    machine getdents64(
-        directory: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches |listing|::ProcessListHost;
-
-    machine read(
-        descriptor: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches |listing|::ProcessListHost;
-
-    machine close(
-        descriptor: i32
-    ) -> i32
-        reaches none;
-}
 
 X86ProcFile satisfies |proc|::ProcIo {
     machine open(
@@ -40,7 +8,7 @@ X86ProcFile satisfies |proc|::ProcIo {
         path: @[u8; 16]
     ) -> i32
         reaches |listing|::ProcessListHost {
-        X86ProcIo::openat(directory, path, 524288, 0)
+        |linux_x86_proc_io|::X86ProcIo::openat(directory, path, 524288, 0)
     }
 
     machine next(
@@ -48,7 +16,7 @@ X86ProcFile satisfies |proc|::ProcIo {
         buffer: @mutable [u8]
     ) -> i64
         reaches |listing|::ProcessListHost {
-        X86ProcIo::getdents64(directory, buffer)
+        |linux_x86_proc_io|::X86ProcIo::getdents64(directory, buffer)
     }
 
     machine read(
@@ -56,14 +24,14 @@ X86ProcFile satisfies |proc|::ProcIo {
         buffer: @mutable [u8]
     ) -> i64
         reaches |listing|::ProcessListHost {
-        X86ProcIo::read(descriptor, buffer)
+        |linux_x86_proc_io|::X86ProcIo::read(descriptor, buffer)
     }
 
     machine close(
         descriptor: i32
     ) -> i32
         reaches none {
-        X86ProcIo::close(descriptor)
+        |linux_x86_proc_io|::X86ProcIo::close(descriptor)
     }
 }
 
@@ -71,7 +39,7 @@ public LinuxX86ProcessList satisfies |listing|::ProcessListHost {
     machine current_id(
     ) -> u32
         reaches |listing|::ProcessListHost {
-        X86ProcIo::getpid()
+        |linux_x86_proc_io|::X86ProcIo::getpid()
     }
 
     machine read(

@@ -1,3 +1,4 @@
+use filesystem/platforms/windows/mapping_io.omg as windows_mapping_io;
 use filesystem/filesystem.omg as fs;
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
@@ -5,96 +6,6 @@ use filesystem/mapping.omg;
 
 // copy_bytes owns the entire destination loan through the synchronous call.
 // Only this adapter lowers it to an address and its exact byte length.
-boundary trait Views {
-    machine create(
-        file: u64,
-        security: u64,
-        protection: u32,
-        high: u32,
-        low: u32,
-        name: u64
-    ) -> u64
-        requires security == 0 && protection == 2 && high == 0 && low == 0 && name == 0
-        blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
-
-    machine view(
-        section: u64,
-        flags: u32,
-        high: u32,
-        low: u32,
-        length: u64
-    ) -> u64
-        requires flags == 4
-        blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
-
-    machine close(
-        section: u64
-    ) -> i32
-        blocks?
-        reaches |vm|::OsPageMemory;
-
-    machine release(
-        base: u64
-    ) -> i32
-        blocks?
-        reaches |vm|::OsPageMemory;
-
-    machine read(
-        process: i64,
-        base: u64,
-        output: u64,
-        count: u64,
-        transferred: @mutable u64
-    ) -> i32
-        requires process == -1
-        blocks?
-        reaches |authority|::FilesystemContentRead;
-}
-
-boundary trait WritableViews {
-    machine create_shared(
-        file: u64,
-        security: u64,
-        protection: u32,
-        high: u32,
-        low: u32,
-        name: u64
-    ) -> u64
-        requires security == 0 && protection == 4 && high == 0 && low == 0 && name == 0
-        blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
-
-    machine view_shared(
-        section: u64,
-        flags: u32,
-        high: u32,
-        low: u32,
-        length: u64
-    ) -> u64
-        requires flags == 2
-        blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
-
-    machine store(
-        process: i64,
-        base: u64,
-        input: u64,
-        count: u64,
-        transferred: @mutable u64
-    ) -> i32
-        requires process == -1
-        blocks?
-        reaches |authority|::FilesystemContentWrite;
-
-    machine flush(
-        base: u64,
-        length: u64
-    ) -> i32
-        blocks?
-        reaches |authority|::FilesystemContentWrite;
-}
 
 Provider satisfies |mapping|::NativeMapping {
     machine install(
@@ -104,11 +15,11 @@ Provider satisfies |mapping|::NativeMapping {
     ) -> u64
         blocks?
         reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
-        let section: u64 = blocks? Views::create(file.handle, 0, 2, 0, 0, 0);
+        let section: u64 = blocks? |windows_mapping_io|::Views::create(file.handle, 0, 2, 0, 0, 0);
         transition section != 0 {
             true -> {
-                let base: u64 = blocks? Views::view(section, 4, (offset >> 32) as u32, (offset & 4294967295) as u32, length);
-                _ = blocks? Views::close(section);
+                let base: u64 = blocks? |windows_mapping_io|::Views::view(section, 4, (offset >> 32) as u32, (offset & 4294967295) as u32, length);
+                _ = blocks? |windows_mapping_io|::Views::close(section);
                 base
             },
             false -> 0
@@ -122,11 +33,17 @@ Provider satisfies |mapping|::NativeMapping {
     ) -> u64
         blocks?
         reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
-        let section: u64 = blocks? WritableViews::create_shared(file.handle, 0, 4, 0, 0, 0);
+        let section: u64 = blocks? |windows_mapping_io|::WritableViews::create_shared(file.handle, 0, 4, 0, 0, 0);
         transition section != 0 {
             true -> {
-                let base: u64 = blocks? WritableViews::view_shared(section, 2, (offset >> 32) as u32, (offset & 4294967295) as u32, length);
-                _ = blocks? Views::close(section);
+                let base: u64 = blocks? |windows_mapping_io|::WritableViews::view_shared(
+                    section,
+                    2,
+                    (offset >> 32) as u32,
+                    (offset & 4294967295) as u32,
+                    length
+                );
+                _ = blocks? |windows_mapping_io|::Views::close(section);
                 base
             },
             false -> 0
@@ -142,7 +59,7 @@ Provider satisfies |mapping|::NativeMapping {
         reaches |authority|::FilesystemContentWrite {
         let input: u64 = address_of(@source[0]) as u64;
         mutable transferred: u64;
-        let status: i32 = blocks? WritableViews::store(-1, base, input, source.length, @mutable transferred);
+        let status: i32 = blocks? |windows_mapping_io|::WritableViews::store(-1, base, input, source.length, @mutable transferred);
         status != 0 && transferred == source.length
     }
 
@@ -152,7 +69,7 @@ Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         blocks?
         reaches |authority|::FilesystemContentWrite {
-        let status: i32 = blocks? WritableViews::flush(base, length);
+        let status: i32 = blocks? |windows_mapping_io|::WritableViews::flush(base, length);
         status != 0
     }
 
@@ -165,7 +82,7 @@ Provider satisfies |mapping|::NativeMapping {
         reaches |authority|::FilesystemContentRead {
         mutable transferred: u64;
         let count: u64 = destination.length;
-        let ok: i32 = blocks? Views::read(-1, base, address_of(@mutable destination[0]) as u64, count, @mutable transferred);
+        let ok: i32 = blocks? |windows_mapping_io|::Views::read(-1, base, address_of(@mutable destination[0]) as u64, count, @mutable transferred);
         ok != 0 && transferred == count
     }
 
@@ -175,7 +92,7 @@ Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory {
-        let status: i32 = blocks? Views::release(base);
+        let status: i32 = blocks? |windows_mapping_io|::Views::release(base);
         status != 0
     }
 }

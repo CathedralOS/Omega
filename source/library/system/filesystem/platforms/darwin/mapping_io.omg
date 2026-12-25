@@ -1,0 +1,69 @@
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+public boundary trait Views {
+    machine map(
+        hint: u64,
+        length: u64,
+        protection: i32,
+        flags: i32,
+        descriptor: i32,
+        offset: i64
+    ) -> u64
+        requires hint == 0 && protection == 1 && flags == 2
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine unmap(
+        base: u64,
+        length: u64
+    ) -> i32
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine current_task(
+    ) -> u32
+        reaches none;
+
+    machine read(
+        task: u32,
+        base: u64,
+        count: u64,
+        output: u64,
+        transferred: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+}
+
+public boundary trait WritableViews {
+    machine map_shared(
+        hint: u64,
+        length: u64,
+        protection: i32,
+        flags: i32,
+        descriptor: i32,
+        offset: i64
+    ) -> u64
+        requires hint == 0 && protection == 3 && flags == 1
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine store(
+        task: u32,
+        base: u64,
+        input: u64,
+        count: u32
+    ) -> i32
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+
+    machine flush(
+        base: u64,
+        length: u64,
+        flags: i32
+    ) -> i32
+        requires flags == 16
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+}

@@ -1,0 +1,93 @@
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+public boundary trait Views {
+    machine create(
+        file: u64,
+        security: u64,
+        protection: u32,
+        high: u32,
+        low: u32,
+        name: u64
+    ) -> u64
+        requires security == 0 && protection == 2 && high == 0 && low == 0 && name == 0
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine view(
+        section: u64,
+        flags: u32,
+        high: u32,
+        low: u32,
+        length: u64
+    ) -> u64
+        requires flags == 4
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine close(
+        section: u64
+    ) -> i32
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine release(
+        base: u64
+    ) -> i32
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine read(
+        process: i64,
+        base: u64,
+        output: u64,
+        count: u64,
+        transferred: @mutable u64
+    ) -> i32
+        requires process == -1
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+}
+
+public boundary trait WritableViews {
+    machine create_shared(
+        file: u64,
+        security: u64,
+        protection: u32,
+        high: u32,
+        low: u32,
+        name: u64
+    ) -> u64
+        requires security == 0 && protection == 4 && high == 0 && low == 0 && name == 0
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine view_shared(
+        section: u64,
+        flags: u32,
+        high: u32,
+        low: u32,
+        length: u64
+    ) -> u64
+        requires flags == 2
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+
+    machine store(
+        process: i64,
+        base: u64,
+        input: u64,
+        count: u64,
+        transferred: @mutable u64
+    ) -> i32
+        requires process == -1
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+
+    machine flush(
+        base: u64,
+        length: u64
+    ) -> i32
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+}

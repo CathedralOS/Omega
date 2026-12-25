@@ -1,3 +1,4 @@
+use cpu_topology/platforms/darwin/arm64/cpu_topology_io.omg as darwin_cpu_io;
 use cpu_topology/cpu_topology.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
@@ -17,271 +18,44 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 // zero-initialized `u64` with `oldlen = 8` safely accepts both 4-byte
 // (`CTLTYPE_INT`) and 8-byte (`CTLTYPE_QUAD`) sysctl results.
 
-boundary trait DarwinCpuTopologyIo {
-    machine sysctlbyname(
-        name: @[u8; 32],
-        oldp: @mutable u64,
-        oldlenp: @mutable u64,
-        newp: u64,
-        newlen: u64
-    ) -> i32
-        reaches |core_wait|::WaitWake;
-
-    // Darwin `_SC_NPROCESSORS_ONLN` is 58.
-    machine sysconf(
-        name: i32
-    ) -> i64
-        reaches |core_wait|::WaitWake;
-}
-
 public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     machine query(
     ) -> |cpu_topology|::CpuTopology
         reaches |core_wait|::WaitWake {
         // "hw.physicalcpu\0"
         let key_phys: [u8; 32] = [
-            104u8,
-            119u8,
-            46u8,
-            112u8,
-            104u8,
-            121u8,
-            115u8,
-            105u8,
-            99u8,
-            97u8,
-            108u8,
-            99u8,
-            112u8,
-            117u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            104u8, 119u8, 46u8, 112u8, 104u8, 121u8, 115u8, 105u8, 99u8, 97u8, 108u8, 99u8, 112u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         // "hw.logicalcpu\0"
         let key_log: [u8; 32] = [
-            104u8,
-            119u8,
-            46u8,
-            108u8,
-            111u8,
-            103u8,
-            105u8,
-            99u8,
-            97u8,
-            108u8,
-            99u8,
-            112u8,
-            117u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            104u8, 119u8, 46u8, 108u8, 111u8, 103u8, 105u8, 99u8, 97u8, 108u8, 99u8, 112u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         // "hw.cachelinesize\0"
         let key_line: [u8; 32] = [
-            104u8,
-            119u8,
-            46u8,
-            99u8,
-            97u8,
-            99u8,
-            104u8,
-            101u8,
-            108u8,
-            105u8,
-            110u8,
-            101u8,
-            115u8,
-            105u8,
-            122u8,
-            101u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            104u8, 119u8, 46u8, 99u8, 97u8, 99u8, 104u8, 101u8, 108u8, 105u8, 110u8, 101u8, 115u8, 105u8, 122u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         // "hw.l1dcachesize\0"
         let key_l1d: [u8; 32] = [
-            104u8,
-            119u8,
-            46u8,
-            108u8,
-            49u8,
-            100u8,
-            99u8,
-            97u8,
-            99u8,
-            104u8,
-            101u8,
-            115u8,
-            105u8,
-            122u8,
-            101u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            104u8, 119u8, 46u8, 108u8, 49u8, 100u8, 99u8, 97u8, 99u8, 104u8, 101u8, 115u8, 105u8, 122u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         // "hw.l2cachesize\0"
         let key_l2: [u8; 32] = [
-            104u8,
-            119u8,
-            46u8,
-            108u8,
-            50u8,
-            99u8,
-            97u8,
-            99u8,
-            104u8,
-            101u8,
-            115u8,
-            105u8,
-            122u8,
-            101u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            104u8, 119u8, 46u8, 108u8, 50u8, 99u8, 97u8, 99u8, 104u8, 101u8, 115u8, 105u8, 122u8, 101u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         // "hw.perflevel0.physicalcpu\0"
         let key_perf0: [u8; 32] = [
-            104u8,
-            119u8,
-            46u8,
-            112u8,
-            101u8,
-            114u8,
-            102u8,
-            108u8,
-            101u8,
-            118u8,
-            101u8,
-            108u8,
-            48u8,
-            46u8,
-            112u8,
-            104u8,
-            121u8,
-            115u8,
-            105u8,
-            99u8,
-            97u8,
-            108u8,
-            99u8,
-            112u8,
-            117u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            104u8, 119u8, 46u8, 112u8, 101u8, 114u8, 102u8, 108u8, 101u8, 118u8, 101u8, 108u8, 48u8, 46u8, 112u8, 104u8, 121u8, 115u8, 105u8, 99u8, 97u8, 108u8,
+            99u8, 112u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         // "hw.perflevel1.physicalcpu\0"
         let key_perf1: [u8; 32] = [
-            104u8,
-            119u8,
-            46u8,
-            112u8,
-            101u8,
-            114u8,
-            102u8,
-            108u8,
-            101u8,
-            118u8,
-            101u8,
-            108u8,
-            49u8,
-            46u8,
-            112u8,
-            104u8,
-            121u8,
-            115u8,
-            105u8,
-            99u8,
-            97u8,
-            108u8,
-            99u8,
-            112u8,
-            117u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            104u8, 119u8, 46u8, 112u8, 101u8, 114u8, 102u8, 108u8, 101u8, 118u8, 101u8, 108u8, 49u8, 46u8, 112u8, 104u8, 121u8, 115u8, 105u8, 99u8, 97u8, 108u8,
+            99u8, 112u8, 117u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
 
         let raw_log: u64 = read_sysctl(@key_log);
@@ -336,7 +110,7 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             reaches |core_wait|::WaitWake {
             mutable value: u64 = 0u64;
             mutable size: u64 = 8u64;
-            let rc: i32 = DarwinCpuTopologyIo::sysctlbyname(key, @mutable value, @mutable size, 0u64, 0u64);
+            let rc: i32 = |darwin_cpu_io|::DarwinCpuTopologyIo::sysctlbyname(key, @mutable value, @mutable size, 0u64, 0u64);
             transition rc == 0i32 && (size == 4u64 || size == 8u64) {
                 true -> value,
                 false -> 0u64
@@ -346,7 +120,7 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         machine fallback_sysconf_cpus(
         ) -> u64
             reaches |core_wait|::WaitWake {
-            let raw: i64 = DarwinCpuTopologyIo::sysconf(58i32);
+            let raw: i64 = |darwin_cpu_io|::DarwinCpuTopologyIo::sysconf(58i32);
             transition raw > 0i64 {
                 true -> raw as u64,
                 false -> 1u64

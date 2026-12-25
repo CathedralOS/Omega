@@ -1,53 +1,9 @@
-use calling/calling.omg as abi;
+use wait_wake/platforms/linux/x86_64/wait_wake_io.omg as linux_x86_wait_io;
 use wait_wake/platforms/linux/wait_wake.omg as linux_wait;
-use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use wait_wake/wait_wake.omg as sys_wait;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Linux x86-64 WaitWake and AtomicWaitWake providers over direct SYS_futex (202).
-boundary trait LinuxX86FutexIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine futex_wait(
-        uaddr: @u64,
-        op: i32,
-        val: u32,
-        timeout: u64,
-        uaddr2: u64,
-        val3: u32
-    ) -> i64
-        reaches |core_wait|::WaitWake
-        blocks?;
-
-    machine futex_wake(
-        uaddr: @u64,
-        op: i32,
-        count: i32,
-        timeout: u64,
-        uaddr2: u64,
-        val3: u32
-    ) -> i64
-        reaches |core_wait|::WaitWake;
-
-    machine atomic_futex_wait(
-        uaddr: @AtomicU64,
-        op: i32,
-        val: u32,
-        timeout: u64,
-        uaddr2: u64,
-        val3: u32
-    ) -> i64
-        reaches |core_wait|::WaitWake
-        blocks?;
-
-    machine atomic_futex_wake(
-        uaddr: @AtomicU64,
-        op: i32,
-        count: i32,
-        timeout: u64,
-        uaddr2: u64,
-        val3: u32
-    ) -> i64
-        reaches |core_wait|::WaitWake;
-}
 
 LinuxX86FutexSyscalls satisfies |linux_wait|::FutexIo {
     machine futex_wait(
@@ -60,7 +16,7 @@ LinuxX86FutexSyscalls satisfies |linux_wait|::FutexIo {
     ) -> i64
         reaches |core_wait|::WaitWake
         blocks? {
-        blocks? LinuxX86FutexIo::futex_wait(uaddr, operation, value, timeout, uaddr2, val3)
+        blocks? |linux_x86_wait_io|::LinuxX86FutexIo::futex_wait(uaddr, operation, value, timeout, uaddr2, val3)
     }
 
     machine futex_wake(
@@ -72,7 +28,7 @@ LinuxX86FutexSyscalls satisfies |linux_wait|::FutexIo {
         val3: u32
     ) -> i64
         reaches |core_wait|::WaitWake {
-        LinuxX86FutexIo::futex_wake(uaddr, operation, count, timeout, uaddr2, val3)
+        |linux_x86_wait_io|::LinuxX86FutexIo::futex_wake(uaddr, operation, count, timeout, uaddr2, val3)
     }
 }
 
@@ -121,7 +77,7 @@ public LinuxX8664AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> |core_wait|::WaitOutcome
             reaches |core_wait|::WaitWake
             blocks? {
-            let raw: i64 = blocks? LinuxX86FutexIo::atomic_futex_wait(word, 128i32, |linux_wait|::futex_low32(expected), 0u64, 0u64, 0u32);
+            let raw: i64 = blocks? |linux_x86_wait_io|::LinuxX86FutexIo::atomic_futex_wait(word, 128i32, |linux_wait|::futex_low32(expected), 0u64, 0u64, 0u32);
             |linux_wait|::futex_wait_outcome(raw)
         }
     }
@@ -130,7 +86,7 @@ public LinuxX8664AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         word: @AtomicU64
     ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
-        |linux_wait|::wake_result(LinuxX86FutexIo::atomic_futex_wake(word, 129i32, 1i32, 0u64, 0u64, 0u32))
+        |linux_wait|::wake_result(|linux_x86_wait_io|::LinuxX86FutexIo::atomic_futex_wake(word, 129i32, 1i32, 0u64, 0u64, 0u32))
     }
 
     machine wake_many(
@@ -149,7 +105,7 @@ public LinuxX8664AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> |core_wait|::WakeCount
             reaches |core_wait|::WaitWake {
             let count: i32 = |linux_wait|::clamp_wake_count(limit);
-            |linux_wait|::wake_result(LinuxX86FutexIo::atomic_futex_wake(word, 129i32, count, 0u64, 0u64, 0u32))
+            |linux_wait|::wake_result(|linux_x86_wait_io|::LinuxX86FutexIo::atomic_futex_wake(word, 129i32, count, 0u64, 0u64, 0u32))
         }
     }
 
@@ -157,6 +113,6 @@ public LinuxX8664AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         word: @AtomicU64
     ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
-        |linux_wait|::wake_result(LinuxX86FutexIo::atomic_futex_wake(word, 129i32, 2147483647i32, 0u64, 0u64, 0u32))
+        |linux_wait|::wake_result(|linux_x86_wait_io|::LinuxX86FutexIo::atomic_futex_wake(word, 129i32, 2147483647i32, 0u64, 0u64, 0u32))
     }
 }

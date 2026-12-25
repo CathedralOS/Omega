@@ -1,0 +1,44 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+public boundary trait PosixFilesystemDarwinX86ByteViews: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine c_read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentRead;
+
+    machine c_write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite;
+
+    machine c_read_at(
+        fd: i32,
+        buffer: @mutable [u8],
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentRead;
+
+    machine c_write_at(
+        fd: i32,
+        bytes: @[u8],
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite;
+
+    machine c_read_link(
+        path: @[u8; 4096],
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |authority|::FilesystemMetadataQuery;
+
+    machine c_read_dir(
+        fd: i32,
+        buffer: @mutable [u8],
+        position: @mutable i64
+    ) -> i64
+        reaches |authority|::DirectoryEnumeration;
+}

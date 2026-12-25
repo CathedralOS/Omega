@@ -1,3 +1,4 @@
+use window/platforms/darwin/x86_64/gui_io.omg as darwin_x86_gui_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use window/platforms/darwin/gui.omg as macos_gui;
 use window/platforms/darwin/x86_64/gui.omg as macos_x86_64_gui_impl;
@@ -262,7 +263,7 @@ machine configure(
         }
     );
     Build::select_provider::<|macos_gui|::ObjectiveC, |macos_x86_64_gui_impl|::MacosX86ObjectiveC>(builder, macos_x86_64);
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::get_class>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::get_class>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -272,7 +273,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::register_selector>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::register_selector>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -282,7 +283,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::send_string>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_string>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -292,7 +293,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::send_byte_string>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_byte_string>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -302,7 +303,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::send>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -312,7 +313,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::send_scalar>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -322,7 +323,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::send_delayed>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_delayed>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -332,7 +333,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCRectIo::send_rect>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCRectIo::send_rect>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -342,7 +343,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::send_image_size>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_image_size>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -352,7 +353,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::send_scalar4>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar4>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -362,7 +363,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::pool_push>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_push>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -372,7 +373,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_gui_impl|::MacosX86ObjectiveCIo::pool_pop>(
+    Build::bind_native::<|darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_pop>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {

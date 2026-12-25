@@ -1,0 +1,101 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/network_authority.omg as authority;
+
+public boundary trait PosixNetworkDarwinArm64: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
+    machine socket(
+        domain: i32,
+        sock_type: i32,
+        protocol: i32
+    ) -> i32
+        reaches |authority|::Network;
+
+    machine connect(
+        fd: i32,
+        sockaddr: @[u8]
+    ) -> i32
+        reaches |authority|::NetworkInitiateContact;
+
+    machine bind(
+        fd: i32,
+        sockaddr: @[u8]
+    ) -> i32
+        reaches |authority|::Network;
+
+    machine listen(
+        fd: i32,
+        backlog: i32
+    ) -> i32
+        reaches |authority|::NetworkServe;
+
+    machine accept(
+        fd: i32,
+        addr: @mutable [u8; 28],
+        addrlen: @mutable u32
+    ) -> i32
+        reaches |authority|::NetworkServe;
+
+    machine getsockname(
+        fd: i32,
+        addr: @mutable [u8; 28],
+        addrlen: @mutable u32
+    ) -> i32
+        reaches none;
+
+    machine setsockopt(
+        fd: i32,
+        level: i32,
+        optname: i32,
+        optval: @[u8]
+    ) -> i32
+        reaches none;
+
+    machine send(
+        fd: i32,
+        bytes: @[u8],
+        flags: i32
+    ) -> i64
+        reaches |authority|::NetworkSend;
+
+    machine recv(
+        fd: i32,
+        buffer: @mutable [u8],
+        flags: i32
+    ) -> i64
+        reaches |authority|::NetworkReceive;
+
+    machine sendto(
+        fd: i32,
+        bytes: @[u8],
+        flags: i32,
+        dest: @[u8]
+    ) -> i64
+        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend;
+
+    machine recvfrom(
+        fd: i32,
+        buffer: @mutable [u8],
+        flags: i32,
+        src: @mutable [u8; 28],
+        addrlen: @mutable u32
+    ) -> i64
+        reaches |authority|::NetworkReceive;
+
+    machine shutdown(
+        fd: i32,
+        how: i32
+    ) -> i32
+        reaches none;
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i64
+    ) -> i32
+        reaches none;
+}

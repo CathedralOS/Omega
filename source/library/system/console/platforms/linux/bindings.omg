@@ -1,3 +1,4 @@
+use console/platforms/linux/terminal_io.omg as linux_terminal_io;
 use console/stderr_io.omg;
 use console/console_io.omg;
 use console/terminal.omg;
@@ -11,16 +12,16 @@ machine configure(
 ) {
     Build::select_provider::<|terminal|::TerminalInfo, |tty|::X86ConsoleTerminal>(builder, linux_x86_64);
     Build::select_provider::<|terminal|::NativeMode, |tty|::X86ConsoleMode>(builder, linux_x86_64);
-    Build::bind_native::<|tty|::X86Io::input_mode>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
-    Build::bind_native::<|tty|::X86Io::output_mode>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
-    Build::bind_native::<|tty|::X86Io::dimensions>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
-    Build::bind_native::<|tty|::X86Io::set_input>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|linux_terminal_io|::X86Io::input_mode>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|linux_terminal_io|::X86Io::output_mode>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|linux_terminal_io|::X86Io::dimensions>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|linux_terminal_io|::X86Io::set_input>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
     Build::select_provider::<|terminal|::TerminalInfo, |tty|::Arm64ConsoleTerminal>(builder, linux_arm64);
     Build::select_provider::<|terminal|::NativeMode, |tty|::Arm64ConsoleMode>(builder, linux_arm64);
-    Build::bind_native::<|tty|::Arm64Io::input_mode>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
-    Build::bind_native::<|tty|::Arm64Io::output_mode>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
-    Build::bind_native::<|tty|::Arm64Io::dimensions>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
-    Build::bind_native::<|tty|::Arm64Io::set_input>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|linux_terminal_io|::Arm64Io::input_mode>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|linux_terminal_io|::Arm64Io::output_mode>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|linux_terminal_io|::Arm64Io::dimensions>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|linux_terminal_io|::Arm64Io::set_input>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
 
     Build::select_provider::<|console|::Console, |console|::LinuxX86Console>(builder, linux_x86_64);
     Build::bind_native::<|console_io|::LinuxX86ConsoleIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });

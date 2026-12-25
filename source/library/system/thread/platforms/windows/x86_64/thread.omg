@@ -1,3 +1,4 @@
+use thread/platforms/windows/x86_64/thread_io.omg as windows_thread_io;
 use worker_pool/worker_pool.omg as pool;
 use {omega}/language/core/memory/unsafe.omg as native_borrow;
 use strip_pool/strip_pool_state.omg as strip_state;
@@ -13,16 +14,8 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 // so worker threads never hit Windows' 1 MiB default stack reservation limit.
 
 // Win32 LPTHREAD_START_ROUTINE: DWORD WINAPI ThreadProc(LPVOID lpParameter).
-public boundary trait WindowsThreadEntry {
-    machine run(
-        pool: @|pool_state|::WorkerPoolState
-    ) -> u32
-        reaches |core_wait|::WaitWake
-        blocks?
-        terminates?;
-}
 
-public WindowsWorkerPoolEntry satisfies WindowsThreadEntry {
+public WindowsWorkerPoolEntry satisfies |windows_thread_io|::WindowsThreadEntry {
     machine run(
         pool: @|pool_state|::WorkerPoolState
     ) -> u32
@@ -34,7 +27,7 @@ public WindowsWorkerPoolEntry satisfies WindowsThreadEntry {
     }
 }
 
-public WindowsTaskWorkerEntry satisfies WindowsThreadEntry {
+public WindowsTaskWorkerEntry satisfies |windows_thread_io|::WindowsThreadEntry {
     machine run(
         pool: @|pool_state|::WorkerPoolState
     ) -> u32
@@ -46,16 +39,7 @@ public WindowsTaskWorkerEntry satisfies WindowsThreadEntry {
     }
 }
 
-public boundary trait WindowsFloatSliceThreadEntry {
-    machine run(
-        pool: @|pool_state|::WorkerPoolState
-    ) -> u32
-        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
-        blocks?
-        terminates?;
-}
-
-public WindowsFloatSliceWorkerEntry satisfies WindowsFloatSliceThreadEntry {
+public WindowsFloatSliceWorkerEntry satisfies |windows_thread_io|::WindowsFloatSliceThreadEntry {
     machine run(
         pool: @|pool_state|::WorkerPoolState
     ) -> u32
@@ -67,7 +51,7 @@ public WindowsFloatSliceWorkerEntry satisfies WindowsFloatSliceThreadEntry {
     }
 }
 
-public WindowsByteSliceWorkerEntry satisfies WindowsFloatSliceThreadEntry {
+public WindowsByteSliceWorkerEntry satisfies |windows_thread_io|::WindowsFloatSliceThreadEntry {
     machine run(
         pool: @|pool_state|::WorkerPoolState
     ) -> u32
@@ -77,47 +61,6 @@ public WindowsByteSliceWorkerEntry satisfies WindowsFloatSliceThreadEntry {
         blocks? |pool|::worker_pool_run_byte_slice_loop(pool);
         0u32
     }
-}
-
-boundary trait WindowsThreadIo {
-    machine create_thread_slice_worker<const Entry: WindowsFloatSliceThreadEntry::run>(
-        security_attributes: u64,
-        stack_size: u64,
-        native callback start_address from Entry,
-        parameter: @|pool_state|::WorkerPoolState,
-        creation_flags: u32,
-        thread_id: @mutable u32
-    ) -> u64
-        reaches |core_wait|::WaitWake;
-
-    machine create_thread<const Entry: WindowsThreadEntry::run>(
-        security_attributes: u64,
-        stack_size: u64,
-        native callback start_address from Entry,
-        parameter: @|pool_state|::WorkerPoolState,
-        creation_flags: u32,
-        thread_id: @mutable u32
-    ) -> u64
-        reaches |core_wait|::WaitWake;
-
-    machine wait_for_single_object(
-        handle: u64,
-        timeout_milliseconds: u32
-    ) -> u32
-        reaches |core_wait|::WaitWake
-        blocks?;
-
-    machine close_handle(
-        handle: u64
-    ) -> i32
-        reaches |core_wait|::WaitWake;
-
-    // 64-bit Windows SYSTEM_INFO is 48 bytes (8-byte aligned); `dwNumberOfProcessors`
-    // occupies bytes 32..36 (low 32 bits of element 4 in `[u64; 6]`).
-    machine get_system_info(
-        info: @mutable [u64; 6]
-    )
-        reaches |core_wait|::WaitWake;
 }
 
 public WindowsThreadHost satisfies |thread|::ThreadHost {
@@ -131,7 +74,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
         info[3] = 0u64;
         info[4] = 0u64;
         info[5] = 0u64;
-        WindowsThreadIo::get_system_info(@mutable info);
+        |windows_thread_io|::WindowsThreadIo::get_system_info(@mutable info);
         let count: u64 = info[4] & 4294967295u64;
         transition count == 0u64 {
             true -> 1u64,
@@ -145,7 +88,7 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
         reaches |core_wait|::WaitWake {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
-        WindowsThreadIo::create_thread::<WindowsWorkerPoolEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
+        |windows_thread_io|::WindowsThreadIo::create_thread::<WindowsWorkerPoolEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
     }
 
     machine join_worker(
@@ -163,8 +106,8 @@ public WindowsThreadHost satisfies |thread|::ThreadHost {
         )
             reaches |core_wait|::WaitWake
             blocks? {
-            let _wait: u32 = blocks? WindowsThreadIo::wait_for_single_object(handle, 4294967295u32);
-            let _closed: i32 = WindowsThreadIo::close_handle(handle);
+            let _wait: u32 = blocks? |windows_thread_io|::WindowsThreadIo::wait_for_single_object(handle, 4294967295u32);
+            let _closed: i32 = |windows_thread_io|::WindowsThreadIo::close_handle(handle);
         }
 
         machine noop()
@@ -186,7 +129,7 @@ public WindowsTaskThreadHost satisfies |thread|::TaskThreadHost {
         reaches |core_wait|::WaitWake {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
-        WindowsThreadIo::create_thread::<WindowsTaskWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
+        |windows_thread_io|::WindowsThreadIo::create_thread::<WindowsTaskWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
     }
 }
 
@@ -197,7 +140,13 @@ public WindowsFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
         reaches |core_wait|::WaitWake {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
-        WindowsThreadIo::create_thread_slice_worker::<WindowsFloatSliceWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
+        |windows_thread_io|::WindowsThreadIo::create_thread_slice_worker::<WindowsFloatSliceWorkerEntry::run>(
+            0u64,
+            4194304u64,
+            pool,
+            65536u32,
+            @mutable thread_id
+        )
     }
 }
 
@@ -208,19 +157,17 @@ public WindowsByteSliceThreadHost satisfies |thread|::ByteSliceThreadHost {
         reaches |core_wait|::WaitWake {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
-        WindowsThreadIo::create_thread_slice_worker::<WindowsByteSliceWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
+        |windows_thread_io|::WindowsThreadIo::create_thread_slice_worker::<WindowsByteSliceWorkerEntry::run>(
+            0u64,
+            4194304u64,
+            pool,
+            65536u32,
+            @mutable thread_id
+        )
     }
 }
 
-public boundary trait WindowsStripThreadEntry {
-    machine run(
-        slot: @mutable |strip_state|::StripWorkerSlot
-    ) -> u32
-        reaches none
-        terminates?;
-}
-
-public WindowsStripWorkerEntry satisfies WindowsStripThreadEntry {
+public WindowsStripWorkerEntry satisfies |windows_thread_io|::WindowsStripThreadEntry {
     machine run(
         slot: @mutable |strip_state|::StripWorkerSlot
     ) -> u32
@@ -231,18 +178,6 @@ public WindowsStripWorkerEntry satisfies WindowsStripThreadEntry {
     }
 }
 
-boundary trait WindowsStripThreadIo {
-    machine create_strip_thread<const Entry: WindowsStripThreadEntry::run>(
-        security_attributes: u64,
-        stack_size: u64,
-        native callback start_address from Entry,
-        parameter: @mutable |strip_state|::StripWorkerSlot,
-        creation_flags: u32,
-        thread_id: @mutable u32
-    ) -> u64
-        reaches |core_wait|::WaitWake;
-}
-
 public WindowsStripThreadHost satisfies |thread|::StripThreadHost {
     machine spawn_strip_worker(
         slot: @mutable |strip_state|::StripWorkerSlot
@@ -250,6 +185,6 @@ public WindowsStripThreadHost satisfies |thread|::StripThreadHost {
         reaches |core_wait|::WaitWake {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
-        WindowsStripThreadIo::create_strip_thread::<WindowsStripWorkerEntry::run>(0u64, 4194304u64, slot, 65536u32, @mutable thread_id)
+        |windows_thread_io|::WindowsStripThreadIo::create_strip_thread::<WindowsStripWorkerEntry::run>(0u64, 4194304u64, slot, 65536u32, @mutable thread_id)
     }
 }

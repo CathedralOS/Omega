@@ -1,70 +1,10 @@
+use filesystem/platforms/darwin/watch_io.omg as darwin_watch_io;
 use filesystem/watch.omg;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use filesystem/platforms/posix/filesystem_host.omg as raw;
-domain[u8; 4096]::Terminated requires self [4095] == 0;
-data Timeout [copy] {
-    seconds: i64;
-    nanoseconds: i64;
-}
 
 // Darwin struct kevent, shared by x86-64 and arm64.
-data Event [copy] {
-    ident: u64;
-    filter: i16;
-    flags: u16;
-    notes: u32;
-    data_word: i64;
-    user_data: u64;
-}
-
-boundary trait Events {
-    // O_EVTONLY | O_DIRECTORY | O_CLOEXEC.
-    machine open(
-        path: @[u8; 4096] in Terminated,
-        flags: i32
-    ) -> i32
-        requires flags == 17858560
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine queue(
-    ) -> i32
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine cloexec(
-        fd: i32,
-        command: u64
-    ) -> i32
-        requires command == 536897025
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine add(
-        queue: i32,
-        change: @Event,
-        count: i32,
-        output: u64,
-        capacity: i32,
-        timeout: u64
-    ) -> i32
-        requires count == 1 && output == 0 && capacity == 0 && timeout == 0
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine wait(
-        queue: i32,
-        changes: u64,
-        count: i32,
-        output: @mutable Event,
-        capacity: i32,
-        timeout: @Timeout
-    ) -> i32
-        requires changes == 0 && count == 0 && capacity == 1
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-}
 
 public Notifications satisfies |watch|::DirectoryChanges {
     machine arm(
@@ -75,17 +15,17 @@ public Notifications satisfies |watch|::DirectoryChanges {
         mutable bytes: [u8; 4096];
         let encoded: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
         bytes[4095] = 0;
-        let native_path: [u8; 4096] in Terminated = bytes as + Terminated;
+        let native_path: [u8; 4096] in |darwin_watch_io|::Terminated = bytes as + |darwin_watch_io|::Terminated;
         transition encoded && path.length != 0 {
             true -> {
-                let fd: i32 = blocks? Events::open(@native_path, 17858560);
+                let fd: i32 = blocks? |darwin_watch_io|::Events::open(@native_path, 17858560);
                 match fd >= 0 {
                     true -> {
-                        let queue: i32 = blocks? Events::queue();
+                        let queue: i32 = blocks? |darwin_watch_io|::Events::queue();
                         match queue >= 0 {
                             true -> {
                                 // EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_DELETE | WRITE | RENAME | REVOKE.
-                                let change: Event = Event {
+                                let change: |darwin_watch_io|::Event = |darwin_watch_io|::Event {
                                     ident: fd as u64,
                                     filter: -4,
                                     flags: 33, // EV_ADD | EV_CLEAR
@@ -93,9 +33,9 @@ public Notifications satisfies |watch|::DirectoryChanges {
                                     data_word: 0,
                                     user_data: 0
                                 };
-                                let sealed: i32 = blocks? Events::cloexec(queue, 536897025);
+                                let sealed: i32 = blocks? |darwin_watch_io|::Events::cloexec(queue, 536897025);
                                 let status: i32 = match sealed == 0 {
-                                    true -> blocks? Events::add(queue, @change, 1, 0, 0, 0),
+                                    true -> blocks? |darwin_watch_io|::Events::add(queue, @change, 1, 0, 0, 0),
                                     false -> -1
                                 };
                                 match status == 0 {
@@ -140,12 +80,12 @@ public Notifications satisfies |watch|::DirectoryChanges {
         transition {
             watch.subscription.signalled -> |watch|::Change::Rescan,
             timeout_ms <= 2147483647 -> {
-                mutable duration: Timeout = Timeout {
+                mutable duration: |darwin_watch_io|::Timeout = |darwin_watch_io|::Timeout {
                     seconds: (timeout_ms / 1000) as i64,
                     nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
                 };
-                mutable output: Event;
-                let received: i32 = blocks? Events::wait(watch.subscription.notification, 0, 0, @mutable output, 1, @duration);
+                mutable output: |darwin_watch_io|::Event;
+                let received: i32 = blocks? |darwin_watch_io|::Events::wait(watch.subscription.notification, 0, 0, @mutable output, 1, @duration);
                 let status: i32 = match (output.flags & 49152) == 0 && (output.notes & 97) == 0 {
                     true -> received,
                     false -> -1

@@ -1,0 +1,47 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public boundary trait LinuxArm64FutexIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine futex_wait(
+        uaddr: @u64,
+        op: i32,
+        val: u32,
+        timeout: u64,
+        uaddr2: u64,
+        val3: u32
+    ) -> i64
+        reaches |core_wait|::WaitWake
+        blocks?;
+
+    machine futex_wake(
+        uaddr: @u64,
+        op: i32,
+        count: i32,
+        timeout: u64,
+        uaddr2: u64,
+        val3: u32
+    ) -> i64
+        reaches |core_wait|::WaitWake;
+
+    machine atomic_futex_wait(
+        uaddr: @AtomicU64,
+        op: i32,
+        val: u32,
+        timeout: u64,
+        uaddr2: u64,
+        val3: u32
+    ) -> i64
+        reaches |core_wait|::WaitWake
+        blocks?;
+
+    machine atomic_futex_wake(
+        uaddr: @AtomicU64,
+        op: i32,
+        count: i32,
+        timeout: u64,
+        uaddr2: u64,
+        val3: u32
+    ) -> i64
+        reaches |core_wait|::WaitWake;
+}

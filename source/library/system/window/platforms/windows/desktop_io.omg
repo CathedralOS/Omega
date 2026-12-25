@@ -1,0 +1,100 @@
+use window/desktop.omg;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+public boundary trait Native {
+    machine metric(
+        index: i32
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine open(
+        owner: u64
+    ) -> i32
+        blocks?
+        reaches none;
+
+    machine close(
+    ) -> i32
+        blocks?
+        reaches none;
+
+    machine empty(
+    ) -> i32
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+
+    machine get(
+        format: u32
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine set(
+        format: u32,
+        handle: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+
+    machine lock(
+        handle: u64
+    ) -> u64
+        blocks?
+        reaches none;
+
+    machine unlock(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches none;
+
+    machine size(
+        handle: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine allocate(
+        flags: u32,
+        count: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+
+    machine free(
+        handle: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+
+    machine length(
+        source: u64,
+        limit: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine encode(
+        page: u32,
+        flags: u32,
+        source: u64,
+        units: i32,
+        output: u64,
+        capacity: i32,
+        fallback: u64,
+        used: u64
+    ) -> i32
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine decode(
+        page: u32,
+        flags: u32,
+        source: u64,
+        count: i32,
+        output: u64,
+        capacity: i32
+    ) -> i32
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+}

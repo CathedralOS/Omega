@@ -1,3 +1,5 @@
+use filesystem/platforms/posix/posix_libc_io.omg;
+use filesystem/platforms/darwin/x86_64/posix_filesystem_io.omg as darwin_x86_fs_io;
 use filesystem/platforms/darwin/arm64/posix_filesystem_io.omg as darwin_arm64_fs_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use filesystem/platforms/darwin/filesystem_target.omg as darwin_filesystem_impl;
@@ -5,7 +7,6 @@ use filesystem/platforms/posix/filesystem_adapter.omg as posix_filesystem_adapte
 use filesystem/platforms/posix/filesystem_host.omg as posix_filesystem_host;
 use filesystem/filesystem.omg;
 use filesystem/platforms/darwin/arm64/posix_filesystem.omg as macos_arm64_posix_filesystem;
-use filesystem/platforms/darwin/x86_64/posix_filesystem_native.omg as macos_x86_64_posix_filesystem_impl;
 use filesystem/platforms/darwin/x86_64/posix_filesystem.omg as macos_x86_64_posix_filesystem;
 
 // Canonical paths use realpath and the thread-local errno slot in libSystem.
@@ -30,7 +31,7 @@ machine configure(
         ios_arm64_simulator
     );
     Build::select_provider::<|posix_filesystem_host|::PosixFilesystemTarget, |darwin_filesystem_impl|::MacosArm64PosixFilesystemTarget>(builder, macos_x86_64);
-    Build::bind_native::<|posix_filesystem_adapter|::PosixCanonicalLibc::resolve>(
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -40,7 +41,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|posix_filesystem_adapter|::PosixCanonicalLibc::resolve>(
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -50,7 +51,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|posix_filesystem_adapter|::PosixCanonicalLibc::resolve>(
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -60,7 +61,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|posix_filesystem_adapter|::PosixErrno::slot>(
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -70,7 +71,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|posix_filesystem_adapter|::PosixErrno::slot>(
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -80,7 +81,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|posix_filesystem_adapter|::PosixErrno::slot>(
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {
@@ -90,7 +91,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|posix_filesystem_adapter|::PosixCanonicalLibc::resolve>(
+    Build::bind_native::<|posix_libc_io|::PosixCanonicalLibc::resolve>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -100,7 +101,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|posix_filesystem_adapter|::PosixErrno::slot>(
+    Build::bind_native::<|posix_libc_io|::PosixErrno::slot>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -1022,28 +1023,28 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_creat" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_filesystem_impl|::PosixFilesystemDarwinX86ByteViews::c_read>(
+    Build::bind_native::<|darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_read" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_filesystem_impl|::PosixFilesystemDarwinX86ByteViews::c_write>(
+    Build::bind_native::<|darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_write>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_filesystem_impl|::PosixFilesystemDarwinX86ByteViews::c_read_at>(
+    Build::bind_native::<|darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_at>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_pread" }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_filesystem_impl|::PosixFilesystemDarwinX86ByteViews::c_write_at>(
+    Build::bind_native::<|darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_write_at>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -1162,7 +1163,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_filesystem_impl|::PosixFilesystemDarwinX86ByteViews::c_read_link>(
+    Build::bind_native::<|darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_link>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -1172,7 +1173,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|macos_x86_64_posix_filesystem_impl|::PosixFilesystemDarwinX86ByteViews::c_read_dir>(
+    Build::bind_native::<|darwin_x86_fs_io|::PosixFilesystemDarwinX86ByteViews::c_read_dir>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {

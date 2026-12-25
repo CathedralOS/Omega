@@ -1,6 +1,5 @@
-use calling/calling.omg as abi;
+use console/platforms/windows/arm64/console_io.omg as windows_arm64_console_io;
 use filesystem/filesystem.omg;
-use calling/platforms/windows/arm64/calling.omg as windows_arm64_abi;
 use console/platforms/windows/console_host.omg as windows_console_host;
 use console/platforms/windows/console_stdio.omg as windows_stdio;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -8,75 +7,6 @@ use {omega}/language/core/authority/process_authority.omg as process;
 // The same MSVCRT and Win32 calls as Windows x86-64, placed by the AAPCS64
 // rules Windows ARM64 uses. `system/build.omg` binds each requirement to its
 // DLL export.
-boundary trait WindowsArm64ConsoleIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
-    machine write(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u32
-    ) -> i32
-        requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput;
-
-    machine read(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u32
-    ) -> i32
-        requires descriptor == 0 && count <= 4
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine set_input_mode(
-        descriptor: i32,
-        mode: i32
-    ) -> i32
-        requires descriptor == 0 && mode == 32768
-        reaches |process|::StandardInput;
-
-    machine set_output_mode(
-        descriptor: i32,
-        mode: i32
-    ) -> i32
-        requires descriptor == 1 && mode == 32768
-        reaches |process|::StandardOutput;
-}
-
-boundary trait WindowsArm64StdHandleIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
-    machine get_std_input_handle(
-        n_std_handle: i32
-    ) -> i64
-        requires n_std_handle == -10i32
-        reaches |process|::StandardInput;
-
-    machine get_std_output_handle(
-        n_std_handle: i32
-    ) -> i64
-        requires n_std_handle == -11i32
-        reaches |process|::StandardOutput;
-
-    machine get_last_error(
-    ) -> u32
-        reaches none;
-
-    machine read_file(
-        handle: i64,
-        bytes: @mutable [u8],
-        transferred: @mutable u32,
-        overlapped: u64
-    ) -> i32
-        requires bytes.length <= 4294967295 && overlapped == 0
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write_file(
-        handle: i64,
-        bytes: @[u8],
-        transferred: @mutable u32,
-        overlapped: u64
-    ) -> i32
-        requires bytes.length <= 4294967295 && overlapped == 0
-        reaches |process|::StandardOutput;
-}
 
 WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     machine get_std_input_handle(
@@ -84,7 +14,7 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     ) -> i64
         requires n_std_handle == -10i32
         reaches |process|::StandardInput {
-        WindowsArm64StdHandleIo::get_std_input_handle(n_std_handle)
+        |windows_arm64_console_io|::WindowsArm64StdHandleIo::get_std_input_handle(n_std_handle)
     }
 
     machine get_std_output_handle(
@@ -92,13 +22,13 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     ) -> i64
         requires n_std_handle == -11i32
         reaches |process|::StandardOutput {
-        WindowsArm64StdHandleIo::get_std_output_handle(n_std_handle)
+        |windows_arm64_console_io|::WindowsArm64StdHandleIo::get_std_output_handle(n_std_handle)
     }
 
     machine get_last_error(
     ) -> u32
         reaches none {
-        WindowsArm64StdHandleIo::get_last_error()
+        |windows_arm64_console_io|::WindowsArm64StdHandleIo::get_last_error()
     }
 
     machine read_file(
@@ -110,7 +40,7 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
         requires bytes.length <= 4294967295 && overlapped == 0
         reaches |process|::StandardInput
         blocks? {
-        blocks? WindowsArm64StdHandleIo::read_file(handle, bytes, transferred, overlapped)
+        blocks? |windows_arm64_console_io|::WindowsArm64StdHandleIo::read_file(handle, bytes, transferred, overlapped)
     }
 
     machine write_file(
@@ -121,7 +51,7 @@ WindowsArm64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     ) -> i32
         requires bytes.length <= 4294967295 && overlapped == 0
         reaches |process|::StandardOutput {
-        WindowsArm64StdHandleIo::write_file(handle, bytes, transferred, overlapped)
+        |windows_arm64_console_io|::WindowsArm64StdHandleIo::write_file(handle, bytes, transferred, overlapped)
     }
 }
 
@@ -133,7 +63,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     ) -> i32
         requires descriptor == 1 && count <= 4
         reaches |process|::StandardOutput {
-        WindowsArm64ConsoleIo::write(descriptor, buffer, count)
+        |windows_arm64_console_io|::WindowsArm64ConsoleIo::write(descriptor, buffer, count)
     }
 
     machine read(
@@ -144,7 +74,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
         blocks? {
-        blocks? WindowsArm64ConsoleIo::read(descriptor, buffer, count)
+        blocks? |windows_arm64_console_io|::WindowsArm64ConsoleIo::read(descriptor, buffer, count)
     }
 
     machine set_input_mode(
@@ -153,7 +83,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     ) -> i32
         requires descriptor == 0 && mode == 32768
         reaches |process|::StandardInput {
-        WindowsArm64ConsoleIo::set_input_mode(descriptor, mode)
+        |windows_arm64_console_io|::WindowsArm64ConsoleIo::set_input_mode(descriptor, mode)
     }
 
     machine set_output_mode(
@@ -162,7 +92,7 @@ WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     ) -> i32
         requires descriptor == 1 && mode == 32768
         reaches |process|::StandardOutput {
-        WindowsArm64ConsoleIo::set_output_mode(descriptor, mode)
+        |windows_arm64_console_io|::WindowsArm64ConsoleIo::set_output_mode(descriptor, mode)
     }
 
     machine read_stdin_bytes(

@@ -1,3 +1,6 @@
+use random/platforms/windows/random_io.omg as windows_random_io;
+use random/platforms/linux/random_io.omg as linux_random_io;
+use random/platforms/darwin/random_io.omg as darwin_random_io;
 use random/random.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use random/platforms/windows/random.omg as windows_random;
@@ -8,7 +11,7 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|random|::Random, |windows_random|::WindowsX64Random>(builder, windows_x86_64);
-    Build::bind_native::<|windows_random|::WindowsX64Io::generate>(
+    Build::bind_native::<|windows_random_io|::WindowsX64Io::generate>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -16,7 +19,7 @@ machine configure(
         }
     );
     Build::select_provider::<|random|::Random, |windows_random|::WindowsArm64Random>(builder, windows_arm64);
-    Build::bind_native::<|windows_random|::WindowsArm64Io::generate>(
+    Build::bind_native::<|windows_random_io|::WindowsArm64Io::generate>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
@@ -24,11 +27,11 @@ machine configure(
         }
     );
     Build::select_provider::<|random|::Random, |linux_random|::LinuxX64Random>(builder, linux_x86_64);
-    Build::bind_native::<|linux_random|::LinuxX64Io::getrandom>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 318 });
+    Build::bind_native::<|linux_random_io|::LinuxX64Io::getrandom>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 318 });
     Build::select_provider::<|random|::Random, |linux_random|::LinuxArm64Random>(builder, linux_arm64);
-    Build::bind_native::<|linux_random|::LinuxArm64Io::getrandom>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 278 });
+    Build::bind_native::<|linux_random_io|::LinuxArm64Io::getrandom>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 278 });
     Build::select_provider::<|random|::Random, |darwin_random|::DarwinX64Random>(builder, macos_x86_64);
-    Build::bind_native::<|darwin_random|::DarwinX64Io::getentropy>(
+    Build::bind_native::<|darwin_random_io|::DarwinX64Io::getentropy>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -39,7 +42,7 @@ machine configure(
         }
     );
     Build::select_provider::<|random|::Random, |darwin_random|::DarwinArm64Random>(builder, macos_arm64);
-    Build::bind_native::<|darwin_random|::DarwinArm64Io::getentropy>(
+    Build::bind_native::<|darwin_random_io|::DarwinArm64Io::getentropy>(
         builder,
         macos_arm64,
         |native|::ForeignBinding::DllImport {
@@ -50,7 +53,7 @@ machine configure(
         }
     );
     Build::select_provider::<|random|::Random, |darwin_random|::DarwinArm64Random>(builder, ios_arm64);
-    Build::bind_native::<|darwin_random|::DarwinArm64Io::getentropy>(
+    Build::bind_native::<|darwin_random_io|::DarwinArm64Io::getentropy>(
         builder,
         ios_arm64,
         |native|::ForeignBinding::DllImport {
@@ -61,7 +64,7 @@ machine configure(
         }
     );
     Build::select_provider::<|random|::Random, |darwin_random|::DarwinArm64Random>(builder, ios_arm64_simulator);
-    Build::bind_native::<|darwin_random|::DarwinArm64Io::getentropy>(
+    Build::bind_native::<|darwin_random_io|::DarwinArm64Io::getentropy>(
         builder,
         ios_arm64_simulator,
         |native|::ForeignBinding::DllImport {

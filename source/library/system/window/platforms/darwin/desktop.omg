@@ -1,124 +1,21 @@
+use window/platforms/darwin/desktop_io.omg as darwin_desktop_io;
 use window/desktop.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
-
-boundary trait Native {
-    machine main_display(
-    ) -> u32
-        reaches |presentation|::WindowManagement;
-
-    machine width(
-        display: u32
-    ) -> u64
-        reaches |presentation|::WindowManagement;
-
-    machine height(
-        display: u32
-    ) -> u64
-        reaches |presentation|::WindowManagement;
-
-    machine string(
-        allocator: u64,
-        bytes: u64,
-        encoding: u32
-    ) -> u64
-        blocks?
-        reaches none;
-
-    machine release(
-        value: u64
-    )
-        blocks?
-        reaches none;
-
-    machine data(
-        allocator: u64,
-        bytes: u64,
-        count: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-
-    machine length(
-        data: u64
-    ) -> i64
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine bytes(
-        data: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine copy(
-        output: u64,
-        source: u64,
-        count: u64
-    ) -> u64
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine create(
-        name: u64,
-        board: @mutable u64
-    ) -> i32
-        blocks?
-        reaches none;
-
-    machine synchronize(
-        board: u64
-    ) -> u32
-        blocks?
-        reaches none;
-
-    machine item(
-        board: u64,
-        index: u64,
-        item_id: @mutable u64
-    ) -> i32
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine get(
-        board: u64,
-        item_id: u64,
-        flavor: u64,
-        data: @mutable u64
-    ) -> i32
-        blocks?
-        reaches |desktop|::ClipboardRead;
-
-    machine clear(
-        board: u64
-    ) -> i32
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-
-    machine set(
-        board: u64,
-        item_id: u64,
-        flavor: u64,
-        data: u64,
-        flags: u32
-    ) -> i32
-        blocks?
-        reaches |desktop|::ClipboardWrite;
-}
 
 machine general_board(
 ) -> u64
     blocks?
     reaches none {
     let bytes: [u8; 31] = "com.apple.pasteboard.clipboard\0";
-    let name: u64 = blocks? Native::string(0, address_of(@bytes[0]) as u64, 134217984);
+    let name: u64 = blocks? |darwin_desktop_io|::Native::string(0, address_of(@bytes[0]) as u64, 134217984);
     transition name != 0 {
         true -> {
             mutable board: u64;
-            let status: i32 = blocks? Native::create(name, @mutable board);
-            blocks? Native::release(name);
+            let status: i32 = blocks? |darwin_desktop_io|::Native::create(name, @mutable board);
+            blocks? |darwin_desktop_io|::Native::release(name);
             transition status == 0 && board != 0 {
                 true -> {
-                    _ = blocks? Native::synchronize(board);
+                    _ = blocks? |darwin_desktop_io|::Native::synchronize(board);
                     board
                 },
                 false -> 0
@@ -133,7 +30,7 @@ machine text_flavor(
     blocks?
     reaches none {
     let bytes: [u8; 23] = "public.utf8-plain-text\0";
-    blocks? Native::string(0, address_of(@bytes[0]) as u64, 134217984)
+    blocks? |darwin_desktop_io|::Native::string(0, address_of(@bytes[0]) as u64, 134217984)
 }
 
 Reader satisfies |desktop|::ClipboardRead {
@@ -150,11 +47,11 @@ Provider satisfies |desktop|::Desktop {
     machine primary_display(
     ) -> |desktop|::Size
         reaches |presentation|::WindowManagement {
-        let display: u32 = Native::main_display();
+        let display: u32 = |darwin_desktop_io|::Native::main_display();
         transition display != 0 {
             true -> |desktop|::Size {
-                    width: Native::width(display),
-                    height: Native::height(display)
+                    width: |darwin_desktop_io|::Native::width(display),
+                    height: |darwin_desktop_io|::Native::height(display)
                 },
             false -> |desktop|::Size { width: 0, height: 0 }
         }
@@ -177,11 +74,11 @@ Provider satisfies |desktop|::Desktop {
         reaches |desktop|::ClipboardWrite {
         transition text.length > 0 && text.length <= 2147483647 && |desktop|::valid_text(text) {
             true -> {
-                let data: u64 = blocks? Native::data (0, address_of(@text[0]) as u64, text.length);
+                let data: u64 = blocks? |darwin_desktop_io|::Native::data (0, address_of(@text[0]) as u64, text.length);
                 transition data != 0 {
                     true -> {
                         let written: bool8 = blocks? publish(data);
-                        blocks? Native::release(data);
+                        blocks? |darwin_desktop_io|::Native::release(data);
                         written
                     },
                     false -> false
@@ -203,7 +100,7 @@ machine read_clipboard(
             transition board != 0 {
                 true -> {
                     let count: |desktop|::TextRead = blocks? first_text(board, output);
-                    blocks? Native::release(board);
+                    blocks? |darwin_desktop_io|::Native::release(board);
                     count
                 },
                 false -> |desktop|::TextRead::Failed
@@ -220,20 +117,20 @@ machine first_text(
     blocks?
     reaches |desktop|::ClipboardRead {
     mutable item: u64;
-    let status: i32 = blocks? Native::item(board, 1, @mutable item);
+    let status: i32 = blocks? |darwin_desktop_io|::Native::item(board, 1, @mutable item);
     let flavor: u64 = blocks? text_flavor();
     transition flavor != 0 {
         true -> {
             mutable data: u64;
             let copied: i32 = match status == 0 {
-                true -> blocks? Native::get(board, item, flavor, @mutable data),
+                true -> blocks? |darwin_desktop_io|::Native::get(board, item, flavor, @mutable data),
                 false -> -1
             };
-            blocks? Native::release(flavor);
+            blocks? |darwin_desktop_io|::Native::release(flavor);
             transition copied == 0 && data != 0 {
                 true -> {
                     let count: |desktop|::TextRead = blocks? read_data(data, output);
-                    blocks? Native::release(data);
+                    blocks? |darwin_desktop_io|::Native::release(data);
                     count
                 },
                 false -> |desktop|::TextRead::NoText
@@ -249,14 +146,14 @@ machine read_data(
 ) -> |desktop|::TextRead
     blocks?
     reaches |desktop|::ClipboardRead {
-    let size: i64 = blocks? Native::length(data);
-    let source: u64 = blocks? Native::bytes(data);
+    let size: i64 = blocks? |darwin_desktop_io|::Native::length(data);
+    let source: u64 = blocks? |darwin_desktop_io|::Native::bytes(data);
     transition {
         size == 0 -> |desktop|::TextRead::Copied { length: 0 },
         size > 0 && (size as u64) > output.length -> |desktop|::TextRead::NeedsSpace { required: size as u64 },
         size > 0 && (size as u64) <= output.length && output.length > 0 && source != 0 -> {
             let count: u64 = size as u64;
-            _ = blocks? Native::copy(address_of(@mutable output[0]) as u64, source, count);
+            _ = blocks? |darwin_desktop_io|::Native::copy(address_of(@mutable output[0]) as u64, source, count);
             match |desktop|::valid_text(@output[0..count]) {
                 true -> |desktop|::TextRead::Copied { length: count },
                 false -> |desktop|::TextRead::Failed
@@ -277,17 +174,17 @@ machine publish(
             let flavor: u64 = blocks? text_flavor();
             let status: i32 = match flavor != 0 {
                 true -> {
-                    let cleared: i32 = blocks? Native::clear(board);
+                    let cleared: i32 = blocks? |darwin_desktop_io|::Native::clear(board);
                     let result_code: i32 = match cleared == 0 {
-                        true -> blocks? Native::set(board, 1, flavor, data, 0),
+                        true -> blocks? |darwin_desktop_io|::Native::set(board, 1, flavor, data, 0),
                         false -> -1
                     };
-                    blocks? Native::release(flavor);
+                    blocks? |darwin_desktop_io|::Native::release(flavor);
                     result_code
                 },
                 false -> -1
             };
-            blocks? Native::release(board);
+            blocks? |darwin_desktop_io|::Native::release(board);
             status == 0
         },
         false -> false

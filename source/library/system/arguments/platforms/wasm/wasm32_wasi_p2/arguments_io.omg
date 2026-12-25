@@ -1,0 +1,22 @@
+use calling/calling.omg as abi;
+use calling/platforms/wasm/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+public boundary trait Wasm32WasiP2ArgumentsIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
+    machine get_arguments(
+        retptr: u32
+    )
+        reaches |process|::ProcessArguments;
+
+    machine read_u32(
+        addr: u32
+    ) -> u32
+        reaches |process|::ProcessArguments;
+
+    machine copy_bytes(
+        dst: u32,
+        src: u32,
+        len: u32
+    )
+        reaches |process|::ProcessArguments;
+}

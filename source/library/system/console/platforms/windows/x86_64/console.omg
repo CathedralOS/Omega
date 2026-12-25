@@ -1,49 +1,14 @@
-use calling/calling.omg as abi;
+use console/platforms/windows/x86_64/console_io.omg as windows_x64_console_io;
 use console/console.omg;
 use filesystem/filesystem.omg;
-use calling/platforms/windows/x86_64/calling.omg as windows_abi;
 use console/platforms/windows/console_host.omg as windows_console_host;
 use console/platforms/windows/console_stdio.omg as windows_stdio;
-use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 // Windows byte I/O via MSVCRT descriptor calls. Descriptors are switched to
 // binary mode so CR/LF and Ctrl+Z pass through unchanged. Native DLL bindings
 // are configured in `system/build.omg`.
-
-boundary trait WindowsConsoleIo: |abi|::Calling<|windows_abi|::WindowsX64ScalarCalling> {
-    machine write(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u32
-    ) -> i32
-        requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput;
-
-    machine read(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u32
-    ) -> i32
-        requires descriptor == 0 && count <= 4
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine set_input_mode(
-        descriptor: i32,
-        mode: i32
-    ) -> i32
-        requires descriptor == 0 && mode == 32768
-        reaches |process|::StandardInput;
-
-    machine set_output_mode(
-        descriptor: i32,
-        mode: i32
-    ) -> i32
-        requires descriptor == 1 && mode == 32768
-        reaches |process|::StandardOutput;
-}
 
 machine windows_console_read_byte(
 ) -> |console|::ByteRead
@@ -94,52 +59,13 @@ machine windows_console_write_byte(
     let written: i32 = |windows_console_host|::WindowsConsoleHost::write(1, @mutable cell, 1);
 }
 
-boundary trait WindowsX64StdHandleIo: |abi|::Calling<|windows_abi|::WindowsX64ScalarCalling> {
-    machine get_std_input_handle(
-        n_std_handle: i32
-    ) -> i64
-        requires n_std_handle == -10i32
-        reaches |process|::StandardInput;
-
-    machine get_std_output_handle(
-        n_std_handle: i32
-    ) -> i64
-        requires n_std_handle == -11i32
-        reaches |process|::StandardOutput;
-
-    machine get_last_error(
-    ) -> u32
-        reaches none;
-}
-
-boundary trait WindowsX64ConsoleTransferIo: |abi|::Calling<|transfer_abi|::WindowsFilesystemTransferCalling> {
-    machine read_file(
-        handle: i64,
-        bytes: @mutable [u8],
-        transferred: @mutable u32,
-        overlapped: u64
-    ) -> i32
-        requires bytes.length <= 4294967295 && overlapped == 0
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write_file(
-        handle: i64,
-        bytes: @[u8],
-        transferred: @mutable u32,
-        overlapped: u64
-    ) -> i32
-        requires bytes.length <= 4294967295 && overlapped == 0
-        reaches |process|::StandardOutput;
-}
-
 WindowsX64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     machine get_std_input_handle(
         n_std_handle: i32
     ) -> i64
         requires n_std_handle == -10i32
         reaches |process|::StandardInput {
-        WindowsX64StdHandleIo::get_std_input_handle(n_std_handle)
+        |windows_x64_console_io|::WindowsX64StdHandleIo::get_std_input_handle(n_std_handle)
     }
 
     machine get_std_output_handle(
@@ -147,13 +73,13 @@ WindowsX64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     ) -> i64
         requires n_std_handle == -11i32
         reaches |process|::StandardOutput {
-        WindowsX64StdHandleIo::get_std_output_handle(n_std_handle)
+        |windows_x64_console_io|::WindowsX64StdHandleIo::get_std_output_handle(n_std_handle)
     }
 
     machine get_last_error(
     ) -> u32
         reaches none {
-        WindowsX64StdHandleIo::get_last_error()
+        |windows_x64_console_io|::WindowsX64StdHandleIo::get_last_error()
     }
 
     machine read_file(
@@ -165,7 +91,7 @@ WindowsX64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
         requires bytes.length <= 4294967295 && overlapped == 0
         reaches |process|::StandardInput
         blocks? {
-        blocks? WindowsX64ConsoleTransferIo::read_file(handle, bytes, transferred, overlapped)
+        blocks? |windows_x64_console_io|::WindowsX64ConsoleTransferIo::read_file(handle, bytes, transferred, overlapped)
     }
 
     machine write_file(
@@ -176,7 +102,7 @@ WindowsX64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
     ) -> i32
         requires bytes.length <= 4294967295 && overlapped == 0
         reaches |process|::StandardOutput {
-        WindowsX64ConsoleTransferIo::write_file(handle, bytes, transferred, overlapped)
+        |windows_x64_console_io|::WindowsX64ConsoleTransferIo::write_file(handle, bytes, transferred, overlapped)
     }
 }
 
@@ -188,7 +114,7 @@ WindowsX64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     ) -> i32
         requires descriptor == 1 && count <= 4
         reaches |process|::StandardOutput {
-        WindowsConsoleIo::write(descriptor, buffer, count)
+        |windows_x64_console_io|::WindowsConsoleIo::write(descriptor, buffer, count)
     }
 
     machine read(
@@ -199,7 +125,7 @@ WindowsX64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
         blocks? {
-        blocks? WindowsConsoleIo::read(descriptor, buffer, count)
+        blocks? |windows_x64_console_io|::WindowsConsoleIo::read(descriptor, buffer, count)
     }
 
     machine set_input_mode(
@@ -208,7 +134,7 @@ WindowsX64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     ) -> i32
         requires descriptor == 0 && mode == 32768
         reaches |process|::StandardInput {
-        WindowsConsoleIo::set_input_mode(descriptor, mode)
+        |windows_x64_console_io|::WindowsConsoleIo::set_input_mode(descriptor, mode)
     }
 
     machine set_output_mode(
@@ -217,7 +143,7 @@ WindowsX64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     ) -> i32
         requires descriptor == 1 && mode == 32768
         reaches |process|::StandardOutput {
-        WindowsConsoleIo::set_output_mode(descriptor, mode)
+        |windows_x64_console_io|::WindowsConsoleIo::set_output_mode(descriptor, mode)
     }
 
     machine read_stdin_bytes(

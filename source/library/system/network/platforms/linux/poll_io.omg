@@ -1,0 +1,103 @@
+use network/readiness.omg as poll;
+use calling/calling.omg as abi;
+use {omega}/language/core/authority/network_authority.omg as authority;
+use calling/platforms/posix/byte_view_calling.omg as views;
+
+public data Timeout [copy] {
+    seconds: i64;
+    nanoseconds: i64;
+}
+
+public boundary trait X64Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine socket_error(
+        socket: i32,
+        level: i32,
+        option: i32,
+        error: @mutable i32,
+        length: @mutable u32
+    ) -> i64
+        requires level == 1 && option == 4 && $length == 4
+        reaches |authority|::Network;
+
+    machine no_delay(
+        socket: i32,
+        level: i32,
+        option: i32,
+        flag: @i32,
+        length: u32
+    ) -> i64
+        requires level == 6 && option == 1 && length == 4
+        reaches |authority|::Network;
+
+    machine shutdown(
+        socket: i32,
+        direction: i32
+    ) -> i64
+        requires direction == 1
+        reaches |authority|::NetworkSend;
+
+    machine ioctl(
+        socket: i32,
+        command: u32,
+        mode: @mutable u32
+    ) -> i64
+        requires command == 21537
+        reaches |authority|::Network;
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout: @mutable Timeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires slots.length > 0 && slots.length <= 2147483647 && mask == 0 && mask_size == 0
+        blocks?
+        reaches |authority|::Network;
+}
+
+public boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine socket_error(
+        socket: i32,
+        level: i32,
+        option: i32,
+        error: @mutable i32,
+        length: @mutable u32
+    ) -> i64
+        requires level == 1 && option == 4 && $length == 4
+        reaches |authority|::Network;
+
+    machine no_delay(
+        socket: i32,
+        level: i32,
+        option: i32,
+        flag: @i32,
+        length: u32
+    ) -> i64
+        requires level == 6 && option == 1 && length == 4
+        reaches |authority|::Network;
+
+    machine shutdown(
+        socket: i32,
+        direction: i32
+    ) -> i64
+        requires direction == 1
+        reaches |authority|::NetworkSend;
+
+    machine ioctl(
+        socket: i32,
+        command: u32,
+        mode: @mutable u32
+    ) -> i64
+        requires command == 21537
+        reaches |authority|::Network;
+
+    machine poll(
+        slots: @mutable [|poll|::Slot],
+        timeout: @mutable Timeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires slots.length > 0 && slots.length <= 2147483647 && mask == 0 && mask_size == 0
+        blocks?
+        reaches |authority|::Network;
+}

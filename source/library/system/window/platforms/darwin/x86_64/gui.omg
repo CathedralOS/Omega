@@ -1,6 +1,5 @@
-use calling/calling.omg as abi;
+use window/platforms/darwin/x86_64/gui_io.omg as darwin_x86_gui_io;
 use window/platforms/darwin/gui.omg;
-use calling/platforms/darwin/x86_64/calling.omg as macos_x86_abi;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -15,114 +14,13 @@ use {omega}/language/core/memory/unsafe.omg as trust;
 // scalar arguments occupy `rdx`, `rcx`, `r8`. This provider packs `x, y, w, h`
 // into `CocoaRect` and routes `send_rect` through `MacosX86_64CCalling`.
 
-data CocoaRect [copy] {
-    x: f64;
-    y: f64;
-    w: f64;
-    h: f64;
-}
-
-boundary trait MacosX86ObjectiveCRectIo: |abi|::Calling<|macos_x86_abi|::MacosX86_64CCalling> {
-    machine send_rect(
-        recv: u64,
-        sel: u64,
-        rect: CocoaRect,
-        a: u64,
-        b: u64,
-        c: u64
-    ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-}
-
-boundary trait MacosX86ObjectiveCIo {
-    machine get_class(
-        name: @[u8; 256]
-    ) -> u64
-        requires name[255] == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine register_selector(
-        name: @[u8; 256]
-    ) -> u64
-        requires name[255] == 0
-        reaches none;
-
-    machine send(
-        recv: u64,
-        sel: u64
-    ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine send_scalar(
-        recv: u64,
-        sel: u64,
-        arg: u64
-    ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine send_delayed(
-        recv: u64,
-        sel: u64,
-        action: u64,
-        object: u64,
-        delay: f64
-    )
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine send_image_size(
-        recv: u64,
-        sel: u64,
-        image: u64,
-        w: f64,
-        h: f64
-    ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine send_string<const Count: u64>(
-        recv: u64,
-        sel: u64,
-        text: @[u8; Count]
-    ) -> u64
-        requires Count > 0
-        requires text[Count - 1] == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine send_byte_string<const Count: u64>(
-        recv: u64,
-        sel: u64,
-        text: @[u8; Count]
-    ) -> u64
-        requires Count > 0
-        requires text[Count - 1] == 0
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine send_scalar4(
-        recv: u64,
-        sel: u64,
-        a: u64,
-        b: u64,
-        c: u64,
-        d: u64
-    ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-
-    machine pool_push(
-    ) -> u64
-        reaches none;
-
-    machine pool_pop(
-        pool: u64
-    ) -> u64
-        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
-}
-
 public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
     machine get_class(
         name: @[u8; 256]
     ) -> u64
         requires name[255] == 0
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::get_class(name)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::get_class(name)
     }
 
     machine register_selector(
@@ -130,7 +28,7 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
     ) -> u64
         requires name[255] == 0
         reaches none {
-        MacosX86ObjectiveCIo::register_selector(name)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::register_selector(name)
     }
 
     machine send(
@@ -138,7 +36,7 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         sel: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send(recv, sel)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::send(recv, sel)
     }
 
     machine send_scalar(
@@ -147,7 +45,7 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         arg: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_scalar(recv, sel, arg)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar(recv, sel, arg)
     }
 
     machine send_delayed(
@@ -158,7 +56,7 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         delay: f64
     )
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_delayed(recv, sel, action, object, delay);
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_delayed(recv, sel, action, object, delay);
     }
 
     machine send_rect(
@@ -173,8 +71,8 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         count: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        let rect: CocoaRect = CocoaRect { x: first_value, y: second_value, w: width, h: handle };
-        MacosX86ObjectiveCRectIo::send_rect(recv, sel, rect, left, right, count)
+        let rect: |darwin_x86_gui_io|::CocoaRect = |darwin_x86_gui_io|::CocoaRect { x: first_value, y: second_value, w: width, h: handle };
+        |darwin_x86_gui_io|::MacosX86ObjectiveCRectIo::send_rect(recv, sel, rect, left, right, count)
     }
 
     machine send_image_size(
@@ -185,7 +83,7 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         handle: f64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_image_size(recv, sel, image, width, handle)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_image_size(recv, sel, image, width, handle)
     }
 
     machine send_string<const Count: u64>(
@@ -196,7 +94,7 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         requires Count > 0
         requires text[Count - 1] == 0
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_string::<Count>(recv, sel, text)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_string::<Count>(recv, sel, text)
     }
 
     machine send_byte_string<const Count: u64>(
@@ -207,7 +105,7 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         requires Count > 0
         requires text[Count - 1] == 0
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_byte_string::<Count>(recv, sel, text)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_byte_string::<Count>(recv, sel, text)
     }
 
     machine send_scalar4(
@@ -219,19 +117,19 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
         depth: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_scalar4(recv, sel, left, right, count, depth)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::send_scalar4(recv, sel, left, right, count, depth)
     }
 
     machine pool_push(
     ) -> u64
         reaches none {
-        MacosX86ObjectiveCIo::pool_push()
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_push()
     }
 
     machine pool_pop(
         pool: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::pool_pop(pool)
+        |darwin_x86_gui_io|::MacosX86ObjectiveCIo::pool_pop(pool)
     }
 }

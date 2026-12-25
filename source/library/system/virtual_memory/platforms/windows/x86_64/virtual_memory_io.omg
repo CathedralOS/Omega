@@ -1,0 +1,33 @@
+use virtual_memory/virtual_memory.omg as vm;
+
+public boundary trait WindowsVirtualMemoryIo {
+    machine virtual_protect(
+        base: u64,
+        length: u64,
+        protection: u32,
+        prior: @mutable u32
+    ) -> i32
+        reaches |vm|::OsPageMemory;
+
+    machine virtual_alloc(
+        address: u64,
+        size: u64,
+        allocation_type: u32,
+        protect: u32
+    ) -> u64
+        reaches |vm|::OsPageMemory;
+
+    machine virtual_free(
+        address: u64,
+        size: u64,
+        free_type: u32
+    ) -> i32
+        reaches |vm|::OsPageMemory;
+}
+
+public boundary trait PageGeometry {
+    machine query(
+        info: @mutable [u64; 6]
+    )
+        reaches |vm|::OsPageMemory;
+}

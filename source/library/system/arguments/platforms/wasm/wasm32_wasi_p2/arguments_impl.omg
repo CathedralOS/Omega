@@ -1,27 +1,8 @@
+use arguments/platforms/wasm/wasm32_wasi_p2/arguments_io.omg as wasm32_wasi_p2_args_io;
 use arguments/arguments.omg;
-use calling/calling.omg as abi;
-use calling/platforms/wasm/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 // WASI Preview 2 (`wasm32_wasi_p2`) arguments via `wasi:cli/environment@0.2.0#get-arguments`.
-public boundary trait Wasm32WasiP2ArgumentsIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
-    machine get_arguments(
-        retptr: u32
-    )
-        reaches |process|::ProcessArguments;
-
-    machine read_u32(
-        addr: u32
-    ) -> u32
-        reaches |process|::ProcessArguments;
-
-    machine copy_bytes(
-        dst: u32,
-        src: u32,
-        len: u32
-    )
-        reaches |process|::ProcessArguments;
-}
 
 public data WasiP2ArgPtr32 {
     case Valid(value: u32);
@@ -56,8 +37,8 @@ machine argument_entry(
             transition entry <= 4294967288u64 {
                 false -> ArgumentEntry::Invalid,
                 true -> {
-                    let pointer: u32 = Wasm32WasiP2ArgumentsIo::read_u32(entry as u32);
-                    let length: u32 = Wasm32WasiP2ArgumentsIo::read_u32((entry + 4u64) as u32);
+                    let pointer: u32 = |wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::read_u32(entry as u32);
+                    let length: u32 = |wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::read_u32((entry + 4u64) as u32);
                     transition (pointer as u64) + (length as u64) <= 4294967296u64 {
                         true -> ArgumentEntry::String { ptr: pointer, len: length },
                         false -> ArgumentEntry::Invalid
@@ -100,7 +81,7 @@ machine copy_argument(
             transition count > 0u64 && count <= 4096u64 && count <= remaining && count <= space && source <= 4294967295u64 && dest != 0u64 && dest <= 4294963200u64 {
                 false -> position,
                 true -> {
-                    Wasm32WasiP2ArgumentsIo::copy_bytes(dest as u32, source as u32, count as u32);
+                    |wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::copy_bytes(dest as u32, source as u32, count as u32);
                     let copied: u64 = copy_prefix(@scratch, @mutable output[position..output.length], count, 0u64, stop_at_nul);
                     transition copied == count {
                         true -> {
@@ -158,7 +139,7 @@ machine wasi_p2_read_command_line_slice(
     transition ret_raw != 0u64 && ret_raw <= 4294967288u64 {
         false -> 0u64,
         true -> {
-            Wasm32WasiP2ArgumentsIo::get_arguments(ret_raw as u32);
+            |wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::get_arguments(ret_raw as u32);
             join_args(out_line, ret[0u64], ret[1u64] as u64, 0u64, 0u64)
         }
     }
@@ -220,7 +201,7 @@ public Wasm32WasiP2ArgumentReader satisfies |arguments|::ProcessArgumentReader {
         transition ret_raw != 0u64 && ret_raw <= 4294967288u64 {
             false -> |arguments|::ArgumentRead::Error,
             true -> {
-                Wasm32WasiP2ArgumentsIo::get_arguments(ret_raw as u32);
+                |wasm32_wasi_p2_args_io|::Wasm32WasiP2ArgumentsIo::get_arguments(ret_raw as u32);
                 transition index < (ret[1u64] as u64) {
                     false -> |arguments|::ArgumentRead::End,
                     true -> {

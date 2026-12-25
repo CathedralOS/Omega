@@ -1,0 +1,73 @@
+use calling/calling.omg as abi;
+use calling/platforms/windows/arm64/calling.omg as windows_arm64_abi;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+public boundary trait WindowsArm64ConsoleIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u32
+    ) -> i32
+        requires descriptor == 1 && count <= 4
+        reaches |process|::StandardOutput;
+
+    machine read(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u32
+    ) -> i32
+        requires descriptor == 0 && count <= 4
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine set_input_mode(
+        descriptor: i32,
+        mode: i32
+    ) -> i32
+        requires descriptor == 0 && mode == 32768
+        reaches |process|::StandardInput;
+
+    machine set_output_mode(
+        descriptor: i32,
+        mode: i32
+    ) -> i32
+        requires descriptor == 1 && mode == 32768
+        reaches |process|::StandardOutput;
+}
+
+public boundary trait WindowsArm64StdHandleIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
+    machine get_std_input_handle(
+        n_std_handle: i32
+    ) -> i64
+        requires n_std_handle == -10i32
+        reaches |process|::StandardInput;
+
+    machine get_std_output_handle(
+        n_std_handle: i32
+    ) -> i64
+        requires n_std_handle == -11i32
+        reaches |process|::StandardOutput;
+
+    machine get_last_error(
+    ) -> u32
+        reaches none;
+
+    machine read_file(
+        handle: i64,
+        bytes: @mutable [u8],
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+        requires bytes.length <= 4294967295 && overlapped == 0
+        reaches |process|::StandardInput
+        blocks?;
+
+    machine write_file(
+        handle: i64,
+        bytes: @[u8],
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+        requires bytes.length <= 4294967295 && overlapped == 0
+        reaches |process|::StandardOutput;
+}

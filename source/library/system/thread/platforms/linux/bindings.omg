@@ -1,3 +1,4 @@
+use thread/platforms/linux/x86_64/thread_io.omg as linux_thread_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use thread/platforms/linux/x86_64/thread.omg as linux_thread_impl;
 use thread/thread.omg;
@@ -15,7 +16,7 @@ machine configure(
     Build::select_provider::<|thread|::ByteSliceThreadHost, |linux_thread_impl|::LinuxByteSliceThreadHost>(builder, linux_arm64);
     Build::select_provider::<|thread|::StripThreadHost, |linux_thread_impl|::LinuxStripThreadHost>(builder, linux_x86_64);
     Build::select_provider::<|thread|::StripThreadHost, |linux_thread_impl|::LinuxStripThreadHost>(builder, linux_arm64);
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxWorkerPoolEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxWorkerPoolEntry::run >>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -26,7 +27,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxWorkerPoolEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxWorkerPoolEntry::run >>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -37,7 +38,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxTaskWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxTaskWorkerEntry::run >>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -48,7 +49,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxFloatSliceWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxFloatSliceWorkerEntry::run >>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -59,7 +60,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxByteSliceWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxByteSliceWorkerEntry::run >>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -70,7 +71,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxTaskWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create < |linux_thread_impl|::LinuxTaskWorkerEntry::run >>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -81,7 +82,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxFloatSliceWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxFloatSliceWorkerEntry::run >>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -92,7 +93,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxByteSliceWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_create_slice_worker < |linux_thread_impl|::LinuxByteSliceWorkerEntry::run >>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -103,7 +104,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxStripThreadIo::pthread_create_strip < |linux_thread_impl|::LinuxStripWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxStripThreadIo::pthread_create_strip < |linux_thread_impl|::LinuxStripWorkerEntry::run >>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -114,7 +115,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxStripThreadIo::pthread_create_strip < |linux_thread_impl|::LinuxStripWorkerEntry::run >>(
+    Build::bind_native::<|linux_thread_io|::LinuxStripThreadIo::pthread_create_strip < |linux_thread_impl|::LinuxStripWorkerEntry::run >>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -125,7 +126,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_join>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_join>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -136,7 +137,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::pthread_join>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::pthread_join>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -147,7 +148,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::sysconf>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::sysconf>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -158,7 +159,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|linux_thread_impl|::LinuxThreadIo::sysconf>(
+    Build::bind_native::<|linux_thread_io|::LinuxThreadIo::sysconf>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {

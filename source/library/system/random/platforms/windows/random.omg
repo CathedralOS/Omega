@@ -1,18 +1,5 @@
+use random/platforms/windows/random_io.omg as windows_random_io;
 use random/random.omg;
-use calling/calling.omg as abi;
-use calling/platforms/windows/arm64/calling.omg as arm;
-use calling/platforms/windows/x86_64/byte_view_calling.omg as x64;
-
-boundary trait WindowsX64Io: |abi|::Calling<|x64|::WindowsX64ByteViewCalling> {
-    machine generate(
-        algorithm: u64,
-        destination: @mutable [u8],
-        flags: u32
-    ) -> i32
-        requires destination.length <= 4294967295 && algorithm == 0 && flags == 2
-        blocks?
-        reaches |random|::Random;
-}
 
 public WindowsX64Random satisfies |random|::Random {
     machine read(
@@ -26,7 +13,7 @@ public WindowsX64Random satisfies |random|::Random {
         };
         transition count > 0 && count <= 4294967295 && count <= destination.length {
             true -> {
-                let status: i32 = blocks? WindowsX64Io::generate(0, @mutable destination[0..count], 2);
+                let status: i32 = blocks? |windows_random_io|::WindowsX64Io::generate(0, @mutable destination[0..count], 2);
                 match status == 0 {
                     true -> count,
                     false -> 0
@@ -35,17 +22,6 @@ public WindowsX64Random satisfies |random|::Random {
             false -> 0
         }
     }
-}
-
-boundary trait WindowsArm64Io: |abi|::Calling<|arm|::WindowsArm64ByteViewCalling> {
-    machine generate(
-        algorithm: u64,
-        destination: @mutable [u8],
-        flags: u32
-    ) -> i32
-        requires destination.length <= 4294967295 && algorithm == 0 && flags == 2
-        blocks?
-        reaches |random|::Random;
 }
 
 public WindowsArm64Random satisfies |random|::Random {
@@ -60,7 +36,7 @@ public WindowsArm64Random satisfies |random|::Random {
         };
         transition count > 0 && count <= 4294967295 && count <= destination.length {
             true -> {
-                let status: i32 = blocks? WindowsArm64Io::generate(0, @mutable destination[0..count], 2);
+                let status: i32 = blocks? |windows_random_io|::WindowsArm64Io::generate(0, @mutable destination[0..count], 2);
                 match status == 0 {
                     true -> count,
                     false -> 0

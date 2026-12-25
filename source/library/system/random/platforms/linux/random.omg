@@ -1,16 +1,5 @@
+use random/platforms/linux/random_io.omg as linux_random_io;
 use random/random.omg;
-use calling/calling.omg as abi;
-use calling/platforms/posix/byte_view_calling.omg as views;
-
-boundary trait LinuxX64Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
-    machine getrandom(
-        destination: @mutable [u8],
-        flags: u32
-    ) -> i64
-        requires destination.length <= 33554431 && flags == 0
-        blocks?
-        reaches |random|::Random;
-}
 
 public LinuxX64Random satisfies |random|::Random {
     machine read(
@@ -24,7 +13,7 @@ public LinuxX64Random satisfies |random|::Random {
         };
         transition count > 0 && count <= 33554431 && count <= destination.length {
             true -> {
-                let status: i64 = blocks? LinuxX64Io::getrandom(@mutable destination[0..count], 0);
+                let status: i64 = blocks? |linux_random_io|::LinuxX64Io::getrandom(@mutable destination[0..count], 0);
                 match status > 0 && (status as u64) <= count {
                     true -> status as u64,
                     false -> 0
@@ -33,16 +22,6 @@ public LinuxX64Random satisfies |random|::Random {
             false -> 0
         }
     }
-}
-
-boundary trait LinuxArm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
-    machine getrandom(
-        destination: @mutable [u8],
-        flags: u32
-    ) -> i64
-        requires destination.length <= 33554431 && flags == 0
-        blocks?
-        reaches |random|::Random;
 }
 
 public LinuxArm64Random satisfies |random|::Random {
@@ -57,7 +36,7 @@ public LinuxArm64Random satisfies |random|::Random {
         };
         transition count > 0 && count <= 33554431 && count <= destination.length {
             true -> {
-                let status: i64 = blocks? LinuxArm64Io::getrandom(@mutable destination[0..count], 0);
+                let status: i64 = blocks? |linux_random_io|::LinuxArm64Io::getrandom(@mutable destination[0..count], 0);
                 match status > 0 && (status as u64) <= count {
                     true -> status as u64,
                     false -> 0

@@ -1,0 +1,106 @@
+use window/desktop.omg;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+public boundary trait Native {
+    machine main_display(
+    ) -> u32
+        reaches |presentation|::WindowManagement;
+
+    machine width(
+        display: u32
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+
+    machine height(
+        display: u32
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+
+    machine string(
+        allocator: u64,
+        bytes: u64,
+        encoding: u32
+    ) -> u64
+        blocks?
+        reaches none;
+
+    machine release(
+        value: u64
+    )
+        blocks?
+        reaches none;
+
+    machine data(
+        allocator: u64,
+        bytes: u64,
+        count: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+
+    machine length(
+        data: u64
+    ) -> i64
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine bytes(
+        data: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine copy(
+        output: u64,
+        source: u64,
+        count: u64
+    ) -> u64
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine create(
+        name: u64,
+        board: @mutable u64
+    ) -> i32
+        blocks?
+        reaches none;
+
+    machine synchronize(
+        board: u64
+    ) -> u32
+        blocks?
+        reaches none;
+
+    machine item(
+        board: u64,
+        index: u64,
+        item_id: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine get(
+        board: u64,
+        item_id: u64,
+        flavor: u64,
+        data: @mutable u64
+    ) -> i32
+        blocks?
+        reaches |desktop|::ClipboardRead;
+
+    machine clear(
+        board: u64
+    ) -> i32
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+
+    machine set(
+        board: u64,
+        item_id: u64,
+        flavor: u64,
+        data: u64,
+        flags: u32
+    ) -> i32
+        blocks?
+        reaches |desktop|::ClipboardWrite;
+}

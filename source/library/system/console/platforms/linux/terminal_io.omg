@@ -1,0 +1,72 @@
+use console/terminal.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as views;
+
+public boundary trait X86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine input_mode(
+        descriptor: i32,
+        command: u32,
+        state: @mutable |terminal|::State
+    ) -> i64
+        requires descriptor == 0 && command == 21505
+        reaches |process|::StandardInput;
+
+    machine output_mode(
+        descriptor: i32,
+        command: u32,
+        state: @mutable |terminal|::State
+    ) -> i64
+        requires descriptor == 1 && command == 21505
+        reaches |process|::StandardOutput;
+
+    machine dimensions(
+        descriptor: i32,
+        command: u64,
+        size: @mutable [u16; 4]
+    ) -> i64
+        requires descriptor == 1 && command == 21523
+        reaches |process|::StandardOutput;
+
+    machine set_input(
+        descriptor: i32,
+        command: i32,
+        state: @|terminal|::State
+    ) -> i64
+        requires descriptor == 0 && command == 21506
+        reaches |terminal|::TerminalControl + |process|::StandardInput;
+}
+
+public boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine input_mode(
+        descriptor: i32,
+        command: u32,
+        state: @mutable |terminal|::State
+    ) -> i64
+        requires descriptor == 0 && command == 21505
+        reaches |process|::StandardInput;
+
+    machine output_mode(
+        descriptor: i32,
+        command: u32,
+        state: @mutable |terminal|::State
+    ) -> i64
+        requires descriptor == 1 && command == 21505
+        reaches |process|::StandardOutput;
+
+    machine dimensions(
+        descriptor: i32,
+        command: u64,
+        size: @mutable [u16; 4]
+    ) -> i64
+        requires descriptor == 1 && command == 21523
+        reaches |process|::StandardOutput;
+
+    machine set_input(
+        descriptor: i32,
+        command: i32,
+        state: @|terminal|::State
+    ) -> i64
+        requires descriptor == 0 && command == 21506
+        reaches |terminal|::TerminalControl + |process|::StandardInput;
+}

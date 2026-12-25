@@ -1,0 +1,79 @@
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
+use strip_pool/strip_pool_state.omg as strip_state;
+use worker_pool/worker_pool_state.omg as pool_state;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+
+public boundary trait DarwinThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        blocks?
+        terminates?;
+}
+
+public boundary trait DarwinFloatSliceThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?;
+}
+
+public boundary trait DarwinThreadIo {
+    machine pthread_create_slice_worker<const Entry: DarwinFloatSliceThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @|pool_state|::WorkerPoolState
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine pthread_create<const Entry: DarwinThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @|pool_state|::WorkerPoolState
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+
+    machine pthread_join(
+        handle: u64,
+        retval: u64
+    ) -> i32
+        reaches |core_wait|::WaitWake
+        blocks?;
+
+    // Darwin `_SC_NPROCESSORS_ONLN` is 58.
+    machine sysconf(
+        name: i32
+    ) -> i64
+        reaches |core_wait|::WaitWake;
+
+    // Darwin `pthread_set_qos_class_self_np(qos_class_t, int)`.
+    // `QOS_CLASS_USER_INTERACTIVE` is 0x21 (33).
+    machine pthread_set_qos_class_self_np(
+        qos_class: u32,
+        relative_priority: i32
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+}
+
+public boundary trait DarwinStripThreadEntry {
+    machine run(
+        slot: @mutable |strip_state|::StripWorkerSlot
+    ) -> u64
+        reaches none
+        terminates?;
+}
+
+public boundary trait DarwinStripThreadIo {
+    machine pthread_create_strip<const Entry: DarwinStripThreadEntry::run>(
+        thread_out: @mutable u64,
+        attributes: u64,
+        native callback start_routine from Entry,
+        argument: @mutable |strip_state|::StripWorkerSlot
+    ) -> i32
+        reaches |core_wait|::WaitWake;
+}

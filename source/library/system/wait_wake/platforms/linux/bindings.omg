@@ -1,3 +1,5 @@
+use wait_wake/platforms/linux/arm64/wait_wake_io.omg as linux_arm64_wait_io;
+use wait_wake/platforms/linux/x86_64/wait_wake_io.omg as linux_x86_wait_io;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/process/external_binding.omg as native;
 use wait_wake/platforms/linux/arm64/wait_wake.omg as linux_arm64_wait_wake_impl;
@@ -10,30 +12,14 @@ machine configure(
 ) {
     Build::select_provider::<|core_wait|::WaitWake, |linux_x86_64_wait_wake_impl|::LinuxX8664WaitWake>(builder, linux_x86_64);
     Build::select_provider::<|system_wait|::AtomicWaitWake, |linux_x86_64_wait_wake_impl|::LinuxX8664AtomicWaitWake>(builder, linux_x86_64);
-    Build::bind_native::<|linux_x86_64_wait_wake_impl|::LinuxX86FutexIo::futex_wait>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 202 });
-    Build::bind_native::<|linux_x86_64_wait_wake_impl|::LinuxX86FutexIo::futex_wake>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 202 });
-    Build::bind_native::<|linux_x86_64_wait_wake_impl|::LinuxX86FutexIo::atomic_futex_wait>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 202 }
-    );
-    Build::bind_native::<|linux_x86_64_wait_wake_impl|::LinuxX86FutexIo::atomic_futex_wake>(
-        builder,
-        linux_x86_64,
-        |native|::ForeignBinding::Syscall { number: 202 }
-    );
+    Build::bind_native::<|linux_x86_wait_io|::LinuxX86FutexIo::futex_wait>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 202 });
+    Build::bind_native::<|linux_x86_wait_io|::LinuxX86FutexIo::futex_wake>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 202 });
+    Build::bind_native::<|linux_x86_wait_io|::LinuxX86FutexIo::atomic_futex_wait>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 202 });
+    Build::bind_native::<|linux_x86_wait_io|::LinuxX86FutexIo::atomic_futex_wake>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 202 });
     Build::select_provider::<|core_wait|::WaitWake, |linux_arm64_wait_wake_impl|::LinuxArm64WaitWake>(builder, linux_arm64);
     Build::select_provider::<|system_wait|::AtomicWaitWake, |linux_arm64_wait_wake_impl|::LinuxArm64AtomicWaitWake>(builder, linux_arm64);
-    Build::bind_native::<|linux_arm64_wait_wake_impl|::LinuxArm64FutexIo::futex_wait>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 98 });
-    Build::bind_native::<|linux_arm64_wait_wake_impl|::LinuxArm64FutexIo::futex_wake>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 98 });
-    Build::bind_native::<|linux_arm64_wait_wake_impl|::LinuxArm64FutexIo::atomic_futex_wait>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 98 }
-    );
-    Build::bind_native::<|linux_arm64_wait_wake_impl|::LinuxArm64FutexIo::atomic_futex_wake>(
-        builder,
-        linux_arm64,
-        |native|::ForeignBinding::Syscall { number: 98 }
-    );
+    Build::bind_native::<|linux_arm64_wait_io|::LinuxArm64FutexIo::futex_wait>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 98 });
+    Build::bind_native::<|linux_arm64_wait_io|::LinuxArm64FutexIo::futex_wake>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 98 });
+    Build::bind_native::<|linux_arm64_wait_io|::LinuxArm64FutexIo::atomic_futex_wait>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 98 });
+    Build::bind_native::<|linux_arm64_wait_io|::LinuxArm64FutexIo::atomic_futex_wake>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 98 });
 }

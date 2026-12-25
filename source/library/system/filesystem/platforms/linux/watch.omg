@@ -1,189 +1,80 @@
-use calling/calling.omg as abi;
-use calling/platforms/posix/byte_view_calling.omg as calls;
+use filesystem/platforms/linux/watch_io.omg as linux_watch_io;
 use filesystem/watch.omg;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use filesystem/platforms/posix/filesystem_host.omg as raw;
-domain[u8; 4096]::Terminated requires self [4095] == 0;
-data Timeout [copy] {
-    seconds: i64;
-    nanoseconds: i64;
-}
 
 // IN_ONLYDIR | MOVED_FROM | MOVED_TO | CREATE | DELETE | DELETE_SELF | MOVE_SELF.
-data Descriptor [copy] {
-    fd: i32;
-    events: i16;
-    returned: i16;
-}
-boundary trait Events {
-    machine drain(
-        fd: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
 
-    machine create(
-    ) -> i32
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine arm(
-        fd: i32,
-        path: @[u8; 4096] in Terminated
-    ) -> i32
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine wait(
-        row: @mutable Descriptor,
-        duration: @mutable Timeout
-    ) -> i64
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-}
-boundary trait X86Io: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
-    machine drain(
-        fd: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine create(
-        flags: i32
-    ) -> i32
-        requires flags == 526336
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine arm(
-        fd: i32,
-        path: @[u8; 4096] in Terminated,
-        mask: u32
-    ) -> i32
-        requires mask == 16781248u32
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine wait(
-        row: @mutable Descriptor,
-        count: u64,
-        duration: @mutable Timeout,
-        mask: u64,
-        mask_size: u64
-    ) -> i64
-        requires count == 1 && mask == 0 && mask_size == 0
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-}
-
-X86Events satisfies Events {
+X86Events satisfies |linux_watch_io|::Events {
     machine drain(
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? X86Io::drain(fd, buffer)
+        blocks? |linux_watch_io|::X86Io::drain(fd, buffer)
     }
 
     machine create(
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? X86Io::create(526336)
+        blocks? |linux_watch_io|::X86Io::create(526336)
     }
 
     machine arm(
         fd: i32,
-        path: @[u8; 4096] in Terminated
+        path: @[u8; 4096] in |linux_watch_io|::Terminated
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? X86Io::arm(fd, path, 16781248u32)
+        blocks? |linux_watch_io|::X86Io::arm(fd, path, 16781248u32)
     }
 
     machine wait(
-        row: @mutable Descriptor,
-        duration: @mutable Timeout
+        row: @mutable |linux_watch_io|::Descriptor,
+        duration: @mutable |linux_watch_io|::Timeout
     ) -> i64
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? X86Io::wait(row, 1, duration, 0, 0)
+        blocks? |linux_watch_io|::X86Io::wait(row, 1, duration, 0, 0)
     }
 }
 
-boundary trait Arm64Io: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
-    machine drain(
-        fd: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine create(
-        flags: i32
-    ) -> i32
-        requires flags == 526336
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine arm(
-        fd: i32,
-        path: @[u8; 4096] in Terminated,
-        mask: u32
-    ) -> i32
-        requires mask == 16781248u32
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-
-    machine wait(
-        row: @mutable Descriptor,
-        count: u64,
-        duration: @mutable Timeout,
-        mask: u64,
-        mask_size: u64
-    ) -> i64
-        requires count == 1 && mask == 0 && mask_size == 0
-        blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
-}
-
-Arm64Events satisfies Events {
+Arm64Events satisfies |linux_watch_io|::Events {
     machine drain(
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? Arm64Io::drain(fd, buffer)
+        blocks? |linux_watch_io|::Arm64Io::drain(fd, buffer)
     }
 
     machine create(
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? Arm64Io::create(526336)
+        blocks? |linux_watch_io|::Arm64Io::create(526336)
     }
 
     machine arm(
         fd: i32,
-        path: @[u8; 4096] in Terminated
+        path: @[u8; 4096] in |linux_watch_io|::Terminated
     ) -> i32
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? Arm64Io::arm(fd, path, 16781248u32)
+        blocks? |linux_watch_io|::Arm64Io::arm(fd, path, 16781248u32)
     }
 
     machine wait(
-        row: @mutable Descriptor,
-        duration: @mutable Timeout
+        row: @mutable |linux_watch_io|::Descriptor,
+        duration: @mutable |linux_watch_io|::Timeout
     ) -> i64
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        blocks? Arm64Io::wait(row, 1, duration, 0, 0)
+        blocks? |linux_watch_io|::Arm64Io::wait(row, 1, duration, 0, 0)
     }
 }
 
@@ -196,13 +87,13 @@ public Notifications satisfies |watch|::DirectoryChanges {
         mutable bytes: [u8; 4096];
         let encoded: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
         bytes[4095] = 0;
-        let native_path: [u8; 4096] in Terminated = bytes as + Terminated;
+        let native_path: [u8; 4096] in |linux_watch_io|::Terminated = bytes as + |linux_watch_io|::Terminated;
         transition encoded && path.length != 0 {
             true -> { // IN_CLOEXEC | IN_NONBLOCK. Readability stays latched until close.
-                let fd: i32 = blocks? Events::create();
+                let fd: i32 = blocks? |linux_watch_io|::Events::create();
                 match fd >= 0 {
                     true -> {
-                        let registered: i32 = blocks? Events::arm(fd, @native_path);
+                        let registered: i32 = blocks? |linux_watch_io|::Events::arm(fd, @native_path);
                         match registered >= 0 {
                             true ->
                                 |watch|::ArmResult::Ok {
@@ -238,12 +129,12 @@ public Notifications satisfies |watch|::DirectoryChanges {
         transition {
             watch.subscription.signalled -> |watch|::Change::Rescan,
             timeout_ms <= 2147483647 -> {
-                mutable duration: Timeout = Timeout {
+                mutable duration: |linux_watch_io|::Timeout = |linux_watch_io|::Timeout {
                     seconds: (timeout_ms / 1000) as i64,
                     nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
                 };
-                mutable row: Descriptor = Descriptor { fd: watch.subscription.notification, events: 1, returned: 0 };
-                let ready: i64 = blocks? Events::wait(@mutable row, @mutable duration);
+                mutable row: |linux_watch_io|::Descriptor = |linux_watch_io|::Descriptor { fd: watch.subscription.notification, events: 1, returned: 0 };
+                let ready: i64 = blocks? |linux_watch_io|::Events::wait(@mutable row, @mutable duration);
                 let status: i32 = match {
                     ready == 0 -> 0,
                     ready == 1 && row.returned == 1 -> 1,
@@ -270,7 +161,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
         transition watch.subscription.signalled && buffer.length >= 272 {
             true -> {
-                let count: i64 = blocks? Events::drain(watch.subscription.notification, buffer);
+                let count: i64 = blocks? |linux_watch_io|::Events::drain(watch.subscription.notification, buffer);
                 match count > 0 && (count as u64) <= buffer.length {
                     true -> {
                         watch.subscription.signalled = false;

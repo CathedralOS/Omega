@@ -1,0 +1,116 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as calls;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+public domain[u8; 4096]::Terminated requires self [4095] == 0;
+
+public data Timeout [copy] {
+    seconds: i64;
+    nanoseconds: i64;
+}
+
+public data Descriptor [copy] {
+    fd: i32;
+    events: i16;
+    returned: i16;
+}
+
+public boundary trait Events {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine create(
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated
+    ) -> i32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        row: @mutable Descriptor,
+        duration: @mutable Timeout
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+}
+
+public boundary trait X86Io: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine create(
+        flags: i32
+    ) -> i32
+        requires flags == 526336
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated,
+        mask: u32
+    ) -> i32
+        requires mask == 16781248u32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        row: @mutable Descriptor,
+        count: u64,
+        duration: @mutable Timeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires count == 1 && mask == 0 && mask_size == 0
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+}
+
+public boundary trait Arm64Io: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
+    machine drain(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine create(
+        flags: i32
+    ) -> i32
+        requires flags == 526336
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine arm(
+        fd: i32,
+        path: @[u8; 4096] in Terminated,
+        mask: u32
+    ) -> i32
+        requires mask == 16781248u32
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+
+    machine wait(
+        row: @mutable Descriptor,
+        count: u64,
+        duration: @mutable Timeout,
+        mask: u64,
+        mask_size: u64
+    ) -> i64
+        requires count == 1 && mask == 0 && mask_size == 0
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+}
