@@ -10628,3 +10628,132 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
     assert_eq!(&concat[0..8], &a[0..8]);
     assert_eq!(&concat[8..16], &b[0..8]);
 }
+
+#[test]
+fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
+    use semantic_vocabulary::PackedIntegerBinaryOperation as BinOp;
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        for (place, bytes) in [(p(1), a), (p(2), b)] {
+            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            sel.local_address(place).unwrap();
+            sel.code.extend([
+                Instruction::Imm(TEMP1, lo),
+                Instruction::Imm(TEMP2, hi),
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+        }
+        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+
+    // 1. MulHighI16x8, MulHighU16x8, MulHighRoundScaleI16x8 (incl. MIN * MIN -> MAX), SubHalvingU16x8.
+    let a16: [i16; 8] = [-32768, 32767, -1000, 1000, -1, 0, 16384, -16384];
+    let b16: [i16; 8] = [-32768, 32767, 2000, -2000, 1, 500, 16384, 16384];
+    let mut a16_b = [0u8; 16];
+    let mut b16_b = [0u8; 16];
+    for i in 0..8 {
+        a16_b[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
+        b16_b[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
+    }
+    let mh_i16 = run_bin_16(BinOp::MulHighI16x8, a16_b, b16_b);
+    let mh_u16 = run_bin_16(BinOp::MulHighU16x8, a16_b, b16_b);
+    let mhrs = run_bin_16(BinOp::MulHighRoundScaleI16x8, a16_b, b16_b);
+    let subh = run_bin_16(BinOp::SubHalvingU16x8, a16_b, b16_b);
+    let madd = run_bin_16(BinOp::MulAddWordsToI32x4, a16_b, b16_b);
+    for i in 0..8 {
+        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
+        assert_eq!(
+            r(mh_i16),
+            ((i32::from(a16[i]) * i32::from(b16[i])) >> 16) as i16
+        );
+        assert_eq!(
+            r(mh_u16) as u16,
+            ((u32::from(a16[i] as u16) * u32::from(b16[i] as u16)) >> 16) as u16
+        );
+        let expected_mhrs = ((((i32::from(a16[i]) * i32::from(b16[i])) >> 14) + 1) >> 1)
+            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        assert_eq!(r(mhrs), expected_mhrs);
+        assert_eq!(
+            r(subh) as u16,
+            ((i32::from(a16[i] as u16) - i32::from(b16[i] as u16)) >> 1) as u16
+        );
+    }
+    for i in 0..4 {
+        let got = i32::from_le_bytes(madd[4 * i..4 * i + 4].try_into().unwrap());
+        let expected = i32::from(a16[2 * i]) * i32::from(b16[2 * i])
+            + i32::from(a16[2 * i + 1]) * i32::from(b16[2 * i + 1]);
+        assert_eq!(got, expected);
+    }
+
+    // 2. PackI32x4PairToI16x8Saturating, NarrowPairI16x8ToU8x16Saturating, WidenAddHighU8x16ToI16x8, WidenMulU8x8ToU16x8.
+    let a32: [i32; 4] = [i32::MIN, i32::MAX, -100, 100];
+    let b32: [i32; 4] = [40000, -40000, 0, 32767];
+    let mut a32_b = [0u8; 16];
+    let mut b32_b = [0u8; 16];
+    for i in 0..4 {
+        a32_b[4 * i..4 * i + 4].copy_from_slice(&a32[i].to_le_bytes());
+        b32_b[4 * i..4 * i + 4].copy_from_slice(&b32[i].to_le_bytes());
+    }
+    let packed_i16 = run_bin_16(BinOp::PackI32x4PairToI16x8Saturating, a32_b, b32_b);
+    let expected_pack: [i16; 8] = [i16::MIN, i16::MAX, -100, 100, i16::MAX, i16::MIN, 0, 32767];
+    for i in 0..8 {
+        assert_eq!(
+            i16::from_le_bytes([packed_i16[2 * i], packed_i16[2 * i + 1]]),
+            expected_pack[i]
+        );
+    }
+    let narrow_pair = run_bin_16(BinOp::NarrowPairI16x8ToU8x16Saturating, a16_b, b16_b);
+    for i in 0..8 {
+        assert_eq!(narrow_pair[i], a16[i].clamp(0, 255) as u8);
+        assert_eq!(narrow_pair[8 + i], b16[i].clamp(0, 255) as u8);
+    }
+    let u8_a: [u8; 16] = [
+        1, 2, 3, 4, 5, 6, 7, 8, 200, 201, 202, 203, 204, 205, 206, 207,
+    ];
+    let u8_b: [u8; 16] = [
+        10, 20, 30, 40, 50, 60, 70, 80, 100, 100, 100, 100, 100, 100, 100, 100,
+    ];
+    let wadd_hi = run_bin_16(BinOp::WidenAddHighU8x16ToI16x8, u8_a, u8_b);
+    let wmul = run_bin_16(BinOp::WidenMulU8x8ToU16x8, u8_a, u8_b);
+    for i in 0..8 {
+        assert_eq!(
+            i16::from_le_bytes([wadd_hi[2 * i], wadd_hi[2 * i + 1]]),
+            i16::from(u8_a[8 + i]) + i16::from(u8_b[8 + i])
+        );
+        assert_eq!(
+            u16::from_le_bytes([wmul[2 * i], wmul[2 * i + 1]]),
+            u16::from(u8_a[i]) * u16::from(u8_b[i])
+        );
+    }
+}
