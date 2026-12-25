@@ -504,6 +504,185 @@ public data Locals {
     total: u64;
 }
 
+public machine reset_locals_prefix(
+    locals: @mutable Locals
+) {
+    let slot_limit: u64 = match locals.count <= locals.slots.length {
+        true -> locals.count,
+        false -> locals.slots.length
+    };
+    let scalar_limit: u64 = match locals.total <= locals.scalars.length {
+        true -> locals.total,
+        false -> locals.scalars.length
+    };
+    let member_limit: u64 = match locals.member_count <= locals.members.length {
+        true -> locals.member_count,
+        false -> locals.members.length
+    };
+    let case_limit: u64 = match locals.case_count <= locals.cases.length {
+        true -> locals.case_count,
+        false -> locals.cases.length
+    };
+    let view_limit: u64 = match locals.view_field_count <= locals.view_fields.length {
+        true -> locals.view_field_count,
+        false -> locals.view_fields.length
+    };
+    let arrival_limit: u64 = match locals.arrival_count <= locals.arrivals.length {
+        true -> locals.arrival_count,
+        false -> locals.arrivals.length
+    };
+    let domain_limit: u64 = match locals.domains.count <= locals.domains.rows.length {
+        true -> locals.domains.count,
+        false -> locals.domains.rows.length
+    };
+    clear_slots(@mutable locals.slots[..slot_limit], 0u64);
+    clear_scalars(@mutable locals.keys[..scalar_limit], @mutable locals.first_member[..scalar_limit], @mutable locals.scalars[..scalar_limit], 0u64);
+    clear_members(@mutable locals.members[..member_limit], 0u64);
+    clear_cases(@mutable locals.cases[..case_limit], 0u64);
+    clear_views(@mutable locals.view_fields[..view_limit], 0u64);
+    clear_arrivals(@mutable locals.arrivals[..arrival_limit], 0u64);
+    clear_domains(@mutable locals.domains.rows[..domain_limit], 0u64);
+    locals.domains.count = 0u64;
+    locals.arrival_count = 0u64;
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    locals.addressed = |sets|::PlaceSet { .. };
+    locals.written_parameters = 0u64;
+    locals.written_beyond_64 = false;
+    locals.parameter_fields = 0u64;
+    locals.retire = |sets|::PlaceSet { .. };
+    locals.wire_base = 0u64;
+    locals.result_place = 0u64;
+    locals.open_reference = 0u64;
+    locals.open_views = |sets|::PlaceSet { .. };
+    locals.return_sources = |sets|::PlaceSet { .. };
+    locals.forwards_result = false;
+    locals.returned_access = 0u8;
+    locals.roots = |sets|::PlaceSet { .. };
+    locals.plain = |sets|::PlaceSet { .. };
+    locals.copies = |sets|::PlaceSet { .. };
+    locals.excluded = 0u64;
+    locals.case_count = 0u64;
+    locals.member_count = 0u64;
+    locals.view_field_count = 0u64;
+    locals.count = 0u64;
+    locals.established = 0u64;
+    locals.vacant = 0u64;
+    locals.discard = 0u64;
+    locals.ordered = false;
+    locals.closed = false;
+    locals.total = 0u64;
+
+    machine clear_slots(
+        rows: @mutable [Place],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            true -> {
+                rows[index] = Place { .. };
+                clear_slots(rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_scalars(
+        keys: @mutable [FieldKey],
+        first_member: @mutable [u64],
+        scalars: @mutable [|places|::ScalarTypeWire],
+        index: u64
+    )
+        requires index <= scalars.length && keys.length == scalars.length && first_member.length == scalars.length
+        terminates by scalars.length - index {
+        transition index < scalars.length {
+            true -> {
+                keys[index] = FieldKey { .. };
+                first_member[index] = 0u64;
+                scalars[index] = |places|::ScalarTypeWire { .. };
+                clear_scalars(keys, first_member, scalars, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_members(
+        rows: @mutable [Member],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            true -> {
+                rows[index] = Member { .. };
+                clear_members(rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_cases(
+        rows: @mutable [CaseFields],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            true -> {
+                rows[index] = CaseFields { .. };
+                clear_cases(rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_views(
+        rows: @mutable [ViewField],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            true -> {
+                rows[index] = ViewField { .. };
+                clear_views(rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_arrivals(
+        rows: @mutable [BlockRoot],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            true -> {
+                rows[index] = BlockRoot { .. };
+                clear_arrivals(rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_domains(
+        rows: @mutable [Domain],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            true -> {
+                rows[index] = Domain { .. };
+                clear_domains(rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 // Rust starts at one in every machine. Hosted artifacts can continue
 // the previous machine's numbering. Only wire readers use that offset.
 // Zero (including an ID below the declared range) is never a place.
@@ -1467,6 +1646,31 @@ public machine result_matches(
         @records[row],
         records[row].header.declaration_identity == 0
     )) && declared != 0 && records[row].header.identity == declared && records[row].header.multiplicity == multiplicity
+}
+
+// Flatten the declared structural result of a diverging machine (no
+// ReturnStructural blocks, only Crash exits) so call linking and native
+// ABI planning see its exact storage ID and scalar field types.
+public machine describe_diverging_result(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    storage: u64,
+    locals: @mutable Locals,
+    out_place: @mutable Place
+) -> bool8 {
+    let start_scalars: u64 = locals.total;
+    out_place.storage = storage;
+    out_place.first = start_scalars;
+    transition read_storage(bytes, records, out_place, locals, 0) {
+        false -> false,
+        true -> {
+            out_place.count = match out_place.element.tag != 0 {
+                true -> out_place.extent,
+                false -> locals.total -| start_scalars
+            };
+            out_place.count > 0
+        }
+    }
 }
 
 machine read_storage(

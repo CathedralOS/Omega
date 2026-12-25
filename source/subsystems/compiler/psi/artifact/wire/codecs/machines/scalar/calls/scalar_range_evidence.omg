@@ -205,7 +205,9 @@ public machine result_interval(
         && (index.field != 0 || (index.value == 0 && operation.left != 0 && operation.left <= body.layout.array_elements.length && body.layout.array_elements[operation.left - 1].tag != 0)));
     let ty: |scalar|::ScalarType = operation.result.scalar_type;
     transition {
+        operation.result.id == 0 -> |ranges|::ScalarInterval { .. },
         operation.kind == |scalar|::INTEGER_CONSTANT -> literal_range(operation.constant, ty),
+        operation.kind == |scalar|::BOOLEAN_CONSTANT -> |ranges|::full_range(ty),
         projected -> {
             let slot: u64 = |scalar|::operation_block(table, body, prior.length, body.block_count);
             let count: u64 = match index.field != 0 {
@@ -253,14 +255,23 @@ public machine result_interval(
             }
         },
         _ -> {
-            let op_block: u64 = |scalar|::operation_block(table, body, prior.length, body.block_count);
-            let raw_left: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, operation.left);
-            let raw_right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, operation.right);
-            let left: |ranges|::ScalarInterval = match op_block < |scalar|::MAX_BLOCKS {
+            let op_block: u64 = match operation.left != 0 || operation.right != 0 {
+                true -> |scalar|::operation_block(table, body, prior.length, body.block_count),
+                false -> |scalar|::MAX_BLOCKS
+            };
+            let raw_left: |ranges|::ScalarInterval = match operation.left != 0 {
+                true -> |operand_ranges|::of_value(body, table, arguments, params, prior, operation.left),
+                false -> |ranges|::ScalarInterval { .. }
+            };
+            let raw_right: |ranges|::ScalarInterval = match operation.right != 0 {
+                true -> |operand_ranges|::of_value(body, table, arguments, params, prior, operation.right),
+                false -> |ranges|::ScalarInterval { .. }
+            };
+            let left: |ranges|::ScalarInterval = match operation.left != 0 && op_block < |scalar|::MAX_BLOCKS {
                 true -> guarded_range(table, body, prior, arguments, op_block, operation.left, raw_left),
                 false -> raw_left
             };
-            let right: |ranges|::ScalarInterval = match op_block < |scalar|::MAX_BLOCKS {
+            let right: |ranges|::ScalarInterval = match operation.right != 0 && op_block < |scalar|::MAX_BLOCKS {
                 true -> guarded_range(table, body, prior, arguments, op_block, operation.right, raw_right),
                 false -> raw_right
             };

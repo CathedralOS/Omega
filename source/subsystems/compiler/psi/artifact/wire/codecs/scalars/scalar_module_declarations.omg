@@ -749,40 +749,44 @@ data Selection {
     seen: [bool8; CATALOG_MACHINE_CAPACITY];
 }
 
-machine enqueue(
-    selection: @mutable Selection,
+machine enqueue_slices(
+    queue: @mutable [u64],
+    seen: @mutable [bool8],
+    selected_count: @mutable u64,
     id: u64,
     count: u64
 ) -> bool8 {
-    let next: u64 = selection.count;
+    let next: u64 = $selected_count;
     transition {
-        id == 0 || id > count || id > selection.seen.length -> false,
-        selection.seen[id - 1] -> true,
-        next >= selection.queue.length -> false,
+        id == 0 || id > count || id > seen.length -> false,
+        seen[id - 1] -> true,
+        next >= queue.length -> false,
         _ -> {
-            selection.queue[next] = id - 1;
-            selection.seen[id - 1] = true;
-            selection.count = next + 1;
+            queue[next] = id - 1;
+            seen[id - 1] = true;
+            $selected_count = next + 1;
             true
         }
     }
 }
 
-machine visit(
-    selection: @mutable Selection,
+machine visit_slices(
+    queue: @mutable [u64],
+    seen: @mutable [bool8],
+    selected_count: @mutable u64,
     graph: @ScalarGraph,
     index: u64,
     machines: @[|catalog|::MachineEntryRow],
     edges: @[u64],
     descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool8
-    requires index <= selection.queue.length
-    terminates by selection.queue.length - index {
+    requires index <= queue.length
+    terminates by queue.length - index {
     transition {
-        index == selection.count -> true,
-        index >= selection.queue.length -> false,
+        index == $selected_count -> true,
+        index >= queue.length -> false,
         _ -> {
-            let slot: u64 = selection.queue[index];
+            let slot: u64 = queue[index];
             transition {
                 slot >= graph.rows.length || slot >= graph.count -> false,
                 _ -> {
@@ -792,15 +796,15 @@ machine visit(
                     transition {
                         (index == 0 && row.entry_requires) || row.decl.machine != slot + 1 || start > graph.call_count || size > graph.call_count - start ->
                             false,
-                        !append_calls(selection, graph, start, size) -> false,
+                        !append_calls(queue, seen, selected_count, graph, start, size) -> false,
                         slot >= machines.length -> false,
                         _ -> {
                             let first: u64 = machines[slot].body.selected.start;
                             let end: u64 = machines[slot].body.selected.end;
                             transition {
                                 first > end || end > edges.length -> false,
-                                !append_selections(selection, @edges[first..end], descriptors, graph.count, 0) -> false,
-                                _ -> visit(selection, graph, index + 1, machines, edges, descriptors)
+                                !append_selections(queue, seen, selected_count, @edges[first..end], descriptors, graph.count, 0) -> false,
+                                _ -> visit_slices(queue, seen, selected_count, graph, index + 1, machines, edges, descriptors)
                             }
                         }
                     }
@@ -812,7 +816,9 @@ machine visit(
     // SelectMachine keeps the target even if the callable is never
     // invoked. Its selection consumes no proof-call ordinal.
     machine append_selections(
-        selection: @mutable Selection,
+        queue: @mutable [u64],
+        seen: @mutable [bool8],
+        selected_count: @mutable u64,
         edges: @[u64],
         descriptors: @[|ccat|::MachineDescriptorRow],
         count: u64,
@@ -827,15 +833,17 @@ machine visit(
                 let slot: u64 = id -% 1;
                 transition {
                     id == 0 || slot >= descriptors.length || descriptors[slot].descriptor_id != id -> false,
-                    !enqueue(selection, descriptors[slot].machine_id, count) -> false,
-                    _ -> append_selections(selection, edges, descriptors, count, index + 1)
+                    !enqueue_slices(queue, seen, selected_count, descriptors[slot].machine_id, count) -> false,
+                    _ -> append_selections(queue, seen, selected_count, edges, descriptors, count, index + 1)
                 }
             }
         }
     }
 
     machine append_calls(
-        selection: @mutable Selection,
+        queue: @mutable [u64],
+        seen: @mutable [bool8],
+        selected_count: @mutable u64,
         graph: @ScalarGraph,
         site: u64,
         left: u64
@@ -844,9 +852,9 @@ machine visit(
         transition {
             left == 0 -> true,
             site >= graph.sites.length -> false,
-            !(graph.sites[site].external in |body|::ExternalCall::None) -> append_calls(selection, graph, site + 1, left - 1),
-            !enqueue(selection, graph.sites[site].callee, graph.count) -> false,
-            _ -> append_calls(selection, graph, site + 1, left - 1)
+            !(graph.sites[site].external in |body|::ExternalCall::None) -> append_calls(queue, seen, selected_count, graph, site + 1, left - 1),
+            !enqueue_slices(queue, seen, selected_count, graph.sites[site].callee, graph.count) -> false,
+            _ -> append_calls(queue, seen, selected_count, graph, site + 1, left - 1)
         }
     }
 }
@@ -874,8 +882,9 @@ machine selected_seals_all(
     }
 }
 
-machine selected_seals(
-    selection: @Selection,
+machine selected_seals_slices(
+    seen: @[bool8],
+    selected_count: u64,
     machine_count: u64,
     evidence: @[|prefix|::IdentitySlot],
     checked: @[|seals|::GoalLink],
@@ -888,9 +897,9 @@ machine selected_seals(
         true -> {
             let owner: u64 = evidence[index].start;
             transition {
-                owner > machine_count || owner > selection.seen.length -> false,
-                owner > 0 && (selection.count == 0 || selection.seen[owner - 1]) && !supported_goal(checked, index) -> false,
-                _ -> selected_seals(selection, machine_count, evidence, checked, index + 1)
+                owner > machine_count || owner > seen.length -> false,
+                owner > 0 && owner - 1 < seen.length && (selected_count == 0 || seen[owner - 1]) && !supported_goal(checked, index) -> false,
+                _ -> selected_seals_slices(seen, selected_count, machine_count, evidence, checked, index + 1)
             }
         }
     }
@@ -924,20 +933,65 @@ public machine select_closure(
     edges: @[u64],
     descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool8 {
-    mutable selection: Selection = Selection { .. };
-    transition {
-        graph.count > graph.rows.length || !enqueue(@mutable selection, root, graph.count) -> false,
-        !visit(@mutable selection, graph, 0, machines, edges, descriptors) || !selected_seals(@selection, graph.count, evidence, checked, 0) -> false,
-        _ -> {
-            graph.has_entry_requirements = false;
-            compact(graph, @selection, 0, 0, 0);
-            graph.count == selection.count
+    transition graph.count <= 1024u64 {
+        true -> select_closure_small(graph, root, evidence, checked, machines, edges, descriptors),
+        false -> select_closure_large(graph, root, evidence, checked, machines, edges, descriptors)
+    }
+
+    machine select_closure_small(
+        graph: @mutable ScalarGraph,
+        root: u64,
+        evidence: @[|prefix|::IdentitySlot],
+        checked: @[|seals|::GoalLink],
+        machines: @[|catalog|::MachineEntryRow],
+        edges: @[u64],
+        descriptors: @[|ccat|::MachineDescriptorRow]
+    ) -> bool8 {
+        mutable queue: [u64; 1024];
+        mutable seen: [bool8; 1024];
+        select_closure_in_slices(graph, root, evidence, checked, machines, edges, descriptors, @mutable queue[..], @mutable seen[..])
+    }
+
+    machine select_closure_large(
+        graph: @mutable ScalarGraph,
+        root: u64,
+        evidence: @[|prefix|::IdentitySlot],
+        checked: @[|seals|::GoalLink],
+        machines: @[|catalog|::MachineEntryRow],
+        edges: @[u64],
+        descriptors: @[|ccat|::MachineDescriptorRow]
+    ) -> bool8 {
+        mutable selection: Selection = Selection { .. };
+        select_closure_in_slices(graph, root, evidence, checked, machines, edges, descriptors, @mutable selection.queue[..], @mutable selection.seen[..])
+    }
+
+    machine select_closure_in_slices(
+        graph: @mutable ScalarGraph,
+        root: u64,
+        evidence: @[|prefix|::IdentitySlot],
+        checked: @[|seals|::GoalLink],
+        machines: @[|catalog|::MachineEntryRow],
+        edges: @[u64],
+        descriptors: @[|ccat|::MachineDescriptorRow],
+        queue: @mutable [u64],
+        seen: @mutable [bool8]
+    ) -> bool8 {
+        mutable selected_count: u64 = 0u64;
+        transition {
+            graph.count > graph.rows.length || graph.count > seen.length || !enqueue_slices(queue, seen, @mutable selected_count, root, graph.count) -> false,
+            !visit_slices(queue, seen, @mutable selected_count, graph, 0, machines, edges, descriptors) || !selected_seals_slices(@seen[..], selected_count, graph.count, evidence, checked, 0) ->
+                false,
+            _ -> {
+                graph.has_entry_requirements = false;
+                compact(graph, @seen[..], 0, 0, 0);
+                graph.count == selected_count
+            }
         }
     }
 
     machine compact(
         graph: @mutable ScalarGraph,
-        selection: @Selection,
+        seen: @[bool8],
         index: u64,
         used: u64,
         owners: u64
@@ -945,18 +999,18 @@ public machine select_closure(
         requires index <= CATALOG_MACHINE_CAPACITY, used <= index, owners <= used
         terminates by CATALOG_MACHINE_CAPACITY - index {
         transition {
-            index >= graph.count || index == CATALOG_MACHINE_CAPACITY -> {
+            index >= graph.count || index >= seen.length || index == CATALOG_MACHINE_CAPACITY -> {
                 graph.count = used;
                 graph.obligation_owner_count = owners as u32;
             },
-            !selection.seen[index] -> compact(graph, selection, index + 1, used, owners),
+            !seen[index] -> compact(graph, seen, index + 1, used, owners),
             _ -> {
                 let row: GraphMachine = graph.rows[index];
                 graph.rows[used] = row;
                 graph.has_entry_requirements = graph.has_entry_requirements || row.entry_requires;
                 transition row.owns_obligations {
-                    true -> compact(graph, selection, index + 1, used + 1, owners + 1),
-                    false -> compact(graph, selection, index + 1, used + 1, owners)
+                    true -> compact(graph, seen, index + 1, used + 1, owners + 1),
+                    false -> compact(graph, seen, index + 1, used + 1, owners)
                 }
             }
         }
@@ -975,11 +1029,6 @@ public machine decode_declaration_graph(
     boundaries: @[|access|::BoundaryMachineRow],
     graph: @mutable ScalarGraph
 ) -> bool8 {
-    // Uniqueness depends on the number of declarations, not the largest name ID.
-    // A proof declaration names either a machine or a boundary. Keep
-    // the complete roster here and only put machines in the graph.
-    mutable declared: [u64; CATALOG_DECLARATION_CAPACITY];
-    mutable scratch: [u64; CATALOG_DECLARATION_CAPACITY];
     graph.call_count = 0;
     graph.boundary_call_count = 0;
     graph.has_entry_requirements = false;
@@ -992,20 +1041,96 @@ public machine decode_declaration_graph(
             let machines: u32 = (total -| boundaries.length) as u32;
             graph.count = machines as u64;
             transition {
-                !count.ok || total < boundaries.length || boundaries.length > scratch.length || graph.count > graph.rows.length || total > declared.length ->
-                    false,
-                !declarations(bytes, position, identities, parameters, graph, @mutable declared[..total], 0) || !count_is(bytes, position, count.value) -> false,
-                |foundation|::require_unique_nonempty_identities(@declared[..total], @mutable scratch[..]) != |foundation|::ERR_OK -> false,
-                !headers(bytes, position, graph, identities, @declared[..total], 0) || !count_is(bytes, position, count.value) -> false,
-                !associations(bytes, position, graph, boundaries, @mutable declared[..total], @mutable scratch[..boundaries.length], 0) || !proof_plan(bytes, position, machines, graph) ->
-                    false,
-                _ ->
-                    count_is(bytes, position, machines) && summaries(bytes, position, graph, @scratch[..boundaries.length], 0) && progress_scope(
-                        bytes,
-                        position,
-                        graph
-                    )
+                !count.ok || total < boundaries.length || graph.count > graph.rows.length || total > CATALOG_DECLARATION_CAPACITY -> false,
+                total <= 1024u64 && boundaries.length <= 1024u64 ->
+                    decode_declaration_graph_small(bytes, position, identities, parameters, boundaries, graph, count.value, total, machines),
+                _ -> decode_declaration_graph_large(bytes, position, identities, parameters, boundaries, graph, count.value, total, machines)
             }
+        }
+    }
+
+    machine decode_declaration_graph_small(
+        bytes: @[u8],
+        position: @mutable |cursor|::Cursor,
+        identities: @[|prefix|::IdentitySlot],
+        parameters: @mutable [u32],
+        boundaries: @[|access|::BoundaryMachineRow],
+        graph: @mutable ScalarGraph,
+        count_u32: u32,
+        total: u64,
+        machines: u32
+    ) -> bool8 {
+        mutable declared: [u64; 1024];
+        mutable scratch: [u64; 1024];
+        decode_declaration_graph_in_slices(
+            bytes,
+            position,
+            identities,
+            parameters,
+            boundaries,
+            graph,
+            count_u32,
+            total,
+            machines,
+            @mutable declared[..],
+            @mutable scratch[..]
+        )
+    }
+
+    machine decode_declaration_graph_large(
+        bytes: @[u8],
+        position: @mutable |cursor|::Cursor,
+        identities: @[|prefix|::IdentitySlot],
+        parameters: @mutable [u32],
+        boundaries: @[|access|::BoundaryMachineRow],
+        graph: @mutable ScalarGraph,
+        count_u32: u32,
+        total: u64,
+        machines: u32
+    ) -> bool8 {
+        mutable declared: [u64; CATALOG_DECLARATION_CAPACITY];
+        mutable scratch: [u64; CATALOG_DECLARATION_CAPACITY];
+        decode_declaration_graph_in_slices(
+            bytes,
+            position,
+            identities,
+            parameters,
+            boundaries,
+            graph,
+            count_u32,
+            total,
+            machines,
+            @mutable declared[..],
+            @mutable scratch[..]
+        )
+    }
+
+    machine decode_declaration_graph_in_slices(
+        bytes: @[u8],
+        position: @mutable |cursor|::Cursor,
+        identities: @[|prefix|::IdentitySlot],
+        parameters: @mutable [u32],
+        boundaries: @[|access|::BoundaryMachineRow],
+        graph: @mutable ScalarGraph,
+        count_u32: u32,
+        total: u64,
+        machines: u32,
+        declared: @mutable [u64],
+        scratch: @mutable [u64]
+    ) -> bool8 {
+        transition {
+            boundaries.length > scratch.length || total > declared.length -> false,
+            !declarations(bytes, position, identities, parameters, graph, @mutable declared[..total], 0) || !count_is(bytes, position, count_u32) -> false,
+            |foundation|::require_unique_nonempty_identities(@declared[..total], scratch) != |foundation|::ERR_OK -> false,
+            !headers(bytes, position, graph, identities, @declared[..total], 0) || !count_is(bytes, position, count_u32) -> false,
+            !associations(bytes, position, graph, boundaries, @mutable declared[..total], @mutable scratch[..boundaries.length], 0) || !proof_plan(bytes, position, machines, graph) ->
+                false,
+            _ ->
+                count_is(bytes, position, machines) && summaries(bytes, position, graph, @scratch[..boundaries.length], 0) && progress_scope(
+                    bytes,
+                    position,
+                    graph
+                )
         }
     }
 }
