@@ -56,7 +56,7 @@ fn hosted_return() -> (
                     stack: target_vocabulary::NativeBindingStack::Hosted,
                     locator,
                     receipt: [1; 32],
-                    requirement_identity: "Foreign::leaf".to_owned(),
+                    requirement_identity: "Foreign::leaf".into(),
                 },
             },
             scalar_arguments: Vec::new(),
@@ -455,7 +455,7 @@ fn syscall_return_needs_no_user_space_control_envelope() {
         target_vocabulary::NormalizedSystemCallBinding {
             target: target::TargetProfile::LinuxX64,
             number: 39,
-            requirement_identity: "Foreign::leaf".to_owned(),
+            requirement_identity: "Foreign::leaf".into(),
             execution: target_vocabulary::NormalizedForeignExecution::NativeBinding([1; 32]),
         },
     );
