@@ -481,6 +481,8 @@ machine collect_core(
     }
 }
 
+const SMALL_SELECTION_EDGES: u64 = 512u64;
+
 machine collect(
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
@@ -492,34 +494,119 @@ machine collect(
     used: u64,
     output: @mutable |prelude|::PreparedSources
 ) -> bool8 {
-    mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable selection_edges: [|authored|::Occurrence; |authored|::IMPORT_CAPACITY];
-    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-    mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
-    let ok: bool8 = collect_core(
-        owner,
-        packages,
-        private_count,
-        header_of_imports(requests),
-        @requests.edges[..],
-        @requests.local_paths[..],
-        @requests.owners[..],
-        @requests.paths[..],
-        requests.packages.length,
-        files,
-        count,
-        bytes,
-        used,
-        @mutable selection_active[..],
-        @mutable selection_edges[..],
-        @mutable expanded[..],
-        @mutable output.imports[..],
-        @mutable header_out,
-        |sources|::SRC_MAX_FILES,
-        |authored|::IMPORT_CAPACITY
-    );
-    write_header(output, header_out);
-    ok
+    transition requests.count == 0u64 {
+        true -> {
+            mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
+            mutable empty_edges: [|authored|::Occurrence; 0] = [];
+            mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+            mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
+            let ok: bool8 = collect_core(
+                owner,
+                packages,
+                private_count,
+                header_of_imports(requests),
+                @requests.edges[..],
+                @requests.local_paths[..],
+                @requests.owners[..],
+                @requests.paths[..],
+                requests.packages.length,
+                files,
+                count,
+                bytes,
+                used,
+                @mutable selection_active[..],
+                @mutable empty_edges[..],
+                @mutable expanded[..],
+                @mutable output.imports[..],
+                @mutable header_out,
+                |sources|::SRC_MAX_FILES,
+                |authored|::IMPORT_CAPACITY
+            );
+            write_header(output, header_out);
+            ok
+        },
+        false -> {
+            transition requests.count <= SMALL_SELECTION_EDGES {
+                true -> {
+                    mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
+                    mutable small_edges: [|authored|::Occurrence; SMALL_SELECTION_EDGES];
+                    mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+                    mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
+                    let ok_small: bool8 = collect_core(
+                        owner,
+                        packages,
+                        private_count,
+                        header_of_imports(requests),
+                        @requests.edges[..],
+                        @requests.local_paths[..],
+                        @requests.owners[..],
+                        @requests.paths[..],
+                        requests.packages.length,
+                        files,
+                        count,
+                        bytes,
+                        used,
+                        @mutable selection_active[..],
+                        @mutable small_edges[..],
+                        @mutable expanded[..],
+                        @mutable output.imports[..],
+                        @mutable header_out,
+                        |sources|::SRC_MAX_FILES,
+                        |authored|::IMPORT_CAPACITY
+                    );
+                    transition ok_small {
+                        true -> {
+                            write_header(output, header_out);
+                            true
+                        },
+                        false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output)
+                    }
+                },
+                false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output)
+            }
+        }
+    }
+
+    machine collect_large_edges(
+        owner: Owner,
+        packages: @[|graph|::PackageKeyDigest],
+        private_count: u64,
+        requests: @|authored|::EntryImports,
+        files: @mutable [|custody|::SourceFile],
+        count: u64,
+        bytes: @mutable [u8],
+        used: u64,
+        output: @mutable |prelude|::PreparedSources
+    ) -> bool8 {
+        mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
+        mutable selection_edges: [|authored|::Occurrence; |authored|::IMPORT_CAPACITY];
+        mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
+        mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
+        let ok: bool8 = collect_core(
+            owner,
+            packages,
+            private_count,
+            header_of_imports(requests),
+            @requests.edges[..],
+            @requests.local_paths[..],
+            @requests.owners[..],
+            @requests.paths[..],
+            requests.packages.length,
+            files,
+            count,
+            bytes,
+            used,
+            @mutable selection_active[..],
+            @mutable selection_edges[..],
+            @mutable expanded[..],
+            @mutable output.imports[..],
+            @mutable header_out,
+            |sources|::SRC_MAX_FILES,
+            |authored|::IMPORT_CAPACITY
+        );
+        write_header(output, header_out);
+        ok
+    }
 }
 
 data InstalledPages {
