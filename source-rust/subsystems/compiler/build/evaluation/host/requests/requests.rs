@@ -1171,7 +1171,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                     revision,
                     package,
                 } => {
-                    retained_text.extend([repository.as_str(), revision.as_str()]);
+                    retained_text.extend([repository.as_ref(), revision.as_ref()]);
                     retained_text.extend(package.as_ref().map(ProjectName::as_str));
                 }
             }
@@ -1256,13 +1256,13 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                         None
                     },
                     source: if call.action == Operation::PathDependency {
-                        BuildDependencySource::Path(copy(text(2)?)?)
+                        BuildDependencySource::Path(copy(text(2)?)?.into_boxed_str())
                     } else if call.action == Operation::BundledDependency {
                         BuildDependencySource::Bundled(project_name(text(2)?)?)
                     } else {
                         BuildDependencySource::Git {
-                            repository: copy(text(2)?)?,
-                            revision: copy(text(3)?)?,
+                            repository: copy(text(2)?)?.into_boxed_str(),
+                            revision: copy(text(3)?)?.into_boxed_str(),
                             package: if flag(1)? {
                                 Some(project_name(text(4)?)?)
                             } else {

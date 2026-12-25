@@ -513,14 +513,7 @@ pub(crate) fn prepare_build_evaluation(
         .filter(|_| default_source)
         .map(PackageCompilationInputs::source_inputs);
     let arguments: Arc<[Arc<str>]> = snapshot
-        .map(|request| {
-            request
-                .arguments()
-                .iter()
-                .map(|arg| Arc::from(arg.as_str()))
-                .collect::<Vec<_>>()
-                .into()
-        })
+        .map(package_compilation::BuildSnapshotRequest::arguments)
         .unwrap_or_default();
     let evaluated_constants = std::mem::take(&mut invocation.evaluated_constants);
     let declaration_usage = judgment.declaration_usage;

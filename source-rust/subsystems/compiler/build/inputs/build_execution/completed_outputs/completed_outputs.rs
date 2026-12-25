@@ -20,7 +20,7 @@
 
 use super::{BuildObservationIdentity, BuildObservationSummary};
 use build_consent::build_output::{BuildStagedOutputEntryKind, BuildStagedOutputTree};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 mod verification;
 
@@ -30,7 +30,7 @@ pub struct RetainedBuildOutputs {
     tree: BuildStagedOutputTree,
     manifest: Vec<u8>,  // `OMEGA-COMPLETED-BUILD-OUTPUTS-V1\0` wire manifest.
     identity: [u8; 32], // Content digest of `manifest`; hex-encoded as the directory name.
-    published_directory: Option<PathBuf>, // Set once `publish` succeeds; prevents double publication.
+    published_directory: Option<Box<Path>>, // Set once `publish` succeeds; prevents double publication.
 }
 
 impl RetainedBuildOutputs {
@@ -135,7 +135,7 @@ impl RetainedBuildOutputs {
                 self.manifest_bytes(),
             )?;
         }
-        self.published_directory = Some(directory);
+        self.published_directory = Some(directory.into_boxed_path());
         Ok(())
     }
 }

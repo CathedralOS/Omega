@@ -391,7 +391,7 @@ fn ungranted_literal_and_computed_paths_fail_at_call_preserve_writes_and_skip_un
     let system_lib = package_manager::project::BuildLibraryRequest {
         alias: package_compilation::build_declarations::ProjectName::parse("system").unwrap(),
         source: package_compilation::build_declarations::BuildDependencySource::Path(
-            system_path.to_str().unwrap().to_owned(),
+            system_path.to_str().unwrap().into(),
         ),
         max_reach: semantic_vocabulary::dependency_reach::DependencyReach::from_checked_services(
             [

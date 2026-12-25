@@ -96,13 +96,13 @@ pub const BUILD_OUTPUT_ROOT_IDENTITY: FilesystemGrantRootIdentity =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildMachineFilesystemScope {
-    source_root: PathBuf, // Physical source root path.
+    source_root: Box<Path>, // Physical source root path.
     live_source: Option<bound_directory::BoundDirectory>, // Capability-bound live source directory when uncaptured.
     canonical_source_metadata:
         Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>, // Validated canonical Source metadata index.
     canonical_source_metadata_required: bool, // Whether package/anonymous custody requires canonical metadata.
-    build_dir: PathBuf,                       // Physical Output staging root path.
-    admitted_build_dir_key: PathBuf,          // Overlap key of `build_dir` recorded at admission.
+    build_dir: Box<Path>,                     // Physical Output staging root path.
+    admitted_build_dir_key: Box<Path>,        // Overlap key of `build_dir` recorded at admission.
     sponsor: Option<FilesystemSponsor>,       // Staging directory quota and custody sponsor.
     root_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>, // Bound root package identity.
     root_role: Option<crate::BuildDeclarationKind>, // Bound root declaration role (`Library` or `Product`).
@@ -205,16 +205,16 @@ impl BuildMachineFilesystemScope {
         let source_root = root_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let admitted_build_dir_key = overlap_key(&build_dir);
+            .map(Box::from)
+            .unwrap_or_else(|| Box::from(Path::new(".")));
+        let admitted_build_dir_key = overlap_key(&build_dir).into_boxed_path();
         Self {
             source_root,
             live_source: None,
             canonical_source_metadata: None,
             canonical_source_metadata_required: false,
             admitted_build_dir_key,
-            build_dir,
+            build_dir: build_dir.into_boxed_path(),
             sponsor,
             root_package_identity: None,
             root_role: None,
@@ -234,14 +234,14 @@ impl BuildMachineFilesystemScope {
         sponsor: Option<FilesystemSponsor>,
         metadata: Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>,
     ) -> Self {
-        let admitted_build_dir_key = admission_key(&build_dir, sponsor.as_ref());
+        let admitted_build_dir_key = admission_key(&build_dir, sponsor.as_ref()).into_boxed_path();
         Self {
-            source_root,
+            source_root: source_root.into_boxed_path(),
             live_source: None,
             canonical_source_metadata: metadata,
             canonical_source_metadata_required: true,
             admitted_build_dir_key,
-            build_dir,
+            build_dir: build_dir.into_boxed_path(),
             sponsor,
             root_package_identity: None,
             root_role: None,
@@ -444,8 +444,10 @@ impl BuildMachineFilesystemScope {
     pub(crate) fn filesystem_access(&self) -> BuildMachineFilesystemAccess {
         let mut read_roots = Vec::new();
         if self.captured_source_input.is_none() {
-            let mut source_root =
-                FilesystemGrantRoot::new(BUILD_SOURCE_ROOT_IDENTITY, self.source_root.clone());
+            let mut source_root = FilesystemGrantRoot::new(
+                BUILD_SOURCE_ROOT_IDENTITY,
+                self.source_root.to_path_buf(),
+            );
             if let Some(metadata) = &self.canonical_source_metadata {
                 source_root = source_root.with_canonical_metadata(metadata.clone());
             }
@@ -455,7 +457,7 @@ impl BuildMachineFilesystemScope {
             read_roots,
             write_roots: vec![FilesystemGrantRoot::new(
                 BUILD_OUTPUT_ROOT_IDENTITY,
-                self.build_dir.clone(),
+                self.build_dir.to_path_buf(),
             )],
         };
         if let Some(source) = &self.captured_source_input {
@@ -529,7 +531,7 @@ impl BuildMachineFilesystemScope {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
             ]);
         }
-        if overlap_key(&self.build_dir) != *admitted_build_dir_key {
+        if overlap_key(&self.build_dir).as_path() != admitted_build_dir_key.as_ref() {
             return Err(
                 vec![Diagnostic::error(format!(
                 "build write root `{}` resolves to a different directory than admission checked",
@@ -617,7 +619,7 @@ impl BuildMachineFilesystemScope {
                 ]);
             }
         }
-        if overlap_key(&self.build_dir) != *admitted_build_dir_key {
+        if overlap_key(&self.build_dir).as_path() != admitted_build_dir_key {
             return Err(
                 vec![Diagnostic::error(format!(
                 "build write root `{}` resolves to a different directory than admission checked",

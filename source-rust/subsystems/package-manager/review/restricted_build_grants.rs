@@ -342,7 +342,7 @@ mod tests {
             purpose: DependencyPurpose::Build,
             max_reach: DependencyReach::default(),
             alias: Some(ProjectName::parse("helper_tool").unwrap()),
-            source: BuildDependencySource::Path(dep_path),
+            source: BuildDependencySource::Path(dep_path.into_boxed_str()),
         };
         let root_custody = PackageSourceCustody::from_resolved_parts(
             PackageKey::new(

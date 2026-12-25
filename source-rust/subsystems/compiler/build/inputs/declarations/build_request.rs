@@ -16,7 +16,7 @@ pub enum BuildRequest {
 
 /// A successor chooses a file in the frozen source view by its package-relative filename.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub struct BuildEntryPath(String);
+pub struct BuildEntryPath(Box<str>);
 
 impl BuildEntryPath {
     pub fn validate(path: &str) -> Result<(), &'static str> {
@@ -35,7 +35,7 @@ impl BuildEntryPath {
 
     pub fn parse(path: String) -> Result<Self, &'static str> {
         Self::validate(&path)?;
-        Ok(Self(path))
+        Ok(Self(path.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -45,11 +45,11 @@ impl BuildEntryPath {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum BuildDependencySource {
-    Path(String),
+    Path(Box<str>),
     Bundled(ProjectName),
     Git {
-        repository: String,
-        revision: String,
+        repository: Box<str>,
+        revision: Box<str>,
         package: Option<ProjectName>, // None selects the repository root; Some selects a named workspace member.
     },
 }

@@ -134,7 +134,7 @@ impl DependencyProjections {
                 },
                 BuildDependencySource::Path(location) => DependencySourceRequest::Path {
                     explicit_alias,
-                    location: location.clone(),
+                    location: location.as_ref().to_owned(),
                 },
                 BuildDependencySource::Git {
                     repository,
@@ -142,8 +142,8 @@ impl DependencyProjections {
                     package,
                 } => DependencySourceRequest::Git {
                     explicit_alias,
-                    repository: repository.clone(),
-                    revision: revision.clone(),
+                    repository: repository.as_ref().to_owned(),
+                    revision: revision.as_ref().to_owned(),
                     selection: match package {
                         Some(name) => PackageSelection::Named(name.clone().into()),
                         None => PackageSelection::Root,
@@ -228,15 +228,17 @@ impl DependencySourceRequest {
             Self::Bundled { name, .. } => {
                 BuildDependencySource::Bundled(ProjectName::parse(name.as_str())?)
             }
-            Self::Path { location, .. } => BuildDependencySource::Path(location.clone()),
+            Self::Path { location, .. } => {
+                BuildDependencySource::Path(Box::from(location.as_str()))
+            }
             Self::Git {
                 repository,
                 revision,
                 selection,
                 ..
             } => BuildDependencySource::Git {
-                repository: repository.clone(),
-                revision: revision.clone(),
+                repository: Box::from(repository.as_str()),
+                revision: Box::from(revision.as_str()),
                 package: match selection {
                     PackageSelection::Root => None,
                     PackageSelection::Named(name) => Some(ProjectName::parse(name.as_str())?),

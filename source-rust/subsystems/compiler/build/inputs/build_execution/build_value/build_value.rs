@@ -57,7 +57,7 @@ impl BuildValueAdmission {
     /// without holding legacy `TypedTrees`.
     pub fn admit_from_summary(summary: &BuildActivationSummary) -> Result<Self, Vec<Diagnostic>> {
         activation::admit_toolchain_build_activation_from_summary(summary)?;
-        let has = |name: &str| summary.facets.iter().any(|facet| facet == name);
+        let has = |name: &str| summary.facets.iter().any(|facet| facet.as_ref() == name);
         Ok(Self {
             identifier: summary.has_identifier_field,
             log: has("BuildLog"),

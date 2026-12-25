@@ -1196,7 +1196,7 @@ fn missing_host_binding_rejects_before_first_observable_write() {
 
     let system = BuildLibraryRequest {
         alias: ProjectName::parse("system").unwrap(),
-        source: BuildDependencySource::Path(library.join("system").to_str().unwrap().to_owned()),
+        source: BuildDependencySource::Path(library.join("system").to_str().unwrap().into()),
         max_reach: DependencyReach::from_checked_services(
             [
                 "FilesystemContentRead",
@@ -1234,7 +1234,7 @@ fn missing_host_binding_rejects_before_first_observable_write() {
     .unwrap();
     let unbound_lib_req = BuildLibraryRequest {
         alias: ProjectName::parse("unbound").unwrap(),
-        source: BuildDependencySource::Path(unbound_lib.to_str().unwrap().to_owned()),
+        source: BuildDependencySource::Path(unbound_lib.to_str().unwrap().into()),
         max_reach: Default::default(),
     };
     let libraries = [system, unbound_lib_req];

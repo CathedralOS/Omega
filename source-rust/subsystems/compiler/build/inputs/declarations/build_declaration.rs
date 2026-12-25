@@ -11,7 +11,7 @@ pub const BUILD_MODULE_NAME: &str = "Build";
 pub const BUILD_TYPE_NAME: &str = "BuildPlan";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-pub struct ProjectName(String);
+pub struct ProjectName(Box<str>);
 
 impl ProjectName {
     pub fn is_valid(value: &str) -> bool {
@@ -21,7 +21,7 @@ impl ProjectName {
     pub fn parse(value: impl Into<String>) -> Result<Self, String> {
         let value = value.into();
         if Self::is_valid(&value) {
-            Ok(Self(value))
+            Ok(Self(value.into_boxed_str()))
         } else {
             Err(format!(
                 "package identity `{value}` must start with a lowercase letter and use snake_case lowercase words"
@@ -34,12 +34,12 @@ impl ProjectName {
     }
 
     pub fn into_string(self) -> String {
-        self.0
+        self.0.into()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
-pub struct WorkspaceMemberPath(String);
+pub struct WorkspaceMemberPath(Box<str>);
 
 impl WorkspaceMemberPath {
     pub fn is_valid(value: &str) -> bool {
@@ -60,7 +60,7 @@ impl WorkspaceMemberPath {
         if !Self::is_valid(&value) {
             return Err(InvalidWorkspaceMemberPath);
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -68,7 +68,7 @@ impl WorkspaceMemberPath {
     }
 
     pub fn into_string(self) -> String {
-        self.0
+        self.0.into()
     }
 }
 

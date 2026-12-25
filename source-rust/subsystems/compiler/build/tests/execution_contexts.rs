@@ -36,7 +36,7 @@ fn system_library_request() -> BuildLibraryRequest {
     let sdk = fixture_repository::root().join("source/library");
     BuildLibraryRequest {
         alias: ProjectName::parse("system").unwrap(),
-        source: BuildDependencySource::Path(sdk.join("system").to_str().unwrap().to_owned()),
+        source: BuildDependencySource::Path(sdk.join("system").to_str().unwrap().into()),
         max_reach: DependencyReach::from_checked_services(
             [
                 "FilesystemContentRead",
@@ -585,7 +585,7 @@ machine build(builder: @mutable BuildPlan) {
     let run_with_kit = |kit_dir: &str, out_name: &str| -> String {
         let lib = BuildLibraryRequest {
             alias: ProjectName::parse("kit").unwrap(),
-            source: BuildDependencySource::Path(root.join(kit_dir).to_str().unwrap().to_owned()),
+            source: BuildDependencySource::Path(root.join(kit_dir).to_str().unwrap().into()),
             max_reach: Default::default(),
         };
         let products = open_products(
@@ -667,7 +667,7 @@ machine build(builder: @mutable BuildPlan) {{
 
     let lib = BuildLibraryRequest {
         alias: ProjectName::parse("kit").unwrap(),
-        source: BuildDependencySource::Path(root.join("kit").to_str().unwrap().to_owned()),
+        source: BuildDependencySource::Path(root.join("kit").to_str().unwrap().into()),
         max_reach: Default::default(),
     };
     let products = open_products(

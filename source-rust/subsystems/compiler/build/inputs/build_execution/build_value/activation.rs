@@ -5,8 +5,8 @@ use diagnostics::Diagnostic;
 // Source-free description of one field on the toolchain `BuildPlan` declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildActivationFieldSummary {
-    pub name: String,
-    pub exact_toolchain_type: Option<String>, // `None` if the field's type is not an exact toolchain type.
+    pub name: Box<str>,
+    pub exact_toolchain_type: Option<Box<str>>, // `None` if the field's type is not an exact toolchain type.
     pub matches_storage_lifetime: bool, // Required true for `product` so it binds to `BuildPlan`'s storage lifetime.
 }
 
@@ -20,7 +20,7 @@ pub struct BuildActivationSummary {
     pub seal_field_count: usize,                   // Must be exactly 1.
     pub seal_is_valid_issued_toolchain_seal: bool, // Non-`[copy]` `BuildSeal` in an access-policy-governed toolchain domain.
     pub has_identifier_field: bool,
-    pub facets: Vec<String>,
+    pub facets: Vec<Box<str>>,
 }
 
 pub(super) fn admit_toolchain_build_activation_from_summary(
@@ -43,7 +43,10 @@ pub(super) fn admit_toolchain_build_activation_from_summary(
         ));
     }
     let require_field = |name: &str, expected_type: &str, needs_storage_lifetime: bool| {
-        let mut fields = summary.fields.iter().filter(|field| field.name == name);
+        let mut fields = summary
+            .fields
+            .iter()
+            .filter(|field| field.name.as_ref() == name);
         let (Some(field), None) = (fields.next(), fields.next()) else {
             return Err(refused(format!(
                 "toolchain BuildPlan must declare exactly one `{name}` field"

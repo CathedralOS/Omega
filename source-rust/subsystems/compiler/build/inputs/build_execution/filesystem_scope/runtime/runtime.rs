@@ -77,7 +77,7 @@ pub struct BuildFilesystemRuntime {
     effects: BuildFilesystemEffects,
     sealed: Vec<(Vec<u8>, usize)>, // `(path, close_ordinal + 1)` for closed staging outputs.
     incomplete_attempt: Option<usize>, // Non-`None` while an attempt is in flight; blocks re-entry and `finish`.
-    refused: Option<String>, // Latched fatal refusal (e.g. failed required output); poisons subsequent operations.
+    refused: Option<Box<str>>, // Latched fatal refusal (e.g. failed required output); poisons subsequent operations.
 }
 
 fn grant_root(root: FilesystemGrantRootIdentity) -> Result<BuildFilesystemRoot, String> {
@@ -198,9 +198,10 @@ impl BuildFilesystemRuntime {
                 .subtree(relative)
                 .map_err(|error| error.to_string())?;
             let mut scope = self.effects.scope.clone();
-            scope
+            scope.build_dir = scope
                 .build_dir
-                .push(std::str::from_utf8(relative).map_err(|_| "staging path must be UTF-8")?);
+                .join(std::str::from_utf8(relative).map_err(|_| "staging path must be UTF-8")?)
+                .into_boxed_path();
             scope.directories = Default::default();
             return Ok(BuildDirectory::output(selected, scope));
         }

@@ -2,7 +2,7 @@
 
 use super::{BuildSnapshotRequest, RestrictedBuildGrants};
 use crate::PackageCompilationInputs;
-use std::path::PathBuf;
+use std::path::Path;
 use target::TargetProfile;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub struct BuildExecutionInputs {
     pub prepared_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet, // Product policy issued by the Build that returned this interpreted entry.
     pub interpreter_providers: crate::InterpretedProviderSelections,
     pub profile: Option<TargetProfile>, // Compilation requests default to the host, independently of Product target.
-    pub directory: Option<PathBuf>, // Writable staging, separate from immutable source snapshots.
+    pub directory: Option<Box<Path>>, // Writable staging, separate from immutable source snapshots.
     pub filesystem_sponsor: Option<build_consent::filesystem_authority::FilesystemSponsor>,
     pub evaluation_sponsor: Option<build_model::accounting::BuildEvaluationSponsor>,
     pub snapshot: Option<BuildSnapshotRequest>,

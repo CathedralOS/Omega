@@ -272,7 +272,7 @@ impl ReservedBuildOccurrence {
         Ok(package_compilation::BuildExecutionInputs {
             diagnostic_output_bytes: Some(PACKAGE_BUILD_LOG_CEILING),
             profile: Some(profile),
-            directory: Some(self.directory),
+            directory: Some(self.directory.into_boxed_path()),
             filesystem_sponsor: Some(self.filesystem_sponsor),
             evaluation_sponsor: Some(self.evaluation_sponsor),
             snapshot: Some(snapshot.unwrap_or_else(|| {
@@ -308,7 +308,7 @@ mod build_occurrence_reservation_tests {
                                 true,
                             )
                             .unwrap();
-                        inputs.directory.unwrap()
+                        inputs.directory.unwrap().into_path_buf()
                     })
                 })
                 .collect();

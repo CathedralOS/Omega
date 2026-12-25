@@ -9,8 +9,8 @@ use symbols::SymbolHandle;
 pub struct SelectedBuildMachine {
     receiver: source_compiler::publication::CheckedBuildReceiver, // Resolves the Build receiver parameter on the published TerminalModule.
     pub symbol: SymbolHandle,
-    pub name: String,
-    pub normalized_callable_identity: String,
+    pub name: Box<str>,
+    pub normalized_callable_identity: Box<str>,
     pub value_admission: BuildValueAdmission,
     pub filesystem_reachable: bool,
     pub execution_mode: BuildMachineExecutionMode,

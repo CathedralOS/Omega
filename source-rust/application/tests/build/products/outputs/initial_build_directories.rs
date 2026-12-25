@@ -61,7 +61,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     package_compilation::toolchain_library::configure(&sdk).unwrap();
     let library = BuildLibraryRequest {
         alias: ProjectName::parse("system").unwrap(),
-        source: BuildDependencySource::Path(sdk.join("system").to_str().unwrap().to_owned()),
+        source: BuildDependencySource::Path(sdk.join("system").to_str().unwrap().into()),
         max_reach: DependencyReach::from_checked_services(
             [
                 "FilesystemContentRead",
