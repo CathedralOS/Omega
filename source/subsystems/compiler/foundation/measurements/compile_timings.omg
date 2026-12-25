@@ -4,6 +4,7 @@
 // Repeated measurements for the same stage accumulate in place without reordering
 // first-seen phases and without re-interning or re-allocating label bytes.
 
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use measurements/source.omg as ms;
 
 public const TIMINGS_MAX_PHASES: u64 = 64u64;
@@ -82,7 +83,7 @@ public machine timings_slice_record_phase(
                             transition count < phases.length && label.length <= label_pool.length - label_off && label_off <= 4294967295u64 && label.length <= 4294967295u64 {
                                 false -> false,
                                 true -> {
-                                    copy_bytes(label_pool, label_off, label, 0u64);
+                                    _ = |slice_ops|::copy_bytes_range(label, label_pool, 0u64, label_off, label.length);
                                     state.label_len = label_off + label.length;
                                     phases[count] = PhaseTiming {
                                         stage_id: stage_id,
@@ -131,23 +132,6 @@ public machine timings_slice_record_phase(
                     true -> index,
                     false -> find_existing(phases, label_pool, count, stage_id, index + 1u64)
                 }
-            }
-        }
-    }
-
-    machine copy_bytes(
-        destination: @mutable [u8],
-        dst_off: u64,
-        source: @[u8],
-        index: u64
-    )
-        requires dst_off <= destination.length && source.length <= destination.length - dst_off && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
-            false -> {},
-            true -> {
-                destination[dst_off + index] = source[index];
-                copy_bytes(destination, dst_off, source, index + 1u64)
             }
         }
     }
@@ -227,32 +211,8 @@ machine slices_eq(
     b_len: u64
 ) -> bool8 {
     match a_len == b_len && a_off <= left_slice.length && a_len <= left_slice.length - a_off && b_off <= bytes.length && b_len <= bytes.length - b_off {
-        true -> cmp_loop(left_slice, a_off, bytes, b_off, a_len, 0u64),
+        true -> |slice_ops|::bytes_equal(@left_slice[a_off..a_off + a_len], @bytes[b_off..b_off + b_len]),
         false -> false
-    }
-
-    machine cmp_loop(
-        left_slice: @[u8],
-        a_off: u64,
-        bytes: @[u8],
-        b_off: u64,
-        byte_length: u64,
-        byte_index: u64
-    ) -> bool8
-        requires a_off <= left_slice.length
-            && byte_length <= left_slice.length - a_off
-            && b_off <= bytes.length
-            && byte_length <= bytes.length - b_off
-            && byte_index <= byte_length
-        terminates by byte_length - byte_index {
-        match byte_index < byte_length {
-            true ->
-                match left_slice[a_off + byte_index] == bytes[b_off + byte_index] {
-                    true -> cmp_loop(left_slice, a_off, bytes, b_off, byte_length, byte_index + 1u64),
-                    false -> false
-                },
-            false -> true
-        }
     }
 }
 
@@ -265,34 +225,11 @@ machine copy_into_kind_pool(
     let dst_off: u64 = table.kind_len;
     match dst_off <= TIMINGS_KIND_POOL_CAP && k_len <= TIMINGS_KIND_POOL_CAP - dst_off && k_off <= kind.length && k_len <= kind.length - k_off {
         true -> {
-            copy_loop(table, kind, k_off, dst_off, k_len, 0u64);
+            _ = |slice_ops|::copy_bytes_range(kind, @mutable table.kind_pool[..], k_off, dst_off, k_len);
             table.kind_len = dst_off + k_len;
             dst_off
         },
         false -> TIMINGS_KIND_POOL_CAP + 1u64
-    }
-
-    machine copy_loop(
-        table: @mutable CompileTimings,
-        kind: @[u8],
-        k_off: u64,
-        dst_off: u64,
-        byte_length: u64,
-        byte_index: u64
-    )
-        requires dst_off <= TIMINGS_KIND_POOL_CAP
-            && byte_length <= TIMINGS_KIND_POOL_CAP - dst_off
-            && k_off <= kind.length
-            && byte_length <= kind.length - k_off
-            && byte_index <= byte_length
-        terminates by byte_length - byte_index {
-        match byte_index < byte_length {
-            true -> {
-                table.kind_pool[dst_off + byte_index] = kind[k_off + byte_index];
-                copy_loop(table, kind, k_off, dst_off, byte_length, byte_index + 1u64)
-            },
-            false -> {}
-        }
     }
 }
 
@@ -305,34 +242,11 @@ machine copy_into_label_pool(
     let dst_off: u64 = table.label_len;
     match dst_off <= TIMINGS_LABEL_POOL_CAP && l_len <= TIMINGS_LABEL_POOL_CAP - dst_off && l_off <= label.length && l_len <= label.length - l_off {
         true -> {
-            copy_loop(table, label, l_off, dst_off, l_len, 0u64);
+            _ = |slice_ops|::copy_bytes_range(label, @mutable table.label_pool[..], l_off, dst_off, l_len);
             table.label_len = dst_off + l_len;
             dst_off
         },
         false -> TIMINGS_LABEL_POOL_CAP + 1u64
-    }
-
-    machine copy_loop(
-        table: @mutable CompileTimings,
-        label: @[u8],
-        l_off: u64,
-        dst_off: u64,
-        byte_length: u64,
-        byte_index: u64
-    )
-        requires dst_off <= TIMINGS_LABEL_POOL_CAP
-            && byte_length <= TIMINGS_LABEL_POOL_CAP - dst_off
-            && l_off <= label.length
-            && byte_length <= label.length - l_off
-            && byte_index <= byte_length
-        terminates by byte_length - byte_index {
-        match byte_index < byte_length {
-            true -> {
-                table.label_pool[dst_off + byte_index] = label[l_off + byte_index];
-                copy_loop(table, label, l_off, dst_off, byte_length, byte_index + 1u64)
-            },
-            false -> {}
-        }
     }
 }
 

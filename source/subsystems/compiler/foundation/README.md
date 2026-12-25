@@ -25,6 +25,12 @@ between stages. For a number, follow [literal parsing](numeric-literals/numeric_
 to [arithmetic](numerics/arithmetic.omg). For facts that propagate across
 dependencies, follow [graph reachability](graphs/reach.omg).
 
+For per-ID state, use a [bitset](dense/dense_bitset.omg) for membership or an
+[epoch table](dense/epoch_table.omg) for values that reset between uses.
+[Kind buckets](dense/kind_buckets.omg) group records by tag or edges by source.
+[Proof waves](graphs/proof_dag_waves.omg) order a dependency graph so that
+independent components can be proved in parallel and merged in one fixed order.
+
 ## Follow a build
 
 [Optimization choices](optimization-selections/selections.omg) and

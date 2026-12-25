@@ -6,6 +6,7 @@
 // `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs`,
 // complementing `proof_terms.omg`.
 
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use semantic-records/proofs/proof_terms.omg;
 use semantic-records/scalars/scalar_terms.omg;
 use semantic-records/scalars/expression_ops/expression_ops.omg;
@@ -95,29 +96,9 @@ public machine proof_arena_intern_bytes_into(
     match start > bytes.length || input.length > bytes.length - start || start > 65535u64 || input.length > 65535u64 || start + input.length > 65535u64 {
         true -> zero_span(),
         false -> {
-            copy_bytes(bytes, input, start, 0u64);
+            _ = |slice_ops|::copy_bytes_range(input, bytes, 0u64, start, input.length);
             $byte_len = start + input.length;
             ByteSliceSpan { start: start as u16, len: input.length as u16 }
-        }
-    }
-
-    machine copy_bytes(
-        out: @mutable [u8],
-        input: @[u8],
-        base: u64,
-        offset: u64
-    )
-        requires base <= out.length && offset <= input.length && input.length <= out.length - base
-        terminates by input.length - offset {
-        match offset < input.length {
-            false -> done(),
-            true -> {
-                out[base + offset] = input[offset];
-                copy_bytes(out, input, base, offset + 1u64)
-            }
-        }
-
-        machine done() {
         }
     }
 }
@@ -3225,7 +3206,7 @@ public machine proof_term_clone_into(
             copy_fields(src_fields, dst_fields, 0u64, src_fields.length);
             copy_args(src_arguments, dst_arguments, 0u64, src_arguments.length);
             copy_proj(src_proj_fields, dst_proj_fields, 0u64, src_proj_fields.length);
-            copy_bytes(src_bytes, dst_bytes, 0u64, src_bytes.length);
+            _ = |slice_ops|::copy_bytes_range(src_bytes, dst_bytes, 0u64, 0u64, src_bytes.length);
             $dst_entry_len = src_entries.length;
             $dst_element_len = src_elements.length;
             $dst_field_len = src_fields.length;
@@ -3329,26 +3310,6 @@ public machine proof_term_clone_into(
             true -> {
                 destination[index] = source[index];
                 copy_proj(source, destination, index + 1u64, count)
-            }
-        }
-
-        machine done() {
-        }
-    }
-
-    machine copy_bytes(
-        source: @[u8],
-        destination: @mutable [u8],
-        index: u64,
-        count: u64
-    )
-        requires index <= count && count <= source.length && count <= destination.length
-        terminates by count - index {
-        match index < count {
-            false -> done(),
-            true -> {
-                destination[index] = source[index];
-                copy_bytes(source, destination, index + 1u64, count)
             }
         }
 

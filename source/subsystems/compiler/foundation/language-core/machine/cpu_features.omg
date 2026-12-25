@@ -2,6 +2,7 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/cpu_features/{cpu_features.rs,x86.rs,aarch64.rs,simd.rs}`.
 // CPU feature identities, bitsets, ISA implication closures, target policies, and SIMD primitive feature requirements.
 
+use dense/dense_bitset.omg as bitset;
 use language-core/intrinsics/packed_integer_intrinsics.omg as packed_intrinsics;
 use {wire}/cpu_feature_tags.omg as feature_tags;
 
@@ -142,33 +143,6 @@ machine bytes_equal(
 ) -> bool8
     reaches none {
     |slice_ops|::bytes_equal(left_bytes, right_bytes)
-}
-
-machine count_set_bits_u32(
-    value: u32
-) -> u64
-    reaches none {
-    step(value, 0u64, 0u64)
-
-    machine step(
-        remaining_bits: u32,
-        bit_index: u64,
-        total_count: u64
-    ) -> u64
-        requires bit_index <= 32u64, total_count <= bit_index
-        reaches none
-        terminates by 32u64 - bit_index {
-        transition bit_index >= 32u64 {
-            true -> total_count,
-            false -> {
-                let next_count: u64 = match (remaining_bits & 1u32) != 0u32 {
-                    true -> total_count + 1u64,
-                    false -> total_count
-                };
-                step(remaining_bits >> 1u32, bit_index + 1u64, next_count)
-            }
-        }
-    }
 }
 
 // --- X86TargetFeature metadata and lookups ----------------------------------
@@ -408,7 +382,7 @@ public machine x86_feature_set_count(
     feature_set: X86FeatureSet
 ) -> u64
     reaches none {
-    count_set_bits_u32(feature_set.bits)
+    |bitset|::word_member_count(feature_set.bits as u64)
 }
 
 public machine x86_feature_set_with_implied(
@@ -669,7 +643,7 @@ public machine aarch64_feature_set_count(
     feature_set: Aarch64FeatureSet
 ) -> u64
     reaches none {
-    count_set_bits_u32(feature_set.bits)
+    |bitset|::word_member_count(feature_set.bits as u64)
 }
 
 public machine aarch64_feature_set_with_implied(

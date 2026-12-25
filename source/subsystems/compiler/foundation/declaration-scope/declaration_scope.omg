@@ -3,6 +3,7 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // Mirrors `source-rust/subsystems/compiler/foundation/declaration-scope/{declaration_scope,custody}.rs`
 // and `semantic-records/src/source/compiler_evaluation.rs::declaration_authority_request` 1:1.
 
+use dense/dense_bitset.omg as bitset;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 use source-provenance/source_provenance.omg as prov;
@@ -669,50 +670,11 @@ public machine scope_owner_count_slices(
             let requester_index: u64 = scope_find_package_slice(packages, header.count, requester);
             match requester_index < header.count && header.words_per_row > 0u64 {
                 false -> 0u64,
-                true -> sum_row_words(allow_words, header.words_per_row, requester_index, 0u64, 0u64)
-            }
-        }
-    }
-
-    machine popcount_word(
-        word: u64
-    ) -> u64 {
-        let c1: u64 = (word & 6148914691236517205u64) + ((word >> 1u64) & 6148914691236517205u64);
-        let c2: u64 = (c1 & 3689348814741910323u64) + ((c1 >> 2u64) & 3689348814741910323u64);
-        let c3: u64 = (c2 + (c2 >> 4u64)) & 1085102592571150095u64;
-        let c4: u64 = c3 + (c3 >> 8u64);
-        let c5: u64 = c4 + (c4 >> 16u64);
-        (c5 + (c5 >> 32u64)) & 127u64
-    }
-
-    machine sum_row_words(
-        allow_words: @[u64],
-        words_per_row: u64,
-        row_index: u64,
-        word_offset: u64,
-        accumulated: u64
-    ) -> u64
-        requires words_per_row > 0u64 && word_offset <= words_per_row
-        terminates by words_per_row - word_offset {
-        transition word_offset < words_per_row {
-            false -> accumulated,
-            true -> {
-                let max_u64: u64 = 18446744073709551615u64;
-                let row_base_mul: CheckedMulScope = checked_mul_u64_scope(row_index, words_per_row);
-                match row_base_mul.ok {
-                    false -> accumulated,
-                    true -> {
-                        let row_base: u64 = row_base_mul.value;
-                        match row_base <= max_u64 - word_offset && row_base + word_offset < allow_words.length {
-                            false -> accumulated,
-                            true -> {
-                                let word_bits: u64 = popcount_word(allow_words[row_base + word_offset]);
-                                match accumulated <= max_u64 - word_bits {
-                                    false -> accumulated,
-                                    true -> sum_row_words(allow_words, words_per_row, row_index, word_offset + 1u64, accumulated + word_bits)
-                                }
-                            }
-                        }
+                true -> {
+                    let row_start: CheckedMulScope = checked_mul_u64_scope(requester_index, header.words_per_row);
+                    match row_start.ok && row_start.value <= allow_words.length && header.words_per_row <= allow_words.length - row_start.value {
+                        true -> |bitset|::bitset_count(@allow_words[row_start.value..row_start.value + header.words_per_row]),
+                        false -> 0u64
                     }
                 }
             }

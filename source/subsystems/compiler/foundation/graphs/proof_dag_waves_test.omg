@@ -1,0 +1,600 @@
+// Tests for `proof_dag_waves.omg`. Small random graphs are checked against
+// transitive closure; 1,000-node graphs against the schedule's stated properties.
+
+use dense/dense_bitset.omg as bitset;
+use dense/kind_buckets.omg as buckets;
+use graphs/proof_dag_waves.omg as waves;
+
+public data ProofDagWavesTestBufs {
+    sources: [u32; 4096];
+    targets: [u32; 4096];
+    offsets: [u32; 1001];
+    adjacency: [u32; 4096];
+    nodes: [|waves|::ProofDagNode; 1000];
+    component_offsets: [u32; 1001];
+    wave_offsets: [u32; 1001];
+    schedule: [u32; 1000];
+    first_schedule: [u32; 1000];
+    reachable: [u64; 64];
+}
+
+public trait ProofDagWavesTests {
+    machine run(
+        bufs: @mutable ProofDagWavesTestBufs
+    )
+        crashes? Trap;
+}
+
+public data ProofDagWavesTestFn = machine(bufs: @mutable ProofDagWavesTestBufs) crashes? Trap;
+
+public machine with_proof_dag_waves_bufs<const Test: ProofDagWavesTestFn>()
+    crashes? Trap {
+    mutable bufs: ProofDagWavesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine next_random(
+    seed: u64
+) -> u64 {
+    let stepped: u64 = (seed *% 6364136223846793005u64) +% 1442695040888963407u64;
+    stepped ^ (stepped >> 32u64)
+}
+
+// Buckets the first `edge_count` edges, then schedules the graph.
+machine schedule_edges(
+    bufs: @mutable ProofDagWavesTestBufs,
+    node_count: u64,
+    edge_count: u64
+) -> |waves|::ProofDagSchedule
+    crashes? Trap
+    requires node_count <= 1000u64 && edge_count <= 4096u64 {
+    let built: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(
+        @bufs.sources[0..edge_count],
+        @bufs.targets[0..edge_count],
+        @mutable bufs.offsets[0..node_count + 1u64],
+        @mutable bufs.adjacency[0..edge_count]
+    );
+    require_true(built.status == |buckets|::BUCKETS_OK);
+    |waves|::schedule_proof_dag(
+        @bufs.offsets[0..node_count + 1u64],
+        @bufs.adjacency[0..edge_count],
+        @mutable bufs.nodes[..],
+        @mutable bufs.component_offsets[..],
+        @mutable bufs.wave_offsets[..],
+        @mutable bufs.schedule[..]
+    )
+}
+
+// Every cross-component edge must point to an earlier wave.
+machine check_edges(
+    bufs: @ProofDagWavesTestBufs,
+    edge_count: u64,
+    edge: u64
+)
+    crashes? Trap
+    requires edge <= edge_count && edge_count <= 4096u64
+    terminates by edge_count - edge {
+    transition edge < edge_count {
+        false -> {},
+        true -> {
+            let source: u64 = bufs.sources[edge] as u64;
+            let target: u64 = bufs.targets[edge] as u64;
+            match source < 1000u64 && target < 1000u64 {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    let same: bool8 = bufs.nodes[source].component == bufs.nodes[target].component;
+                    require_true(same || bufs.nodes[target].wave < bufs.nodes[source].wave);
+                    require_true(!same || bufs.nodes[target].wave == bufs.nodes[source].wave);
+                    check_edges(bufs, edge_count, edge + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Walks `schedule` in order: components are contiguous, ascending inside, numbered
+// by wave and then by smallest node, and agree with both offset tables.
+machine check_layout(
+    bufs: @ProofDagWavesTestBufs,
+    result: |waves|::ProofDagSchedule,
+    node_count: u64
+)
+    crashes? Trap
+    requires node_count <= 1000u64 {
+    require_true(result.status == |waves|::WAVES_OK && result.component_count <= node_count && result.wave_count <= result.component_count);
+    transition result.component_count <= 1000u64 && result.wave_count <= 1000u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true((bufs.component_offsets[result.component_count] as u64) == node_count);
+            require_true((bufs.wave_offsets[result.wave_count] as u64) == result.component_count);
+            check_position(bufs, node_count, 0u64)
+        }
+    }
+
+    machine check_position(
+        bufs: @ProofDagWavesTestBufs,
+        node_count: u64,
+        position: u64
+    )
+        crashes? Trap
+        requires position <= node_count && node_count <= 1000u64
+        terminates by node_count - position {
+        transition position < node_count {
+            false -> {},
+            true -> {
+                let node: u64 = bufs.schedule[position] as u64;
+                require_true(node < node_count);
+                match node < 1000u64 && (bufs.nodes[node].component as u64) < 1000u64 && (bufs.nodes[node].wave as u64) < 1000u64 {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let component: u64 = bufs.nodes[node].component as u64;
+                        let wave: u64 = bufs.nodes[node].wave as u64;
+                        let row_start: u64 = bufs.component_offsets[component] as u64;
+                        require_true(row_start <= position && position < (bufs.component_offsets[component + 1u64] as u64));
+                        require_true((bufs.wave_offsets[wave] as u64) <= component && component < (bufs.wave_offsets[wave + 1u64] as u64));
+                        require_true(position == row_start || position == 0u64 || (bufs.schedule[position - 1u64] as u64) < node);
+                        require_true(position != row_start || first_node_ascends(bufs, component, wave, node));
+                        check_position(bufs, node_count, position + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine first_node_ascends(
+        bufs: @ProofDagWavesTestBufs,
+        component: u64,
+        wave: u64,
+        node: u64
+    ) -> bool8
+        requires component < 1000u64 && wave < 1000u64 {
+        match component == 0u64 || component == (bufs.wave_offsets[wave] as u64) {
+            true -> true,
+            false -> {
+                let previous_start: u64 = bufs.component_offsets[component - 1u64] as u64;
+                match previous_start < 1000u64 {
+                    true -> (bufs.schedule[previous_start] as u64) < node,
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine set_edge(
+    bufs: @mutable ProofDagWavesTestBufs,
+    edge: u64,
+    source: u32,
+    target: u32
+)
+    requires edge < 4096u64 {
+    bufs.sources[edge] = source;
+    bufs.targets[edge] = target;
+}
+
+public machine test_empty_disconnected_and_self_dependent_graphs(
+    bufs: @mutable ProofDagWavesTestBufs
+)
+    satisfies ProofDagWavesTests::run
+    crashes? Trap {
+    let empty: |waves|::ProofDagSchedule = schedule_edges(bufs, 0u64, 0u64);
+    require_true(empty.status == |waves|::WAVES_OK && empty.component_count == 0u64 && empty.wave_count == 0u64);
+    require_true(|waves|::wave_components(empty, @bufs.wave_offsets[..], 0u32).length == 0u64);
+
+    let disconnected: |waves|::ProofDagSchedule = schedule_edges(bufs, 5u64, 0u64);
+    check_layout(bufs, disconnected, 5u64);
+    let only_wave: |waves|::ComponentRange = |waves|::wave_components(disconnected, @bufs.wave_offsets[..], 0u32);
+    require_true(disconnected.wave_count == 1u64 && only_wave.start == 0u64 && only_wave.length == 5u64);
+    require_true(bufs.schedule[0] == 0u32 && bufs.schedule[4] == 4u32);
+
+    // A self-dependent node is its own component and does not block itself.
+    set_edge(bufs, 0u64, 0u32, 0u32);
+    let recursive: |waves|::ProofDagSchedule = schedule_edges(bufs, 1u64, 1u64);
+    check_layout(bufs, recursive, 1u64);
+    require_true(recursive.component_count == 1u64 && recursive.wave_count == 1u64);
+}
+
+// 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 <-> 4, 4 -> 5, and 6 alone.
+public machine test_cycle_in_a_diamond_ignores_edge_order(
+    bufs: @mutable ProofDagWavesTestBufs
+)
+    satisfies ProofDagWavesTests::run
+    crashes? Trap {
+    set_edge(bufs, 0u64, 0u32, 1u32);
+    set_edge(bufs, 1u64, 0u32, 2u32);
+    set_edge(bufs, 2u64, 1u32, 3u32);
+    set_edge(bufs, 3u64, 2u32, 3u32);
+    set_edge(bufs, 4u64, 3u32, 4u32);
+    set_edge(bufs, 5u64, 4u32, 3u32);
+    set_edge(bufs, 6u64, 4u32, 5u32);
+    let forward: |waves|::ProofDagSchedule = schedule_edges(bufs, 7u64, 7u64);
+    check_expected(bufs, forward);
+
+    // The same dependencies, reversed and with duplicates.
+    set_edge(bufs, 0u64, 4u32, 5u32);
+    set_edge(bufs, 1u64, 4u32, 3u32);
+    set_edge(bufs, 2u64, 3u32, 4u32);
+    set_edge(bufs, 3u64, 2u32, 3u32);
+    set_edge(bufs, 4u64, 1u32, 3u32);
+    set_edge(bufs, 5u64, 0u32, 2u32);
+    set_edge(bufs, 6u64, 0u32, 1u32);
+    set_edge(bufs, 7u64, 0u32, 2u32);
+    set_edge(bufs, 8u64, 4u32, 3u32);
+    let reversed: |waves|::ProofDagSchedule = schedule_edges(bufs, 7u64, 9u64);
+    check_expected(bufs, reversed);
+
+    machine check_expected(
+        bufs: @ProofDagWavesTestBufs,
+        result: |waves|::ProofDagSchedule
+    )
+        crashes? Trap {
+        check_layout(bufs, result, 7u64);
+        require_true(result.component_count == 6u64 && result.wave_count == 4u64);
+        require_true(bufs.schedule[0] == 5u32 && bufs.schedule[1] == 6u32 && bufs.schedule[2] == 3u32 && bufs.schedule[3] == 4u32);
+        require_true(bufs.schedule[4] == 1u32 && bufs.schedule[5] == 2u32 && bufs.schedule[6] == 0u32);
+        let leaves: |waves|::ComponentRange = |waves|::wave_components(result, @bufs.wave_offsets[..], 0u32);
+        let middle: |waves|::ComponentRange = |waves|::wave_components(result, @bufs.wave_offsets[..], 2u32);
+        require_true(leaves.start == 0u64 && leaves.length == 2u64 && middle.start == 3u64 && middle.length == 2u64);
+        require_true(|waves|::wave_components(result, @bufs.wave_offsets[..], 4u32).length == 0u64);
+    }
+}
+
+public machine test_malformed_graphs_are_refused(
+    bufs: @mutable ProofDagWavesTestBufs
+)
+    satisfies ProofDagWavesTests::run
+    crashes? Trap {
+    let decreasing: [u32; 3] = [0u32, 2u32, 1u32];
+    let too_long: [u32; 3] = [0u32, 1u32, 3u32];
+    let well_formed: [u32; 3] = [0u32, 1u32, 2u32];
+    let targets: [u32; 2] = [1u32, 2u32];
+
+    let bad_row: |waves|::ProofDagSchedule = run_graph(bufs, @decreasing[..], @targets[0..1], 2u64);
+    require_true(bad_row.status == |waves|::WAVES_ERR_OFFSETS && bad_row.error_node == 0u32 && bad_row.component_count == 0u64);
+    let long_row: |waves|::ProofDagSchedule = run_graph(bufs, @too_long[..], @targets[..], 2u64);
+    require_true(long_row.status == |waves|::WAVES_ERR_OFFSETS && long_row.error_node == 1u32);
+    let bad_target: |waves|::ProofDagSchedule = run_graph(bufs, @well_formed[..], @targets[..], 2u64);
+    require_true(bad_target.status == |waves|::WAVES_ERR_TARGET && bad_target.error_node == 1u32);
+    require_true(run_graph(bufs, @well_formed[..], @targets[..], 1u64).status == |waves|::WAVES_ERR_CAPACITY);
+    require_true(run_graph(bufs, @well_formed[0..0], @targets[..], 2u64).status == |waves|::WAVES_ERR_CAPACITY);
+
+    machine run_graph(
+        bufs: @mutable ProofDagWavesTestBufs,
+        offsets: @[u32],
+        targets: @[u32],
+        node_capacity: u64
+    ) -> |waves|::ProofDagSchedule
+        requires node_capacity <= 1000u64 {
+        |waves|::schedule_proof_dag(
+            offsets,
+            targets,
+            @mutable bufs.nodes[0..node_capacity],
+            @mutable bufs.component_offsets[..],
+            @mutable bufs.wave_offsets[..],
+            @mutable bufs.schedule[..]
+        )
+    }
+}
+
+public machine test_thousand_node_chain_and_ring(
+    bufs: @mutable ProofDagWavesTestBufs
+)
+    satisfies ProofDagWavesTests::run
+    crashes? Trap {
+    // Each node depends on the next, so the walk reaches depth 1,000.
+    chain_edges(bufs, 0u64);
+    let chain: |waves|::ProofDagSchedule = schedule_edges(bufs, 1000u64, 999u64);
+    check_layout(bufs, chain, 1000u64);
+    check_edges(bufs, 999u64, 0u64);
+    require_true(chain.component_count == 1000u64 && chain.wave_count == 1000u64);
+    require_true(bufs.schedule[0] == 999u32 && bufs.schedule[999] == 0u32);
+
+    // Closing the chain makes every node mutually recursive.
+    set_edge(bufs, 999u64, 999u32, 0u32);
+    let ring: |waves|::ProofDagSchedule = schedule_edges(bufs, 1000u64, 1000u64);
+    check_layout(bufs, ring, 1000u64);
+    require_true(ring.component_count == 1u64 && ring.wave_count == 1u64);
+
+    machine chain_edges(
+        bufs: @mutable ProofDagWavesTestBufs,
+        edge: u64
+    )
+        requires edge <= 999u64
+        terminates by 999u64 - edge {
+        transition edge < 999u64 {
+            true -> {
+                set_edge(bufs, edge, edge as u32, (edge + 1u64) as u32);
+                chain_edges(bufs, edge + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_thousand_node_random_dag_is_reproducible(
+    bufs: @mutable ProofDagWavesTestBufs
+)
+    satisfies ProofDagWavesTests::run
+    crashes? Trap {
+    random_dag(bufs, 0u64, 88172645463325252u64);
+    let first: |waves|::ProofDagSchedule = schedule_edges(bufs, 1000u64, 4000u64);
+    check_layout(bufs, first, 1000u64);
+    check_edges(bufs, 4000u64, 0u64);
+    require_true(first.component_count == 1000u64);
+    keep_schedule(bufs, 0u64);
+
+    reverse_edges(bufs, 0u64);
+    let second: |waves|::ProofDagSchedule = schedule_edges(bufs, 1000u64, 4000u64);
+    require_true(second.status == first.status && second.component_count == first.component_count && second.wave_count == first.wave_count);
+    require_same_schedule(bufs, 0u64);
+
+    machine random_dag(
+        bufs: @mutable ProofDagWavesTestBufs,
+        edge: u64,
+        seed: u64
+    )
+        requires edge <= 4000u64
+        terminates by 4000u64 - edge {
+        transition edge < 4000u64 {
+            false -> {},
+            true -> {
+                let random: u64 = next_random(seed);
+                let source: u64 = 1u64 + (random & 65535u64) % 999u64;
+                set_edge(bufs, edge, source as u32, (((random >> 16u64) & 65535u64) % source) as u32);
+                random_dag(bufs, edge + 1u64, random)
+            }
+        }
+    }
+
+    machine keep_schedule(
+        bufs: @mutable ProofDagWavesTestBufs,
+        position: u64
+    )
+        requires position <= 1000u64
+        terminates by 1000u64 - position {
+        transition position < 1000u64 {
+            true -> {
+                bufs.first_schedule[position] = bufs.schedule[position];
+                keep_schedule(bufs, position + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine reverse_edges(
+        bufs: @mutable ProofDagWavesTestBufs,
+        edge: u64
+    )
+        requires edge <= 2000u64
+        terminates by 2000u64 - edge {
+        transition edge < 2000u64 {
+            true -> {
+                let source: u32 = bufs.sources[edge];
+                let target: u32 = bufs.targets[edge];
+                set_edge(bufs, edge, bufs.sources[3999u64 - edge], bufs.targets[3999u64 - edge]);
+                set_edge(bufs, 3999u64 - edge, source, target);
+                reverse_edges(bufs, edge + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine require_same_schedule(
+        bufs: @ProofDagWavesTestBufs,
+        position: u64
+    )
+        crashes? Trap
+        requires position <= 1000u64
+        terminates by 1000u64 - position {
+        transition position < 1000u64 {
+            true -> {
+                require_true(bufs.first_schedule[position] == bufs.schedule[position]);
+                require_same_schedule(bufs, position + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Forty random 24-node graphs, from sparse to strongly cyclic. Two nodes must share
+// a component exactly when each reaches the other, and each wave must be the
+// smallest the dependencies allow.
+public machine test_random_cyclic_graphs_match_transitive_closure(
+    bufs: @mutable ProofDagWavesTestBufs
+)
+    satisfies ProofDagWavesTests::run
+    crashes? Trap {
+    check_rounds(bufs, 0u64, 88172645463325252u64);
+
+    machine check_rounds(
+        bufs: @mutable ProofDagWavesTestBufs,
+        round: u64,
+        seed: u64
+    )
+        crashes? Trap
+        requires round <= 40u64
+        terminates by 40u64 - round {
+        transition round < 40u64 {
+            false -> {},
+            true -> {
+                let edge_count: u64 = round + round;
+                let next_seed: u64 = random_edges(bufs, edge_count, 0u64, seed);
+                let result: |waves|::ProofDagSchedule = schedule_edges(bufs, 24u64, edge_count);
+                check_layout(bufs, result, 24u64);
+                check_edges(bufs, edge_count, 0u64);
+                close_over(bufs, edge_count);
+                check_pairs(bufs, 0u64);
+                check_tight_waves(bufs, edge_count, 0u64);
+                check_rounds(bufs, round + 1u64, next_seed)
+            }
+        }
+    }
+
+    machine random_edges(
+        bufs: @mutable ProofDagWavesTestBufs,
+        edge_count: u64,
+        edge: u64,
+        seed: u64
+    ) -> u64
+        requires edge <= edge_count && edge_count <= 4096u64
+        terminates by edge_count - edge {
+        transition edge < edge_count {
+            false -> seed,
+            true -> {
+                let random: u64 = next_random(seed);
+                set_edge(bufs, edge, ((random & 65535u64) % 24u64) as u32, (((random >> 16u64) & 65535u64) % 24u64) as u32);
+                random_edges(bufs, edge_count, edge + 1u64, random)
+            }
+        }
+    }
+
+    // Row `n` of `reachable` is the set of nodes that `n` reaches in zero or more steps.
+    machine close_over(
+        bufs: @mutable ProofDagWavesTestBufs,
+        edge_count: u64
+    )
+        requires edge_count <= 4096u64 {
+        seed_rows(bufs, 0u64);
+        add_edges(bufs, edge_count, 0u64);
+        close_through(bufs, 0u64);
+    }
+
+    machine seed_rows(
+        bufs: @mutable ProofDagWavesTestBufs,
+        node: u64
+    )
+        requires node <= 24u64
+        terminates by 24u64 - node {
+        transition node < 24u64 {
+            true -> {
+                bufs.reachable[node] = 1u64 << node;
+                seed_rows(bufs, node + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine add_edges(
+        bufs: @mutable ProofDagWavesTestBufs,
+        edge_count: u64,
+        edge: u64
+    )
+        requires edge <= edge_count && edge_count <= 4096u64
+        terminates by edge_count - edge {
+        transition edge < edge_count {
+            true -> {
+                let source: u64 = (bufs.sources[edge] as u64) & 63u64;
+                bufs.reachable[source] = bufs.reachable[source] | (1u64 << ((bufs.targets[edge] as u64) & 63u64));
+                add_edges(bufs, edge_count, edge + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    // Warshall's algorithm: allow one more intermediate node per step.
+    machine close_through(
+        bufs: @mutable ProofDagWavesTestBufs,
+        middle: u64
+    )
+        requires middle <= 24u64
+        terminates by 24u64 - middle {
+        transition middle < 24u64 {
+            true -> {
+                close_rows(bufs, middle, 0u64);
+                close_through(bufs, middle + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine close_rows(
+        bufs: @mutable ProofDagWavesTestBufs,
+        middle: u64,
+        node: u64
+    )
+        requires middle < 24u64 && node <= 24u64
+        terminates by 24u64 - node {
+        transition node < 24u64 {
+            true -> {
+                match |bitset|::bitset_contains(@bufs.reachable[node..node + 1u64], middle) {
+                    true -> {
+                        bufs.reachable[node] = bufs.reachable[node] | bufs.reachable[middle];
+                    },
+                    false -> {}
+                };
+                close_rows(bufs, middle, node + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_pairs(
+        bufs: @ProofDagWavesTestBufs,
+        pair: u64
+    )
+        crashes? Trap
+        requires pair <= 576u64
+        terminates by 576u64 - pair {
+        transition pair < 576u64 {
+            true -> {
+                let left: u64 = pair / 24u64;
+                let right: u64 = pair % 24u64;
+                let mutual: bool8 = ((bufs.reachable[left] >> right) & (bufs.reachable[right] >> left) & 1u64) != 0u64;
+                require_true(mutual == (bufs.nodes[left].component == bufs.nodes[right].component));
+                check_pairs(bufs, pair + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    // A node above wave zero must reach some node exactly one wave below it.
+    machine check_tight_waves(
+        bufs: @ProofDagWavesTestBufs,
+        edge_count: u64,
+        node: u64
+    )
+        crashes? Trap
+        requires node <= 24u64 && edge_count <= 4096u64
+        terminates by 24u64 - node {
+        transition node < 24u64 {
+            true -> {
+                require_true(bufs.nodes[node].wave == 0u32 || reaches_previous_wave(bufs, bufs.reachable[node], bufs.nodes[node].wave, 0u64));
+                check_tight_waves(bufs, edge_count, node + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine reaches_previous_wave(
+        bufs: @ProofDagWavesTestBufs,
+        reached: u64,
+        wave: u32,
+        candidate: u64
+    ) -> bool8
+        requires candidate <= 24u64
+        terminates by 24u64 - candidate {
+        transition {
+            candidate == 24u64 -> false,
+            ((reached >> candidate) & 1u64) != 0u64 && (bufs.nodes[candidate].wave as u64) + 1u64 == (wave as u64) -> true,
+            _ -> reaches_previous_wave(bufs, reached, wave, candidate + 1u64)
+        }
+    }
+}

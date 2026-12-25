@@ -1,0 +1,414 @@
+// Tests for the dense-ID structures: `epoch_table.omg`, `dense_bitset.omg` and
+// `kind_buckets.omg`. Set algebra is checked one ID at a time against membership
+// recorded in plain byte arrays.
+
+use dense/dense_bitset.omg as bitset;
+use dense/epoch_table.omg as epochs;
+use dense/kind_buckets.omg as buckets;
+
+public data DenseTestBufs {
+    slots: [|epochs|::EpochSlot; 8];
+    left_words: [u64; 17];
+    right_words: [u64; 17];
+    result_words: [u64; 17];
+    left_members: [bool8; 1088];
+    right_members: [bool8; 1088];
+    exported: [u32; 1088];
+    kinds: [u8; 1000];
+    offsets: [u32; 257];
+    items: [u32; 1000];
+}
+
+public trait DenseTests {
+    machine run(
+        bufs: @mutable DenseTestBufs
+    )
+        crashes? Trap;
+}
+
+public data DenseTestFn = machine(bufs: @mutable DenseTestBufs) crashes? Trap;
+
+public machine with_dense_bufs<const Test: DenseTestFn>()
+    crashes? Trap {
+    mutable bufs: DenseTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine next_random(
+    seed: u64
+) -> u64 {
+    let stepped: u64 = (seed *% 6364136223846793005u64) +% 1442695040888963407u64;
+    stepped ^ (stepped >> 32u64)
+}
+
+machine has_value(
+    lookup: |epochs|::EpochLookup,
+    value: u32
+) -> bool8 {
+    lookup.found && lookup.value == value
+}
+
+public machine test_epoch_table_reset_replace_and_refusals(
+    bufs: @mutable DenseTestBufs
+)
+    satisfies DenseTests::run
+    crashes? Trap {
+    // Storage left by another owner carries the stamp a new table would use first.
+    bufs.slots[3] = |epochs|::EpochSlot { epoch: 1u32, value: 77u32 };
+    mutable table: |epochs|::EpochTable = |epochs|::EpochTable { epoch: 0u32 };
+    require_true(!|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 0u32, 5u32));
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 0u32).found);
+    |epochs|::epoch_table_reset(@mutable table, @mutable bufs.slots[..]);
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 3u32).found);
+
+    require_true(|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 3u32, 0u32));
+    require_true(has_value(|epochs|::epoch_table_get(@table, @bufs.slots[..], 3u32), 0u32));
+    require_true(|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 3u32, 9u32));
+    require_true(has_value(|epochs|::epoch_table_get(@table, @bufs.slots[..], 3u32), 9u32));
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 2u32).found);
+
+    // An ordinary reset forgets the entry without writing its slot.
+    |epochs|::epoch_table_reset(@mutable table, @mutable bufs.slots[..]);
+    require_true(table.epoch == 2u32 && bufs.slots[3].epoch == 1u32 && bufs.slots[3].value == 9u32);
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 3u32).found);
+
+    require_true(|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 7u32, 1u32));
+    require_true(!|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 8u32, 1u32));
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 8u32).found);
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 4294967295u32).found);
+}
+
+public machine test_epoch_table_wrap_clears_first_generation(
+    bufs: @mutable DenseTestBufs
+)
+    satisfies DenseTests::run
+    crashes? Trap {
+    mutable table: |epochs|::EpochTable = |epochs|::EpochTable { epoch: 0u32 };
+    |epochs|::epoch_table_reset(@mutable table, @mutable bufs.slots[..]);
+    require_true(|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 4u32, 40u32));
+
+    table.epoch = 4294967294u32;
+    |epochs|::epoch_table_reset(@mutable table, @mutable bufs.slots[..]);
+    require_true(table.epoch == 4294967295u32 && bufs.slots[4].epoch == 1u32);
+    require_true(|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 5u32, 50u32));
+    require_true(has_value(|epochs|::epoch_table_get(@table, @bufs.slots[..], 5u32), 50u32));
+
+    // Without the wrap clear, slot 4's stamp of 1 would match again here.
+    |epochs|::epoch_table_reset(@mutable table, @mutable bufs.slots[..]);
+    require_true(table.epoch == 1u32 && bufs.slots[4].epoch == 0u32 && bufs.slots[5].epoch == 0u32);
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 4u32).found);
+    require_true(!|epochs|::epoch_table_get(@table, @bufs.slots[..], 5u32).found);
+}
+
+public machine test_bitset_widths_match_a_per_id_oracle(
+    bufs: @mutable DenseTestBufs
+)
+    satisfies DenseTests::run
+    crashes? Trap {
+    let widths: [u64; 9] = [
+        0u64, 1u64, 63u64, 64u64, 65u64, 127u64, 128u64, 1000u64, 1088u64
+    ];
+    check_widths(bufs, @widths[..], 0u64);
+
+    machine check_widths(
+        bufs: @mutable DenseTestBufs,
+        widths: @[u64],
+        width_index: u64
+    )
+        crashes? Trap
+        requires width_index <= widths.length
+        terminates by widths.length - width_index {
+        transition width_index < widths.length {
+            true -> {
+                check_width(bufs, widths[width_index]);
+                check_widths(bufs, widths, width_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_width(
+        bufs: @mutable DenseTestBufs,
+        width: u64
+    )
+        crashes? Trap {
+        let word_count: u64 = |bitset|::bitset_word_count(width);
+        require_true(word_count <= 17u64 && width <= 1088u64);
+        transition word_count <= 17u64 && width <= 1088u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                require_true(word_count << 6u64 >= width && (word_count == 0u64 || (word_count << 6u64) - width < 64u64));
+
+                // Stale words prove that assignment overwrites the whole slice.
+                bufs.result_words[16] = 18446744073709551615u64;
+                require_true(|bitset|::bitset_assign_prefix(@mutable bufs.result_words[..], width));
+                require_true(|bitset|::bitset_count(@bufs.result_words[..]) == width);
+                let whole: |bitset|::BitExport = |bitset|::bitset_export(@bufs.result_words[..], @mutable bufs.exported[..]);
+                require_true(whole.complete && whole.written == width);
+                require_true(width == 0u64 || (bufs.exported[0] == 0u32 && (bufs.exported[width - 1u64] as u64) == width - 1u64));
+                require_true(!|bitset|::bitset_contains(@bufs.result_words[..], width));
+
+                require_true(|bitset|::bitset_assign_prefix(@mutable bufs.left_words[0..word_count], 0u64));
+                require_true(|bitset|::bitset_assign_prefix(@mutable bufs.right_words[0..word_count], 0u64));
+                fill_random(
+                    @mutable bufs.left_words[0..word_count],
+                    @mutable bufs.right_words[0..word_count],
+                    @mutable bufs.left_members[0..width],
+                    @mutable bufs.right_members[0..width],
+                    0u64,
+                    88172645463325252u64 ^ width
+                );
+                check_operation(bufs, word_count, width, 0u8);
+                check_operation(bufs, word_count, width, 1u8);
+                check_operation(bufs, word_count, width, 2u8);
+            }
+        }
+    }
+
+    machine fill_random(
+        left_words: @mutable [u64],
+        right_words: @mutable [u64],
+        left_members: @mutable [bool8],
+        right_members: @mutable [bool8],
+        id: u64,
+        seed: u64
+    )
+        crashes? Trap
+        requires left_members.length == right_members.length && id <= left_members.length
+        terminates by left_members.length - id {
+        transition id < left_members.length {
+            false -> {},
+            true -> {
+                let random: u64 = next_random(seed);
+                let in_left: bool8 = (random & 1u64) != 0u64;
+                let in_right: bool8 = (random & 6u64) == 0u64;
+                left_members[id] = in_left;
+                right_members[id] = in_right;
+                match in_left {
+                    true -> {
+                        require_true(|bitset|::bitset_insert(left_words, id).newly_inserted);
+                        let again: |bitset|::BitInsert = |bitset|::bitset_insert(left_words, id);
+                        require_true(again.ok && !again.newly_inserted);
+                    },
+                    false -> {}
+                };
+                match in_right {
+                    true -> {
+                        require_true(|bitset|::bitset_insert(right_words, id).newly_inserted);
+                    },
+                    false -> {}
+                };
+                fill_random(left_words, right_words, left_members, right_members, id + 1u64, random)
+            }
+        }
+    }
+
+    // Operation 0 is union, 1 intersection, 2 difference.
+    machine check_operation(
+        bufs: @mutable DenseTestBufs,
+        word_count: u64,
+        width: u64,
+        operation: u8
+    )
+        crashes? Trap
+        requires word_count <= 17u64 && width <= 1088u64 {
+        require_true(|bitset|::bitset_assign_prefix(@mutable bufs.result_words[0..word_count], 0u64));
+        _ = |bitset|::bitset_union_into(@mutable bufs.result_words[0..word_count], @bufs.left_words[0..word_count]);
+        let changed: bool8 = combine(@mutable bufs.result_words[0..word_count], @bufs.right_words[0..word_count], operation);
+        let before: u64 = |bitset|::bitset_count(@bufs.left_words[0..word_count]);
+        let after: u64 = |bitset|::bitset_count(@bufs.result_words[0..word_count]);
+        require_true(changed == (before != after));
+        require_true(!combine(@mutable bufs.result_words[0..word_count], @bufs.right_words[0..word_count], operation));
+        let expected: u64 = compare_members(
+            @bufs.result_words[0..word_count],
+            @bufs.left_members[0..width],
+            @bufs.right_members[0..width],
+            operation,
+            0u64,
+            0u64,
+            |bitset|::bitset_next(@bufs.result_words[0..word_count], 0u64)
+        );
+        require_true(expected == after);
+    }
+
+    machine combine(
+        target: @mutable [u64],
+        source: @[u64],
+        operation: u8
+    ) -> bool8
+        requires target.length == source.length {
+        match operation == 0u8 {
+            true -> |bitset|::bitset_union_into(target, source),
+            false ->
+                match operation == 1u8 {
+                    true -> |bitset|::bitset_intersect_into(target, source),
+                    false -> |bitset|::bitset_subtract_from(target, source)
+                }
+        }
+    }
+
+    machine compare_members(
+        words: @[u64],
+        left_members: @[bool8],
+        right_members: @[bool8],
+        operation: u8,
+        id: u64,
+        member_count: u64,
+        next_member: u64
+    ) -> u64
+        crashes? Trap
+        requires left_members.length == right_members.length && id <= left_members.length && member_count <= id
+        terminates by left_members.length - id {
+        transition id < left_members.length {
+            false -> {
+                require_true(next_member == |bitset|::BITSET_NONE);
+                member_count
+            },
+            true -> {
+                let expected: bool8 = match operation == 0u8 {
+                    true -> left_members[id] || right_members[id],
+                    false ->
+                        match operation == 1u8 {
+                            true -> left_members[id] && right_members[id],
+                            false -> left_members[id] && !right_members[id]
+                        }
+                };
+                require_true(|bitset|::bitset_contains(words, id) == expected);
+                require_true((next_member == id) == expected);
+                match expected {
+                    true ->
+                        compare_members(words, left_members, right_members, operation, id + 1u64, member_count + 1u64, |bitset|::bitset_next(words, id + 1u64)),
+                    false -> compare_members(words, left_members, right_members, operation, id + 1u64, member_count, next_member)
+                }
+            }
+        }
+    }
+}
+
+public machine test_bitset_refuses_ids_and_outputs_out_of_range(
+    bufs: @mutable DenseTestBufs
+)
+    satisfies DenseTests::run
+    crashes? Trap {
+    require_true(!|bitset|::bitset_assign_prefix(@mutable bufs.left_words[0..1], 65u64));
+    require_true(|bitset|::bitset_assign_prefix(@mutable bufs.left_words[0..2], 65u64));
+    require_true(!|bitset|::bitset_insert(@mutable bufs.left_words[0..2], 128u64).ok);
+    require_true(!|bitset|::bitset_insert(@mutable bufs.left_words[0..0], 0u64).ok);
+    require_true(!|bitset|::bitset_contains(@bufs.left_words[0..2], 18446744073709551615u64));
+    require_true(|bitset|::bitset_next(@bufs.left_words[0..2], 65u64) == |bitset|::BITSET_NONE);
+    require_true(|bitset|::bitset_next(@bufs.left_words[0..2], 64u64) == 64u64);
+    require_true(|bitset|::bitset_next(@bufs.left_words[0..0], 0u64) == |bitset|::BITSET_NONE);
+
+    |bitset|::bitset_remove(@mutable bufs.left_words[0..2], 64u64);
+    |bitset|::bitset_remove(@mutable bufs.left_words[0..2], 64u64);
+    |bitset|::bitset_remove(@mutable bufs.left_words[0..2], 500u64);
+    require_true(|bitset|::bitset_count(@bufs.left_words[0..2]) == 64u64);
+
+    let short: |bitset|::BitExport = |bitset|::bitset_export(@bufs.left_words[0..2], @mutable bufs.exported[0..63]);
+    require_true(!short.complete && short.written == 63u64);
+    let exact: |bitset|::BitExport = |bitset|::bitset_export(@bufs.left_words[0..2], @mutable bufs.exported[0..64]);
+    require_true(exact.complete && exact.written == 64u64);
+    let empty: |bitset|::BitExport = |bitset|::bitset_export(@bufs.left_words[0..0], @mutable bufs.exported[0..0]);
+    require_true(empty.complete && empty.written == 0u64);
+}
+
+public machine test_kind_buckets_are_stable_and_complete(
+    bufs: @mutable DenseTestBufs
+)
+    satisfies DenseTests::run
+    crashes? Trap {
+    fill_kinds(@mutable bufs.kinds[..], 0u64, 88172645463325252u64);
+    let result: |buckets|::BucketOutcome = |buckets|::bucket_indices_by_kind(@bufs.kinds[..], @mutable bufs.offsets[..], @mutable bufs.items[..]);
+    require_true(result.status == |buckets|::BUCKETS_OK && bufs.offsets[0] == 0u32 && bufs.offsets[256] == 1000u32);
+    check_rows(@bufs.kinds[..], @bufs.offsets[..], @bufs.items[..], 0u64);
+
+    // No records still produces a readable table of empty rows.
+    let empty: |buckets|::BucketOutcome = |buckets|::bucket_indices_by_kind(@bufs.kinds[0..0], @mutable bufs.offsets[0..3], @mutable bufs.items[0..0]);
+    require_true(empty.status == |buckets|::BUCKETS_OK && bufs.offsets[0] == 0u32 && bufs.offsets[1] == 0u32 && bufs.offsets[2] == 0u32);
+
+    let kinds: [u8; 3] = [1u8, 0u8, 2u8];
+    let unknown: |buckets|::BucketOutcome = |buckets|::bucket_indices_by_kind(@kinds[..], @mutable bufs.offsets[0..3], @mutable bufs.items[..]);
+    require_true(unknown.status == |buckets|::BUCKETS_ERR_ROW && unknown.input_index == 2u64);
+    require_true(|buckets|::bucket_indices_by_kind(@kinds[..], @mutable bufs.offsets[0..4], @mutable bufs.items[0..2]).status == |buckets|::BUCKETS_ERR_CAPACITY);
+    require_true(|buckets|::bucket_indices_by_kind(@kinds[..], @mutable bufs.offsets[0..0], @mutable bufs.items[..]).status == |buckets|::BUCKETS_ERR_CAPACITY);
+
+    machine fill_kinds(
+        kinds: @mutable [u8],
+        index: u64,
+        seed: u64
+    )
+        requires index <= kinds.length
+        terminates by kinds.length - index {
+        transition index < kinds.length {
+            false -> {},
+            true -> {
+                let random: u64 = next_random(seed);
+                kinds[index] = (random & 255u64) as u8;
+                fill_kinds(kinds, index + 1u64, random)
+            }
+        }
+    }
+
+    // Every item sits in its own kind's row, and rows ascend: with the full item
+    // count this admits exactly one arrangement.
+    machine check_rows(
+        kinds: @[u8],
+        offsets: @[u32],
+        items: @[u32],
+        position: u64
+    )
+        crashes? Trap
+        requires position <= items.length && offsets.length == 257u64
+        terminates by items.length - position {
+        transition position < items.length {
+            false -> {},
+            true -> {
+                let item: u64 = items[position] as u64;
+                match item < kinds.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let kind: u64 = kinds[item] as u64;
+                        require_true((offsets[kind] as u64) <= position && position < (offsets[kind + 1u64] as u64));
+                        require_true((offsets[kind] as u64) == position || position == 0u64 || (items[position - 1u64] as u64) < item);
+                        check_rows(kinds, offsets, items, position + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_edge_buckets_keep_input_order_and_duplicates(
+    bufs: @mutable DenseTestBufs
+)
+    satisfies DenseTests::run
+    crashes? Trap {
+    let sources: [u32; 5] = [3u32, 1u32, 3u32, 1u32, 3u32];
+    let targets: [u32; 5] = [30u32, 10u32, 31u32, 9u32, 30u32];
+    let result: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(@sources[..], @targets[..], @mutable bufs.offsets[0..6], @mutable bufs.items[..]);
+    require_true(result.status == |buckets|::BUCKETS_OK);
+    require_true(bufs.offsets[0] == 0u32 && bufs.offsets[1] == 0u32 && bufs.offsets[2] == 2u32);
+    require_true(bufs.offsets[3] == 2u32 && bufs.offsets[4] == 5u32 && bufs.offsets[5] == 5u32);
+    require_true(bufs.items[0] == 10u32 && bufs.items[1] == 9u32);
+    require_true(bufs.items[2] == 30u32 && bufs.items[3] == 31u32 && bufs.items[4] == 30u32);
+
+    let outside: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(@sources[..], @targets[..], @mutable bufs.offsets[0..4], @mutable bufs.items[..]);
+    require_true(outside.status == |buckets|::BUCKETS_ERR_ROW && outside.input_index == 0u64);
+    require_true(|buckets|::bucket_edges_by_source(@sources[..], @targets[..], @mutable bufs.offsets[0..6], @mutable bufs.items[0..4]).status == |buckets|::BUCKETS_ERR_CAPACITY);
+}
