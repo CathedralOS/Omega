@@ -342,48 +342,41 @@ public machine psi_opt_sel_decode(
         transition tag_index < tag_count {
             true -> {
                 let tag: u8 = encoded[PSI_OPT_HEADER_LEN + tag_index];
-                match !psi_opt_is_valid_tag(tag) {
-                    true -> PsiOptDecodeResult {
+                transition {
+                    !psi_opt_is_valid_tag(tag) ->
+                        PsiOptDecodeResult {
                             status: PSI_OPT_DEC_UNKNOWN_TAG,
                             detail_u32: 0u32,
                             detail_u8: tag,
                             selections: psi_opt_sel_empty()
                         },
-                    false ->
-                        match tag == previous_tag {
-                            true -> PsiOptDecodeResult {
-                                    status: PSI_OPT_DEC_DUPLICATE,
-                                    detail_u32: 0u32,
-                                    detail_u8: tag,
-                                    selections: psi_opt_sel_empty()
-                                },
-                            false ->
-                                match tag < previous_tag {
-                                    true ->
-                                        PsiOptDecodeResult {
-                                            status: PSI_OPT_DEC_NON_CANONICAL_ORDER,
-                                            detail_u32: 0u32,
-                                            detail_u8: tag,
-                                            selections: psi_opt_sel_empty()
-                                        },
-                                    false ->
-                                        match tag_index < PSI_OPT_COUNT {
-                                            true -> {
-                                                sel.mask = sel.mask | psi_opt_bit(tag);
-                                                sel.selected[tag_index] = tag;
-                                                sel.len = (tag_index + 1u64) as u8;
-                                                decode_tags(encoded, tag_count, sel, tag_index + 1u64, tag)
-                                            },
-                                            false ->
-                                                PsiOptDecodeResult {
-                                                    status: PSI_OPT_DEC_UNKNOWN_TAG,
-                                                    detail_u32: 0u32,
-                                                    detail_u8: tag,
-                                                    selections: psi_opt_sel_empty()
-                                                }
-                                        }
-                                }
-                        }
+                    tag == previous_tag ->
+                        PsiOptDecodeResult {
+                            status: PSI_OPT_DEC_DUPLICATE,
+                            detail_u32: 0u32,
+                            detail_u8: tag,
+                            selections: psi_opt_sel_empty()
+                        },
+                    tag < previous_tag ->
+                        PsiOptDecodeResult {
+                            status: PSI_OPT_DEC_NON_CANONICAL_ORDER,
+                            detail_u32: 0u32,
+                            detail_u8: tag,
+                            selections: psi_opt_sel_empty()
+                        },
+                    tag_index >= PSI_OPT_COUNT ->
+                        PsiOptDecodeResult {
+                            status: PSI_OPT_DEC_UNKNOWN_TAG,
+                            detail_u32: 0u32,
+                            detail_u8: tag,
+                            selections: psi_opt_sel_empty()
+                        },
+                    _ -> {
+                        sel.mask = sel.mask | psi_opt_bit(tag);
+                        sel.selected[tag_index] = tag;
+                        sel.len = (tag_index + 1u64) as u8;
+                        decode_tags(encoded, tag_count, sel, tag_index + 1u64, tag)
+                    }
                 }
             },
             false ->

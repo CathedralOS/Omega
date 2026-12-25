@@ -364,17 +364,11 @@ public machine order_selected_provider_roots(
                             false -> false,
                             true -> {
                                 let value: u32 = reqs[mid];
-                                match value == target {
-                                    true -> true,
-                                    false ->
-                                        match value < target {
-                                            true ->
-                                                match remaining >= 1u64 {
-                                                    false -> false,
-                                                    true -> req_contains_sorted(reqs, target, mid + 1u64, remaining - 1u64)
-                                                },
-                                            false -> req_contains_sorted(reqs, target, lo, half)
-                                        }
+                                transition {
+                                    value == target -> true,
+                                    value < target && remaining >= 1u64 -> req_contains_sorted(reqs, target, mid + 1u64, remaining - 1u64),
+                                    value < target -> false,
+                                    _ -> req_contains_sorted(reqs, target, lo, half)
                                 }
                             }
                         }
