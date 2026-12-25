@@ -4887,12 +4887,12 @@ machine seed_caller_and_callee_header(
         scalar_param_count: callee_param_count as u64,
         structural_param_count: 0u64
     };
-    bufs.ab_arguments[0u64] = 0u32;
-    bufs.ab_arguments[1u64] = 1u32;
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_arguments[1u64] = 2u32;
     bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 1u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 2u64,
@@ -4901,7 +4901,7 @@ machine seed_caller_and_callee_header(
     };
     bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -4918,6 +4918,9 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
 
     // Positive 1: pure scalar/view offset helper inlines to zero SEL_OP_CALL_DIRECT.
     seed_caller_and_callee_header(bufs, 2u32, 1u32);
+    // Reverse the operands so an unsubstituted parameter cannot pass by coincidence.
+    bufs.ab_arguments[0u64] = 2u32;
+    bufs.ab_arguments[1u64] = 1u32;
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
         psi_operation: 10u64,
@@ -4926,16 +4929,16 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 2u64,
-        left_value_id: 0u64,
-        right_value_id: 1u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -4963,6 +4966,8 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     ) == |selected_ir|::SELECT_OK);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_ADD_RR, 0u64, 0u64) == 1u64);
+    require_ok(bufs.si_instructions[0u64].source_left_vreg == 2u16);
+    require_ok(bufs.si_instructions[0u64].source_right_vreg == 1u16);
 
     // Negative 3: with OPT_SELECTED_ACYCLIC_CALL_INLINING off, the exact same call stays outlined.
     require_ok(|stage01|::select_range(
@@ -4994,7 +4999,7 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
         psi_operation: 42u64,
-        result_value_id: 1u64,
+        result_value_id: 2u64,
         local_storage_bytes: 16u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -5003,8 +5008,8 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
         psi_operation: 43u64,
-        left_value_id: 1u64,
-        right_value_id: 0u64,
+        left_value_id: 2u64,
+        right_value_id: 1u64,
         storage_byte_offset: 0u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
@@ -5014,8 +5019,8 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     bufs.ab_operations[3u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         psi_operation: 44u64,
-        result_value_id: 2u64,
-        left_value_id: 1u64,
+        result_value_id: 3u64,
+        left_value_id: 2u64,
         storage_byte_offset: 0u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -5024,7 +5029,7 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     };
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -5084,7 +5089,7 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
         psi_operation: 99u64,
-        result_value_id: 0u64,
+        result_value_id: 1u64,
         local_storage_bytes: 16u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -5092,7 +5097,7 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     };
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 0u32,
+        value_id: 1u32,
         return_kind: 1u8,
         ..
     };
@@ -5125,7 +5130,7 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
         psi_operation: 105u64,
-        result_value_id: 1u64,
+        result_value_id: 2u64,
         call_target_id: 777u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -5133,7 +5138,7 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
     };
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 1u32,
+        value_id: 2u32,
         return_kind: 1u8,
         ..
     };
@@ -5251,14 +5256,14 @@ public machine test_nested_inline_and_element_view_twins(
     seed_chain_fn(bufs, 0u64, 1u64, 1u32, 0u32, 2u32, 0u32, 1u32);
     seed_chain_fn(bufs, 1u64, 2u64, 2u32, 2u32, 2u32, 1u32, 1u32);
     seed_chain_fn(bufs, 2u64, 3u64, 3u32, 4u32, 2u32, 2u32, 1u32);
-    bufs.ab_arguments[0u64] = 0u32;
-    bufs.ab_arguments[1u64] = 1u32;
-    bufs.ab_arguments[2u64] = 0u32;
-    bufs.ab_arguments[3u64] = 1u32;
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_arguments[1u64] = 2u32;
+    bufs.ab_arguments[2u64] = 1u32;
+    bufs.ab_arguments[3u64] = 2u32;
     bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 1u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 2u64,
@@ -5268,7 +5273,7 @@ public machine test_nested_inline_and_element_view_twins(
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 2u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 3u64,
@@ -5283,28 +5288,28 @@ public machine test_nested_inline_and_element_view_twins(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 2u64,
-        left_value_id: 0u64,
-        right_value_id: 1u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
     bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -5340,12 +5345,12 @@ public machine test_nested_inline_and_element_view_twins(
     bufs.abstract_program.arguments.count = 6u64;
     seed_u64_types(bufs, 8u64);
     seed_chain_fn(bufs, 3u64, 4u64, 4u32, 6u32, 2u32, 3u32, 1u32);
-    bufs.ab_arguments[4u64] = 0u32;
-    bufs.ab_arguments[5u64] = 1u32;
+    bufs.ab_arguments[4u64] = 1u32;
+    bufs.ab_arguments[5u64] = 2u32;
     bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 3u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 4u64,
@@ -5360,16 +5365,16 @@ public machine test_nested_inline_and_element_view_twins(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 2u64,
-        left_value_id: 0u64,
-        right_value_id: 1u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
     bufs.ab_terminators[3u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -5405,12 +5410,12 @@ public machine test_nested_inline_and_element_view_twins(
     bufs.abstract_program.arguments.count = 8u64;
     seed_u64_types(bufs, 10u64);
     seed_chain_fn(bufs, 4u64, 5u64, 5u32, 8u32, 2u32, 4u32, 1u32);
-    bufs.ab_arguments[6u64] = 0u32;
-    bufs.ab_arguments[7u64] = 1u32;
+    bufs.ab_arguments[6u64] = 1u32;
+    bufs.ab_arguments[7u64] = 2u32;
     bufs.ab_operations[3u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 4u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 5u64,
@@ -5425,16 +5430,16 @@ public machine test_nested_inline_and_element_view_twins(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 2u64,
-        left_value_id: 0u64,
-        right_value_id: 1u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
     bufs.ab_terminators[4u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -5470,12 +5475,12 @@ public machine test_nested_inline_and_element_view_twins(
     bufs.abstract_program.arguments.count = 10u64;
     seed_u64_types(bufs, 12u64);
     seed_chain_fn(bufs, 5u64, 6u64, 6u32, 10u32, 2u32, 5u32, 1u32);
-    bufs.ab_arguments[8u64] = 0u32;
-    bufs.ab_arguments[9u64] = 1u32;
+    bufs.ab_arguments[8u64] = 1u32;
+    bufs.ab_arguments[9u64] = 2u32;
     bufs.ab_operations[4u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 5u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 6u64,
@@ -5490,16 +5495,16 @@ public machine test_nested_inline_and_element_view_twins(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 2u64,
-        left_value_id: 0u64,
-        right_value_id: 1u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
     bufs.ab_terminators[5u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -5534,7 +5539,7 @@ public machine test_nested_inline_and_element_view_twins(
     bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 3u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 2u64,
@@ -5596,19 +5601,19 @@ public machine test_element_view_return_twins(
     bufs.ab_functions[0u64].signature.result_fields = |abstract_ir|::scalar_type_span(6u32, 2u32);
     bufs.ab_functions[1u64].signature.result_fields = |abstract_ir|::scalar_type_span(6u32, 2u32);
     bufs.ab_functions[2u64].signature.result_fields = |abstract_ir|::scalar_type_span(6u32, 2u32);
-    bufs.ab_arguments[0u64] = 0u32;
-    bufs.ab_arguments[1u64] = 1u32;
-    bufs.ab_arguments[2u64] = 0u32;
-    bufs.ab_arguments[3u64] = 1u32;
-    // returned_fields for outer (indices 4,5) -> vregs 2,3; inner (indices 6,7) -> vregs 0,1.
-    bufs.ab_arguments[4u64] = 2u32;
-    bufs.ab_arguments[5u64] = 3u32;
-    bufs.ab_arguments[6u64] = 0u32;
-    bufs.ab_arguments[7u64] = 1u32;
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_arguments[1u64] = 2u32;
+    bufs.ab_arguments[2u64] = 1u32;
+    bufs.ab_arguments[3u64] = 2u32;
+    // returned_fields for outer (indices 4,5) -> vregs 3,4 and inner (indices 6,7) -> vregs 1,2.
+    bufs.ab_arguments[4u64] = 3u32;
+    bufs.ab_arguments[5u64] = 4u32;
+    bufs.ab_arguments[6u64] = 1u32;
+    bufs.ab_arguments[7u64] = 2u32;
     bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 1u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_field_count: 2u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -5619,7 +5624,7 @@ public machine test_element_view_return_twins(
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 2u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_field_count: 2u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -5630,15 +5635,15 @@ public machine test_element_view_return_twins(
     bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
         psi_operation: 3u64,
-        result_value_id: 2u64,
-        left_value_id: 0u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
     bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -5682,14 +5687,14 @@ public machine test_element_view_return_twins(
     bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
         psi_operation: 77u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         local_storage_bytes: 16u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    bufs.ab_arguments[6u64] = 2u32;
-    bufs.ab_arguments[7u64] = 1u32;
+    bufs.ab_arguments[6u64] = 3u32;
+    bufs.ab_arguments[7u64] = 2u32;
     require_ok(|stage01|::select_range(
         @bufs.abstract_program,
         @bufs.ab_functions[..],
@@ -5716,7 +5721,7 @@ public machine test_element_view_return_twins(
 
     // (g) Unresolved origin (psi_operation == 0 on ADMIT_OP_FRAME_ADDRESS inside inner callee) stays outlined.
     bufs.ab_operations[2u64].psi_operation = 0u64;
-    bufs.ab_arguments[6u64] = 0u32;
+    bufs.ab_arguments[6u64] = 1u32;
     require_ok(|stage01|::select_range(
         @bufs.abstract_program,
         @bufs.ab_functions[..],
@@ -5995,30 +6000,30 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     seed_block_entry(bufs, 8u64, 40u32, 13u32, 3u32, 1u64);
 
     // Arguments & returned_fields
-    // [0..2]: caller -> store_member(0, 1)
-    bufs.ab_arguments[0u64] = 0u32;
-    bufs.ab_arguments[1u64] = 1u32;
-    // [2..5]: store_member -> expr_member_expressions_set(table=0, slot=2, value=1)
-    bufs.ab_arguments[2u64] = 0u32;
-    bufs.ab_arguments[3u64] = 2u32;
-    bufs.ab_arguments[4u64] = 1u32;
-    // [5..6]: expr_member_expressions_set -> dyn::as_mut_slice(table=0)
-    bufs.ab_arguments[5u64] = 0u32;
-    // [6..7]: dyn::as_mut_slice -> pages::as_mut_slice(run=0)
-    bufs.ab_arguments[6u64] = 0u32;
-    // [7..9]: dyn::as_mut_slice returned_fields (full_ptr=2, active_len=1)
-    bufs.ab_arguments[7u64] = 2u32;
-    bufs.ab_arguments[8u64] = 1u32;
-    // [9..11]: pages::as_mut_slice returned_fields (base=1, count=2)
-    bufs.ab_arguments[9u64] = 1u32;
-    bufs.ab_arguments[10u64] = 2u32;
+    // [0..2]: caller -> store_member(1, 2)
+    bufs.ab_arguments[0u64] = 1u32;
+    bufs.ab_arguments[1u64] = 2u32;
+    // [2..5]: store_member -> expr_member_expressions_set(table=1, slot=3, value=2)
+    bufs.ab_arguments[2u64] = 1u32;
+    bufs.ab_arguments[3u64] = 3u32;
+    bufs.ab_arguments[4u64] = 2u32;
+    // [5..6]: expr_member_expressions_set -> dyn::as_mut_slice(table=1)
+    bufs.ab_arguments[5u64] = 1u32;
+    // [6..7]: dyn::as_mut_slice -> pages::as_mut_slice(run=1)
+    bufs.ab_arguments[6u64] = 1u32;
+    // [7..9]: dyn::as_mut_slice returned_fields (full_ptr=3, active_len=2)
+    bufs.ab_arguments[7u64] = 3u32;
+    bufs.ab_arguments[8u64] = 2u32;
+    // [9..11]: pages::as_mut_slice returned_fields (base=2, count=3)
+    bufs.ab_arguments[9u64] = 2u32;
+    bufs.ab_arguments[10u64] = 3u32;
 
     // Ops
-    // Block 0 (caller): CALL store_member(0, 1) -> 2
+    // Block 0 (caller): CALL store_member(1, 2) -> 3
     bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 1u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 2u64,
@@ -6029,8 +6034,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         psi_operation: 11u64,
-        result_value_id: 2u64,
-        left_value_id: 0u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
         storage_byte_offset: 0u32,
         storage_access_bytes: 4u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
@@ -6040,8 +6045,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         psi_operation: 12u64,
-        result_value_id: 3u64,
-        left_value_id: 0u64,
+        result_value_id: 4u64,
+        left_value_id: 1u64,
         storage_byte_offset: 8u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6056,9 +6061,9 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
             left_type: |abstract_ir|::SCALAR_TYPE_U64,
             right_type: |abstract_ir|::SCALAR_TYPE_U64
         },
-        result_value_id: 4u64,
-        left_value_id: 2u64,
-        right_value_id: 3u64,
+        result_value_id: 5u64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
@@ -6067,7 +6072,7 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[4u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 14u64,
-        result_value_id: 5u64,
+        result_value_id: 6u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 3u64,
@@ -6082,8 +6087,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 6u64,
-        left_value_id: 2u64,
+        result_value_id: 7u64,
+        left_value_id: 3u64,
         has_immediate: true,
         immediate_magnitude: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6093,8 +6098,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[6u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
         psi_operation: 16u64,
-        left_value_id: 0u64,
-        right_value_id: 6u64,
+        left_value_id: 1u64,
+        right_value_id: 7u64,
         storage_byte_offset: 0u32,
         storage_access_bytes: 4u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
@@ -6105,18 +6110,18 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[7u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         psi_operation: 17u64,
-        result_value_id: 7u64,
+        result_value_id: 8u64,
         has_immediate: true,
         immediate_magnitude: 4294967295u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    // Block 4 (expr_member_expressions_set B0): CALL dyn::as_mut_slice -> (3, 4), COMPARE slot(1) < len(4)
+    // Block 4 (expr_member_expressions_set B0): CALL dyn::as_mut_slice -> (4, 5), COMPARE slot(2) < len(5)
     bufs.ab_operations[8u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 21u64,
-        result_value_id: 3u64,
+        result_value_id: 4u64,
         result_field_count: 2u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -6132,9 +6137,9 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
             left_type: |abstract_ir|::SCALAR_TYPE_U64,
             right_type: |abstract_ir|::SCALAR_TYPE_U64
         },
-        result_value_id: 5u64,
-        left_value_id: 1u64,
-        right_value_id: 4u64,
+        result_value_id: 6u64,
+        left_value_id: 2u64,
+        right_value_id: 5u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
@@ -6143,20 +6148,20 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[10u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
         psi_operation: 23u64,
-        left_value_id: 3u64,
-        right_value_id: 2u64,
+        left_value_id: 4u64,
+        right_value_id: 3u64,
         storage_byte_offset: 0u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    // Block 7 (dyn::as_mut_slice): load active_length, CALL pages::as_mut_slice -> (2, 3)
+    // Block 7 (dyn::as_mut_slice): load active_length, CALL pages::as_mut_slice -> (3, 4)
     bufs.ab_operations[11u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         psi_operation: 31u64,
-        result_value_id: 1u64,
-        left_value_id: 0u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
         storage_byte_offset: 24u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6166,7 +6171,7 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[12u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 32u64,
-        result_value_id: 2u64,
+        result_value_id: 3u64,
         result_field_count: 2u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -6178,8 +6183,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[13u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         psi_operation: 41u64,
-        result_value_id: 1u64,
-        left_value_id: 0u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
         storage_byte_offset: 0u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6189,8 +6194,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[14u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         psi_operation: 42u64,
-        result_value_id: 2u64,
-        left_value_id: 0u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
         storage_byte_offset: 8u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6200,8 +6205,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     bufs.ab_operations[15u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
         psi_operation: 43u64,
-        result_value_id: 3u64,
-        left_value_id: 0u64,
+        result_value_id: 4u64,
+        left_value_id: 1u64,
         storage_byte_offset: 16u32,
         storage_access_bytes: 8u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6212,32 +6217,32 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     // Terminators
     bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
-        value_id: 4u32,
+        value_id: 5u32,
         true_target_block: 11u64,
         false_target_block: 12u64,
         ..
     };
     bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_terminators[3u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 7u32,
+        value_id: 8u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_terminators[4u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
-        value_id: 5u32,
+        value_id: 6u32,
         true_target_block: 21u64,
         false_target_block: 22u64,
         ..
@@ -6324,14 +6329,14 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
     // Restore B1 return; Negative 2: ADMIT_OP_FRAME_ADDRESS in guard callee returning value fails closed.
     bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_operations[7u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
         psi_operation: 99u64,
-        result_value_id: 7u64,
+        result_value_id: 8u64,
         local_storage_bytes: 16u32,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -6396,9 +6401,9 @@ public machine test_inline_alias_conflict_fails_closed(
     crashes? Trap {
     let inline_on: |selections|::OptimizationSelections = all_opt_selections();
 
-    // Twin A (single-block): dest_vreg == caller arg (CALL add_one(v0) -> v0).
-    // Direct return elision MUST fail closed so ADD does not clobber arg v0;
-    // ADD reads v0 and writes to a distinct scratch vreg, followed by 1 COPY_I64 -> v0.
+    // Twin A (single-block): dest_vreg == caller arg (CALL add_one(v1) -> v1).
+    // Direct return elision MUST fail closed so ADD does not clobber arg v1;
+    // ADD reads v1 and writes to a distinct scratch vreg, followed by 1 COPY_I64 -> v1.
     bufs.abstract_program = |abstract_ir|::AbstractOperationProgram { .. };
     bufs.abstract_program.admitted = true;
     bufs.abstract_program.refusal_code = |abstract_ir|::ADMIT_OK;
@@ -6416,11 +6421,11 @@ public machine test_inline_alias_conflict_fails_closed(
     seed_fn_range(bufs, 1u64, 2u64, 10u32, 1u32, 1u32, 1u32, 1u32, 1u8, |abstract_ir|::SCALAR_TYPE_U64);
     seed_block_entry(bufs, 0u64, 1u32, 0u32, 1u32, 1u64);
     seed_block_entry(bufs, 1u64, 10u32, 1u32, 1u32, 1u64);
-    bufs.ab_arguments[0u64] = 0u32;
+    bufs.ab_arguments[0u64] = 1u32;
     bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
         psi_operation: 1u64,
-        result_value_id: 0u64,
+        result_value_id: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 2u64,
@@ -6435,8 +6440,8 @@ public machine test_inline_alias_conflict_fails_closed(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 1u64,
-        left_value_id: 0u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
         has_immediate: true,
         immediate_magnitude: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6445,13 +6450,13 @@ public machine test_inline_alias_conflict_fails_closed(
     };
     bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 0u32,
+        value_id: 1u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 1u32,
+        value_id: 2u32,
         return_kind: 1u8,
         ..
     };
@@ -6480,27 +6485,27 @@ public machine test_inline_alias_conflict_fails_closed(
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
     require_ok(bufs.selected_program.instruction_count == 2u64);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_COPY_I64, 0u64, 0u64) == 1u64);
-    require_ok(bufs.si_instructions[0u64].source_left_vreg == 0u16);
-    require_ok(bufs.si_instructions[0u64].destination_vreg != 0u16);
+    require_ok(bufs.si_instructions[0u64].source_left_vreg == 1u16);
+    require_ok(bufs.si_instructions[0u64].destination_vreg != 1u16);
     require_ok(bufs.si_instructions[1u64].opcode == |selected_ir|::SEL_OP_COPY_I64);
     require_ok(bufs.si_instructions[1u64].source_left_vreg == bufs.si_instructions[0u64].destination_vreg);
-    require_ok(bufs.si_instructions[1u64].destination_vreg == 0u16);
+    require_ok(bufs.si_instructions[1u64].destination_vreg == 1u16);
 
-    // Twin B (single-block): callee overwrites param slot 0 (`CONST 42 -> 0; RETURN 0`).
+    // Twin B (single-block): callee overwrites the first parameter (`CONST 42 -> 1; RETURN 1`).
     // Arg substitution MUST fail closed (emits arg copy into callee scratch frame).
-    bufs.ab_operations[0u64].result_value_id = 2u64;
+    bufs.ab_operations[0u64].result_value_id = 3u64;
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         psi_operation: 3u64,
-        result_value_id: 0u64,
+        result_value_id: 1u64,
         has_immediate: true,
         immediate_magnitude: 42u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    bufs.ab_terminators[0u64].value_id = 2u32;
-    bufs.ab_terminators[1u64].value_id = 0u32;
+    bufs.ab_terminators[0u64].value_id = 3u32;
+    bufs.ab_terminators[1u64].value_id = 1u32;
     require_ok(|stage01|::select_range(
         @bufs.abstract_program,
         @bufs.ab_functions[..],
@@ -6525,17 +6530,17 @@ public machine test_inline_alias_conflict_fails_closed(
     ) == |selected_ir|::SELECT_OK);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_CALL_DIRECT, 0u64, 0u64) == 0u64);
     require_ok(count_selected_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_COPY_I64, 0u64, 0u64) == 2u64);
-    require_ok(bufs.si_instructions[1u64].destination_vreg != 0u16);
+    require_ok(bufs.si_instructions[1u64].destination_vreg != 1u16);
 
-    // Twin C (guard-branch): dest_vreg == caller arg (CALL guard_fn(v0) -> v0).
-    // Direct return elision MUST fail closed so v0 is not clobbered before B0/B1 read it.
+    // Twin C (guard-branch): dest_vreg == caller arg (CALL guard_fn(v1) -> v1).
+    // Direct return elision MUST fail closed so v1 is not clobbered before B0/B1 read it.
     bufs.abstract_program.block_count = 4u64;
     bufs.abstract_program.operation_count = 4u64;
     seed_fn_range(bufs, 1u64, 2u64, 10u32, 1u32, 3u32, 1u32, 1u32, 1u8, |abstract_ir|::SCALAR_TYPE_U64);
     seed_block_entry(bufs, 1u64, 10u32, 1u32, 1u32, 1u64);
     seed_block_entry(bufs, 2u64, 11u32, 2u32, 1u32, 0u64);
     seed_block_entry(bufs, 3u64, 12u32, 3u32, 1u32, 0u64);
-    bufs.ab_operations[0u64].result_value_id = 0u64;
+    bufs.ab_operations[0u64].result_value_id = 1u64;
     bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
         psi_operation: 11u64,
@@ -6544,8 +6549,8 @@ public machine test_inline_alias_conflict_fails_closed(
             left_type: |abstract_ir|::SCALAR_TYPE_U64,
             right_type: |abstract_ir|::SCALAR_TYPE_U64
         },
-        result_value_id: 1u64,
-        left_value_id: 0u64,
+        result_value_id: 2u64,
+        left_value_id: 1u64,
         has_immediate: true,
         immediate_magnitude: 10u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
@@ -6560,8 +6565,8 @@ public machine test_inline_alias_conflict_fails_closed(
             operator: |integer|::OP_ADD,
             obligation: 0u64
         },
-        result_value_id: 2u64,
-        left_value_id: 0u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
         has_immediate: true,
         immediate_magnitude: 1u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
@@ -6571,30 +6576,30 @@ public machine test_inline_alias_conflict_fails_closed(
     bufs.ab_operations[3u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
         psi_operation: 13u64,
-        result_value_id: 3u64,
+        result_value_id: 4u64,
         has_immediate: true,
         immediate_magnitude: 99u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
     };
-    bufs.ab_terminators[0u64].value_id = 0u32;
+    bufs.ab_terminators[0u64].value_id = 1u32;
     bufs.ab_terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
-        value_id: 1u32,
+        value_id: 2u32,
         true_target_block: 11u64,
         false_target_block: 12u64,
         ..
     };
     bufs.ab_terminators[2u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u32,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
     bufs.ab_terminators[3u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 3u32,
+        value_id: 4u32,
         return_kind: 1u8,
         ..
     };

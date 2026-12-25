@@ -19,6 +19,15 @@ public const MAX_GUARD_BRANCH_BLOCKS: u64 = 4u64;
 public const MAX_SUBSTITUTED_ARGS: u64 = 4u64;
 const VALIDATION_STEP_BUDGET: u64 = 4096u64;
 
+// Parameter registers are numbered 1..count by dense_values and allocation.
+// Argument spans in the caller are zero-based array offsets.
+public machine is_parameter(
+    id: u64,
+    count: u64
+) -> bool8 {
+    id != 0u64 && id <= count
+}
+
 public data ResolvedArgs [copy] {
     count: u64;
     a0: u64;
@@ -646,8 +655,8 @@ machine plan_frame_with_ops(
             };
             let can_sub_args: bool8 = arg_count <= MAX_SUBSTITUTED_ARGS && !ops_overwrite_any_arg(operations, ops_start, ops_end, arg_count);
             let can_dir_ret: bool8 = match is_view_ret {
-                true -> ret_f0 >= arg_count && ret_f1 >= arg_count && ret_f0 != ret_f1,
-                false -> has_ret && ret_id >= arg_count
+                true -> ret_f0 > arg_count && ret_f1 > arg_count && ret_f0 != ret_f1,
+                false -> has_ret && ret_id > arg_count
             };
             transition max_vreg < max_tracked_vregs && ret_bounds_ok && highest_vreg < limit && span <= limit - highest_vreg {
                 false -> skipped_plan(),
@@ -1192,8 +1201,8 @@ machine ops_overwrite_any_arg(
         true -> {
             let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
             let writes: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD;
-            let hits_0: bool8 = writes && op.result_value_id < arg_count;
-            let hits_1: bool8 = writes && op.result_field_count == 2u32 && op.result_value_id +| 1u64 < arg_count;
+            let hits_0: bool8 = writes && is_parameter(op.result_value_id, arg_count);
+            let hits_1: bool8 = writes && op.result_field_count == 2u32 && is_parameter(op.result_value_id +| 1u64, arg_count);
             match hits_0 || hits_1 {
                 true -> true,
                 false -> ops_overwrite_any_arg(operations, cursor + 1u64, end, arg_count)
@@ -1367,7 +1376,7 @@ machine compute_guard_return_summary(
                 false ->
                     match raw.count == 1u8 {
                         true -> GuardReturnSummary {
-                                ok: raw.ret_0 >= arg_count,
+                                ok: raw.ret_0 > arg_count,
                                 count: 1u8,
                                 ret_0: raw.ret_0,
                                 ret_1: 0u64,
@@ -1375,7 +1384,7 @@ machine compute_guard_return_summary(
                                 blk_1: 0u64
                             },
                         false -> {
-                            let safe_pair: bool8 = raw.ret_0 >= arg_count && raw.ret_1 >= arg_count && raw.ret_0 != raw.ret_1 && !guard_block_touches_vreg(
+                            let safe_pair: bool8 = raw.ret_0 > arg_count && raw.ret_1 > arg_count && raw.ret_0 != raw.ret_1 && !guard_block_touches_vreg(
                                 blocks,
                                 operations,
                                 arg_values,

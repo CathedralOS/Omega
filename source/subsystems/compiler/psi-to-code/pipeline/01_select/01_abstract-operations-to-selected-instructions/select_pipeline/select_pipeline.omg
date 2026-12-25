@@ -3741,19 +3741,13 @@ machine resolve_frame_vreg(
     args: @|acyclic_inline|::ResolvedArgs,
     ret: @|acyclic_inline|::DirectReturnTarget
 ) -> u64 {
-    transition raw_id < args.count {
+    transition |acyclic_inline|::is_parameter(raw_id, args.count) {
         true ->
-            match raw_id == 0u64 {
-                true -> args.a0,
-                false ->
-                    match raw_id == 1u64 {
-                        true -> args.a1,
-                        false ->
-                            match raw_id == 2u64 {
-                                true -> args.a2,
-                                false -> args.a3
-                            }
-                    }
+            match {
+                raw_id == 1u64 -> args.a0,
+                raw_id == 2u64 -> args.a1,
+                raw_id == 3u64 -> args.a2,
+                _ -> args.a3
             },
         false ->
             match ret.mode >= 1u8 && raw_id == ret.ret_0 {
@@ -4104,7 +4098,7 @@ machine emit_copy_args_to_frame(
                 false -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                 true -> {
                     let src_vreg: u64 = resolve_frame_vreg(arg_values[arg_start + arg_index] as u64, src_base, src_args, src_ret);
-                    let dst_vreg: u64 = dst_base +| arg_index;
+                    let dst_vreg: u64 = dst_base +| arg_index +| 1u64;
                     let status: u32 = emit_copy_vreg(
                         target_arch,
                         entry,
