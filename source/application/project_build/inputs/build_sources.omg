@@ -86,6 +86,89 @@ public data Workspace {
     entry_binding: |resolver|::ResolvedPage;
 }
 
+// Pre-parsed static installed Build prelude pages (source IDs 1..=28, plus
+// optional `{omega}/build/dependency.omg` at source ID 29 when used). Held for
+// one Build invocation so repeated child Builds skip re-lexing and re-parsing
+// the immutable toolchain prelude.
+public data BuildPreludeBlock [linear] {
+    block: |packed|::Block;
+    prelude_ready: bool8;
+    dependency_ready: bool8;
+}
+
+public data BuildPreludeOutcome {
+    case Ok(prelude: BuildPreludeBlock);
+    case Failed;
+}
+
+public machine allocate_build_prelude(
+) -> BuildPreludeOutcome
+    reaches |vm|::OsPageMemory {
+    transition |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> BuildPreludeOutcome::Failed,
+        |packed|::BlockCreateOutcome::Ok { block } ->
+            BuildPreludeOutcome::Ok {
+                prelude: BuildPreludeBlock {
+                    block: move block,
+                    prelude_ready: false,
+                    dependency_ready: false
+                }
+            }
+    }
+}
+
+public machine release_build_prelude(
+    prelude: BuildPreludeBlock
+)
+    reaches |vm|::OsPageMemory {
+    let { block, prelude_ready as _, dependency_ready as _ } = move prelude;
+    |packed|::block_release(move block);
+}
+
+public data PrepareResult [copy] {
+    case Ready(count: u64, use_prelude: bool8);
+    case Refused(result: |batch|::BatchResult);
+}
+
+const DEPENDENCY_OPTIONAL_SLOT: u64 = 1u64;
+
+machine update_prelude_source_files(
+    block: @mutable |packed|::Block,
+    files: @[|custody|::SourceFile],
+    slot: u64,
+    count: u64
+)
+    requires slot <= count
+    terminates by count - slot {
+    transition slot < count && slot + 1u64 < files.length {
+        false -> {},
+        true -> {
+            |packed|::set_source_file(block, slot, files[slot + 1u64]);
+            update_prelude_source_files(block, files, slot + 1u64, count)
+        }
+    }
+}
+
+machine copy_prelude_into(
+    source_block: @|packed|::Block,
+    destination: @mutable |packed|::Block,
+    files: @[|custody|::SourceFile],
+    scratch: @mutable |page_slabs|::Scratch,
+    slot: u64,
+    count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires slot <= count
+    terminates by count - slot {
+    transition {
+        slot == count -> true,
+        slot + 1u64 >= files.length -> false,
+        !|packed|::read(|packed|::view(source_block), slot, @mutable scratch.parsed) -> false,
+        !|packed|::append(destination, slot, files[slot + 1u64], @scratch.parsed) -> false,
+        _ -> copy_prelude_into(source_block, destination, files, scratch, slot + 1u64, count)
+    }
+}
+
 machine copy_into(
     destination: @mutable [u8],
     source: @[u8],
@@ -430,6 +513,55 @@ public machine admit_pages(
                 !(parsed in |batch|::BatchResult::Complete) -> parsed,
                 start > end || !scan_pages(origin, workspace, additional, scratch, product_pool, start, end) -> |batch|::BatchResult::InvalidSource,
                 _ -> parsed
+            }
+        }
+    }
+}
+
+machine admit_pages_with_prelude(
+    origin: Origin,
+    workspace: @mutable Workspace,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @[u8],
+    prelude: @BuildPreludeBlock,
+    cursor: u64,
+    limit: u64,
+    first: u64,
+    end: u64
+) -> |batch|::BatchResult
+    reaches |vm|::OsPageMemory
+    requires cursor <= limit
+    crashes? Trap {
+    let prelude_end: u64 = 1u64 + |prelude|::PRELUDE_UNIT_COUNT;
+    transition {
+        limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
+        workspace.captured.product && !|prelude|::install_product_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) ->
+            |batch|::BatchResult::InvalidSource,
+        !workspace.captured.product && !|prelude|::install_locals(@workspace.captured.files[..limit], @mutable workspace.files[..], cursor) ->
+            |batch|::BatchResult::InvalidSource,
+        _ -> {
+            let used: u64 = workspace.captured.used;
+            let reuse_prelude: bool8 = !workspace.captured.product && first == 1u64 && end >= prelude_end && prelude.prelude_ready;
+            let parsed: |batch|::BatchResult = match reuse_prelude {
+                true -> {
+                    |packed|::block_clear(additional);
+                    transition copy_prelude_into(@prelude.block, additional, @workspace.files[..], scratch, 0u64, |prelude|::PRELUDE_UNIT_COUNT) {
+                        false -> |batch|::BatchResult::PageCapacity,
+                        true -> parse_range(workspace, additional, scratch, product_pool, prelude_end, end, used)
+                    }
+                },
+                false -> parse_range(workspace, additional, scratch, product_pool, first, end, used)
+            };
+            let base: u64 = match workspace.captured.product {
+                true -> 1,
+                false -> |prelude|::LOCAL_BASE
+            };
+            let start: u64 = base +| cursor;
+            transition {
+                !(parsed in |batch|::BatchResult::Complete) -> parsed,
+                start > end || !scan_pages(origin, workspace, additional, scratch, product_pool, start, end) -> |batch|::BatchResult::InvalidSource,
+                _ -> |batch|::BatchResult::Complete { count: end -| first }
             }
         }
     }
@@ -920,6 +1052,182 @@ machine discover_retained(
                     transition parsed {
                         |batch|::BatchResult::Complete { .. } ->
                             discover_retained(workspace, additional, scratch, product_pool, successor_pool, origin, bytes, entries, inventory, stage, limit),
+                        _ -> parsed
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_child_with_prelude(
+    path: @[u8],
+    expected: |member|::Entry,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    parsed: @mutable |syntax|::ParsedText,
+    workspace: @mutable Workspace,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    successor_pool: @[u8],
+    prelude: @BuildPreludeBlock
+) -> |batch|::BatchResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    workspace.source_length = 0;
+    workspace.retained = 0;
+    workspace.original.length = 0;
+    workspace.successor_name = |custody|::TextSpan { .. };
+    workspace.successors.captured.used = 0;
+    workspace.successors.reservations = Reservations { .. };
+    workspace.child = true;
+    transition |member|::file(bytes, entries, path) {
+        |member|::FileLookup::Found { file } -> {
+            transition {
+                expected.directory || file.start != expected.start || file.end != expected.end || file.body != expected.body || file.limit != expected.limit || file.executable != expected.executable ->
+                    |batch|::BatchResult::InvalidSource,
+                file.body >= file.limit || file.limit > bytes.length -> |batch|::BatchResult::InvalidSource,
+                file.limit - file.body > product_pool.length -> |batch|::BatchResult::PageCapacity,
+                _ -> {
+                    copy_into(@mutable product_pool[..], @bytes[file.body..file.limit], 0);
+                    parse_retained_with_prelude(
+                        file.limit - file.body,
+                        Retained::Bundled,
+                        bytes,
+                        entries,
+                        parsed,
+                        workspace,
+                        additional,
+                        scratch,
+                        product_pool,
+                        successor_pool,
+                        prelude
+                    )
+                }
+            }
+        },
+        _ -> |batch|::BatchResult::InvalidSource
+    }
+}
+
+machine parse_retained_with_prelude(
+    length: u64,
+    origin: Retained,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    parsed: @mutable |syntax|::ParsedText,
+    workspace: @mutable Workspace,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    successor_pool: @[u8],
+    prelude: @BuildPreludeBlock
+) -> |batch|::BatchResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    workspace.requests = |authored|::EntryImports { .. };
+    workspace.prepared = |prelude|::PreparedSources { .. };
+    workspace.files[0] = |custody|::SourceFile { .. };
+    workspace.captured.product = false;
+    transition {
+        length > product_pool.length -> |batch|::BatchResult::PageCapacity,
+        |text|::validate_source_encoding(@product_pool[..length]) in |text|::SourceEncoding::Invalid -> |batch|::BatchResult::InvalidSource,
+        _ -> {
+            workspace.source_length = length;
+            let result: |syntax|::ParseResult = |syntax|::parse_scalar_text(@product_pool[..length], parsed);
+            transition {
+                !(result in |syntax|::ParseResult::Complete) -> |batch|::BatchResult::Refused { source_id: 0, error: result },
+                !page_imports(@product_pool[..length], parsed, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    workspace.captured.used = match workspace.requests.local_count == 0 {
+                        true -> length,
+                        false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable product_pool[..], length)
+                    };
+                    discover_retained_with_prelude(
+                        workspace,
+                        additional,
+                        scratch,
+                        product_pool,
+                        successor_pool,
+                        origin,
+                        bytes,
+                        entries,
+                        @entries[..0],
+                        Origin::Build,
+                        prelude,
+                        0
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine discover_retained_with_prelude(
+    workspace: @mutable Workspace,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    successor_pool: @[u8],
+    origin: Retained,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    stage: Origin,
+    prelude: @BuildPreludeBlock,
+    cursor: u64
+) -> |batch|::BatchResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    transition next_pages(workspace, cursor) {
+        Discovery::Stopped { result } -> {
+            match result {
+                |batch|::BatchResult::Complete { count } -> {
+                    workspace.retained = count;
+                },
+                _ -> {}
+            };
+            result
+        },
+        Discovery::Read { limit, first, end } -> {
+            transition {
+                cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
+                !load_retained(@workspace.requests, @workspace.successors, @successor_pool[..], @workspace.packages, origin, bytes, entries, inventory, @mutable product_pool[..], @mutable workspace.captured, cursor) ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    let parsed: |batch|::BatchResult = admit_pages_with_prelude(
+                        stage,
+                        workspace,
+                        additional,
+                        scratch,
+                        @product_pool[..],
+                        prelude,
+                        cursor,
+                        limit,
+                        first,
+                        end
+                    );
+                    transition parsed {
+                        |batch|::BatchResult::Complete { .. } ->
+                            discover_retained_with_prelude(
+                                workspace,
+                                additional,
+                                scratch,
+                                product_pool,
+                                successor_pool,
+                                origin,
+                                bytes,
+                                entries,
+                                inventory,
+                                stage,
+                                prelude,
+                                limit
+                            ),
                         _ -> parsed
                     }
                 }
@@ -1482,6 +1790,180 @@ public machine prepare(
                         _ -> parsed
                     }
                 }
+            }
+        }
+    }
+}
+
+machine ensure_retained_prelude_pages(
+    workspace: @mutable Workspace,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @[u8],
+    prelude: @mutable BuildPreludeBlock,
+    need_dependency: bool8,
+    byte_count: u64
+) -> |batch|::BatchResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let prelude_end: u64 = 1u64 + |prelude|::PRELUDE_UNIT_COUNT;
+    let dep_end: u64 = prelude_end + 1u64;
+    let target_end: u64 = match need_dependency {
+        true -> dep_end,
+        false -> prelude_end
+    };
+    transition {
+        !prelude.prelude_ready -> {
+            |packed|::block_clear(@mutable prelude.block);
+            let parsed: |batch|::BatchResult = parse_range(workspace, @mutable prelude.block, scratch, product_pool, 1u64, target_end, byte_count);
+            transition parsed {
+                |batch|::BatchResult::Complete { .. } -> {
+                    prelude.prelude_ready = true;
+                    prelude.dependency_ready = need_dependency;
+                    parsed
+                },
+                _ -> parsed
+            }
+        },
+        need_dependency && !prelude.dependency_ready -> {
+            update_prelude_source_files(@mutable prelude.block, @workspace.files[..], 0u64, |prelude|::PRELUDE_UNIT_COUNT);
+            let parsed: |batch|::BatchResult = parse_range(workspace, @mutable prelude.block, scratch, product_pool, prelude_end, dep_end, byte_count);
+            transition parsed {
+                |batch|::BatchResult::Complete { .. } -> {
+                    prelude.dependency_ready = true;
+                    parsed
+                },
+                _ -> parsed
+            }
+        },
+        _ -> {
+            update_prelude_source_files(@mutable prelude.block, @workspace.files[..], 0u64, target_end - 1u64);
+            |batch|::BatchResult::Complete { count: target_end - 1u64 }
+        }
+    }
+}
+
+machine parse_prepared_with_prelude(
+    workspace: @mutable Workspace,
+    prepared: |prelude|::PreparedSources,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @[u8],
+    prelude: @mutable BuildPreludeBlock,
+    allow_direct_prelude: bool8,
+    first: u64
+) -> PrepareResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let count: u64 = prepared.file_count;
+    let byte_count: u64 = prepared.byte_count;
+    let prelude_end: u64 = 1u64 + |prelude|::PRELUDE_UNIT_COUNT;
+    let dep_end: u64 = prelude_end + 1u64;
+    let is_plain_prelude: bool8 = first == 1u64 && count == prelude_end;
+    let is_dep_prelude: bool8 = first == 1u64 && count == dep_end && DEPENDENCY_OPTIONAL_SLOT < prepared.units.optional_ids.length && prepared.units.optional_ids[DEPENDENCY_OPTIONAL_SLOT] == prelude_end;
+    transition {
+        allow_direct_prelude && (is_plain_prelude || is_dep_prelude) -> {
+            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dep_prelude, byte_count);
+            transition ensured {
+                |batch|::BatchResult::Complete { .. } -> {
+                    workspace.prepared = prepared;
+                    PrepareResult::Ready { count: count, use_prelude: true }
+                },
+                _ -> PrepareResult::Refused { result: ensured }
+            }
+        },
+        first == 1u64 && count >= prelude_end -> {
+            let ensured: |batch|::BatchResult = ensure_retained_prelude_pages(workspace, scratch, product_pool, prelude, is_dep_prelude, byte_count);
+            transition ensured {
+                |batch|::BatchResult::Complete { .. } -> {
+                    let copy_count: u64 = match is_dep_prelude {
+                        true -> |prelude|::PRELUDE_UNIT_COUNT + 1u64,
+                        false -> |prelude|::PRELUDE_UNIT_COUNT
+                    };
+                    let tail_first: u64 = 1u64 + copy_count;
+                    |packed|::block_clear(additional);
+                    transition copy_prelude_into(@prelude.block, additional, @workspace.files[..], scratch, 0u64, copy_count) {
+                        false -> PrepareResult::Refused { result: |batch|::BatchResult::PageCapacity },
+                        true -> {
+                            let tail: |batch|::BatchResult = parse_range(workspace, additional, scratch, product_pool, tail_first, count, byte_count);
+                            transition tail {
+                                |batch|::BatchResult::Complete { .. } -> {
+                                    workspace.prepared = prepared;
+                                    PrepareResult::Ready { count: count, use_prelude: false }
+                                },
+                                _ -> PrepareResult::Refused { result: tail }
+                            }
+                        }
+                    }
+                },
+                _ -> PrepareResult::Refused { result: ensured }
+            }
+        },
+        _ -> {
+            let parsed: |batch|::BatchResult = parse_range(workspace, additional, scratch, product_pool, first, count, byte_count);
+            transition parsed {
+                |batch|::BatchResult::Complete { .. } -> {
+                    workspace.prepared = prepared;
+                    PrepareResult::Ready { count: count, use_prelude: false }
+                },
+                _ -> PrepareResult::Refused { result: parsed }
+            }
+        }
+    }
+}
+
+public machine prepare_with_prelude(
+    plan: @|planner|::SelectedStage,
+    logical_path: @[u8],
+    workspace: @mutable Workspace,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |page_slabs|::Scratch,
+    product_pool: @mutable [u8],
+    prelude: @mutable BuildPreludeBlock,
+    allow_direct_prelude: bool8
+) -> PrepareResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    workspace.prepared = |prelude|::PreparedSources { .. };
+    let first: u64 = workspace.retained;
+    let length: u64 = workspace.source_length;
+    let offset: u64 = workspace.captured.used;
+    transition {
+        workspace.captured.product || plan.status != |planner|::PLAN_OK || !plan.stage_selection.has_build_root || plan.authored_entry.source_id != 0 ->
+            PrepareResult::Refused { result: |batch|::BatchResult::InvalidSource },
+        length == 0 || length > product_pool.length || logical_path.length == 0 -> PrepareResult::Refused { result: |batch|::BatchResult::InvalidSource },
+        first == 0 || first > workspace.selection.flags.length || offset < length || offset > product_pool.length ->
+            PrepareResult::Refused { result: |batch|::BatchResult::InvalidSource },
+        logical_path.length > product_pool.length - offset -> PrepareResult::Refused { result: |batch|::BatchResult::PageCapacity },
+        _ -> {
+            let used: u64 = offset + logical_path.length;
+            copy_into(@mutable product_pool[offset..used], logical_path, 0);
+            workspace.files[0] = |custody|::SourceFile {
+                path: |custody|::TextSpan { start: offset, len: logical_path.length },
+                source: |custody|::TextSpan { start: 0, len: length },
+                origin: |custody|::SOURCE_ORIGIN_USER,
+                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                ..
+            };
+            workspace.selection.kind = |sources|::SEL_EXPLICIT;
+            workspace.selection.flag_len = first;
+            select_range(@mutable workspace.selection, 0, first, 0);
+            let prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
+                @workspace.requests,
+                plan,
+                @mutable workspace.files[..],
+                first,
+                @mutable product_pool[..],
+                used,
+                @mutable workspace.selection
+            );
+            let count: u64 = prepared.file_count;
+            let byte_count: u64 = prepared.byte_count;
+            transition {
+                prepared.units.status == |prelude|::PRELUDE_CAPACITY -> PrepareResult::Refused { result: |batch|::BatchResult::PageCapacity },
+                prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > workspace.files.length || byte_count > product_pool.length ->
+                    PrepareResult::Refused { result: |batch|::BatchResult::InvalidSource },
+                _ -> parse_prepared_with_prelude(workspace, prepared, additional, scratch, @product_pool[..], prelude, allow_direct_prelude, first)
             }
         }
     }

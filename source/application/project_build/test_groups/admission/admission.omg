@@ -403,11 +403,6 @@ public machine admit(
 
 // The live CLI retains the Build and captured Product in separate pools.
 // Each source span belongs to exactly one of them.
-data ParsedScratch<'a> {
-    case Absent;
-    case Present(text: @'a mutable |source_syntax|::ParsedText);
-}
-
 public machine admit_pools(
     session: @|installed|::Session,
     build_pool: @[u8],
@@ -422,24 +417,7 @@ public machine admit_pools(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
-    let empty: [u64; 0] = [];
-    admit_pages_with_scratch(
-        session,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        output,
-        |product_pages|::Input::Single,
-        @empty[..],
-        ParsedScratch::Absent
-    )
+    admit_single_page(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
 }
 
 // Local file slots are assigned on first occurrence. They locate a
@@ -461,6 +439,110 @@ machine ordered(
     }
 }
 
+machine check_admit_preconditions(
+    session: @|installed|::Session,
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    total_count: u64,
+    rows_capacity: u64,
+    events_capacity: u64,
+    output_capacity: u64,
+    mapped: bool8
+) -> u8 {
+    transition {
+        total_count == 0 || total_count != session.host.roots.group_count || !|group_imports|::owns_imports(session, build) -> |policy|::DECL_ACTIVATION_MISSING,
+        total_count > session.groups.rows.length || total_count > rows_capacity || total_count > events_capacity || total_count > output_capacity ->
+            |policy|::DECL_CAPACITY_EXCEEDED,
+        !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
+            |policy|::DECL_FORMATION_MISSING,
+        !mapped || !same_entry(product_pool, file, @product.resolved) -> |policy|::DECL_OPERAND_INVALID,
+        binding.source_id != file.source_id.index || binding.module_scope != |symbols|::ROOT_SYMBOL || binding.generation == 0 -> |policy|::DECL_OPERAND_INVALID,
+        page.source_id != binding.source_id || page.module_scope != binding.module_scope || page.generation != binding.generation ->
+            |policy|::DECL_OPERAND_INVALID,
+        product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != page.generation ->
+            |policy|::DECL_OPERAND_INVALID,
+        _ -> |policy|::DECL_OK
+    }
+}
+
+machine finalize_admission(
+    session: @|installed|::Session,
+    status: u8,
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    events: @[|policy|::ExecutedDeclarationEvent],
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    transition status == |policy|::DECL_OK {
+        false -> refused(status),
+        true -> {
+            sort_rows_stable(rows);
+            |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner) == true, @rows[..], events, output)
+        }
+    }
+}
+
+machine admit_single_page(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; 512];
+    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
+    let total_count: u64 = session.groups.count;
+    let precheck: u8 = check_admit_preconditions(
+        session,
+        build,
+        roots,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        total_count,
+        rows.length,
+        events.length,
+        output.length,
+        true
+    );
+    transition precheck == |policy|::DECL_OK && total_count <= rows.length && total_count <= events.length {
+        false -> refused(precheck),
+        true -> {
+            let status: u8 = collect_single(
+                session,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                @mutable rows[..total_count],
+                @mutable events[..total_count],
+                0
+            );
+            finalize_admission(session, status, @mutable rows[..total_count], @events[..total_count], output)
+        }
+    }
+}
+
 public machine admit_pages<'a>(
     session: @|installed|::Session,
     build_pool: @[u8],
@@ -478,42 +560,6 @@ public machine admit_pages<'a>(
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> |policy|::DeclarationAdmission {
-    admit_pages_with_scratch(
-        session,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        output,
-        input,
-        indices,
-        ParsedScratch::Present { text: parsed_scratch }
-    )
-}
-
-machine admit_pages_with_scratch<'a, 'scratch>(
-    session: @|installed|::Session,
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
-    output: @mutable [|policy|::AdmittedTestGroupRow],
-    input: |product_pages|::Input<'a>,
-    indices: @[u64],
-    parsed_scratch: ParsedScratch<'scratch>
-) -> |policy|::DeclarationAdmission {
     mutable rows: [|policy|::AuthoredFormationRow; 512];
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     // A conditional call has an authored site even when it never runs.
@@ -525,21 +571,25 @@ machine admit_pages_with_scratch<'a, 'scratch>(
             pages.count > 0 && pages.count <= pages.files.length && total_count <= indices.length && total_count <= session.groups.rows.length
                 && ordered(@indices[..total_count], pages.count, 0, 0)
     };
-    transition {
-        total_count == 0 || total_count != session.host.roots.group_count || !|group_imports|::owns_imports(session, build) ->
-            refused(|policy|::DECL_ACTIVATION_MISSING),
-        total_count > session.groups.rows.length || total_count > rows.length || total_count > events.length || total_count > output.length ->
-            refused(|policy|::DECL_CAPACITY_EXCEEDED),
-        !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
-            refused(|policy|::DECL_FORMATION_MISSING),
-        !mapped || !same_entry(product_pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
-        binding.source_id != file.source_id.index || binding.module_scope != |symbols|::ROOT_SYMBOL || binding.generation == 0 ->
-            refused(|policy|::DECL_OPERAND_INVALID),
-        page.source_id != binding.source_id || page.module_scope != binding.module_scope || page.generation != binding.generation ->
-            refused(|policy|::DECL_OPERAND_INVALID),
-        product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != page.generation ->
-            refused(|policy|::DECL_OPERAND_INVALID),
-        _ -> {
+    let precheck: u8 = check_admit_preconditions(
+        session,
+        build,
+        roots,
+        typed,
+        product_pool,
+        file,
+        product,
+        binding,
+        page,
+        total_count,
+        rows.length,
+        events.length,
+        output.length,
+        mapped
+    );
+    transition precheck == |policy|::DECL_OK && total_count <= rows.length && total_count <= events.length {
+        false -> refused(precheck),
+        true -> {
             let status: u8 = collect(
                 session,
                 build_pool,
@@ -558,18 +608,7 @@ machine admit_pages_with_scratch<'a, 'scratch>(
                 @mutable events[..total_count],
                 0
             );
-            transition status == |policy|::DECL_OK {
-                false -> refused(status),
-                true -> {
-                    sort_rows_stable(@mutable rows[..total_count]);
-                    |policy|::admit_test_groups(
-                        |tickets|::returned_to(@session.host.roots, session.groups.owner) == true,
-                        @rows[..total_count],
-                        @events[..total_count],
-                        output
-                    )
-                }
-            }
+            finalize_admission(session, status, @mutable rows[..total_count], @events[..total_count], output)
         }
     }
 }
@@ -639,7 +678,111 @@ machine operands(
     Operands { requirement: requirement, adapter: adapter }
 }
 
-machine collect<'a, 'scratch>(
+machine store_collected_row(
+    session: @|installed|::Session,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    row: |returned|::Registration,
+    request: u64,
+    issuer: u32,
+    fixture: bool8,
+    selected: Operands,
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    events: @mutable [|policy|::ExecutedDeclarationEvent],
+    index: u64
+) -> u8
+    requires index < rows.length && index < events.length {
+    transition {
+        request == 0 || request > typed.selections.length -> |policy|::DECL_OCCURRENCE_MISSING,
+        issuer == 0 -> |policy|::DECL_AUTHOR_INVALID,
+        selected.requirement == 0 || (fixture && selected.adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
+        _ -> {
+            let original: |types|::BuildSelection = |types|::selections_get(typed, request - 1);
+            let occurrence: |syntax|::SyntaxSourceSpan = original.operands.source_span;
+            let saved: |syntax|::SyntaxSourceSpan = row.request.source_span;
+            rows[index] = |policy|::AuthoredFormationRow {
+                occurrence: |policy|::DeclarationOccurrenceKey {
+                    source_id: occurrence.source_id as u64,
+                    span_start: occurrence.span.start as u64,
+                    span_end: occurrence.span.end as u64
+                },
+                author_symbol_id: issuer as u64,
+                request_signature_id: request,
+                operand_count: original.names.count as u64,
+                primary_symbol_id: selected.requirement as u64,
+                adapter_symbol_id: selected.adapter as u64,
+                operation: |policy|::OP_TEST_GROUP_REGISTRATION,
+                author_in_build_scope: |symbols|::module_in_build_scope_get(resolved, 0),
+                shape_valid: |types|::valid_test_group(typed, original),
+                ..
+            };
+            events[index] = |policy|::ExecutedDeclarationEvent {
+                occurrence: |policy|::DeclarationOccurrenceKey {
+                    source_id: saved.source_id as u64,
+                    span_start: saved.span.start as u64,
+                    span_end: saved.span.end as u64
+                },
+                request_signature_id: request,
+                author_symbol_id: issuer as u64,
+                operation: |policy|::OP_TEST_GROUP_REGISTRATION,
+                has_valid_author: issuer != 0,
+                has_evaluated_configuration: index < session.host.roots.group_count,
+                ..
+            };
+            |policy|::DECL_OK
+        }
+    }
+}
+
+machine collect_single(
+    session: @|installed|::Session,
+    build_pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    events: @mutable [|policy|::ExecutedDeclarationEvent],
+    index: u64
+) -> u8
+    requires index <= events.length
+    terminates by events.length - index {
+    transition {
+        index == events.length -> |policy|::DECL_OK,
+        index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,
+        _ -> {
+            let row: |returned|::Registration = session.groups.rows[index];
+            let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
+            let issuer: u32 = author(build_pool, build, resolved, row.selecting_machine);
+            let fixture: bool8 = row.request.provider.name != 0;
+            let selected: Operands = operands(
+                session,
+                index,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                product_pool,
+                file,
+                product,
+                binding,
+                @product.parsed.roots,
+                fixture
+            );
+            let stored: u8 = store_collected_row(session, resolved, typed, row, request, issuer, fixture, selected, rows, events, index);
+            transition stored == |policy|::DECL_OK {
+                false -> stored,
+                true -> collect_single(session, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, rows, events, index + 1)
+            }
+        }
+    }
+}
+
+machine collect<'a>(
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -652,7 +795,7 @@ machine collect<'a, 'scratch>(
     binding: @|resolution|::ResolvedPage,
     input: |product_pages|::Input<'a>,
     indices: @[u64],
-    parsed_scratch: ParsedScratch<'scratch>,
+    parsed_scratch: @mutable |source_syntax|::ParsedText,
     rows: @mutable [|policy|::AuthoredFormationRow],
     events: @mutable [|policy|::ExecutedDeclarationEvent],
     index: u64
@@ -669,51 +812,13 @@ machine collect<'a, 'scratch>(
             let fixture: bool8 = row.request.provider.name != 0;
             let selected: Operands = match input {
                 |product_pages|::Input::Batch { pages } if index < indices.length && indices[index] != 0 ->
-                    match parsed_scratch {
-                        ParsedScratch::Present { text } ->
-                            additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture, text),
-                        ParsedScratch::Absent -> Operands { .. }
-                    },
+                    additional(session, index, build_pool, build, roots, resolved, product, pages, indices[index], fixture, parsed_scratch),
                 _ -> operands(session, index, build_pool, build, roots, resolved, product_pool, file, product, binding, @product.parsed.roots, fixture)
             };
-            transition {
-                request == 0 || request > typed.selections.length -> |policy|::DECL_OCCURRENCE_MISSING,
-                issuer == 0 -> |policy|::DECL_AUTHOR_INVALID,
-                selected.requirement == 0 || (fixture && selected.adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
-                _ -> {
-                    let original: |types|::BuildSelection = |types|::selections_get(typed, request - 1);
-                    let occurrence: |syntax|::SyntaxSourceSpan = original.operands.source_span;
-                    let saved: |syntax|::SyntaxSourceSpan = row.request.source_span;
-                    let authored: |policy|::AuthoredFormationRow = |policy|::AuthoredFormationRow {
-                        occurrence: |policy|::DeclarationOccurrenceKey {
-                            source_id: occurrence.source_id as u64,
-                            span_start: occurrence.span.start as u64,
-                            span_end: occurrence.span.end as u64
-                        },
-                        author_symbol_id: issuer as u64,
-                        request_signature_id: request,
-                        operand_count: original.names.count as u64,
-                        primary_symbol_id: selected.requirement as u64,
-                        adapter_symbol_id: selected.adapter as u64,
-                        operation: |policy|::OP_TEST_GROUP_REGISTRATION,
-                        author_in_build_scope: |symbols|::module_in_build_scope_get(resolved, 0),
-                        shape_valid: |types|::valid_test_group(typed, original),
-                        ..
-                    };
-                    rows[index] = authored;
-                    events[index] = |policy|::ExecutedDeclarationEvent {
-                        occurrence: |policy|::DeclarationOccurrenceKey {
-                            source_id: saved.source_id as u64,
-                            span_start: saved.span.start as u64,
-                            span_end: saved.span.end as u64
-                        },
-                        request_signature_id: request,
-                        author_symbol_id: issuer as u64,
-                        operation: |policy|::OP_TEST_GROUP_REGISTRATION,
-                        has_valid_author: issuer != 0,
-                        has_evaluated_configuration: index < session.host.roots.group_count,
-                        ..
-                    };
+            let stored: u8 = store_collected_row(session, resolved, typed, row, request, issuer, fixture, selected, rows, events, index);
+            transition stored == |policy|::DECL_OK {
+                false -> stored,
+                true ->
                     collect(
                         session,
                         build_pool,
@@ -732,7 +837,6 @@ machine collect<'a, 'scratch>(
                         events,
                         index + 1
                     )
-                }
             }
         }
     }
