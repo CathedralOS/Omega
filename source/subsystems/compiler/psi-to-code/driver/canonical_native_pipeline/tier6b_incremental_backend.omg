@@ -61,6 +61,8 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front_half;
 use {native_image}/imports_and_thunks.omg as thk;
 use {native_machine_forms}/entry.omg as publication;
@@ -2234,7 +2236,7 @@ public machine tier6b_run_incremental(
                     )
                 },
                 _ -> {
-                    let valid_status: u32 = |front_half|::validate_input_for_batches(input, @mutable native_ws.abstract_batch);
+                    let valid_status: u32 = |front_half|::validate_input_for_batches(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, @mutable native_ws.abstract_batch);
                     transition valid_status != |abstract_ir|::ADMIT_OK {
                         true -> {
                             release_tier6b_buffers(move bufs);
@@ -2268,7 +2270,7 @@ public machine tier6b_run_incremental(
                                 },
                                 Tier6bEmitAllocOutcome::Ok { buffers as raw_emit } -> {
                                     mutable emit_bufs: Tier6bEmitBuffers = move raw_emit;
-                                    let run_out: Tier6bRunOutcome = process_all_machines(
+                                    let run_out: Tier6bRunOutcome = run_with_bt_si_bf(
                                         input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
                                         selected_profile,
                                         selections,
@@ -2280,36 +2282,10 @@ public machine tier6b_run_incremental(
                                         ws,
                                         move bufs,
                                         native_ws,
-                                        |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_bufs.fns),
-                                        |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable emit_bufs.sc),
-                                        |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable emit_bufs.calls),
-                                        |dyn|::as_mut_slice::<|demand|::VisitNode>(@mutable emit_bufs.nodes),
-                                        |dyn|::as_mut_slice::<|demand|::DfsFrame>(@mutable emit_bufs.st),
-                                        |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.path),
-                                        |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.contrib),
-                                        |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.text_bytes),
-                                        |dyn|::as_mut_slice::<u32>(@mutable emit_bufs.function_offsets),
-                                        |dyn|::as_mut_slice::<u32>(@mutable emit_bufs.call_patch_offsets),
-                                        |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.block_ids),
-                                        |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.block_offsets),
-                                        |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.patch_text_offsets),
-                                        |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.patch_target_blocks),
-                                        |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.patch_kinds),
-                                        |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.patch_cond_codes),
-                                        |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.flags_dead_after_cache),
-                                        |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.signature_scratch),
-                                        |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.container_scratch),
+                                        @mutable emit_bufs,
                                         image_output,
                                         snapshot_output,
-                                        0u64,
-                                        fn_count,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64
+                                        fn_count
                                     );
                                     release_tier6b_emit_buffers(move emit_bufs);
                                     let {
@@ -2327,6 +2303,185 @@ public machine tier6b_run_incremental(
         }
     }
 
+    machine run_with_bt_si_bf(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        profile: u8,
+        opts: |selections|::OptimizationSelections,
+        comp_id: [u8; 32],
+        sel_dig: [u8; 32],
+        sums: @[|sec6|::MachineSummary],
+        digs: @[[u8; 32]],
+        summary: Tier6bPlanSummary,
+        t6b: @mutable Tier6bWorkspace,
+        buffers_in: Tier6bBuffers,
+        nws: @mutable |driver|::CanonicalNativeWorkspace,
+        emit_bufs: @mutable Tier6bEmitBuffers,
+        img_out: @mutable [u8],
+        snap_out: @mutable [u8],
+        fn_count: u64
+    ) -> Tier6bRunOutcome
+        reaches |vm|::OsPageMemory {
+        match |driver|::bt_alloc() {
+            |driver|::BatchProgramBuffersOutcome::Failed ->
+                Tier6bRunOutcome {
+                    result: failed_tier6b(summary, profile, input.entry_machine_id, fn_count, |driver|::STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
+                    buffers: move buffers_in
+                },
+            |driver|::BatchProgramBuffersOutcome::Ok { bufs as bt_raw } -> {
+                mutable bt_b: |driver|::BatchProgramBuffers = move bt_raw;
+                let res: Tier6bRunOutcome = run_with_si_bf(
+                    input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                    profile, opts, comp_id, sel_dig, sums, digs, summary, t6b, move buffers_in, nws, emit_bufs,
+                    @mutable bt_b, img_out, snap_out, fn_count
+                );
+                |driver|::bt_release(move bt_b);
+                res
+            }
+        }
+    }
+
+    machine run_with_si_bf(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        profile: u8,
+        opts: |selections|::OptimizationSelections,
+        comp_id: [u8; 32],
+        sel_dig: [u8; 32],
+        sums: @[|sec6|::MachineSummary],
+        digs: @[[u8; 32]],
+        summary: Tier6bPlanSummary,
+        t6b: @mutable Tier6bWorkspace,
+        buffers_in: Tier6bBuffers,
+        nws: @mutable |driver|::CanonicalNativeWorkspace,
+        emit_bufs: @mutable Tier6bEmitBuffers,
+        bt_b: @mutable |driver|::BatchProgramBuffers,
+        img_out: @mutable [u8],
+        snap_out: @mutable [u8],
+        fn_count: u64
+    ) -> Tier6bRunOutcome
+        reaches |vm|::OsPageMemory {
+        match |driver|::alloc_selecteddynbufs() {
+            |driver|::SelectedDynAlloc::Failed ->
+                Tier6bRunOutcome {
+                    result: failed_tier6b(summary, profile, input.entry_machine_id, fn_count, |driver|::STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, 0u64),
+                    buffers: move buffers_in
+                },
+            |driver|::SelectedDynAlloc::Ok { bufs as si_raw } -> {
+                mutable si_b: |driver|::SelectedDynBufs = move si_raw;
+                let res: Tier6bRunOutcome = run_with_bf(
+                    input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                    profile, opts, comp_id, sel_dig, sums, digs, summary, t6b, move buffers_in, nws, emit_bufs,
+                    bt_b, @mutable si_b, img_out, snap_out, fn_count
+                );
+                |driver|::release_selecteddynbufs(move si_b);
+                res
+            }
+        }
+    }
+
+    machine run_with_bf(
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @[u8],
+        ad_bindings: @[|abstract_ir|::ScalarBinding],
+        ad_args: @[u32],
+        ad_ev_idx: @[u16],
+        ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+        ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        profile: u8,
+        opts: |selections|::OptimizationSelections,
+        comp_id: [u8; 32],
+        sel_dig: [u8; 32],
+        sums: @[|sec6|::MachineSummary],
+        digs: @[[u8; 32]],
+        summary: Tier6bPlanSummary,
+        t6b: @mutable Tier6bWorkspace,
+        buffers_in: Tier6bBuffers,
+        nws: @mutable |driver|::CanonicalNativeWorkspace,
+        emit_bufs: @mutable Tier6bEmitBuffers,
+        bt_b: @mutable |driver|::BatchProgramBuffers,
+        si_b: @mutable |driver|::SelectedDynBufs,
+        img_out: @mutable [u8],
+        snap_out: @mutable [u8],
+        fn_count: u64
+    ) -> Tier6bRunOutcome
+        reaches |vm|::OsPageMemory {
+        match |driver|::alloc_bounddynbufs() {
+            |driver|::BoundDynAlloc::Failed ->
+                Tier6bRunOutcome {
+                    result: failed_tier6b(summary, profile, input.entry_machine_id, fn_count, |driver|::STAGE_ALLOCATE, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
+                    buffers: move buffers_in
+                },
+            |driver|::BoundDynAlloc::Ok { bufs as bf_raw } -> {
+                mutable bf_b: |driver|::BoundDynBufs = move bf_raw;
+                let res: Tier6bRunOutcome = process_all_machines(
+                    input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                    |dyn|::as_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bt_b.bt_functions),
+                    |dyn|::as_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bt_b.bt_blocks),
+                    |dyn|::as_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable bt_b.bt_terminators),
+                    |dyn|::as_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable bt_b.bt_operations),
+                    |dyn|::as_mut_slice::<u32>(@mutable bt_b.bt_arguments),
+                    |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bt_b.bt_bindings),
+                    |dyn|::as_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bt_b.bt_facts),
+                    |dyn|::as_mut_slice::<u8>(@mutable bt_b.bt_types),
+                    |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions),
+                    |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks),
+                    |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions),
+                    |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators),
+                    |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping),
+                    |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs),
+                    |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits),
+                    |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions),
+                    |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves),
+                    |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks),
+                    |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions),
+                    |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators),
+                    |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping),
+                    |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows),
+                    profile, opts, comp_id, sel_dig, sums, digs, summary, t6b, move buffers_in, nws,
+                    |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable emit_bufs.fns),
+                    |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable emit_bufs.sc),
+                    |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable emit_bufs.calls),
+                    |dyn|::as_mut_slice::<|demand|::VisitNode>(@mutable emit_bufs.nodes),
+                    |dyn|::as_mut_slice::<|demand|::DfsFrame>(@mutable emit_bufs.st),
+                    |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.path),
+                    |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.contrib),
+                    |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.text_bytes),
+                    |dyn|::as_mut_slice::<u32>(@mutable emit_bufs.function_offsets),
+                    |dyn|::as_mut_slice::<u32>(@mutable emit_bufs.call_patch_offsets),
+                    |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.block_ids),
+                    |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.block_offsets),
+                    |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.patch_text_offsets),
+                    |dyn|::as_mut_slice::<u64>(@mutable emit_bufs.patch_target_blocks),
+                    |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.patch_kinds),
+                    |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.patch_cond_codes),
+                    |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.flags_dead_after_cache),
+                    |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.signature_scratch),
+                    |dyn|::as_mut_slice::<u8>(@mutable emit_bufs.container_scratch),
+                    img_out, snap_out, 0u64, fn_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+                );
+                |driver|::release_bounddynbufs(move bf_b);
+                res
+            }
+        }
+    }
+
     machine process_all_machines(
         src_input: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
@@ -2337,6 +2492,28 @@ public machine tier6b_run_incremental(
     ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],
     ad_ops: @[|abstract_ir|::AdmittedOpInput],
+        bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+        bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        bt_arguments: @mutable [u32],
+        bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+        bt_types: @mutable [u8],
+        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+        si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+        si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+        si_trapping: @mutable [|selected_ir|::TrappingInteger],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16],
+        bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
+        bf_parameter_moves: @mutable [|bound_ir|::ParameterMove],
+        bf_blocks: @mutable [|bound_ir|::BoundBlockEntry],
+        bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry],
+        bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry],
+        bf_trapping: @mutable [|bound_ir|::TrappingInteger],
+        bf_arg_rows: @mutable [|bound_ir|::CallArgument],
         profile: u8,
         opts: |selections|::OptimizationSelections,
         comp_id: [u8; 32],
@@ -2657,7 +2834,8 @@ public machine tier6b_run_incremental(
                                                                     }
                                                                 );
                                                                 process_all_machines(
-                                                                    src_input,
+                                                                    src_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                                                                    bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
                                                                     profile,
                                                                     opts,
                                                                     comp_id,
@@ -2715,12 +2893,14 @@ public machine tier6b_run_incremental(
                                 nws.emit_workspace.state.call_patch_count = patch_count;
                                 nws.emit_workspace.state.slot_call_count = slot_count;
                                 let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
-                                    src_input,
+                                    src_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
                                     fn_idx,
                                     fn_idx + 1u64,
                                     opts,
                                     @mutable nws.abstract_batch,
+                                    bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
                                     @mutable nws.selected_program,
+                                    si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                     @mutable nws.front_half
                                 );
                                 transition !front.admitted {
@@ -2741,8 +2921,10 @@ public machine tier6b_run_incremental(
                                         let abi: u8 = |driver|::abi_for_profile(profile);
                                         let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
                                             @nws.selected_program,
+                                            si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
                                             abi,
                                             @mutable nws.bound_program,
+                                            bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
                                             @mutable nws.allocation
                                         );
                                         transition alloc_status != |bound_ir|::ALLOC_OK || !nws.bound_program.admitted {
@@ -2763,6 +2945,7 @@ public machine tier6b_run_incremental(
                                                 let one_emit: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_single_function(
                                                     emit_text_bytes,
                                                     @nws.bound_program,
+                                                    bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
                                                     profile,
                                                     @mutable nws.emit_workspace.state,
                                                     emit_functions,
@@ -2896,7 +3079,8 @@ public machine tier6b_run_incremental(
                                                                             }
                                                                         );
                                                                         process_all_machines(
-                                                                            src_input,
+                                                                            src_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                                                                            bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
                                                                             profile,
                                                                             opts,
                                                                             comp_id,
@@ -2983,26 +3167,26 @@ public machine tier6b_summarize_admitted_input(
     caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>
 ) -> bool8 {
     let fn_count: u64 = input.function_count;
-    transition fn_count == 0u64 || fn_count > input.functions.length || fn_count > |dyn|::len::<|sec6|::MachineSummary>(summaries) || fn_count > |dyn|::len::<[u8; 32]>(content_digests)
-            || fn_count > |dyn|::len::<bool8>(caller_dirty) || input.block_count > input.blocks.length || input.operation_count > input.operations.length {
+    transition fn_count == 0u64 || fn_count > ad_fns.length || fn_count > |dyn|::len::<|sec6|::MachineSummary>(summaries) || fn_count > |dyn|::len::<[u8; 32]>(content_digests)
+            || fn_count > |dyn|::len::<bool8>(caller_dirty) || input.block_count > ad_blks.length || input.operation_count > ad_ops.length {
         true -> false,
         false -> summarize_loop(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, enc, summaries, content_digests, caller_dirty, fn_count, 0u64)
     }
 
     machine hash_scalar_span(
         d: @mutable |de|::DomainDigestEncoder,
-        pool: @|abstract_ir|::ScalarTypePool,
+        types: @[u8],
         start: u64,
         count: u64,
         idx: u64
     )
         requires idx <= count
         terminates by count - idx {
-        transition idx >= count || start >= pool.types.length || idx >= pool.types.length - start {
+        transition idx >= count || start >= types.length || idx >= types.length - start {
             true -> {},
             false -> {
-                |de|::dde_byte(d, pool.types[start + idx]);
-                hash_scalar_span(d, pool, start, count, idx + 1u64)
+                |de|::dde_byte(d, types[start + idx]);
+                hash_scalar_span(d, types, start, count, idx + 1u64)
             }
         }
     }
@@ -3045,7 +3229,7 @@ public machine tier6b_summarize_admitted_input(
         transition idx >= op_len {
             true -> true,
             false -> {
-                transition op_start >= inp.operations.length || idx >= inp.operations.length - op_start {
+                transition op_start >= ad_ops.length || idx >= ad_ops.length - op_start {
                     true -> false,
                     false -> {
                         let op_idx: u64 = op_start + idx;
@@ -3104,7 +3288,7 @@ public machine tier6b_summarize_admitted_input(
         transition idx >= blk_len {
             true -> true,
             false -> {
-                transition blk_start >= inp.blocks.length || idx >= inp.blocks.length - blk_start {
+                transition blk_start >= ad_blks.length || idx >= ad_blks.length - blk_start {
                     true -> false,
                     false -> {
                         let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + idx];
@@ -3145,7 +3329,7 @@ public machine tier6b_summarize_admitted_input(
         count: u64,
         idx: u64
     ) -> bool8
-        requires idx <= count && count <= inp.functions.length
+        requires idx <= count && count <= ad_fns.length
         terminates by count - idx {
         transition idx >= count {
             true -> true,
@@ -3160,9 +3344,9 @@ public machine tier6b_summarize_admitted_input(
                 |de|::dde_byte(d, func.result_kind);
                 |de|::dde_byte(d, func.result_scalar_type);
                 |de|::dde_u32(d, func.parameter_types.count);
-                hash_scalar_span(d, @inp.scalar_types, func.parameter_types.start as u64, func.parameter_types.count as u64, 0u64);
+                hash_scalar_span(d, ad_types, func.parameter_types.start as u64, func.parameter_types.count as u64, 0u64);
                 |de|::dde_u32(d, func.result_fields.count);
-                hash_scalar_span(d, @inp.scalar_types, func.result_fields.start as u64, func.result_fields.count as u64, 0u64);
+                hash_scalar_span(d, ad_types, func.result_fields.start as u64, func.result_fields.count as u64, 0u64);
                 let abi_full: [u8; 32] = |de|::dde_finish(d);
                 let abi_h: u64 = |cb|::u64_from_le_bytes(
                     abi_full[0u64],
@@ -3436,7 +3620,7 @@ public machine tier6b_mark_direct_callers_dirty(
     ) -> bool8
         requires idx <= op_len
         terminates by op_len - idx {
-        transition idx >= op_len || op_start >= inp.operations.length || idx >= inp.operations.length - op_start {
+        transition idx >= op_len || op_start >= ad_ops.length || idx >= ad_ops.length - op_start {
             true -> false,
             false -> {
                 let op: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_start + idx];
@@ -3472,7 +3656,7 @@ public machine tier6b_mark_direct_callers_dirty(
     ) -> bool8
         requires idx <= blk_len
         terminates by blk_len - idx {
-        transition idx >= blk_len || blk_start >= inp.blocks.length || idx >= inp.blocks.length - blk_start {
+        transition idx >= blk_len || blk_start >= ad_blks.length || idx >= ad_blks.length - blk_start {
             true -> false,
             false -> {
                 let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + idx];
@@ -3502,7 +3686,7 @@ public machine tier6b_mark_direct_callers_dirty(
     )
         requires idx <= count
         terminates by count - idx {
-        transition idx >= count || idx >= inp.functions.length || idx >= |dyn|::len::<bool8>(dirty) || idx >= |dyn|::len::<u8>(actions) {
+        transition idx >= count || idx >= ad_fns.length || idx >= |dyn|::len::<bool8>(dirty) || idx >= |dyn|::len::<u8>(actions) {
             true -> {},
             false -> {
                 match dyn_read_u8(actions, idx) == TIER6B_ACTION_REUSE && scan_fn_blocks(

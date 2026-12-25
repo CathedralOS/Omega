@@ -2558,7 +2558,7 @@ machine verify_program_shadow_stack_wcsu(
     let count: u64 = summary.function_count;
     mutable frame_sizes: [u64; MAX_FUNCTIONS];
     mutable adjacency: [u8; MAX_FUNCTIONS * MAX_FUNCTIONS];
-    collect_functions(summary, workspace, count, 0u64, @mutable adjacency[..]);
+    collect_functions(summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, count, 0u64, @mutable adjacency[..]);
     verify_shadow_stack_wcsu(@frame_sizes[..], @adjacency[..], count, root_index, supply_bytes)
 
     machine collect_functions(
@@ -2584,10 +2584,10 @@ machine verify_program_shadow_stack_wcsu(
                 let bstart: u64 = f.row.blocks_start as u64;
                 let blen: u64 = f.row.blocks_len as u64;
                 match bstart <= ab_blocks.length && blen <= ab_blocks.length - bstart {
-                    true -> collect_blocks(summary, workspace, count, fn_idx, bstart, bstart + blen, adj),
+                    true -> collect_blocks(summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, count, fn_idx, bstart, bstart + blen, adj),
                     false -> {}
                 };
-                collect_functions(summary, workspace, count, fn_idx + 1u64, adj)
+                collect_functions(summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, count, fn_idx + 1u64, adj)
             }
         }
     }
@@ -2617,10 +2617,10 @@ machine verify_program_shadow_stack_wcsu(
                 let ostart: u64 = block.operations_start as u64;
                 let olen: u64 = block.operations_len as u64;
                 match ostart <= ab_operations.length && olen <= ab_operations.length - ostart {
-                    true -> collect_ops(summary, workspace, count, fn_idx, ostart, ostart + olen, adj),
+                    true -> collect_ops(summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, count, fn_idx, ostart, ostart + olen, adj),
                     false -> {}
                 };
-                collect_blocks(summary, workspace, count, fn_idx, blk_idx + 1u64, blk_end, adj)
+                collect_blocks(summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, count, fn_idx, blk_idx + 1u64, blk_end, adj)
             }
         }
     }
@@ -2665,7 +2665,7 @@ machine verify_program_shadow_stack_wcsu(
                     },
                     false -> {}
                 };
-                collect_ops(summary, workspace, count, fn_idx, op_idx + 1u64, op_end, adj)
+                collect_ops(summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, count, fn_idx, op_idx + 1u64, op_end, adj)
             }
         }
     }
@@ -2970,7 +2970,7 @@ public machine emit_program(
             match alloc_core_buffers() {
                 CoreAllocOutcome::Failed -> failed_module(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |validator|::VALIDATE_OK),
                 CoreAllocOutcome::Ok { bufs as core_bufs } ->
-                    emit_program_with_core(mode, export_name_bytes, summary, workspace, wasm_output, move core_bufs)
+                    emit_program_with_core(mode, export_name_bytes, summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, wasm_output, move core_bufs)
             }
         }
     }
@@ -3073,7 +3073,7 @@ machine emit_program_bound(
                 !found || index >= summary.function_count || index >= MAX_FUNCTIONS ->
                     failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
                 _ -> {
-                    let wcsu_err: u8 = verify_program_shadow_stack_wcsu(summary, workspace, index, WASM_SHADOW_STACK_RESERVE_BYTES);
+                    let wcsu_err: u8 = verify_program_shadow_stack_wcsu(summary, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, workspace, index, WASM_SHADOW_STACK_RESERVE_BYTES);
                     match wcsu_err != WASM_COMPILE_OK {
                         true -> failed_module(wcsu_err, |validator|::VALIDATE_OK),
                         false -> {
@@ -3149,6 +3149,7 @@ machine emit_program_bound(
                                                                 entry_param_count: entry_machine.signature.scalar_params.count as u64,
                                                                 entry_parameters: copy_entry_params(
                                                                     @summary.scalar_types,
+                                                                    ab_types,
                                                                     entry_machine.signature.scalar_params.start,
                                                                     entry_machine.signature.scalar_params.count
                                                                 ),
