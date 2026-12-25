@@ -280,30 +280,24 @@ machine launch(
 ) -> Invocation
     reaches |os_vm|::OsPageMemory
     terminates? {
-    match |engine|::read_catalog_for_execution(
-            artifact,
-            |closed|::default_load_limits(),
-            identities,
-            declaration_scratch,
-            metadata,
-            tables,
-            @mutable buffers.catalog_bufs
-        ) {
-        |inspection|::ModuleInspection::Module { summary } -> {
+    match |engine|::prepare_bound_record(artifact, fingerprint, selected, identities, declaration_scratch, metadata, tables, @mutable buffers.catalog_bufs, vm) {
+        |engine|::RecordPreparation::Stopped { event } ->
+            match event {
+                |engine|::RunEvent::NoTargetEntry -> Invocation::InvalidPublication { reason: 20u8 },
+                |engine|::RunEvent::ManifestMismatch -> Invocation::InvalidPublication { reason: 21u8 },
+                _ -> Invocation::InvalidPublication { reason: 23u8 }
+            },
+        |engine|::RecordPreparation::InvalidInput -> Invocation::InvalidPublication { reason: 23u8 },
+        |engine|::RecordPreparation::Ready { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let size: u64 = summary.sections.semantic_len;
             let count: u64 = summary.counts.machine_count;
             let types: u64 = summary.counts.structural_type_count;
             let names: u64 = summary.identity_count;
-            let bound: bool8 = match summary.entry {
-                |prefix|::CallableEntry::Machine { id } -> id == selected && id != 0,
-                _ -> false
-            };
             let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(@buffers.catalog_bufs);
             let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
             transition {
-                !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication { reason: 20u8 },
-                !|closed|::digest32_eq(@summary.identity.program_fingerprint, @fingerprint) -> Invocation::InvalidPublication { reason: 21u8 },
+                start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication { reason: 20u8 },
                 count > m_rows.length || types > st_rows.length || names > identities.length -> Invocation::InvalidPublication { reason: 22u8 },
                 _ -> {
                     session.program = summary.identity;
@@ -332,9 +326,9 @@ machine launch(
                                 _ -> {
                                     let request_count: u64 = session.call_count;
                                     session.host.receiver_type = receiver;
-                                    let step: |engine|::RecordStart = |engine|::start_record_with_requests(
+                                    mutable verified_binding: [u8; 32];
+                                    let step: |engine|::RecordStart = |engine|::start_prepared_record_with_requests(
                                         artifact,
-                                        fingerprint,
                                         selected,
                                         receiver,
                                         initial.fields,
@@ -342,12 +336,10 @@ machine launch(
                                         bytes,
                                         @session.calls[..request_count],
                                         work_budget,
-                                        identities,
-                                        declaration_scratch,
-                                        metadata,
                                         tables,
-                                        @mutable buffers.catalog_bufs,
-                                        vm
+                                        @buffers.catalog_bufs,
+                                        vm,
+                                        @mutable verified_binding
                                     );
                                     // Only the interpreter knows the receiver root, even
                                     // if the first pause belongs to a helper. Consume a
@@ -363,6 +355,14 @@ machine launch(
                                         semantic,
                                         @identities[..names]
                                     );
+                                    let requested: bool8 = step in |engine|::RecordStart::Requested;
+                                    match started && requested {
+                                        true -> {
+                                            session.request_binding = verified_binding;
+                                            session.request_binding_ready = true;
+                                        },
+                                        false -> {}
+                                    };
                                     let ready: |engine|::RecordStart = match started {
                                         true -> step,
                                         false ->
@@ -384,8 +384,7 @@ machine launch(
                     }
                 }
             }
-        },
-        _ -> Invocation::InvalidPublication { reason: 23u8 }
+        }
     }
 }
 
@@ -555,6 +554,7 @@ machine retain(
         Invocation::Query { .. } -> {},
         _ -> {
             vm.waiting.call.available = false;
+            vm.prepared_record.machine_id = 0u64;
             |installed|::clear(session, buffers);
         }
     };
