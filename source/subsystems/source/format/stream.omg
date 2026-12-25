@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {source_lexer_literals}/window_scans.omg as windows;
 // Lossless code-token stream with anchored comments and blank-line metadata.
 // Mirrors `source-rust/subsystems/source/format/stream.rs` and `source-lexer`,
 // storing all comments in one flat contiguous pool (zero per-token heap vectors,
@@ -262,17 +264,8 @@ machine scan_line_comment(
     source_bytes: @[u8],
     byte_position: u64
 ) -> u64
-    requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position {
-    transition byte_position < source_bytes.length {
-        true -> {
-            transition source_bytes[byte_position] == 10 {
-                true -> byte_position,
-                _ -> scan_line_comment(source_bytes, byte_position + 1)
-            }
-        },
-        _ -> byte_position
-    }
+    requires byte_position <= source_bytes.length {
+    |windows|::skip_line_comment_before_newline(source_bytes, byte_position)
 }
 
 machine scan_block_comment(
@@ -556,8 +549,10 @@ machine scan_whitespace(
 ) -> WsScan
     requires byte_position <= source_bytes.length
     terminates by source_bytes.length - byte_position {
-    transition byte_position < source_bytes.length {
-        true -> {
+    transition {
+        source_bytes.length - byte_position >= 8u64 && |byte_obs|::load_u64_le(source_bytes, byte_position) == 0x2020202020202020u64 ->
+            scan_whitespace(source_bytes, byte_position + 8u64, newline_count),
+        byte_position < source_bytes.length -> {
             let current_byte: u8 = source_bytes[byte_position];
             transition {
                 current_byte == 32u8 -> scan_whitespace(source_bytes, byte_position + 1, newline_count),

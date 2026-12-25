@@ -6,7 +6,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_lexer_literals" };
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = builder.tests.group::<|lex_test|::LexerTests::run, |lex_test|::with_token_stream>();
     _ = builder.tests.group::<|ltest|::LiteralsTests::run, |ltest|::with_literals_bufs>();
