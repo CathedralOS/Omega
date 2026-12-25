@@ -2,7 +2,6 @@
 // Provides Keccak-f[1600], streaming absorb/squeeze sponges, and one-shot
 // SHA3-256, SHA3-512, SHAKE128, and SHAKE256.
 use collections/byte_observation.omg as byte_obs;
-use math/nat.omg;
 
 public const SHA3_256_DIGEST_LEN: u64 = 32u64;
 public const SHA3_512_DIGEST_LEN: u64 = 64u64;
@@ -147,61 +146,14 @@ public machine keccak_f1600(
     )
         requires round_index <= 24u64
         reaches none
-        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64) {
+        terminates by 24u64 - round_index {
         transition round_index < 24u64 {
-            true -> step_round(lanes, round_index),
-            _ -> done()
+            true -> {
+                keccak_round(lanes, KECCAK_RC[round_index]);
+                loop_rounds(lanes, round_index + 1u64)
+            },
+            false -> {}
         }
-    }
-
-    machine step_round(
-        lanes: @mutable [u64; 25],
-        round_index: u64
-    )
-        requires round_index < 24u64
-        reaches none
-        terminates by round_index -> |nat|::Nat::IncreasingTo(24u64) {
-        keccak_round(lanes, KECCAK_RC[round_index]);
-        loop_rounds(lanes, round_index + 1u64)
-    }
-
-    machine done()
-        reaches none {
-    }
-}
-
-machine zero_lanes(
-    lanes: @mutable [u64; 25]
-)
-    reaches none {
-    clear_loop(lanes, 0u64)
-
-    machine clear_loop(
-        lanes: @mutable [u64; 25],
-        lane_index: u64
-    )
-        requires lane_index <= 25u64
-        reaches none
-        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64) {
-        transition lane_index < 25u64 {
-            true -> step_clear(lanes, lane_index),
-            _ -> done()
-        }
-    }
-
-    machine step_clear(
-        lanes: @mutable [u64; 25],
-        lane_index: u64
-    )
-        requires lane_index < 25u64
-        reaches none
-        terminates by lane_index -> |nat|::Nat::IncreasingTo(25u64) {
-        lanes[lane_index] = 0u64;
-        clear_loop(lanes, lane_index + 1u64)
-    }
-
-    machine done()
-        reaches none {
     }
 }
 
@@ -213,7 +165,6 @@ machine init_sponge(
     ensures result.rate == rate && result.position == 0u64 && !result.squeezing
     reaches none {
     mutable sponge: Sponge;
-    zero_lanes(@mutable sponge.lanes);
     sponge.rate = rate;
     sponge.position = 0u64;
     sponge.domain_separator = domain_separator;
@@ -256,8 +207,8 @@ machine xor_byte_at(
 )
     requires byte_offset < 200u64
     reaches none {
-    let lane_index: u64 = byte_offset / 8u64;
-    let bit_shift: u64 = (byte_offset % 8u64) * 8u64;
+    let lane_index: u64 = byte_offset >> 3u64;
+    let bit_shift: u64 = (byte_offset & 7u64) << 3u64;
     lanes[lane_index] = lanes[lane_index] ^ ((byte_value as u64) <<% bit_shift);
 }
 
@@ -267,8 +218,8 @@ machine read_byte_at(
 ) -> u8
     requires byte_offset < 200u64
     reaches none {
-    let lane_index: u64 = byte_offset / 8u64;
-    let bit_shift: u64 = (byte_offset % 8u64) * 8u64;
+    let lane_index: u64 = byte_offset >> 3u64;
+    let bit_shift: u64 = (byte_offset & 7u64) << 3u64;
     ((lanes[lane_index] >> bit_shift) & 0xffu64) as u8
 }
 
@@ -296,16 +247,49 @@ machine xor_full_block(
     lanes: @mutable [u64; 25],
     block: @[u8],
     lane_index: u64,
+    byte_offset: u64,
     lane_count: u64
 )
-    requires lane_count <= 25u64 && lane_index <= lane_count && block.length >= lane_count * 8u64
+    requires lane_count <= 25u64 && lane_index <= lane_count && block.length <= 200u64 && byte_offset <= block.length
     reaches none
     terminates by lane_count - lane_index {
-    transition lane_index < lane_count {
-        true -> {
-            let offset: u64 = lane_index * 8u64;
-            lanes[lane_index] = lanes[lane_index] ^ |byte_obs|::load_u64_le(block, offset);
-            xor_full_block(lanes, block, lane_index + 1u64, lane_count)
+    transition {
+        lane_count >= 4u64 && lane_index <= lane_count - 4u64 && block.length >= 32u64 && byte_offset <= block.length - 32u64 -> {
+            lanes[lane_index] = lanes[lane_index] ^ |byte_obs|::load_u64_le(block, byte_offset);
+            lanes[lane_index + 1u64] = lanes[lane_index + 1u64] ^ |byte_obs|::load_u64_le(block, byte_offset + 8u64);
+            lanes[lane_index + 2u64] = lanes[lane_index + 2u64] ^ |byte_obs|::load_u64_le(block, byte_offset + 16u64);
+            lanes[lane_index + 3u64] = lanes[lane_index + 3u64] ^ |byte_obs|::load_u64_le(block, byte_offset + 24u64);
+            xor_full_block(lanes, block, lane_index + 4u64, byte_offset + 32u64, lane_count)
+        },
+        lane_index < lane_count && block.length >= 8u64 && byte_offset <= block.length - 8u64 -> {
+            lanes[lane_index] = lanes[lane_index] ^ |byte_obs|::load_u64_le(block, byte_offset);
+            xor_full_block(lanes, block, lane_index + 1u64, byte_offset + 8u64, lane_count)
+        },
+        _ -> {}
+    }
+}
+
+machine store_full_block(
+    lanes: @[u64; 25],
+    output: @mutable [u8],
+    lane_index: u64,
+    byte_offset: u64,
+    lane_count: u64
+)
+    requires lane_count <= 25u64 && lane_index <= lane_count && output.length <= 200u64 && byte_offset <= output.length
+    reaches none
+    terminates by lane_count - lane_index {
+    transition {
+        lane_count >= 4u64 && lane_index <= lane_count - 4u64 && output.length >= 32u64 && byte_offset <= output.length - 32u64 -> {
+            |byte_obs|::store_u64_le(output, byte_offset, lanes[lane_index]);
+            |byte_obs|::store_u64_le(output, byte_offset + 8u64, lanes[lane_index + 1u64]);
+            |byte_obs|::store_u64_le(output, byte_offset + 16u64, lanes[lane_index + 2u64]);
+            |byte_obs|::store_u64_le(output, byte_offset + 24u64, lanes[lane_index + 3u64]);
+            store_full_block(lanes, output, lane_index + 4u64, byte_offset + 32u64, lane_count)
+        },
+        lane_index < lane_count && output.length >= 8u64 && byte_offset <= output.length - 8u64 -> {
+            |byte_obs|::store_u64_le(output, byte_offset, lanes[lane_index]);
+            store_full_block(lanes, output, lane_index + 1u64, byte_offset + 8u64, lane_count)
         },
         _ -> {}
     }
@@ -332,19 +316,19 @@ public machine absorb(
         let rate: u64 = sponge.rate;
         let cursor_position: u64 = sponge.position;
         transition {
-            cursor_position == 0u64 && (rate % 8u64) == 0u64 && input.length - byte_index >= rate -> {
-                let lane_count: u64 = rate / 8u64;
+            cursor_position == 0u64 && (rate & 7u64) == 0u64 && input.length - byte_index >= rate -> {
+                let lane_count: u64 = rate >> 3u64;
                 match lane_count <= 25u64 && rate >= lane_count * 8u64 {
                     true -> {
-                        xor_full_block(@mutable sponge.lanes, @input[byte_index..byte_index + rate], 0u64, lane_count);
+                        xor_full_block(@mutable sponge.lanes, @input[byte_index..byte_index + rate], 0u64, 0u64, lane_count);
                     },
                     false -> {}
                 };
                 keccak_f1600(@mutable sponge.lanes);
                 absorb_loop(sponge, input, byte_index + rate)
             },
-            (cursor_position & 7u64) == 0u64 && rate - cursor_position >= 8u64 && input.length - byte_index >= 8u64 && cursor_position / 8u64 < 25u64 -> {
-                let lane_index: u64 = cursor_position / 8u64;
+            (cursor_position & 7u64) == 0u64 && rate - cursor_position >= 8u64 && input.length - byte_index >= 8u64 && (cursor_position >> 3u64) < 25u64 -> {
+                let lane_index: u64 = cursor_position >> 3u64;
                 sponge.lanes[lane_index] = sponge.lanes[lane_index] ^ |byte_obs|::load_u64_le(input, byte_index);
                 let next_position: u64 = cursor_position + 8u64;
                 transition next_position == rate {
@@ -433,14 +417,61 @@ public machine squeeze(
         let cursor_position: u64 = sponge.position;
         let rate: u64 = sponge.rate;
         transition {
-            (cursor_position & 7u64) == 0u64 && rate - cursor_position >= 8u64 && output.length - byte_index >= 8u64 && cursor_position / 8u64 < 25u64 -> {
-                let lane_index: u64 = cursor_position / 8u64;
+            byte_index >= output.length -> {},
+            cursor_position == rate -> {
+                keccak_f1600(@mutable sponge.lanes);
+                sponge.position = 0u64;
+                squeeze_aligned_after_permute(sponge, output, byte_index)
+            },
+            cursor_position == 0u64 && (rate & 7u64) == 0u64 && output.length - byte_index >= rate -> {
+                let lane_count: u64 = rate >> 3u64;
+                match lane_count <= 25u64 && rate >= lane_count * 8u64 {
+                    true -> {
+                        store_full_block(@sponge.lanes, @mutable output[byte_index..byte_index + rate], 0u64, 0u64, lane_count);
+                    },
+                    false -> {}
+                };
+                sponge.position = rate;
+                squeeze_loop(sponge, output, byte_index + rate)
+            },
+            (cursor_position & 7u64) == 0u64 && rate - cursor_position >= 8u64 && output.length - byte_index >= 8u64 && (cursor_position >> 3u64) < 25u64 -> {
+                let lane_index: u64 = cursor_position >> 3u64;
                 |byte_obs|::store_u64_le(output, byte_index, sponge.lanes[lane_index]);
                 sponge.position = cursor_position + 8u64;
                 squeeze_loop(sponge, output, byte_index + 8u64)
             },
-            byte_index < output.length -> squeeze_step(sponge, output, byte_index),
-            _ -> {}
+            _ -> squeeze_step(sponge, output, byte_index)
+        }
+    }
+
+    machine squeeze_aligned_after_permute(
+        sponge: @mutable Sponge,
+        output: @mutable [u8],
+        byte_index: u64
+    )
+        requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position == 0u64 && sponge.squeezing && byte_index < output.length
+        ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
+        reaches none
+        terminates by output.length - byte_index {
+        let rate: u64 = sponge.rate;
+        transition {
+            (rate & 7u64) == 0u64 && output.length - byte_index >= rate -> {
+                let lane_count: u64 = rate >> 3u64;
+                match lane_count <= 25u64 && rate >= lane_count * 8u64 {
+                    true -> {
+                        store_full_block(@sponge.lanes, @mutable output[byte_index..byte_index + rate], 0u64, 0u64, lane_count);
+                    },
+                    false -> {}
+                };
+                sponge.position = rate;
+                squeeze_loop(sponge, output, byte_index + rate)
+            },
+            rate >= 8u64 && output.length - byte_index >= 8u64 -> {
+                |byte_obs|::store_u64_le(output, byte_index, sponge.lanes[0]);
+                sponge.position = 8u64;
+                squeeze_loop(sponge, output, byte_index + 8u64)
+            },
+            _ -> squeeze_step(sponge, output, byte_index)
         }
     }
 

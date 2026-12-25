@@ -10,7 +10,6 @@ use collections/slice.omg as slice_ops;
 use cryptography/field25519.omg as field;
 use cryptography/sha512.omg as sha;
 use cryptography/ed25519_table.omg as table;
-use numeric/numeric_policy.omg as np;
 
 machine ed25519_done() {
 }
@@ -33,21 +32,20 @@ machine fe_unpack10(
     source: @[i64; 5],
     destination: @mutable [i64; 10]
 ) {
-    let s32: i64 in |np|::Wrapping = 32i64 as + |np|::Wrapping;
     let first_param: i64 = source[0];
-    destination[0] = ((((first_param as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    destination[0] = (first_param <<% 32i64) >> 32i64;
     destination[1] = first_param >> 32i64;
     let second_param: i64 = source[1];
-    destination[2] = ((((second_param as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    destination[2] = (second_param <<% 32i64) >> 32i64;
     destination[3] = second_param >> 32i64;
     let p2: i64 = source[2];
-    destination[4] = ((((p2 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    destination[4] = (p2 <<% 32i64) >> 32i64;
     destination[5] = p2 >> 32i64;
     let p3: i64 = source[3];
-    destination[6] = ((((p3 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    destination[6] = (p3 <<% 32i64) >> 32i64;
     destination[7] = p3 >> 32i64;
     let p4: i64 = source[4];
-    destination[8] = ((((p4 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    destination[8] = (p4 <<% 32i64) >> 32i64;
     destination[9] = p4 >> 32i64;
 }
 
@@ -182,8 +180,7 @@ machine ct_eq_i64_mask(
 ) -> i64
     requires left >= 0i64 && left <= 32i64 && right >= 0i64 && right <= 32i64 {
     // The XOR is in 0..63. Subtracting one sets the sign bit only for zero.
-    let diff: i64 in |np|::Wrapping = ((left ^ right) as + |np|::Wrapping);
-    (((diff - (1i64 as + |np|::Wrapping)) >>(63i64 as + |np|::Wrapping)) as - |np|::Wrapping)
+    ((left ^ right) -% 1i64) >> 63i64
 }
 
 // Exactly one mask selects the identity or a row entry. OR the masked
@@ -301,19 +298,20 @@ public machine ed_scalarmult_base_comb(
         terminates by 43u64 - index {
         transition (index < 43u64) {
             true -> {
-                let offset: u64 = index * 6u64 / 8u64;
+                let bit_pos: u64 = index * 6u64;
+                let offset: u64 = bit_pos >> 3u64;
                 let word: u64 = (entry[offset] as u64) | ((entry[offset + 1u64] as u64) << 8u64);
-                let digit: i64 = (((word >>((index * 6u64) % 8u64)) & 63u64) as i64) + carry;
+                let digit: i64 = (((word >>(bit_pos & 7u64)) & 63u64) as i64) + carry;
                 let next: i64 = match digit >= 32i64 {
                     true -> 1i64,
                     false -> 0i64
                 };
-                let right: i64 in |np|::Wrapping = (digit - next * 64i64) as + |np|::Wrapping;
-                let neg_mask: i64 in |np|::Wrapping = right >>(63i64 as + |np|::Wrapping);
-                let abs_b: i64 = (((right ^ neg_mask) - neg_mask) as - |np|::Wrapping);
+                let right: i64 = digit -% (next *% 64i64);
+                let neg_mask: i64 = right >> 63i64;
+                let abs_b: i64 = (right ^ neg_mask) -% neg_mask;
                 select_niels(index, abs_b, @mutable sc.pt);
                 pniels_unpack(@sc.pt, @mutable sc.t);
-                niels_cneg_mask(sc, ((neg_mask) as - |np|::Wrapping));
+                niels_cneg_mask(sc, neg_mask);
                 ed_madd_inplace(accumulator, sc);
                 comb_loop(entry, accumulator, sc, index + 1u64, next)
             },
@@ -383,21 +381,20 @@ machine sc_reduce_26(
     floor_carry12(slice, 0u64);
 
     // Branchless add L if s < 0 (s[12] < 0)
-    let neg: i64 in |np|::Wrapping = (slice[12] as + |np|::Wrapping) >>(63i64 as + |np|::Wrapping);
-    slice[12] = (((slice[12] as + |np|::Wrapping) - neg) as - |np|::Wrapping);
+    let neg: i64 = slice[12] >> 63i64;
+    slice[12] = slice[12] -% neg;
     sub_mul_c(slice, @count, 0u64, neg, 0u64);
     floor_carry12(slice, 0u64);
 
     // Branchless subtract L if s >= L
     mutable target: [i64; 13];
     copy_13(slice, @mutable target, 0u64);
-    target [12] = (((target [12] as + |np|::Wrapping) - (1i64 as + |np|::Wrapping)) as - |np|::Wrapping);
+    target [12] = target [12] -% 1i64;
     sub_c13(@mutable target, @count, 0u64);
     floor_carry12_13(@mutable target, 0u64);
 
     // mask = -1 if t[12] >= 0 else 0
-    let t12_neg: i64 in |np|::Wrapping = (target [12] as + |np|::Wrapping) >>(63i64 as + |np|::Wrapping);
-    let mask: i64 in |np|::Wrapping = t12_neg ^ (-1i64 as + |np|::Wrapping);
+    let mask: i64 = (target [12] >> 63i64) ^ -1i64;
     cmov_13(slice, @target, mask, 0u64);
 
     // Pack 13 limbs (21-bit each, total 252+4 bits) into 32 bytes
@@ -412,10 +409,10 @@ machine sc_reduce_26(
         terminates by end - index {
         transition (index < end) {
             true -> {
-                let si: i64 in |np|::Wrapping = slice[index] as + |np|::Wrapping;
-                let carry: i64 in |np|::Wrapping = (si + (1048576i64 as + |np|::Wrapping)) >>(21i64 as + |np|::Wrapping);
-                slice[index + 1u64] = (((slice[index + 1u64] as + |np|::Wrapping) + carry) as - |np|::Wrapping);
-                slice[index] = ((si - (carry << (21i64 as + |np|::Wrapping))) as - |np|::Wrapping);
+                let si: i64 = slice[index];
+                let carry: i64 = (si +% 1048576i64) >> 21i64;
+                slice[index + 1u64] = slice[index + 1u64] +% carry;
+                slice[index] = si -% (carry <<% 21i64);
                 prop_range(slice, index + 1u64, end)
             },
             _ -> ed25519_done()
@@ -426,15 +423,14 @@ machine sc_reduce_26(
         slice: @mutable [i64; 26],
         count: @[i64; 6],
         base: u64,
-        value: i64 in |np|::Wrapping,
+        value: i64,
         key: u64
     )
         requires base <= 20u64 && key <= 6u64
         terminates by 6u64 - key {
         transition (key < 6u64) {
             true -> {
-                let prod: i64 in |np|::Wrapping = value * (count[key] as + |np|::Wrapping);
-                slice[base + key] = (((slice[base + key] as + |np|::Wrapping) - prod) as - |np|::Wrapping);
+                slice[base + key] = slice[base + key] -% (value *% count[key]);
                 sub_mul_c(slice, count, base, value, key + 1u64)
             },
             _ -> ed25519_done()
@@ -450,7 +446,7 @@ machine sc_reduce_26(
         terminates by hi {
         transition (hi >= 12u64) {
             true -> {
-                let value: i64 in |np|::Wrapping = slice[hi] as + |np|::Wrapping;
+                let value: i64 = slice[hi];
                 slice[hi] = 0i64;
                 sub_mul_c(slice, count, hi - 12u64, value, 0u64);
                 red_hi(slice, count, hi - 1u64)
@@ -467,10 +463,10 @@ machine sc_reduce_26(
         terminates by 12u64 - index {
         transition (index < 12u64) {
             true -> {
-                let si: i64 in |np|::Wrapping = slice[index] as + |np|::Wrapping;
-                let carry: i64 in |np|::Wrapping = si >>(21i64 as + |np|::Wrapping);
-                slice[index + 1u64] = (((slice[index + 1u64] as + |np|::Wrapping) + carry) as - |np|::Wrapping);
-                slice[index] = ((si - (carry << (21i64 as + |np|::Wrapping))) as - |np|::Wrapping);
+                let si: i64 = slice[index];
+                let carry: i64 = si >> 21i64;
+                slice[index + 1u64] = slice[index + 1u64] +% carry;
+                slice[index] = si -% (carry <<% 21i64);
                 floor_carry12(slice, index + 1u64)
             },
             _ -> ed25519_done()
@@ -482,7 +478,7 @@ machine sc_reduce_26(
         count: @[i64; 6]
     ) {
         floor_carry12(slice, 0u64);
-        let value: i64 in |np|::Wrapping = slice[12] as + |np|::Wrapping;
+        let value: i64 = slice[12];
         slice[12] = 0i64;
         sub_mul_c(slice, count, 0u64, value, 0u64);
     }
@@ -512,7 +508,7 @@ machine sc_reduce_26(
         terminates by 6u64 - key {
         transition (key < 6u64) {
             true -> {
-                lookup_table[key] = (((lookup_table[key] as + |np|::Wrapping) - (count[key] as + |np|::Wrapping)) as - |np|::Wrapping);
+                lookup_table[key] = lookup_table[key] -% count[key];
                 sub_c13(lookup_table, count, key + 1u64)
             },
             _ -> ed25519_done()
@@ -527,10 +523,10 @@ machine sc_reduce_26(
         terminates by 12u64 - index {
         transition (index < 12u64) {
             true -> {
-                let ti: i64 in |np|::Wrapping = lookup_table[index] as + |np|::Wrapping;
-                let carry: i64 in |np|::Wrapping = ti >>(21i64 as + |np|::Wrapping);
-                lookup_table[index + 1u64] = (((lookup_table[index + 1u64] as + |np|::Wrapping) + carry) as - |np|::Wrapping);
-                lookup_table[index] = ((ti - (carry << (21i64 as + |np|::Wrapping))) as - |np|::Wrapping);
+                let ti: i64 = lookup_table[index];
+                let carry: i64 = ti >> 21i64;
+                lookup_table[index + 1u64] = lookup_table[index + 1u64] +% carry;
+                lookup_table[index] = ti -% (carry <<% 21i64);
                 floor_carry12_13(lookup_table, index + 1u64)
             },
             _ -> ed25519_done()
@@ -540,77 +536,48 @@ machine sc_reduce_26(
     machine cmov_13(
         slice: @mutable [i64; 26],
         target: @[i64; 13],
-        mask: i64 in |np|::Wrapping,
+        mask: i64,
         index: u64
     )
         requires index <= 13u64
         terminates by 13u64 - index {
         transition (index < 13u64) {
             true -> {
-                let current: i64 in |np|::Wrapping = slice[index] as + |np|::Wrapping;
-                slice[index] = ((current ^ ((current ^ (target [index] as + |np|::Wrapping)) & mask)) as - |np|::Wrapping);
+                let current: i64 = slice[index];
+                slice[index] = current ^ ((current ^ target [index]) & mask);
                 cmov_13(slice, target, mask, index + 1u64)
             },
             _ -> ed25519_done()
         }
     }
 
-    machine low8s(
-        value: i64 in |np|::Wrapping
-    ) -> u8 {
-        let range_value: i64 = (value as - |np|::Wrapping) & 255i64;
-        range_value as u8
-    }
-
     machine pack_sc(
         slice: @[i64; 26],
         out: @mutable [u8; 32]
     ) {
-        let s0: i64 in |np|::Wrapping = slice[0] as + |np|::Wrapping;
-        let s1: i64 in |np|::Wrapping = slice[1] as + |np|::Wrapping;
-        let s2: i64 in |np|::Wrapping = slice[2] as + |np|::Wrapping;
-        let s3: i64 in |np|::Wrapping = slice[3] as + |np|::Wrapping;
-        let s4: i64 in |np|::Wrapping = slice[4] as + |np|::Wrapping;
-        let s5: i64 in |np|::Wrapping = slice[5] as + |np|::Wrapping;
-        let s6: i64 in |np|::Wrapping = slice[6] as + |np|::Wrapping;
-        let s7: i64 in |np|::Wrapping = slice[7] as + |np|::Wrapping;
-        let s8: i64 in |np|::Wrapping = slice[8] as + |np|::Wrapping;
-        let s9: i64 in |np|::Wrapping = slice[9] as + |np|::Wrapping;
-        let s10: i64 in |np|::Wrapping = slice[10] as + |np|::Wrapping;
-        let s11: i64 in |np|::Wrapping = slice[11] as + |np|::Wrapping;
-        let s12: i64 in |np|::Wrapping = slice[12] as + |np|::Wrapping;
-        out[0] = low8s(s0);
-        out[1] = low8s(s0 >>(8i64 as + |np|::Wrapping));
-        out[2] = low8s((s0 >>(16i64 as + |np|::Wrapping)) | (s1 << (5i64 as + |np|::Wrapping)));
-        out[3] = low8s(s1 >>(3i64 as + |np|::Wrapping));
-        out[4] = low8s(s1 >>(11i64 as + |np|::Wrapping));
-        out[5] = low8s((s1 >>(19i64 as + |np|::Wrapping)) | (s2 << (2i64 as + |np|::Wrapping)));
-        out[6] = low8s(s2 >>(6i64 as + |np|::Wrapping));
-        out[7] = low8s((s2 >>(14i64 as + |np|::Wrapping)) | (s3 << (7i64 as + |np|::Wrapping)));
-        out[8] = low8s(s3 >>(1i64 as + |np|::Wrapping));
-        out[9] = low8s(s3 >>(9i64 as + |np|::Wrapping));
-        out[10] = low8s((s3 >>(17i64 as + |np|::Wrapping)) | (s4 << (4i64 as + |np|::Wrapping)));
-        out[11] = low8s(s4 >>(4i64 as + |np|::Wrapping));
-        out[12] = low8s(s4 >>(12i64 as + |np|::Wrapping));
-        out[13] = low8s((s4 >>(20i64 as + |np|::Wrapping)) | (s5 << (1i64 as + |np|::Wrapping)));
-        out[14] = low8s(s5 >>(7i64 as + |np|::Wrapping));
-        out[15] = low8s((s5 >>(15i64 as + |np|::Wrapping)) | (s6 << (6i64 as + |np|::Wrapping)));
-        out[16] = low8s(s6 >>(2i64 as + |np|::Wrapping));
-        out[17] = low8s(s6 >>(10i64 as + |np|::Wrapping));
-        out[18] = low8s((s6 >>(18i64 as + |np|::Wrapping)) | (s7 << (3i64 as + |np|::Wrapping)));
-        out[19] = low8s(s7 >>(5i64 as + |np|::Wrapping));
-        out[20] = low8s(s7 >>(13i64 as + |np|::Wrapping));
-        out[21] = low8s(s8);
-        out[22] = low8s(s8 >>(8i64 as + |np|::Wrapping));
-        out[23] = low8s((s8 >>(16i64 as + |np|::Wrapping)) | (s9 << (5i64 as + |np|::Wrapping)));
-        out[24] = low8s(s9 >>(3i64 as + |np|::Wrapping));
-        out[25] = low8s(s9 >>(11i64 as + |np|::Wrapping));
-        out[26] = low8s((s9 >>(19i64 as + |np|::Wrapping)) | (s10 << (2i64 as + |np|::Wrapping)));
-        out[27] = low8s(s10 >>(6i64 as + |np|::Wrapping));
-        out[28] = low8s((s10 >>(14i64 as + |np|::Wrapping)) | (s11 << (7i64 as + |np|::Wrapping)));
-        out[29] = low8s(s11 >>(1i64 as + |np|::Wrapping));
-        out[30] = low8s(s11 >>(9i64 as + |np|::Wrapping));
-        out[31] = low8s((s11 >>(17i64 as + |np|::Wrapping)) | (s12 << (4i64 as + |np|::Wrapping)));
+        let u0: u64 = (slice[0] & 2097151i64) as u64;
+        let u1: u64 = (slice[1] & 2097151i64) as u64;
+        let u2: u64 = (slice[2] & 2097151i64) as u64;
+        let u3: u64 = (slice[3] & 2097151i64) as u64;
+        let u4: u64 = (slice[4] & 2097151i64) as u64;
+        let u5: u64 = (slice[5] & 2097151i64) as u64;
+        let u6: u64 = (slice[6] & 2097151i64) as u64;
+        let u7: u64 = (slice[7] & 2097151i64) as u64;
+        let u8: u64 = (slice[8] & 2097151i64) as u64;
+        let u9: u64 = (slice[9] & 2097151i64) as u64;
+        let u10: u64 = (slice[10] & 2097151i64) as u64;
+        let u11: u64 = (slice[11] & 2097151i64) as u64;
+        let u12: u64 = (slice[12] & 15i64) as u64;
+
+        let w0: u64 = u0 | (u1 <<% 21u64) | (u2 <<% 42u64) | (u3 <<% 63u64);
+        let w1: u64 = (u3 >> 1u64) | (u4 <<% 20u64) | (u5 <<% 41u64) | (u6 <<% 62u64);
+        let w2: u64 = (u6 >> 2u64) | (u7 <<% 19u64) | (u8 <<% 40u64) | (u9 <<% 61u64);
+        let w3: u64 = (u9 >> 3u64) | (u10 <<% 18u64) | (u11 <<% 39u64) | (u12 <<% 60u64);
+
+        |byte_obs|::store_u64_le(@mutable out[..], 0u64, w0);
+        |byte_obs|::store_u64_le(@mutable out[..], 8u64, w1);
+        |byte_obs|::store_u64_le(@mutable out[..], 16u64, w2);
+        |byte_obs|::store_u64_le(@mutable out[..], 24u64, w3);
     }
 }
 
@@ -709,7 +676,7 @@ public machine sc_muladd_32(
         terminates by 12u64 - index {
         transition (index < 12u64) {
             true -> {
-                mul_inner(ka[index] as + |np|::Wrapping, aa, slice, index, 0u64);
+                mul_inner(ka[index], aa, slice, index, 0u64);
                 mul_outer(ka, aa, slice, index + 1u64)
             },
             _ -> ed25519_done()
@@ -717,7 +684,7 @@ public machine sc_muladd_32(
     }
 
     machine mul_inner(
-        ki: i64 in |np|::Wrapping,
+        ki: i64,
         aa: @[i64; 12],
         slice: @mutable [i64; 26],
         index: u64,
@@ -725,11 +692,14 @@ public machine sc_muladd_32(
     )
         requires index < 12u64 && inner_index <= 12u64
         terminates by 12u64 - inner_index {
-        transition (inner_index < 12u64) {
+        transition (inner_index + 4u64 <= 12u64) {
             true -> {
-                let prod: i64 in |np|::Wrapping = ki * (aa[inner_index] as + |np|::Wrapping);
-                slice[index + inner_index] = (((slice[index + inner_index] as + |np|::Wrapping) + prod) as - |np|::Wrapping);
-                mul_inner(ki, aa, slice, index, inner_index + 1u64)
+                let dst: u64 = index + inner_index;
+                slice[dst] = slice[dst] +% (ki *% aa[inner_index]);
+                slice[dst + 1u64] = slice[dst + 1u64] +% (ki *% aa[inner_index + 1u64]);
+                slice[dst + 2u64] = slice[dst + 2u64] +% (ki *% aa[inner_index + 2u64]);
+                slice[dst + 3u64] = slice[dst + 3u64] +% (ki *% aa[inner_index + 3u64]);
+                mul_inner(ki, aa, slice, index, inner_index + 4u64)
             },
             _ -> ed25519_done()
         }

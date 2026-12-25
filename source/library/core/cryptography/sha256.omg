@@ -13,6 +13,7 @@
 
 use collections/byte_observation.omg as byte_obs;
 use collections/slice.omg as slice_ops;
+use numeric/integer.omg as int_ops;
 use numeric/numeric_policy.omg;
 
 public data Sha256 {
@@ -55,19 +56,7 @@ public data Sha256 {
     hh: u32 in |numeric_policy|::Wrapping;
 }
 
-// The round constant for round `i`. SHA-256 has exactly 64 rounds.
-machine reset(
-    sha256: @mutable Sha256
-) {
-    sha256.h[0] = 1779033703u32 as + |numeric_policy|::Wrapping;
-    sha256.h[1] = 3144134277u32 as + |numeric_policy|::Wrapping;
-    sha256.h[2] = 1013904242u32 as + |numeric_policy|::Wrapping;
-    sha256.h[3] = 2773480762u32 as + |numeric_policy|::Wrapping;
-    sha256.h[4] = 1359893119u32 as + |numeric_policy|::Wrapping;
-    sha256.h[5] = 2600822924u32 as + |numeric_policy|::Wrapping;
-    sha256.h[6] = 528734635u32 as + |numeric_policy|::Wrapping;
-    sha256.h[7] = 1541459225u32 as + |numeric_policy|::Wrapping;
-}
+// The round constants for SHA-256 (64 rounds).
 
 const SHA256_K: [u64; 64] = [
     1116352408u64, 1899447441u64, 3049323471u64, 3921009573u64, 961987163u64, 1508970993u64, 2453635748u64, 2870763221u64, 3624381080u64, 310598401u64,
@@ -79,41 +68,27 @@ const SHA256_K: [u64; 64] = [
     2428436474u64, 2756734187u64, 3204031479u64, 3329325298u64
 ];
 
-machine bswap32(
-    word: u32
-) -> u32 {
-    ((word & 0x000000ffu32) <<% 24u32) | ((word & 0x0000ff00u32) <<% 8u32) | ((word >> 8u32) & 0x0000ff00u32) | (word >> 24u32)
-}
-
-machine bswap64(
-    word: u64
-) -> u64 {
-    let swapped16: u64 = ((word & 0x00ff00ff00ff00ffu64) <<% 8u64) | ((word >> 8u64) & 0x00ff00ff00ff00ffu64);
-    let swapped32: u64 = ((swapped16 & 0x0000ffff0000ffffu64) <<% 16u64) | ((swapped16 >> 16u64) & 0x0000ffff0000ffffu64);
-    (swapped32 <<% 32u64) | (swapped32 >> 32u64)
-}
-
 machine load_schedule_be(
     width: @mutable [u64; 64],
     block: @[u8]
 )
     requires block.length == 64u64 {
-    width[0] = bswap32(|byte_obs|::load_u32_le(block, 0u64)) as u64;
-    width[1] = bswap32(|byte_obs|::load_u32_le(block, 4u64)) as u64;
-    width[2] = bswap32(|byte_obs|::load_u32_le(block, 8u64)) as u64;
-    width[3] = bswap32(|byte_obs|::load_u32_le(block, 12u64)) as u64;
-    width[4] = bswap32(|byte_obs|::load_u32_le(block, 16u64)) as u64;
-    width[5] = bswap32(|byte_obs|::load_u32_le(block, 20u64)) as u64;
-    width[6] = bswap32(|byte_obs|::load_u32_le(block, 24u64)) as u64;
-    width[7] = bswap32(|byte_obs|::load_u32_le(block, 28u64)) as u64;
-    width[8] = bswap32(|byte_obs|::load_u32_le(block, 32u64)) as u64;
-    width[9] = bswap32(|byte_obs|::load_u32_le(block, 36u64)) as u64;
-    width[10] = bswap32(|byte_obs|::load_u32_le(block, 40u64)) as u64;
-    width[11] = bswap32(|byte_obs|::load_u32_le(block, 44u64)) as u64;
-    width[12] = bswap32(|byte_obs|::load_u32_le(block, 48u64)) as u64;
-    width[13] = bswap32(|byte_obs|::load_u32_le(block, 52u64)) as u64;
-    width[14] = bswap32(|byte_obs|::load_u32_le(block, 56u64)) as u64;
-    width[15] = bswap32(|byte_obs|::load_u32_le(block, 60u64)) as u64;
+    width[0] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 0u64)) as u64;
+    width[1] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 4u64)) as u64;
+    width[2] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 8u64)) as u64;
+    width[3] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 12u64)) as u64;
+    width[4] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 16u64)) as u64;
+    width[5] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 20u64)) as u64;
+    width[6] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 24u64)) as u64;
+    width[7] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 28u64)) as u64;
+    width[8] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 32u64)) as u64;
+    width[9] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 36u64)) as u64;
+    width[10] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 40u64)) as u64;
+    width[11] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 44u64)) as u64;
+    width[12] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 48u64)) as u64;
+    width[13] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 52u64)) as u64;
+    width[14] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 56u64)) as u64;
+    width[15] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 60u64)) as u64;
 }
 
 machine extend_schedule(
@@ -122,39 +97,66 @@ machine extend_schedule(
 )
     requires slot >= 16u64 && slot <= 64u64
     terminates by 64u64 - slot {
-    transition slot < 64u64 {
+    transition slot + 4u64 <= 64u64 {
         true -> {
-            let first_value: u64 = width[slot - 15u64] & 0xffffffffu64;
-            let second_value: u64 = width[slot - 2u64] & 0xffffffffu64;
-            let s0: u64 = (first_value >> 7u64) ^ (first_value >> 18u64) ^ (first_value >> 3u64) ^ (first_value <<% 25u64) ^ (first_value <<% 14u64);
-            let s1: u64 = (second_value >> 17u64) ^ (second_value >> 19u64) ^ (second_value >> 10u64) ^ (second_value <<% 15u64) ^ (second_value <<% 13u64);
-            width[slot] = (width[slot - 16u64] +% s0 +% width[slot - 7u64] +% s1) & 0xffffffffu64;
-            extend_schedule(width, slot + 1u64)
+            let a0: u64 = width[slot - 15u64];
+            let b0: u64 = width[slot - 2u64];
+            let s0_0: u64 = (a0 >> 7u64) ^ (a0 >> 18u64) ^ (a0 >> 3u64) ^ (a0 <<% 25u64) ^ (a0 <<% 14u64);
+            let s1_0: u64 = (b0 >> 17u64) ^ (b0 >> 19u64) ^ (b0 >> 10u64) ^ (b0 <<% 15u64) ^ (b0 <<% 13u64);
+            width[slot] = (width[slot - 16u64] +% s0_0 +% width[slot - 7u64] +% s1_0) & 0xffffffffu64;
+
+            let a1: u64 = width[slot - 14u64];
+            let b1: u64 = width[slot - 1u64];
+            let s0_1: u64 = (a1 >> 7u64) ^ (a1 >> 18u64) ^ (a1 >> 3u64) ^ (a1 <<% 25u64) ^ (a1 <<% 14u64);
+            let s1_1: u64 = (b1 >> 17u64) ^ (b1 >> 19u64) ^ (b1 >> 10u64) ^ (b1 <<% 15u64) ^ (b1 <<% 13u64);
+            width[slot + 1u64] = (width[slot - 15u64] +% s0_1 +% width[slot - 6u64] +% s1_1) & 0xffffffffu64;
+
+            let a2: u64 = width[slot - 13u64];
+            let b2: u64 = width[slot];
+            let s0_2: u64 = (a2 >> 7u64) ^ (a2 >> 18u64) ^ (a2 >> 3u64) ^ (a2 <<% 25u64) ^ (a2 <<% 14u64);
+            let s1_2: u64 = (b2 >> 17u64) ^ (b2 >> 19u64) ^ (b2 >> 10u64) ^ (b2 <<% 15u64) ^ (b2 <<% 13u64);
+            width[slot + 2u64] = (width[slot - 14u64] +% s0_2 +% width[slot - 5u64] +% s1_2) & 0xffffffffu64;
+
+            let a3: u64 = width[slot - 12u64];
+            let b3: u64 = width[slot + 1u64];
+            let s0_3: u64 = (a3 >> 7u64) ^ (a3 >> 18u64) ^ (a3 >> 3u64) ^ (a3 <<% 25u64) ^ (a3 <<% 14u64);
+            let s1_3: u64 = (b3 >> 17u64) ^ (b3 >> 19u64) ^ (b3 >> 10u64) ^ (b3 <<% 15u64) ^ (b3 <<% 13u64);
+            width[slot + 3u64] = (width[slot - 13u64] +% s0_3 +% width[slot - 4u64] +% s1_3) & 0xffffffffu64;
+
+            extend_schedule(width, slot + 4u64)
         },
         _ -> {}
     }
 }
 
-// 8-way register-unrolled u64 SHA-256 rounds (masks only e and a once per round
-// before right-shifts to eliminate u32 Wrapping zero-extensions on 64-bit targets).
+// 8-way register-unrolled u64 SHA-256 rounds keeping all 8 state words in
+// tail-call parameters across all 64 rounds (zero per-8-round array reload/spill).
 machine sha256_rounds_fast(
-    value: @mutable [u64; 8],
+    state_out: @mutable [u64; 8],
     width: @[u64; 64],
     key: @[u64; 64],
+    left_in: u64,
+    right_in: u64,
+    count_in: u64,
+    depth_in: u64,
+    entry_in: u64,
+    field_in: u64,
+    group_in: u64,
+    hh_in: u64,
     index: u64
 )
     requires index <= 64u64
     terminates by 64u64 - index {
     transition index + 8u64 <= 64u64 {
         true -> {
-            mutable left: u64 = value[0];
-            mutable right: u64 = value[1];
-            mutable count: u64 = value[2];
-            mutable depth: u64 = value[3];
-            mutable entry: u64 = value[4];
-            mutable field_value: u64 = value[5];
-            mutable group: u64 = value[6];
-            mutable hh: u64 = value[7];
+            mutable left: u64 = left_in;
+            mutable right: u64 = right_in;
+            mutable count: u64 = count_in;
+            mutable depth: u64 = depth_in;
+            mutable entry: u64 = entry_in;
+            mutable field_value: u64 = field_in;
+            mutable group: u64 = group_in;
+            mutable hh: u64 = hh_in;
 
             let em0: u64 = entry & 0xffffffffu64;
             let am0: u64 = left & 0xffffffffu64;
@@ -204,22 +206,23 @@ machine sha256_rounds_fast(
             entry = entry +% t1_7;
             left = t1_7 +% ((am7 >> 2u64) ^ (am7 >> 13u64) ^ (am7 >> 22u64) ^ (am7 <<% 30u64) ^ (am7 <<% 19u64) ^ (am7 <<% 10u64)) +% ((right & count) ^ (depth & (right ^ count)));
 
-            value[0] = left;
-            value[1] = right;
-            value[2] = count;
-            value[3] = depth;
-            value[4] = entry;
-            value[5] = field_value;
-            value[6] = group;
-            value[7] = hh;
-            sha256_rounds_fast(value, width, key, index + 8u64)
+            sha256_rounds_fast(state_out, width, key, left, right, count, depth, entry, field_value, group, hh, index + 8u64)
         },
-        _ -> {}
+        _ -> {
+            state_out[0] = (state_out[0] +% left_in) & 0xffffffffu64;
+            state_out[1] = (state_out[1] +% right_in) & 0xffffffffu64;
+            state_out[2] = (state_out[2] +% count_in) & 0xffffffffu64;
+            state_out[3] = (state_out[3] +% depth_in) & 0xffffffffu64;
+            state_out[4] = (state_out[4] +% entry_in) & 0xffffffffu64;
+            state_out[5] = (state_out[5] +% field_in) & 0xffffffffu64;
+            state_out[6] = (state_out[6] +% group_in) & 0xffffffffu64;
+            state_out[7] = (state_out[7] +% hh_in) & 0xffffffffu64;
+        }
     }
 }
 
 machine compress_block_slice_with_schedule(
-    handle: @mutable [u32 in |numeric_policy|::Wrapping; 8],
+    state: @mutable [u64; 8],
     width: @mutable [u64; 64],
     data: @[u8],
     base: u64
@@ -227,39 +230,38 @@ machine compress_block_slice_with_schedule(
     requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64 {
     load_schedule_be(width, @data [base..base + 64u64]);
     extend_schedule(width, 16u64);
-    mutable value: [u64; 8] = [
-        (handle[0] as - |numeric_policy|::Wrapping) as u64,
-        (handle[1] as - |numeric_policy|::Wrapping) as u64,
-        (handle[2] as - |numeric_policy|::Wrapping) as u64,
-        (handle[3] as - |numeric_policy|::Wrapping) as u64,
-        (handle[4] as - |numeric_policy|::Wrapping) as u64,
-        (handle[5] as - |numeric_policy|::Wrapping) as u64,
-        (handle[6] as - |numeric_policy|::Wrapping) as u64,
-        (handle[7] as - |numeric_policy|::Wrapping) as u64
-    ];
-    sha256_rounds_fast(@mutable value, width, @SHA256_K, 0u64);
-    handle[0] = handle[0] + (((value[0] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    handle[1] = handle[1] + (((value[1] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    handle[2] = handle[2] + (((value[2] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    handle[3] = handle[3] + (((value[3] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    handle[4] = handle[4] + (((value[4] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    handle[5] = handle[5] + (((value[5] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    handle[6] = handle[6] + (((value[6] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    handle[7] = handle[7] + (((value[7] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    sha256_rounds_fast(state, width, @SHA256_K, state [0], state [1], state [2], state [3], state [4], state [5], state [6], state [7], 0u64);
 }
 
 machine write_digest_words(
-    handle: @[u32 in |numeric_policy|::Wrapping; 8],
+    state: @[u64; 8],
+    handle: @mutable [u32 in |numeric_policy|::Wrapping; 8],
     out32: @mutable [u8; 32]
 ) {
-    |byte_obs|::store_u32_le(@mutable out32[..], 0u64, bswap32(handle[0] as - |numeric_policy|::Wrapping));
-    |byte_obs|::store_u32_le(@mutable out32[..], 4u64, bswap32(handle[1] as - |numeric_policy|::Wrapping));
-    |byte_obs|::store_u32_le(@mutable out32[..], 8u64, bswap32(handle[2] as - |numeric_policy|::Wrapping));
-    |byte_obs|::store_u32_le(@mutable out32[..], 12u64, bswap32(handle[3] as - |numeric_policy|::Wrapping));
-    |byte_obs|::store_u32_le(@mutable out32[..], 16u64, bswap32(handle[4] as - |numeric_policy|::Wrapping));
-    |byte_obs|::store_u32_le(@mutable out32[..], 20u64, bswap32(handle[5] as - |numeric_policy|::Wrapping));
-    |byte_obs|::store_u32_le(@mutable out32[..], 24u64, bswap32(handle[6] as - |numeric_policy|::Wrapping));
-    |byte_obs|::store_u32_le(@mutable out32[..], 28u64, bswap32(handle[7] as - |numeric_policy|::Wrapping));
+    let h0: u32 = (state [0] & 0xffffffffu64) as u32;
+    let h1: u32 = (state [1] & 0xffffffffu64) as u32;
+    let h2: u32 = (state [2] & 0xffffffffu64) as u32;
+    let h3: u32 = (state [3] & 0xffffffffu64) as u32;
+    let h4: u32 = (state [4] & 0xffffffffu64) as u32;
+    let h5: u32 = (state [5] & 0xffffffffu64) as u32;
+    let h6: u32 = (state [6] & 0xffffffffu64) as u32;
+    let h7: u32 = (state [7] & 0xffffffffu64) as u32;
+    handle[0] = h0 as + |numeric_policy|::Wrapping;
+    handle[1] = h1 as + |numeric_policy|::Wrapping;
+    handle[2] = h2 as + |numeric_policy|::Wrapping;
+    handle[3] = h3 as + |numeric_policy|::Wrapping;
+    handle[4] = h4 as + |numeric_policy|::Wrapping;
+    handle[5] = h5 as + |numeric_policy|::Wrapping;
+    handle[6] = h6 as + |numeric_policy|::Wrapping;
+    handle[7] = h7 as + |numeric_policy|::Wrapping;
+    |byte_obs|::store_u32_le(@mutable out32[..], 0u64, |int_ops|::swap_bytes_u32(h0));
+    |byte_obs|::store_u32_le(@mutable out32[..], 4u64, |int_ops|::swap_bytes_u32(h1));
+    |byte_obs|::store_u32_le(@mutable out32[..], 8u64, |int_ops|::swap_bytes_u32(h2));
+    |byte_obs|::store_u32_le(@mutable out32[..], 12u64, |int_ops|::swap_bytes_u32(h3));
+    |byte_obs|::store_u32_le(@mutable out32[..], 16u64, |int_ops|::swap_bytes_u32(h4));
+    |byte_obs|::store_u32_le(@mutable out32[..], 20u64, |int_ops|::swap_bytes_u32(h5));
+    |byte_obs|::store_u32_le(@mutable out32[..], 24u64, |int_ops|::swap_bytes_u32(h6));
+    |byte_obs|::store_u32_le(@mutable out32[..], 28u64, |int_ops|::swap_bytes_u32(h7));
 }
 
 // Digest the staged `msg[..msg_n]` into `out32`. `msg` holds 8,192 bytes, so
@@ -277,9 +279,11 @@ public machine digest(
             |slice_ops|::fill_bytes(@mutable sha256.out32[..], 0u8);
         },
         true -> {
-            reset(sha256);
+            mutable state: [u64; 8] = [
+                1779033703u64, 3144134277u64, 1013904242u64, 2773480762u64, 1359893119u64, 2600822924u64, 528734635u64, 1541459225u64
+            ];
             mutable width: [u64; 64];
-            let tail_start: u64 = stream_staged(sha256, @mutable width, 0u64, msg_len);
+            let tail_start: u64 = stream_staged(@mutable state, @mutable width, @sha256.msg[..], 0u64, msg_len);
             let tail_n: u64 = msg_len - tail_start;
             |slice_ops|::fill_bytes(@mutable sha256.tail[..], 0u8);
             _ = |slice_ops|::copy_bytes_range(@sha256.msg[..], @mutable sha256.tail[..], tail_start, 0u64, tail_n);
@@ -289,31 +293,32 @@ public machine digest(
                 true -> 56u64,
                 false -> 120u64
             };
-            |byte_obs|::store_u64_le(@mutable sha256.tail[..], len_off, bswap64(bit_len));
-            compress_block_slice_with_schedule(@mutable sha256.h, @mutable width, @sha256.tail[..], 0u64);
+            |byte_obs|::store_u64_le(@mutable sha256.tail[..], len_off, |int_ops|::swap_bytes_u64(bit_len));
+            compress_block_slice_with_schedule(@mutable state, @mutable width, @sha256.tail[..], 0u64);
             match tail_n >= 56u64 {
                 true -> {
-                    compress_block_slice_with_schedule(@mutable sha256.h, @mutable width, @sha256.tail[..], 64u64);
+                    compress_block_slice_with_schedule(@mutable state, @mutable width, @sha256.tail[..], 64u64);
                 },
                 false -> {}
             };
-            write_digest_words(@sha256.h, @mutable sha256.out32);
+            write_digest_words(@state, @mutable sha256.h, @mutable sha256.out32);
         }
     }
 
     machine stream_staged(
-        sha256: @mutable Sha256,
+        state: @mutable [u64; 8],
         width: @mutable [u64; 64],
+        msg: @[u8],
         position: u64,
         msg_len: u64
     ) -> u64
-        requires msg_len <= 8192u64 && position <= msg_len
+        requires msg.length == 8192u64 && msg_len <= 8192u64 && position <= msg_len
         ensures result <= msg_len && msg_len - result < 64u64
         terminates by msg_len - position {
         transition msg_len - position >= 64u64 && position <= 8128u64 {
             true -> {
-                compress_block_slice_with_schedule(@mutable sha256.h, width, @sha256.msg[..], position);
-                stream_staged(sha256, width, position + 64u64, msg_len)
+                compress_block_slice_with_schedule(state, width, msg, position);
+                stream_staged(state, width, msg, position + 64u64, msg_len)
             },
             false -> position
         }
@@ -334,9 +339,11 @@ public machine digest_slice(
             |slice_ops|::fill_bytes(@mutable sha256.out32[..], 0u8);
         },
         true -> {
-            reset(sha256);
+            mutable state: [u64; 8] = [
+                1779033703u64, 3144134277u64, 1013904242u64, 2773480762u64, 1359893119u64, 2600822924u64, 528734635u64, 1541459225u64
+            ];
             mutable width: [u64; 64];
-            let tail_start: u64 = stream_blocks(sha256, @mutable width, data, 0u64);
+            let tail_start: u64 = stream_blocks(@mutable state, @mutable width, data, 0u64);
             let tail_n: u64 = data.length - tail_start;
             |slice_ops|::fill_bytes(@mutable sha256.tail[..], 0u8);
             _ = |slice_ops|::copy_bytes_range(data, @mutable sha256.tail[..], tail_start, 0u64, tail_n);
@@ -346,20 +353,20 @@ public machine digest_slice(
                 true -> 56u64,
                 false -> 120u64
             };
-            |byte_obs|::store_u64_le(@mutable sha256.tail[..], len_off, bswap64(bit_len));
-            compress_block_slice_with_schedule(@mutable sha256.h, @mutable width, @sha256.tail[..], 0u64);
+            |byte_obs|::store_u64_le(@mutable sha256.tail[..], len_off, |int_ops|::swap_bytes_u64(bit_len));
+            compress_block_slice_with_schedule(@mutable state, @mutable width, @sha256.tail[..], 0u64);
             match tail_n >= 56u64 {
                 true -> {
-                    compress_block_slice_with_schedule(@mutable sha256.h, @mutable width, @sha256.tail[..], 64u64);
+                    compress_block_slice_with_schedule(@mutable state, @mutable width, @sha256.tail[..], 64u64);
                 },
                 false -> {}
             };
-            write_digest_words(@sha256.h, @mutable sha256.out32);
+            write_digest_words(@state, @mutable sha256.h, @mutable sha256.out32);
         }
     }
 
     machine stream_blocks(
-        sha256: @mutable Sha256,
+        state: @mutable [u64; 8],
         width: @mutable [u64; 64],
         data: @[u8],
         position: u64
@@ -369,8 +376,8 @@ public machine digest_slice(
         terminates by data.length - position {
         transition data.length - position >= 64u64 {
             true -> {
-                compress_block_slice_with_schedule(@mutable sha256.h, width, data, position);
-                stream_blocks(sha256, width, data, position + 64u64)
+                compress_block_slice_with_schedule(state, width, data, position);
+                stream_blocks(state, width, data, position + 64u64)
             },
             false -> position
         }

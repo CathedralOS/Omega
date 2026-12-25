@@ -236,7 +236,7 @@ machine ntt(
         transition fuel > 0u64 && start + step <= 256u64 && zeta_cursor < 128u64 {
             true -> {
                 let zeta: u32 = load_mod_q(NTT_ZETAS[zeta_cursor]);
-                butterfly_loop(poly, start, half_len, zeta, 0u64);
+                butterfly_loop(poly, start, start + half_len, start + step, zeta);
                 block_loop(poly, half_len, start + step, zeta_cursor + 1u64, fuel - 1u64)
             },
             _ -> zeta_cursor
@@ -245,29 +245,38 @@ machine ntt(
 
     machine butterfly_loop(
         poly: @mutable Poly,
-        start: u64,
-        half_len: u64,
-        zeta: u32,
-        offset: u64
+        lo_index: u64,
+        hi_index: u64,
+        hi_end: u64,
+        zeta: u32
     )
-        requires start <= 256u64 && half_len <= 128u64 && start + half_len + half_len <= 256u64 && offset <= half_len && zeta < 3329u32
+        requires lo_index <= hi_index && hi_index <= hi_end && hi_end <= 256u64 && zeta < 3329u32
         reaches none
-        terminates by half_len - offset {
-        transition offset < half_len {
-            true -> {
-                let lo_index: u64 = start + offset;
-                let hi_index: u64 = lo_index + half_len;
-                match lo_index < 256u64 && hi_index < 256u64 {
-                    true -> {
-                        let lo_val: u32 = load_mod_q(poly.coeffs[lo_index]);
-                        let hi_val: u32 = load_mod_q(poly.coeffs[hi_index]);
-                        let prod: u32 = mul_mod_q(zeta, hi_val);
-                        poly.coeffs[hi_index] = sub_mod_q(lo_val, prod) as u16;
-                        poly.coeffs[lo_index] = add_mod_q(lo_val, prod) as u16;
-                    },
-                    false -> {}
-                };
-                butterfly_loop(poly, start, half_len, zeta, offset + 1u64)
+        terminates by hi_end - hi_index {
+        transition {
+            hi_index + 2u64 <= hi_end -> {
+                let lv0: u32 = load_mod_q(poly.coeffs[lo_index]);
+                let hv0: u32 = load_mod_q(poly.coeffs[hi_index]);
+                let p0: u32 = mul_mod_q(zeta, hv0);
+                poly.coeffs[hi_index] = sub_mod_q(lv0, p0) as u16;
+                poly.coeffs[lo_index] = add_mod_q(lv0, p0) as u16;
+
+                let lo1: u64 = lo_index + 1u64;
+                let hi1: u64 = hi_index + 1u64;
+                let lv1: u32 = load_mod_q(poly.coeffs[lo1]);
+                let hv1: u32 = load_mod_q(poly.coeffs[hi1]);
+                let p1: u32 = mul_mod_q(zeta, hv1);
+                poly.coeffs[hi1] = sub_mod_q(lv1, p1) as u16;
+                poly.coeffs[lo1] = add_mod_q(lv1, p1) as u16;
+                butterfly_loop(poly, lo_index + 2u64, hi_index + 2u64, hi_end, zeta)
+            },
+            hi_index < hi_end -> {
+                let lo_val: u32 = load_mod_q(poly.coeffs[lo_index]);
+                let hi_val: u32 = load_mod_q(poly.coeffs[hi_index]);
+                let prod: u32 = mul_mod_q(zeta, hi_val);
+                poly.coeffs[hi_index] = sub_mod_q(lo_val, prod) as u16;
+                poly.coeffs[lo_index] = add_mod_q(lo_val, prod) as u16;
+                butterfly_loop(poly, lo_index + 1u64, hi_index + 1u64, hi_end, zeta)
             },
             _ -> {}
         }
@@ -315,7 +324,7 @@ machine inv_ntt(
         transition fuel > 0u64 && start + step <= 256u64 {
             true -> {
                 let zeta: u32 = load_mod_q(NTT_ZETAS[zeta_cursor]);
-                butterfly_loop(poly, start, half_len, zeta, 0u64);
+                butterfly_loop(poly, start, start + half_len, start + step, zeta);
                 let next_cursor: u64 = match zeta_cursor > 0u64 {
                     true -> zeta_cursor - 1u64,
                     false -> 0u64
@@ -328,28 +337,35 @@ machine inv_ntt(
 
     machine butterfly_loop(
         poly: @mutable Poly,
-        start: u64,
-        half_len: u64,
-        zeta: u32,
-        offset: u64
+        lo_index: u64,
+        hi_index: u64,
+        hi_end: u64,
+        zeta: u32
     )
-        requires start <= 256u64 && half_len <= 128u64 && start + half_len + half_len <= 256u64 && offset <= half_len && zeta < 3329u32
+        requires lo_index <= hi_index && hi_index <= hi_end && hi_end <= 256u64 && zeta < 3329u32
         reaches none
-        terminates by half_len - offset {
-        transition offset < half_len {
-            true -> {
-                let lo_index: u64 = start + offset;
-                let hi_index: u64 = lo_index + half_len;
-                match lo_index < 256u64 && hi_index < 256u64 {
-                    true -> {
-                        let lo_val: u32 = load_mod_q(poly.coeffs[lo_index]);
-                        let hi_val: u32 = load_mod_q(poly.coeffs[hi_index]);
-                        poly.coeffs[lo_index] = add_mod_q(lo_val, hi_val) as u16;
-                        poly.coeffs[hi_index] = mul_mod_q(zeta, sub_mod_q(hi_val, lo_val)) as u16;
-                    },
-                    false -> {}
-                };
-                butterfly_loop(poly, start, half_len, zeta, offset + 1u64)
+        terminates by hi_end - hi_index {
+        transition {
+            hi_index + 2u64 <= hi_end -> {
+                let lv0: u32 = load_mod_q(poly.coeffs[lo_index]);
+                let hv0: u32 = load_mod_q(poly.coeffs[hi_index]);
+                poly.coeffs[lo_index] = add_mod_q(lv0, hv0) as u16;
+                poly.coeffs[hi_index] = mul_mod_q(zeta, sub_mod_q(hv0, lv0)) as u16;
+
+                let lo1: u64 = lo_index + 1u64;
+                let hi1: u64 = hi_index + 1u64;
+                let lv1: u32 = load_mod_q(poly.coeffs[lo1]);
+                let hv1: u32 = load_mod_q(poly.coeffs[hi1]);
+                poly.coeffs[lo1] = add_mod_q(lv1, hv1) as u16;
+                poly.coeffs[hi1] = mul_mod_q(zeta, sub_mod_q(hv1, lv1)) as u16;
+                butterfly_loop(poly, lo_index + 2u64, hi_index + 2u64, hi_end, zeta)
+            },
+            hi_index < hi_end -> {
+                let lo_val: u32 = load_mod_q(poly.coeffs[lo_index]);
+                let hi_val: u32 = load_mod_q(poly.coeffs[hi_index]);
+                poly.coeffs[lo_index] = add_mod_q(lo_val, hi_val) as u16;
+                poly.coeffs[hi_index] = mul_mod_q(zeta, sub_mod_q(hi_val, lo_val)) as u16;
+                butterfly_loop(poly, lo_index + 1u64, hi_index + 1u64, hi_end, zeta)
             },
             _ -> {}
         }
@@ -361,14 +377,16 @@ machine inv_ntt(
     )
         requires coeff_index <= 256u64
         reaches none
-        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
-        transition coeff_index < 256u64 {
+        terminates by 256u64 - coeff_index {
+        transition coeff_index + 4u64 <= 256u64 {
             true -> {
-                let value: u32 = load_mod_q(poly.coeffs[coeff_index]);
-                poly.coeffs[coeff_index] = mul_mod_q(value, INV_128_MOD_Q) as u16;
-                scale_loop(poly, coeff_index + 1u64)
+                poly.coeffs[coeff_index] = mul_mod_q(load_mod_q(poly.coeffs[coeff_index]), INV_128_MOD_Q) as u16;
+                poly.coeffs[coeff_index + 1u64] = mul_mod_q(load_mod_q(poly.coeffs[coeff_index + 1u64]), INV_128_MOD_Q) as u16;
+                poly.coeffs[coeff_index + 2u64] = mul_mod_q(load_mod_q(poly.coeffs[coeff_index + 2u64]), INV_128_MOD_Q) as u16;
+                poly.coeffs[coeff_index + 3u64] = mul_mod_q(load_mod_q(poly.coeffs[coeff_index + 3u64]), INV_128_MOD_Q) as u16;
+                scale_loop(poly, coeff_index + 4u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

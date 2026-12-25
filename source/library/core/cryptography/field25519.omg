@@ -3,7 +3,7 @@
 // truncate inputs to signed 28 bits before accumulating. Keep addition and
 // subtraction within that bound before passing their results to a product.
 // Product encoding and sign extraction expect centered product outputs.
-use numeric/numeric_policy.omg as np;
+use collections/byte_observation.omg as byte_obs;
 
 machine field25519_done() {
 }
@@ -59,16 +59,16 @@ public machine fe_add(
     bytes: @[i64; 10],
     out: @mutable [i64; 10]
 ) {
-    out[0] = (((left_slice[0] as + |np|::Wrapping) + (bytes[0] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[1] = (((left_slice[1] as + |np|::Wrapping) + (bytes[1] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[2] = (((left_slice[2] as + |np|::Wrapping) + (bytes[2] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[3] = (((left_slice[3] as + |np|::Wrapping) + (bytes[3] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[4] = (((left_slice[4] as + |np|::Wrapping) + (bytes[4] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[5] = (((left_slice[5] as + |np|::Wrapping) + (bytes[5] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[6] = (((left_slice[6] as + |np|::Wrapping) + (bytes[6] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[7] = (((left_slice[7] as + |np|::Wrapping) + (bytes[7] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[8] = (((left_slice[8] as + |np|::Wrapping) + (bytes[8] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[9] = (((left_slice[9] as + |np|::Wrapping) + (bytes[9] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[0] = left_slice[0] +% bytes[0];
+    out[1] = left_slice[1] +% bytes[1];
+    out[2] = left_slice[2] +% bytes[2];
+    out[3] = left_slice[3] +% bytes[3];
+    out[4] = left_slice[4] +% bytes[4];
+    out[5] = left_slice[5] +% bytes[5];
+    out[6] = left_slice[6] +% bytes[6];
+    out[7] = left_slice[7] +% bytes[7];
+    out[8] = left_slice[8] +% bytes[8];
+    out[9] = left_slice[9] +% bytes[9];
 }
 
 public machine fe_sub(
@@ -76,33 +76,32 @@ public machine fe_sub(
     bytes: @[i64; 10],
     out: @mutable [i64; 10]
 ) {
-    out[0] = (((left_slice[0] as + |np|::Wrapping) - (bytes[0] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[1] = (((left_slice[1] as + |np|::Wrapping) - (bytes[1] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[2] = (((left_slice[2] as + |np|::Wrapping) - (bytes[2] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[3] = (((left_slice[3] as + |np|::Wrapping) - (bytes[3] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[4] = (((left_slice[4] as + |np|::Wrapping) - (bytes[4] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[5] = (((left_slice[5] as + |np|::Wrapping) - (bytes[5] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[6] = (((left_slice[6] as + |np|::Wrapping) - (bytes[6] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[7] = (((left_slice[7] as + |np|::Wrapping) - (bytes[7] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[8] = (((left_slice[8] as + |np|::Wrapping) - (bytes[8] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[9] = (((left_slice[9] as + |np|::Wrapping) - (bytes[9] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[0] = left_slice[0] -% bytes[0];
+    out[1] = left_slice[1] -% bytes[1];
+    out[2] = left_slice[2] -% bytes[2];
+    out[3] = left_slice[3] -% bytes[3];
+    out[4] = left_slice[4] -% bytes[4];
+    out[5] = left_slice[5] -% bytes[5];
+    out[6] = left_slice[6] -% bytes[6];
+    out[7] = left_slice[7] -% bytes[7];
+    out[8] = left_slice[8] -% bytes[8];
+    out[9] = left_slice[9] -% bytes[9];
 }
 
 public machine fe_neg(
     left_slice: @[i64; 10],
     out: @mutable [i64; 10]
 ) {
-    let third_value: i64 in |np|::Wrapping = (0i64 as + |np|::Wrapping);
-    out[0] = ((third_value - (left_slice[0] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[1] = ((third_value - (left_slice[1] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[2] = ((third_value - (left_slice[2] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[3] = ((third_value - (left_slice[3] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[4] = ((third_value - (left_slice[4] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[5] = ((third_value - (left_slice[5] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[6] = ((third_value - (left_slice[6] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[7] = ((third_value - (left_slice[7] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[8] = ((third_value - (left_slice[8] as + |np|::Wrapping)) as - |np|::Wrapping);
-    out[9] = ((third_value - (left_slice[9] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[0] = 0i64 -% left_slice[0];
+    out[1] = 0i64 -% left_slice[1];
+    out[2] = 0i64 -% left_slice[2];
+    out[3] = 0i64 -% left_slice[3];
+    out[4] = 0i64 -% left_slice[4];
+    out[5] = 0i64 -% left_slice[5];
+    out[6] = 0i64 -% left_slice[6];
+    out[7] = 0i64 -% left_slice[7];
+    out[8] = 0i64 -% left_slice[8];
+    out[9] = 0i64 -% left_slice[9];
 }
 
 // Branchless constant-time conditional move: mask is 0 or -1.
@@ -139,8 +138,7 @@ machine bound_limb(
     first_value: i64
 ) -> i64
     ensures result >= -134217728i64 && result <= 134217727i64 {
-    let high: i64 = ((first_value as + |np|::Wrapping) << (36i64 as + |np|::Wrapping)) as - |np|::Wrapping;
-    high >> 36i64
+    (first_value <<% 36i64) >> 36i64
 }
 
 // Ref10 fe_mul and fe_sq use wrapping instructions to avoid a division per
@@ -256,34 +254,34 @@ machine sub_shl26(
     handle: i64,
     count: i64
 ) -> i64 {
-    ((handle as + |np|::Wrapping) - ((count as + |np|::Wrapping) << (26i64 as + |np|::Wrapping))) as - |np|::Wrapping
+    handle -% (count <<% 26i64)
 }
 
 machine sub_shl25(
     handle: i64,
     count: i64
 ) -> i64 {
-    ((handle as + |np|::Wrapping) - ((count as + |np|::Wrapping) << (25i64 as + |np|::Wrapping))) as - |np|::Wrapping
+    handle -% (count <<% 25i64)
 }
 
 machine add_w(
     left: i64,
     right: i64
 ) -> i64 {
-    ((left as + |np|::Wrapping) + (right as + |np|::Wrapping)) as - |np|::Wrapping
+    left +% right
 }
 
 machine add_shr26(
     handle: i64
 ) -> i64 {
-    (((handle as + |np|::Wrapping) + (33554432i64 as + |np|::Wrapping)) >>(26i64 as + |np|::Wrapping)) as - |np|::Wrapping
+    (handle +% 33554432i64) >> 26i64
 }
 
 machine add_mul19(
     handle: i64,
     count: i64
 ) -> i64 {
-    ((handle as + |np|::Wrapping) + ((count as + |np|::Wrapping) * (19i64 as + |np|::Wrapping))) as - |np|::Wrapping
+    handle +% (count *% 19i64)
 }
 
 // Share one multiply body across point operations to limit inlined code size.
@@ -512,93 +510,57 @@ public machine fe_product_tobytes(
     handle: @[i64; 10],
     out: @mutable [u8; 32]
 ) {
-    let c19: i64 in |np|::Wrapping = (19i64 as + |np|::Wrapping);
-    let s26: i64 in |np|::Wrapping = (26i64 as + |np|::Wrapping);
-    let s25: i64 in |np|::Wrapping = (25i64 as + |np|::Wrapping);
-    let m26: i64 in |np|::Wrapping = (67108863i64 as + |np|::Wrapping); // (1 << 26) - 1
-    let m25: i64 in |np|::Wrapping = (33554431i64 as + |np|::Wrapping); // (1 << 25) - 1
-
-    mutable h0: i64 in |np|::Wrapping = (handle[0] as + |np|::Wrapping);
-    mutable h1: i64 in |np|::Wrapping = (handle[1] as + |np|::Wrapping);
-    mutable h2: i64 in |np|::Wrapping = (handle[2] as + |np|::Wrapping);
-    mutable h3: i64 in |np|::Wrapping = (handle[3] as + |np|::Wrapping);
-    mutable h4: i64 in |np|::Wrapping = (handle[4] as + |np|::Wrapping);
-    mutable h5: i64 in |np|::Wrapping = (handle[5] as + |np|::Wrapping);
-    mutable h6: i64 in |np|::Wrapping = (handle[6] as + |np|::Wrapping);
-    mutable h7: i64 in |np|::Wrapping = (handle[7] as + |np|::Wrapping);
-    mutable h8: i64 in |np|::Wrapping = (handle[8] as + |np|::Wrapping);
-    mutable h9: i64 in |np|::Wrapping = (handle[9] as + |np|::Wrapping);
-
-    let quotient: i64 in |np|::Wrapping = fe_product_sign(handle) as + |np|::Wrapping;
+    let quotient: i64 = fe_product_sign(handle);
 
     // Apply the signed correction and propagate carries.
-    h0 = h0 + c19 * quotient;
-    let c0: i64 in |np|::Wrapping = h0 >> s26;
-    h1 = h1 + c0;
-    h0 = h0 & m26;
-    let c1: i64 in |np|::Wrapping = h1 >> s25;
-    h2 = h2 + c1;
-    h1 = h1 & m25;
-    let c2: i64 in |np|::Wrapping = h2 >> s26;
-    h3 = h3 + c2;
-    h2 = h2 & m26;
-    let c3: i64 in |np|::Wrapping = h3 >> s25;
-    h4 = h4 + c3;
-    h3 = h3 & m25;
-    let c4: i64 in |np|::Wrapping = h4 >> s26;
-    h5 = h5 + c4;
-    h4 = h4 & m26;
-    let c5: i64 in |np|::Wrapping = h5 >> s25;
-    h6 = h6 + c5;
-    h5 = h5 & m25;
-    let c6: i64 in |np|::Wrapping = h6 >> s26;
-    h7 = h7 + c6;
-    h6 = h6 & m26;
-    let c7: i64 in |np|::Wrapping = h7 >> s25;
-    h8 = h8 + c7;
-    h7 = h7 & m25;
-    let c8: i64 in |np|::Wrapping = h8 >> s26;
-    h9 = h9 + c8;
-    h8 = h8 & m26;
-    h9 = h9 & m25;
+    mutable h0: i64 = handle[0] +% (19i64 *% quotient);
+    let c0: i64 = h0 >> 26i64;
+    mutable h1: i64 = handle[1] +% c0;
+    h0 = h0 & 67108863i64;
+    let c1: i64 = h1 >> 25i64;
+    mutable h2: i64 = handle[2] +% c1;
+    h1 = h1 & 33554431i64;
+    let c2: i64 = h2 >> 26i64;
+    mutable h3: i64 = handle[3] +% c2;
+    h2 = h2 & 67108863i64;
+    let c3: i64 = h3 >> 25i64;
+    mutable h4: i64 = handle[4] +% c3;
+    h3 = h3 & 33554431i64;
+    let c4: i64 = h4 >> 26i64;
+    mutable h5: i64 = handle[5] +% c4;
+    h4 = h4 & 67108863i64;
+    let c5: i64 = h5 >> 25i64;
+    mutable h6: i64 = handle[6] +% c5;
+    h5 = h5 & 33554431i64;
+    let c6: i64 = h6 >> 26i64;
+    mutable h7: i64 = handle[7] +% c6;
+    h6 = h6 & 67108863i64;
+    let c7: i64 = h7 >> 25i64;
+    mutable h8: i64 = handle[8] +% c7;
+    h7 = h7 & 33554431i64;
+    let c8: i64 = h8 >> 26i64;
+    mutable h9: i64 = handle[9] +% c8;
+    h8 = h8 & 67108863i64;
+    h9 = h9 & 33554431i64;
 
-    out[0] = low8(h0);
-    out[1] = low8(h0 >>(8i64 as + |np|::Wrapping));
-    out[2] = low8(h0 >>(16i64 as + |np|::Wrapping));
-    out[3] = low8((h0 >>(24i64 as + |np|::Wrapping)) | (h1 << (2i64 as + |np|::Wrapping)));
-    out[4] = low8(h1 >>(6i64 as + |np|::Wrapping));
-    out[5] = low8(h1 >>(14i64 as + |np|::Wrapping));
-    out[6] = low8((h1 >>(22i64 as + |np|::Wrapping)) | (h2 << (3i64 as + |np|::Wrapping)));
-    out[7] = low8(h2 >>(5i64 as + |np|::Wrapping));
-    out[8] = low8(h2 >>(13i64 as + |np|::Wrapping));
-    out[9] = low8((h2 >>(21i64 as + |np|::Wrapping)) | (h3 << (5i64 as + |np|::Wrapping)));
-    out[10] = low8(h3 >>(3i64 as + |np|::Wrapping));
-    out[11] = low8(h3 >>(11i64 as + |np|::Wrapping));
-    out[12] = low8((h3 >>(19i64 as + |np|::Wrapping)) | (h4 << (6i64 as + |np|::Wrapping)));
-    out[13] = low8(h4 >>(2i64 as + |np|::Wrapping));
-    out[14] = low8(h4 >>(10i64 as + |np|::Wrapping));
-    out[15] = low8(h4 >>(18i64 as + |np|::Wrapping));
-    out[16] = low8(h5);
-    out[17] = low8(h5 >>(8i64 as + |np|::Wrapping));
-    out[18] = low8(h5 >>(16i64 as + |np|::Wrapping));
-    out[19] = low8((h5 >>(24i64 as + |np|::Wrapping)) | (h6 << (1i64 as + |np|::Wrapping)));
-    out[20] = low8(h6 >>(7i64 as + |np|::Wrapping));
-    out[21] = low8(h6 >>(15i64 as + |np|::Wrapping));
-    out[22] = low8((h6 >>(23i64 as + |np|::Wrapping)) | (h7 << (3i64 as + |np|::Wrapping)));
-    out[23] = low8(h7 >>(5i64 as + |np|::Wrapping));
-    out[24] = low8(h7 >>(13i64 as + |np|::Wrapping));
-    out[25] = low8((h7 >>(21i64 as + |np|::Wrapping)) | (h8 << (4i64 as + |np|::Wrapping)));
-    out[26] = low8(h8 >>(4i64 as + |np|::Wrapping));
-    out[27] = low8(h8 >>(12i64 as + |np|::Wrapping));
-    out[28] = low8((h8 >>(20i64 as + |np|::Wrapping)) | (h9 << (6i64 as + |np|::Wrapping)));
-    out[29] = low8(h9 >>(2i64 as + |np|::Wrapping));
-    out[30] = low8(h9 >>(10i64 as + |np|::Wrapping));
-    out[31] = low8(h9 >>(18i64 as + |np|::Wrapping)) & 127u8;
+    let u0: u64 = h0 as u64;
+    let u1: u64 = h1 as u64;
+    let u2: u64 = h2 as u64;
+    let u3: u64 = h3 as u64;
+    let u4: u64 = h4 as u64;
+    let u5: u64 = h5 as u64;
+    let u6: u64 = h6 as u64;
+    let u7: u64 = h7 as u64;
+    let u8: u64 = h8 as u64;
+    let u9: u64 = h9 as u64;
 
-    machine low8(
-        value: i64 in |np|::Wrapping
-    ) -> u8 {
-        let range_value: i64 = (value as - |np|::Wrapping) & 255i64;
-        range_value as u8
-    }
+    let w0: u64 = u0 | (u1 <<% 26u64) | (u2 <<% 51u64);
+    let w1: u64 = (u2 >> 13u64) | (u3 <<% 13u64) | (u4 <<% 38u64);
+    let w2: u64 = u5 | (u6 <<% 25u64) | (u7 <<% 51u64);
+    let w3: u64 = ((u7 >> 13u64) | (u8 <<% 12u64) | (u9 <<% 38u64)) & 0x7fffffffffffffffu64;
+
+    |byte_obs|::store_u64_le(@mutable out[..], 0u64, w0);
+    |byte_obs|::store_u64_le(@mutable out[..], 8u64, w1);
+    |byte_obs|::store_u64_le(@mutable out[..], 16u64, w2);
+    |byte_obs|::store_u64_le(@mutable out[..], 24u64, w3);
 }
