@@ -92,12 +92,23 @@ fn resolve_statement_inner(
                 && !local.name.source_span().span.is_empty()
                 && let Some(existing) = symbols.find_visible_runtime_binding(scope, local_name_id)
             {
+                let shadows_static_value = symbols
+                    .record(existing)
+                    .is_some_and(|record| record.kind == SideTableSymbolKind::GenericConstParam);
                 sink.side_table.record_refusal(ResolveRefusal {
-                    kind: ResolveRefusalKind::DuplicateDeclaration,
+                    kind: if shadows_static_value {
+                        ResolveRefusalKind::BindingNameConflict
+                    } else {
+                        ResolveRefusalKind::DuplicateDeclaration
+                    },
                     span: local.name.source_span(),
                     existing_symbol: Some(existing),
                     related_symbol: Some(scope),
-                    type_lookup: Some(TypeLookup::DuplicateLocal(handle)),
+                    type_lookup: Some(if shadows_static_value {
+                        TypeLookup::StaticValueShadow(handle)
+                    } else {
+                        TypeLookup::DuplicateLocal(handle)
+                    }),
                 });
             }
             let local_symbol = symbols.insert_symbol(
