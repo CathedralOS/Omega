@@ -1469,6 +1469,113 @@ machine emit_ctz_binary_step(
     |tape|::resolve(t, out, skip_step);
 }
 
+// Computes 64-bit leading-zero count of `R7` into `R7` in O(log 64) steps.
+// Clobbers `R3`, `R4`, `R5`, `R7`, `R8`.
+public machine emit_clz_u64_r7(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8]
+) {
+    |tape|::pair(t, out, |tape|::MOV, 5, 7);
+    |tape|::immediate(t, out, 7, 64u64);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 5);
+    let done_zero: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 7, 0u64);
+    |tape|::immediate(t, out, 3, 0u64);
+    emit_clz_binary_step(t, out, 32u64);
+    emit_clz_binary_step(t, out, 16u64);
+    emit_clz_binary_step(t, out, 8u64);
+    emit_clz_binary_step(t, out, 4u64);
+    emit_clz_binary_step(t, out, 2u64);
+    |tape|::pair(t, out, |tape|::JLT, 5, 3);
+    let bit63_set: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 4, 1u64);
+    |tape|::pair(t, out, |tape|::ADD, 7, 4);
+    |tape|::resolve(t, out, bit63_set);
+    |tape|::resolve(t, out, done_zero);
+}
+
+// Computes 64-bit trailing-zero count of `R7` into `R7` in O(log 64) steps.
+// Clobbers `R3`, `R4`, `R5`, `R7`, `R8`.
+public machine emit_ctz_u64_r7(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8]
+) {
+    |tape|::pair(t, out, |tape|::MOV, 5, 7);
+    |tape|::immediate(t, out, 7, 64u64);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 5);
+    let done_zero: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 3, 9223372036854775808u64);
+    |tape|::pair(t, out, |tape|::JEQ, 5, 3);
+    let only_bit63: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 4, 0u64);
+    |tape|::pair(t, out, |tape|::JLT, 5, 4);
+    let clear_high: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let positive_ready: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, clear_high);
+    |tape|::pair(t, out, |tape|::ADD, 5, 3);
+    |tape|::byte(t, out, |tape|::JMP);
+    let cleared_ready: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, only_bit63);
+    |tape|::immediate(t, out, 7, 63u64);
+    |tape|::byte(t, out, |tape|::JMP);
+    let done_bit63: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, positive_ready);
+    |tape|::resolve(t, out, cleared_ready);
+    |tape|::immediate(t, out, 7, 0u64);
+    emit_ctz_binary_step(t, out, 32u64);
+    emit_ctz_binary_step(t, out, 16u64);
+    emit_ctz_binary_step(t, out, 8u64);
+    emit_ctz_binary_step(t, out, 4u64);
+    emit_ctz_binary_step(t, out, 2u64);
+    emit_ctz_binary_step(t, out, 1u64);
+    |tape|::resolve(t, out, done_zero);
+    |tape|::resolve(t, out, done_bit63);
+}
+
+// Computes 64-bit population count of `R7` into `R7`.
+// Clobbers `R3`, `R4`, `R5`, `R7`.
+public machine emit_popcnt_u64_r7(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8]
+) {
+    |tape|::pair(t, out, |tape|::MOV, 5, 7);
+    |tape|::immediate(t, out, 7, 0u64);
+    |tape|::immediate(t, out, 3, 0u64);
+    |tape|::immediate(t, out, 4, 1u64);
+    let loop_head: u64 = t.length;
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 5);
+    let done: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::JLT, 5, 3);
+    let is_neg: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let next_bit: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, is_neg);
+    |tape|::pair(t, out, |tape|::ADD, 7, 4);
+    |tape|::resolve(t, out, next_bit);
+    |tape|::pair(t, out, |tape|::ADD, 5, 5);
+    |tape|::byte(t, out, |tape|::JMP);
+    |tape|::word(t, out, loop_head);
+    |tape|::resolve(t, out, done);
+}
+
+// Byte-swaps 64-bit `R7` into `R7`.
+// Clobbers `R3`, `R4`, `R7`, `R8`, `R9`, `R10`, `R11`, `R12`.
+public machine emit_bswap_u64_r7(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8]
+) {
+    split_u64_halves(t, out, 7, 10, 11);
+    bswap_u32_to_reg(t, out, 11, 7);
+    |tape|::immediate(t, out, 3, 4294967296u64);
+    |tape|::pair(t, out, |tape|::MUL, 7, 3);
+    bswap_u32_to_reg(t, out, 10, 12);
+    |tape|::pair(t, out, |tape|::ADD, 7, 12);
+}
+
 // Unsigned scalar bit operations (`SEL_OP_BIT_OP`): leading zeros, trailing zeros,
 // popcount, and byte swap on 8/16/32/64-bit unsigned carriers from R7 into R7.
 machine scalar_bit_op(
@@ -1485,39 +1592,32 @@ machine scalar_bit_op(
         op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         !valid_aux || !valid_width -> false,
         !reduce(t, out, 7, width as u16, false) -> false,
+        aux == |machine_forms|::BIT_OP_LEADING_ZEROS && width == 64u8 -> {
+            emit_clz_u64_r7(t, out);
+            true
+        },
         aux == |machine_forms|::BIT_OP_LEADING_ZEROS -> {
             |tape|::pair(t, out, |tape|::MOV, 5, 7);
             |tape|::immediate(t, out, 7, width as u64);
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 5);
             let done_zero: u64 = |tape|::forward(t, out);
-            match width == 8u8 {
-                true -> {
+            match {
+                width == 8u8 -> {
                     |tape|::immediate(t, out, 4, 72057594037927936u64);
                     |tape|::pair(t, out, |tape|::MUL, 5, 4);
                 },
-                false ->
-                    match width == 16u8 {
-                        true -> {
-                            |tape|::immediate(t, out, 4, 281474976710656u64);
-                            |tape|::pair(t, out, |tape|::MUL, 5, 4);
-                        },
-                        false ->
-                            match width == 32u8 {
-                                true -> {
-                                    |tape|::immediate(t, out, 4, 4294967296u64);
-                                    |tape|::pair(t, out, |tape|::MUL, 5, 4);
-                                },
-                                false -> {}
-                            }
-                    }
+                width == 16u8 -> {
+                    |tape|::immediate(t, out, 4, 281474976710656u64);
+                    |tape|::pair(t, out, |tape|::MUL, 5, 4);
+                },
+                _ -> {
+                    |tape|::immediate(t, out, 4, 4294967296u64);
+                    |tape|::pair(t, out, |tape|::MUL, 5, 4);
+                }
             };
             |tape|::immediate(t, out, 7, 0u64);
             |tape|::immediate(t, out, 3, 0u64);
-            match width >= 64u8 {
-                true -> emit_clz_binary_step(t, out, 32u64),
-                false -> {}
-            };
             match width >= 32u8 {
                 true -> emit_clz_binary_step(t, out, 16u64),
                 false -> {}
@@ -1536,42 +1636,17 @@ machine scalar_bit_op(
             |tape|::resolve(t, out, done_zero);
             true
         },
+        aux == |machine_forms|::BIT_OP_TRAILING_ZEROS && width == 64u8 -> {
+            emit_ctz_u64_r7(t, out);
+            true
+        },
         aux == |machine_forms|::BIT_OP_TRAILING_ZEROS -> {
             |tape|::pair(t, out, |tape|::MOV, 5, 7);
             |tape|::immediate(t, out, 7, width as u64);
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 5);
             let done_zero: u64 = |tape|::forward(t, out);
-            let has_bit63: bool8 = width == 64u8;
-            let done_bit63: u64 = match has_bit63 {
-                true -> {
-                    |tape|::immediate(t, out, 3, 9223372036854775808u64);
-                    |tape|::pair(t, out, |tape|::JEQ, 5, 3);
-                    let only_bit63: u64 = |tape|::forward(t, out);
-                    |tape|::immediate(t, out, 4, 0u64);
-                    |tape|::pair(t, out, |tape|::JLT, 5, 4);
-                    let clear_high: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let positive_ready: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, clear_high);
-                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let cleared_ready: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, only_bit63);
-                    |tape|::immediate(t, out, 7, 63u64);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let jump_done: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, positive_ready);
-                    |tape|::resolve(t, out, cleared_ready);
-                    jump_done
-                },
-                false -> 0u64
-            };
             |tape|::immediate(t, out, 7, 0u64);
-            match width >= 64u8 {
-                true -> emit_ctz_binary_step(t, out, 32u64),
-                false -> {}
-            };
             match width >= 32u8 {
                 true -> emit_ctz_binary_step(t, out, 16u64),
                 false -> {}
@@ -1584,32 +1659,10 @@ machine scalar_bit_op(
             emit_ctz_binary_step(t, out, 2u64);
             emit_ctz_binary_step(t, out, 1u64);
             |tape|::resolve(t, out, done_zero);
-            match has_bit63 {
-                true -> |tape|::resolve(t, out, done_bit63),
-                false -> {}
-            };
             true
         },
         aux == |machine_forms|::BIT_OP_COUNT_ONES -> {
-            |tape|::pair(t, out, |tape|::MOV, 5, 7);
-            |tape|::immediate(t, out, 7, 0u64);
-            |tape|::immediate(t, out, 3, 0u64);
-            |tape|::immediate(t, out, 4, 1u64);
-            let loop_head: u64 = t.length;
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 5);
-            let done: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::JLT, 5, 3);
-            let is_neg: u64 = |tape|::forward(t, out);
-            |tape|::byte(t, out, |tape|::JMP);
-            let next_bit: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, is_neg);
-            |tape|::pair(t, out, |tape|::ADD, 7, 4);
-            |tape|::resolve(t, out, next_bit);
-            |tape|::pair(t, out, |tape|::ADD, 5, 5);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, loop_head);
-            |tape|::resolve(t, out, done);
+            emit_popcnt_u64_r7(t, out);
             true
         },
         _ -> {
@@ -1627,14 +1680,7 @@ machine scalar_bit_op(
                     |tape|::pair(t, out, |tape|::MOV, 5, 7);
                     bswap_u32_to_reg(t, out, 5, 7);
                 },
-                _ -> {
-                    split_u64_halves(t, out, 7, 10, 11);
-                    bswap_u32_to_reg(t, out, 11, 7);
-                    |tape|::immediate(t, out, 3, 4294967296u64);
-                    |tape|::pair(t, out, |tape|::MUL, 7, 3);
-                    bswap_u32_to_reg(t, out, 10, 12);
-                    |tape|::pair(t, out, |tape|::ADD, 7, 12);
-                }
+                _ -> emit_bswap_u64_r7(t, out)
             };
             true
         }
