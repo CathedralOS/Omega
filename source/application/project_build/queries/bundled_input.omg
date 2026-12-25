@@ -44,7 +44,6 @@ public data Source [copy] {
 public data Workspace {
     opened: bool8;
     release: bool8;
-    filtered: bool8;
     verified_ready: bool8;
     verified: |member|::VerifiedLibrary;
     retained_member_count: u64;
@@ -85,7 +84,6 @@ public machine reset(
     workspace: @mutable Workspace
 ) {
     workspace.opened = false;
-    workspace.filtered = false;
     workspace.verified_ready = false;
     workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
     workspace.retained_member_count = 0u64;
@@ -227,76 +225,6 @@ public machine collect_one(
     blocks? collect_range(host, slot, slot +| 1, profile, expected, workspace, library_bytes)
 }
 
-machine append_filter_entry(
-    dst: @mutable [u8],
-    used: u64,
-    name: @[u8]
-) -> u64
-    requires used <= dst.length
-    ensures result <= dst.length {
-    transition name.length == 0u64 || name.length >= dst.length - used {
-        true -> used,
-        false -> {
-            copy_filter_bytes(dst, used, name, 0u64);
-            dst[used + name.length] = 0u8;
-            used + name.length + 1u64
-        }
-    }
-
-    machine copy_filter_bytes(
-        dst: @mutable [u8],
-        offset: u64,
-        src: @[u8],
-        index: u64
-    )
-        requires offset <= dst.length && src.length <= dst.length - offset && index <= src.length
-        terminates by src.length - index {
-        transition index < src.length {
-            true -> {
-                dst[offset + index] = src[index];
-                copy_filter_bytes(dst, offset, src, index + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
-machine build_top_filter(
-    host: @|requests|::Host,
-    first: u64,
-    end: u64,
-    dst: @mutable [u8]
-) -> u64
-    requires first <= end && end <= host.dependencies.length
-    ensures result <= dst.length {
-    let after_catalog: u64 = append_filter_entry(dst, 0u64, "packages.tsv");
-    let after_core: u64 = append_filter_entry(dst, after_catalog, "core");
-    append_requested(host, first, end, dst, after_core)
-
-    machine append_requested(
-        host: @|requests|::Host,
-        cursor: u64,
-        limit: u64,
-        dst: @mutable [u8],
-        used: u64
-    ) -> u64
-        requires cursor <= limit && limit <= host.dependencies.length && used <= dst.length
-        ensures result <= dst.length
-        terminates by limit - cursor {
-        transition cursor == limit {
-            true -> used,
-            false -> {
-                let span: |views|::FieldSpan = host.dependencies[cursor].locator;
-                let next_used: u64 = match host.used <= host.text.length && span.offset <= host.used && span.length <= host.used - span.offset {
-                    true -> append_filter_entry(dst, used, @host.text[span.offset..span.offset + span.length]),
-                    false -> used
-                };
-                append_requested(host, cursor + 1u64, limit, dst, next_used)
-            }
-        }
-    }
-}
-
 machine collect_range(
     host: @|requests|::Host,
     first: u64,
@@ -322,48 +250,14 @@ machine collect_range(
         _ -> {
             match workspace.opened {
                 false -> {
-                    match expected.length == 0 {
-                        true -> {
-                            mutable filter_buf: [u8; 512];
-                            let filter_len: u64 = build_top_filter(host, first, end, @mutable filter_buf[..]);
-                            let opened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host_filtered(
-                                profile,
-                                @filter_buf[..filter_len],
-                                library_bytes,
-                                @mutable workspace.audit
-                            );
-                            workspace.library = opened;
-                            workspace.release = false;
-                            workspace.filtered = true;
-                            workspace.opened = true;
-                        },
-                        false -> {
-                            let opened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host(profile, expected, library_bytes, @mutable workspace.audit);
-                            workspace.library = opened;
-                            workspace.release = true;
-                            workspace.filtered = false;
-                            workspace.opened = true;
-                        }
-                    }
+                    let opened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host(profile, expected, library_bytes, @mutable workspace.audit);
+                    workspace.library = opened;
+                    workspace.release = expected.length != 0;
+                    workspace.opened = true;
                 },
                 true -> {}
             };
-            let first_attempt: Result = stage_from_opened(host, first, end, expected, workspace, library_bytes);
-            let need_full_recapture: bool8 = workspace.filtered && expected.length == 0 && (first_attempt in Result::MissingPackage || first_attempt in Result::MissingDirectory);
-            transition need_full_recapture {
-                false -> first_attempt,
-                true -> {
-                    workspace.filtered = false;
-                    workspace.verified_ready = false;
-                    workspace.retained_member_count = 0u64;
-                    workspace.retained_name_used = 0u64;
-                    workspace.batch.count = 0u64;
-                    workspace.batch.used = 0u64;
-                    let reopened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host(profile, expected, library_bytes, @mutable workspace.audit);
-                    workspace.library = reopened;
-                    stage_from_opened(host, first, end, expected, workspace, library_bytes)
-                }
-            }
+            stage_from_opened(host, first, end, expected, workspace, library_bytes)
         }
     }
 }
