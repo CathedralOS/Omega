@@ -3,6 +3,9 @@
 // iterative declared type-argument inference, and call substitution fast paths.
 // Mirrors `expressions/result_types.rs`.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 public const RESULT_ABSENT: u32 = 4294967295u32;
 
 public const EXPR_KIND_SAVED_SUBJECT: u32 = 0u32;
@@ -543,8 +546,173 @@ machine drain_type_arg_inference(
     }
 }
 
+const SEEN_PAIR_HASH_THRESHOLD: u64 = 16u64;
+
+data SeenPairSlot [copy] {
+    formal: u32;
+    concrete: u32;
+    occupied: u8;
+}
+
+machine mix_type_pair(
+    formal: u32,
+    concrete: u32
+) -> u64 {
+    let combined: u64 = ((formal as u64) <<% 32u64) ^ (concrete as u64);
+    let left: u64 = (combined ^ (combined >>% 30u64)) *% 13787848793156543929u64;
+    let right: u64 = (left ^ (left >>% 27u64)) *% 10723151780598845931u64;
+    right ^ (right >>% 31u64)
+}
+
+machine next_pow2_seen_buckets(
+    needed: u64,
+    current: u64,
+    shifts_left: u64
+) -> u64
+    requires current > 0u64
+    terminates by shifts_left {
+    transition shifts_left == 0u64 || current >= needed || current >= 9223372036854775808u64 {
+        true -> current,
+        false -> next_pow2_seen_buckets(needed, current + current, shifts_left - 1u64)
+    }
+}
+
+// Returns true when `(formal, concrete)` was already present, false when newly inserted.
+machine probe_or_insert_seen_pair(
+    slots: @mutable [SeenPairSlot],
+    formal: u32,
+    concrete: u32,
+    slot_index: u64,
+    probes_remaining: u64
+) -> bool8
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by probes_remaining {
+    transition probes_remaining == 0u64 {
+        true -> true,
+        false -> {
+            let entry: SeenPairSlot = slots[slot_index];
+            transition entry.occupied == 0u8 {
+                true -> {
+                    slots[slot_index] = SeenPairSlot { formal: formal, concrete: concrete, occupied: 1u8 };
+                    false
+                },
+                false -> {
+                    transition entry.formal == formal && entry.concrete == concrete {
+                        true -> true,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            probe_or_insert_seen_pair(slots, formal, concrete, next_slot, probes_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_type_arg_inference_hashed(
+    nodes: @[InferTypeNode],
+    child_args: @[u32],
+    param_symbols: @[u32],
+    substitutions: @mutable [u32],
+    stack: @mutable [TypePairWork],
+    seen_formal: @mutable [u32],
+    seen_concrete: @mutable [u32],
+    slots: @mutable [SeenPairSlot],
+    mask: u64,
+    seen_len: u64,
+    depth: u64
+) -> bool8
+    requires param_symbols.length == substitutions.length
+    requires stack.length <= 1048576u64
+    requires seen_formal.length == seen_concrete.length
+    requires seen_formal.length <= 1048576u64
+    requires seen_len <= seen_formal.length
+    requires depth <= stack.length
+    requires slots.length > 0u64
+    terminates by 1048577u64 * (seen_formal.length - seen_len) + depth {
+    transition depth == 0u64 {
+        true -> true,
+        false -> {
+            let top: u64 = depth - 1u64;
+            let pair: TypePairWork = stack[top];
+            let f_idx: u64 = pair.formal as u64;
+            let c_idx: u64 = pair.concrete as u64;
+            let valid: bool8 = (f_idx < nodes.length) && (c_idx < nodes.length);
+            transition !valid {
+                true -> false,
+                false -> {
+                    let bucket: u64 = mix_type_pair(pair.formal, pair.concrete) & mask;
+                    transition bucket >= slots.length {
+                        true -> false,
+                        false -> {
+                            transition probe_or_insert_seen_pair(slots, pair.formal, pair.concrete, bucket, slots.length) {
+                                true ->
+                                    drain_type_arg_inference_hashed(
+                                        nodes,
+                                        child_args,
+                                        param_symbols,
+                                        substitutions,
+                                        stack,
+                                        seen_formal,
+                                        seen_concrete,
+                                        slots,
+                                        mask,
+                                        seen_len,
+                                        top
+                                    ),
+                                false -> {
+                                    transition seen_len < seen_formal.length {
+                                        false -> false,
+                                        true -> {
+                                            seen_formal[seen_len] = pair.formal;
+                                            seen_concrete[seen_len] = pair.concrete;
+                                            let next_seen: u64 = seen_len + 1u64;
+                                            let push_res: PushGenericArgsResult = step_type_pair_inference(
+                                                child_args,
+                                                param_symbols,
+                                                substitutions,
+                                                stack,
+                                                top,
+                                                pair,
+                                                nodes[f_idx],
+                                                nodes[c_idx]
+                                            );
+                                            transition !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
+                                                true ->
+                                                    drain_type_arg_inference_hashed(
+                                                        nodes,
+                                                        child_args,
+                                                        param_symbols,
+                                                        substitutions,
+                                                        stack,
+                                                        seen_formal,
+                                                        seen_concrete,
+                                                        slots,
+                                                        mask,
+                                                        next_seen,
+                                                        push_res.depth
+                                                    ),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `infer_declared_type_arguments` with caller-supplied seen-set buffers
 // so arbitrarily large generic type trees are not capped at 64 visited pairs.
+// For `seen_formal.length > 16`, uses an O(N) open-addressed table keyed by `(formal, concrete)`.
 // Returns `false` if traversal fails closed on stack, seen-set, or node-index capacity.
 public machine infer_declared_type_arguments_with_scratch(
     nodes: @[InferTypeNode],
@@ -557,13 +725,57 @@ public machine infer_declared_type_arguments_with_scratch(
     seen_formal: @mutable [u32],
     seen_concrete: @mutable [u32]
 ) -> bool8
-    requires param_symbols.length == substitutions.length {
+    requires param_symbols.length == substitutions.length
+    reaches |vm|::OsPageMemory {
     let bad_caps: bool8 = (work_stack.length == 0u64) || (work_stack.length > 1048576u64) || (seen_formal.length != seen_concrete.length) || (seen_formal.length > 1048576u64);
     transition bad_caps {
         true -> false,
         false -> {
             work_stack[0u64] = TypePairWork { formal: formal_root, concrete: concrete_root };
-            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, seen_formal, seen_concrete, 0u64, 1u64)
+            transition seen_formal.length <= SEEN_PAIR_HASH_THRESHOLD {
+                true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, seen_formal, seen_concrete, 0u64, 1u64),
+                false -> {
+                    let bucket_count: u64 = next_pow2_seen_buckets(seen_formal.length + seen_formal.length, 64u64, 57u64);
+                    match |dyn|::allocate_zeroed::<SeenPairSlot>(bucket_count) {
+                        |dyn|::CreateOutcome::Failed ->
+                            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, seen_formal, seen_concrete, 0u64, 1u64),
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable table: |dyn|::DynamicBuffer<SeenPairSlot> = move buffer;
+                            let slots: @mutable [SeenPairSlot] = |dyn|::as_mut_slice::<SeenPairSlot>(@mutable table);
+                            let ok: bool8 = match slots.length == bucket_count && bucket_count > 0u64 {
+                                true ->
+                                    drain_type_arg_inference_hashed(
+                                        nodes,
+                                        child_args,
+                                        param_symbols,
+                                        substitutions,
+                                        work_stack,
+                                        seen_formal,
+                                        seen_concrete,
+                                        slots,
+                                        bucket_count - 1u64,
+                                        0u64,
+                                        1u64
+                                    ),
+                                false ->
+                                    drain_type_arg_inference(
+                                        nodes,
+                                        child_args,
+                                        param_symbols,
+                                        substitutions,
+                                        work_stack,
+                                        seen_formal,
+                                        seen_concrete,
+                                        0u64,
+                                        1u64
+                                    )
+                            };
+                            |dyn|::release::<SeenPairSlot>(move table);
+                            ok
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -580,7 +792,8 @@ public machine infer_declared_type_arguments_iterative(
     substitutions: @mutable [u32],
     work_stack: @mutable [TypePairWork]
 ) -> bool8
-    requires param_symbols.length == substitutions.length {
+    requires param_symbols.length == substitutions.length
+    reaches |vm|::OsPageMemory {
     mutable seen_formal: [u32; 64];
     mutable seen_concrete: [u32; 64];
     infer_declared_type_arguments_with_scratch(

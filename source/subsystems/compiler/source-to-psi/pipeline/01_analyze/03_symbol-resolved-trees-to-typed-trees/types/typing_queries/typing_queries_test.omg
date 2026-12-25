@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use call_and_field_queries.omg;
 use projection_spine_and_fields.omg;
 use result_types.omg;
@@ -5,6 +6,7 @@ use typing_queries.omg as entry;
 
 public trait Stage03TypingQueriesTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -402,6 +404,7 @@ public machine test_result_type_routing_and_conformance_requirement_lookup()
 // 6. Iterative declared type-argument inference peels constraints/references/generics with first-write-wins binding.
 public machine test_iterative_declared_type_argument_inference()
     satisfies Stage03TypingQueriesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Node 0: Reference -> Node 1 (Generic base 500, args [2, 2])
     // Node 2: Named(param symbol 10)
@@ -604,6 +607,7 @@ machine fill_deep_infer_chain(
 // 9. Scratch-backed type argument inference lifts the 64-pair seen-set cap while preserving cycle safety.
 public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
     satisfies Stage03TypingQueriesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable nodes: [|result_types|::InferTypeNode; 146];
     fill_deep_infer_chain(@mutable nodes[..], 0u64);
