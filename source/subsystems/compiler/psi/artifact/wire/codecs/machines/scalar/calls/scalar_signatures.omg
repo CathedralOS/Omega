@@ -393,8 +393,11 @@ public machine signature(
                             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                             let storage: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                             let multiplicity: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-                            place.ok && storage.ok && multiplicity.ok && body.record_result.place == |local_records|::local_id(locals, place.value)
-                                && body.record_result.storage != 0 && body.record_result.storage == storage.value && |local_records|::result_matches(
+                            let local_res: u64 = |local_records|::local_id(locals, place.value);
+                            let diverging_result: bool8 = body.record_result.place == 0 && body.record_result.storage == 0 && locals.result_place == local_res
+                                && body.crash_exit_count != 0;
+                            let returned_result: bool8 = body.record_result.place == local_res && body.record_result.storage != 0 && body.record_result.storage == storage.value;
+                            place.ok && storage.ok && multiplicity.ok && (returned_result || diverging_result) && |local_records|::result_matches(
                                 records,
                                 storage.value,
                                 decl.declaration.result_type,
