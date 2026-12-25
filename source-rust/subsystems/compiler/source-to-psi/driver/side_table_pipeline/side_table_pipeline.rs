@@ -2,7 +2,7 @@
 //
 // We drive the additive zero-copy frontend pipeline (`Stages 02 -> 07`) over
 // frozen `SyntaxTrees`:
-//   - Stage 02 (`resolve_to_side_table_with_imported_interfaces`): resolves
+//   - Stage 02 (`resolve_side_table`): resolves
 //     symbols into `ResolvedSideTable` and optionally injects pre-verified
 //     Section 6 upstream interface summaries without lexing upstream bodies.
 //   - Stage 03 (`type_resolved_syntax_program`): populates `TypedSideTable`.
@@ -762,11 +762,13 @@ fn lower_syntax(
 ) -> Result<SideTableLoweredCompilation, Vec<Diagnostic>> {
     stats.record_syntax(&request.resolution.syntax);
     let files = request.resolution.sources.clone();
-    let resolved_program =
-        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
-            request.resolution,
-            &request.imported_interfaces,
-        );
+    let resolved_program = syntax_trees_to_symbol_resolved_trees::resolve_side_table(
+        request.resolution,
+        syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
+            imported_interfaces: &request.imported_interfaces,
+            deferred_test_groups: None,
+        },
+    );
     stats.record_resolved_side_table(&resolved_program.side_table);
     if !resolved_program.is_ok() {
         return Err(resolution_diagnostics(&resolved_program, files.as_deref()));

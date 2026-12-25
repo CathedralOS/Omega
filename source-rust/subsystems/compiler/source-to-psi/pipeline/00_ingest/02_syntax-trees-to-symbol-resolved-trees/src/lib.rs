@@ -43,10 +43,9 @@ impl ResolutionRequest {
 mod side_table;
 
 pub use side_table::{
-    MemberQueryBase, MemberTypes, TestGroupRequest, TestGroups, prepare_member_query_base,
-    resolve_member_types, resolve_member_types_with_base, resolve_to_side_table,
-    resolve_to_side_table_with_imported_interfaces,
-    resolve_to_side_table_with_imported_interfaces_and_deferred_bodies,
+    MemberQueryBase, MemberTypes, ResolutionOptions, TestGroupRequest, TestGroups,
+    prepare_member_query_base, resolve_member_types, resolve_member_types_with_base,
+    resolve_side_table, resolve_to_side_table,
 };
 
 pub use side_table::{BuildPreludeSymbols, index_product_declarations};
