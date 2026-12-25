@@ -73,6 +73,15 @@ public data Workspace {
     loaded_page_generation: u32;
     unpacked_member_valid: bool8;
     unpacked_member_index: u64;
+    loaded_author_valid: bool8;
+    loaded_author_id: u64;
+    loaded_author_generation: u32;
+    retained_discovered_valid: bool8;
+    retained_discovered_index: u64;
+    retained_discovered_body: u64;
+    retained_discovered_limit: u64;
+    retained_discovered_path_len: u64;
+    retained_discovered_path: [u8; 256];
 }
 
 public machine stop(
@@ -407,6 +416,8 @@ machine clear_retained_state(
     work.retained_query_absorbed = false;
     work.loaded_page_valid = false;
     work.unpacked_member_valid = false;
+    work.loaded_author_valid = false;
+    work.retained_discovered_valid = false;
 }
 
 machine record_retained_query(
@@ -492,6 +503,63 @@ machine find_retained_discovered(
     }
 }
 
+machine find_retained_discovered_fast(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
+    work: @Workspace,
+    work_pool: @[u8],
+    target_path: @[u8],
+    limit: u64
+) -> u64
+    requires 1u64 <= limit && limit <= work.inputs.files.length {
+    let matches_discovered: bool8 = work.retained_discovered_valid && work.retained_discovered_index > 0u64 && work.retained_discovered_index < limit
+        && target_path.length == work.retained_discovered_path_len && target_path.length <= work.retained_discovered_path.length && |views|::view_bytes_equal(
+        @work.retained_discovered_path[..work.retained_discovered_path_len],
+        |views|::FieldSpan { offset: 0, length: target_path.length },
+        target_path
+    );
+    transition matches_discovered {
+        true ->
+            match |members|::file(directory_bytes, directory_files, target_path) {
+                |members|::FileLookup::Found { file } ->
+                    match file.body == work.retained_discovered_body && file.limit == work.retained_discovered_limit {
+                        true -> work.retained_discovered_index,
+                        false -> limit
+                    },
+                _ -> limit
+            },
+        false -> find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, 1u64, limit)
+    }
+}
+
+machine record_retained_discovered(
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
+    found_index: u64,
+    work: @mutable Workspace
+) {
+    let local_path: |custody|::TextSpan = work.selected.local_paths[0];
+    match found_index > 0u64 && work.selected.local_count == 1 && work.selected.used <= work.selected.paths.length && local_path.start <= work.selected.used
+            && local_path.len <= work.selected.used - local_path.start && local_path.len <= work.retained_discovered_path.length {
+        false -> {},
+        true -> {
+            let target_path: @[u8] = @work.selected.paths[local_path.start..local_path.start + local_path.len];
+            match |members|::file(directory_bytes, directory_files, target_path) {
+                |members|::FileLookup::Found { file } -> {
+                    copy_retained_path(@mutable work.retained_discovered_path[..], target_path, 0u64);
+                    work.retained_discovered_path_len = local_path.len;
+                    work.retained_discovered_index = found_index;
+                    work.retained_discovered_body = file.body;
+                    work.retained_discovered_limit = file.limit;
+                    work.retained_discovered_valid = true;
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
 machine find_retained_query(
     directory: |pages|::Directory,
     directory_bytes: @[u8],
@@ -527,8 +595,8 @@ machine find_retained_query(
                     },
                 false ->
                     match scratch_count >= 2u64 && limit > 1u64 {
-                        true -> find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, 1u64, limit),
-                        false -> limit
+                        false -> limit,
+                        true -> find_retained_discovered_fast(directory, directory_bytes, directory_files, work, work_pool, target_path, limit)
                     }
             }
         }
@@ -620,7 +688,11 @@ machine select_query_local(
     work_product_pool: @mutable [u8]
 ) -> Selection
     requires id < inputs.files.length && length <= execution.dependencies.query_name.length {
-    let reused_index: u64 = find_retained_query(directory, directory_bytes, directory_files, work, @work_product_pool[..], 2u64);
+    let reused_index: u64 = find_retained_query(directory, directory_bytes, directory_files, @($work), @work_product_pool[..], 2u64);
+    match reused_index > 0u64 && reused_index < work.inputs.prepared.file_count && (!work.retained_discovered_valid || work.retained_discovered_index != reused_index) {
+        true -> record_retained_discovered(directory_bytes, directory_files, reused_index, work),
+        false -> {}
+    };
     transition reused_index < work.inputs.prepared.file_count && reused_index < work.inputs.files.length {
         true ->
             match id == work.retained_query_build_id {
@@ -764,7 +836,7 @@ machine select_query(
         length == 0 || length > execution.dependencies.query_name.length || length != execution.dependencies.query_length || variant != execution.dependencies.query_variant ->
             invalid,
         _ ->
-            match |lookup|::request(
+            match |lookup|::request_with_loaded_author(
                     entry,
                     publication,
                     execution,
@@ -774,13 +846,22 @@ machine select_query(
                     input_additional,
                     input_typed_pages,
                     input_product_pool,
+                    work.loaded_author_valid,
+                    work.loaded_author_id,
+                    work.loaded_author_generation,
                     @mutable work_scratch.parsed,
                     @mutable work.selected
                 ) {
-                |lookup|::Request::Local { serial as issued, source_id as id, owner_name,.. } ->
+                |lookup|::Request::Local { serial as issued, source_id as id, generation as author_gen, owner_name,.. } ->
                     match serial == issued && id < inputs.files.length {
-                        false -> invalid,
-                        true ->
+                        false -> {
+                            work.loaded_author_valid = false;
+                            invalid
+                        },
+                        true -> {
+                            work.loaded_author_valid = id != 0u64;
+                            work.loaded_author_id = id;
+                            work.loaded_author_generation = author_gen;
                             select_query_local(
                                 id,
                                 owner_name,
@@ -796,8 +877,12 @@ machine select_query(
                                 work_scratch,
                                 work_product_pool
                             )
+                        }
                     },
-                _ -> invalid
+                _ -> {
+                    work.loaded_author_valid = false;
+                    invalid
+                }
             }
     }
 }
@@ -940,7 +1025,15 @@ machine reply_from_additional(
     reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    let author_ready: bool8 = id != 0 && (author_already_loaded || |packed|::read(|packed|::view(input_additional), id - 1, @mutable work_scratch.parsed));
+    let need_author_unpack: bool8 = !(author_already_loaded && work.loaded_author_valid && work.loaded_author_id == id);
+    let author_ready: bool8 = id != 0 && (!need_author_unpack || |packed|::read(|packed|::view(input_additional), id - 1, @mutable work_scratch.parsed));
+    match author_ready && need_author_unpack {
+        true -> {
+            work.loaded_author_valid = true;
+            work.loaded_author_id = id;
+        },
+        false -> {}
+    };
     transition !author_ready {
         true -> stop(execution, vm, session_buffers, invalid),
         false ->
@@ -1345,21 +1438,26 @@ machine retain_pages(
             // Single-package leaf commitment does not absorb dependency members.
             work.capture = |consumed|::Start::Pending;
         },
-        !|tracked|::checked_pages(@product.parsed, @work.inputs, work_additional, work_additional_bindings, work_typed_pages, work_scratch, work_product_pool) -> {
-            work.trace.invalid = true;
-        },
-        count == 0 || count > work.inputs.files.length || extent == 0 || extent > work_product_pool.length -> {
-            work.capture = |consumed|::Start::Invalid;
-        },
-        !|consumed|::absorb(@work.inputs.files[..count], @work_product_pool[..extent], @mutable work.consumption) -> {
-            work.capture = |consumed|::Start::Invalid;
-        },
-        work.consumption.build_files != 0 || work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
-            // The leaf receipt covers the base prelude and Product queries only.
-            work.capture = |consumed|::Start::Pending;
-        },
         _ -> {
-            work.retained_query_absorbed = work.retained_query_valid;
+            work.loaded_author_valid = false;
+            transition {
+                !|tracked|::checked_pages(@product.parsed, @work.inputs, work_additional, work_additional_bindings, work_typed_pages, work_scratch, work_product_pool) -> {
+                    work.trace.invalid = true;
+                },
+                count == 0 || count > work.inputs.files.length || extent == 0 || extent > work_product_pool.length -> {
+                    work.capture = |consumed|::Start::Invalid;
+                },
+                !|consumed|::absorb(@work.inputs.files[..count], @work_product_pool[..extent], @mutable work.consumption) -> {
+                    work.capture = |consumed|::Start::Invalid;
+                },
+                work.consumption.build_files != 0 || work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
+                    // The leaf receipt covers the base prelude and Product queries only.
+                    work.capture = |consumed|::Start::Pending;
+                },
+                _ -> {
+                    work.retained_query_absorbed = work.retained_query_valid;
+                }
+            }
         }
     }
 }
@@ -1411,6 +1509,8 @@ public machine check_once(
     work.retained_query_absorbed = false;
     work.loaded_page_valid = false;
     work.unpacked_member_valid = false;
+    work.loaded_author_valid = false;
+    work.retained_discovered_valid = false;
     // Keep any bundled dependency closure prepared by `bundled_query`.
     // Standalone Alpha callers never populate `dep_packages`, so this stays 0.
     let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages);

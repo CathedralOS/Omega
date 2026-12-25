@@ -3158,13 +3158,29 @@ machine evaluate_selected(
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
     child_artifact: @mutable [u8],
+    child_vm: @mutable |storage|::InterpreterState,
+    stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> |plan_core|::BuildInputResult
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap
     crashes? Abort {
-    evaluate_selected_with_artifact(selected, slot, target, library, library_bytes, child, child_workspace, child_slabs, query_slabs, child_artifact, buffers)
+    evaluate_selected_with_artifact(
+        selected,
+        slot,
+        target,
+        library,
+        library_bytes,
+        child,
+        child_workspace,
+        child_slabs,
+        query_slabs,
+        child_artifact,
+        child_vm,
+        stage03,
+        buffers
+    )
 }
 
 machine evaluate_selected_with_artifact(
@@ -3178,6 +3194,8 @@ machine evaluate_selected_with_artifact(
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
     child_artifact: @mutable [u8],
+    child_vm: @mutable |storage|::InterpreterState,
+    stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> |plan_core|::BuildInputResult
     reaches |vm|::OsPageMemory
@@ -3201,29 +3219,22 @@ machine evaluate_selected_with_artifact(
                 false -> |plan_core|::BuildInputResult::InvalidSelection,
                 true -> {
                     |installed|::clear(@mutable child.execution.dependencies, @mutable buffers.child_session);
+                    |storage|::reset_interpreter_state(child_vm);
                     child.inputs.child = true;
-                    transition |storage|::create_interpreter_state() {
-                        |storage|::CreateStateOutcome::Failed -> |plan_core|::BuildInputResult::Capacity,
-                        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-                            mutable child_vm: |storage|::InterpreterState = move live_vm;
-                            let path_outcome: |plan_core|::BuildInputResult = evaluate_captured_in_scratch(
-                                "build.omg",
-                                target,
-                                |installed_libraries|::Supply::None,
-                                @child.inventory.arguments,
-                                @mutable child.inputs,
-                                child_slabs,
-                                child_workspace,
-                                @mutable child.publication,
-                                child_artifact,
-                                @mutable child.execution,
-                                @mutable child_vm,
-                                @mutable buffers.child_session
-                            );
-                            |storage|::release_interpreter_state(move child_vm);
-                            path_outcome
-                        }
-                    }
+                    evaluate_captured_in_scratch(
+                        "build.omg",
+                        target,
+                        |installed_libraries|::Supply::None,
+                        @child.inventory.arguments,
+                        @mutable child.inputs,
+                        child_slabs,
+                        child_workspace,
+                        @mutable child.publication,
+                        child_artifact,
+                        @mutable child.execution,
+                        child_vm,
+                        @mutable buffers.child_session
+                    )
                 }
             }
         },
@@ -3242,48 +3253,42 @@ machine evaluate_selected_with_artifact(
                     |plan_core|::BuildInputResult::InvalidSelection,
                 _ -> {
                     let row: |bundled|::Source = sources_view[0];
-                    transition |storage|::create_interpreter_state() {
-                        |storage|::CreateStateOutcome::Failed -> |plan_core|::BuildInputResult::Capacity,
-                        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-                            mutable child_vm: |storage|::InterpreterState = move live_vm;
-                            let outcome: |plan_core|::BuildInputResult = evaluate_child_in_scratch(
-                                row.entry,
-                                @library_bytes[..used],
-                                @members_view[..count],
-                                target,
-                                @child.inventory.arguments,
-                                @mutable child.inputs,
-                                child_slabs,
-                                child_workspace,
-                                @mutable child.publication,
-                                child_artifact,
-                                @mutable child.execution,
-                                @mutable child_vm,
-                                @mutable buffers.child_session
-                            );
-                            let bundled_outcome: |plan_core|::BuildInputResult = finish_bundled_selection(
-                                outcome,
-                                slot,
-                                row,
-                                count,
-                                used,
-                                library,
-                                @buffers.bundled_buffers,
-                                library_bytes,
-                                child,
-                                child_workspace,
-                                child_slabs,
-                                query_slabs,
-                                child_artifact,
-                                @mutable child_vm,
-                                @mutable buffers.child_session,
-                                @mutable buffers.child_manifest,
-                                @mutable buffers.child_plan
-                            );
-                            |storage|::release_interpreter_state(move child_vm);
-                            bundled_outcome
-                        }
-                    }
+                    |storage|::reset_interpreter_state(child_vm);
+                    let outcome: |plan_core|::BuildInputResult = evaluate_child_in_scratch(
+                        row.entry,
+                        @library_bytes[..used],
+                        @members_view[..count],
+                        target,
+                        @child.inventory.arguments,
+                        @mutable child.inputs,
+                        child_slabs,
+                        child_workspace,
+                        @mutable child.publication,
+                        child_artifact,
+                        @mutable child.execution,
+                        child_vm,
+                        @mutable buffers.child_session
+                    );
+                    finish_bundled_selection(
+                        outcome,
+                        slot,
+                        row,
+                        count,
+                        used,
+                        library,
+                        @buffers.bundled_buffers,
+                        library_bytes,
+                        child,
+                        child_workspace,
+                        child_slabs,
+                        query_slabs,
+                        child_artifact,
+                        child_vm,
+                        @mutable buffers.child_session,
+                        @mutable buffers.child_manifest,
+                        @mutable buffers.child_plan,
+                        stage03
+                    )
                 }
             }
         },
@@ -3310,7 +3315,8 @@ machine finish_bundled_selection(
     child_vm: @mutable |storage|::InterpreterState,
     child_session: @mutable |installed|::SessionBuffers,
     child_manifest: @mutable |planner|::DynamicManifestBuffers,
-    child_plan: @mutable |planner|::DynamicPlanBuffers
+    child_plan: @mutable |planner|::DynamicPlanBuffers,
+    stage03: @mutable |frontend|::Stage03Workspace
 ) -> |plan_core|::BuildInputResult
     reaches |vm|::OsPageMemory
     terminates?
@@ -3369,7 +3375,7 @@ machine finish_bundled_selection(
                     transition {
                         !(evidence in |entered|::Evidence::Entered) -> |plan_core|::BuildInputResult::InvalidSelection,
                         result in |initial|::Invocation::Completed -> {
-                            let saved: |leaf|::Result = retain_leaf(
+                            let saved: |leaf|::Result = retain_leaf_with_stage03(
                                 slot,
                                 machine_id as u64,
                                 library,
@@ -3387,7 +3393,8 @@ machine finish_bundled_selection(
                                 @($child_vm),
                                 @($child_session),
                                 child_manifest,
-                                child_plan
+                                child_plan,
+                                stage03
                             );
                             match child.scopes.depth == 0 {
                                 true -> {
@@ -3411,7 +3418,7 @@ machine finish_bundled_selection(
                             |plan_core|::BuildInputResult::InvalidSelection,
                         machine_id == 0 || written == 0 || written > child_artifact.length -> |plan_core|::BuildInputResult::InvalidSelection,
                         _ ->
-                            answer_and_retain_in_stage03(
+                            answer_and_retain_with_slots(
                                 result,
                                 slot,
                                 machine_id,
@@ -3431,75 +3438,13 @@ machine finish_bundled_selection(
                                 child_vm,
                                 child_session,
                                 child_manifest,
-                                child_plan
+                                child_plan,
+                                stage03
                             )
                     }
                 },
                 _ -> outcome
             }
-        }
-    }
-}
-
-// Allocate one Stage03Workspace for both bundled Product queries and
-// native requirement verification so the child Build pays the 695 MiB
-// slab reservation at most once.
-machine answer_and_retain_in_stage03(
-    result: |initial|::Invocation,
-    slot: u64,
-    machine_id: u32,
-    written: u64,
-    row: |bundled|::Source,
-    snapshot: @[u8],
-    members: @[|member|::Entry],
-    evidence: |entered|::Evidence,
-    library: @|bundled|::Workspace,
-    library_buffers: @|bundled|::WorkspaceBuffers,
-    library_bytes: @[u8],
-    child: @mutable ChildWorkspace,
-    child_workspace: @|frontend|::Stage06Workspace,
-    child_slabs: @|page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs,
-    child_artifact: @[u8],
-    child_vm: @mutable |storage|::InterpreterState,
-    child_session: @mutable |installed|::SessionBuffers,
-    child_manifest: @mutable |planner|::DynamicManifestBuffers,
-    child_plan: @mutable |planner|::DynamicPlanBuffers
-) -> |plan_core|::BuildInputResult
-    reaches |vm|::OsPageMemory
-    requires written > 0 && written <= child_artifact.length
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition |frontend|::stage03_workspace_create() {
-        |frontend|::Stage03WorkspaceCreateOutcome::Failed -> |plan_core|::BuildInputResult::Capacity,
-        |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned } -> {
-            mutable storage: |frontend|::Stage03Workspace = move owned;
-            let outcome: |plan_core|::BuildInputResult = answer_and_retain_with_slots(
-                result,
-                slot,
-                machine_id,
-                written,
-                row,
-                snapshot,
-                members,
-                evidence,
-                library,
-                library_buffers,
-                library_bytes,
-                child,
-                child_workspace,
-                child_slabs,
-                query_slabs,
-                child_artifact,
-                child_vm,
-                child_session,
-                child_manifest,
-                child_plan,
-                @mutable storage
-            );
-            |frontend|::stage03_workspace_release(move storage);
-            outcome
         }
     }
 }
@@ -3730,6 +3675,26 @@ machine retain_leaf_with_stage03(
 // Only retain a single Build entry whose entire declaration frontier
 // belongs to this member. Each checked batch was captured before reuse.
 // The sibling is parsed independently so it cannot replace their syntax.
+machine check_leaf_sibling_empty(
+    source_bytes: @[u8]
+) -> u8
+    reaches |vm|::OsPageMemory {
+    match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> 0u8,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
+            mutable page: |syntax|::ParsedText = move owned_page;
+            let parsed_ok: bool8 = |syntax|::parse_page(source_bytes, 0, 1, @mutable page) in |syntax|::ParseResult::Complete;
+            let has_items: bool8 = page.roots.count != 0 || page.roots.import_count != 0;
+            |syntax|::parsed_text_release(move page);
+            match {
+                !parsed_ok -> 0u8,
+                has_items -> 1u8,
+                _ -> 2u8
+            }
+        }
+    }
+}
+
 machine retain_leaf(
     slot: u64,
     entry: u64,
@@ -3834,70 +3799,61 @@ machine retain_leaf(
                                 file.directory || file.body > file.limit || file.limit > snapshot.length -> |leaf|::Result::Invalid,
                                 |src|::validate_source_encoding(@snapshot[file.body..file.limit]) in |src|::SourceEncoding::Invalid -> |leaf|::Result::Invalid,
                                 _ ->
-                                    match |syntax|::parsed_text_create() {
-                                        |syntax|::ParsedTextCreateOutcome::Failed -> |leaf|::Result::Invalid,
-                                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
-                                            mutable page: |syntax|::ParsedText = move owned_page;
-                                            let parsed_ok: bool8 = |syntax|::parse_page(@snapshot[file.body..file.limit], 0, 1, @mutable page) in |syntax|::ParseResult::Complete;
-                                            let has_items: bool8 = page.roots.count != 0 || page.roots.import_count != 0;
-                                            |syntax|::parsed_text_release(move page);
-                                            match {
-                                                !parsed_ok -> |leaf|::Result::Invalid,
-                                                has_items -> |leaf|::Result::Pending,
-                                                _ -> {
-                                                    let product_files: u64 = match queries == 0 {
-                                                        true -> 0,
-                                                        false -> child.query.consumption.product_files
-                                                    };
-                                                    let seed: |consumed|::Seed = match {
-                                                        queries == 0 ->
-                                                            |consumed|::capture(
-                                                                snapshot,
-                                                                members,
-                                                                row.package_key,
-                                                                evidence,
-                                                                @child.inputs.files[..live],
-                                                                @child_slabs.product_pool[..extent],
-                                                                @child.inputs.prepared.units,
-                                                                @child.inputs.selection,
-                                                                @mutable child.query.consumption
-                                                            ),
-                                        _ ->
-                                            match child.query.capture {
-                                                |consumed|::Start::Pending -> |consumed|::Seed::Pending,
-                                                |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
-                                                |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
-                                            }
-                                    };
-                                    match depth == 0 && slot < child.seeds.length {
-                                        true -> {
-                                            child.seeds[slot] = seed;
-                                        },
-                                        false -> {}
-                                    };
-                                    match depth < child.cursors.length {
-                                        false -> |leaf|::Result::Invalid,
-                                        true ->
-                                            |leaf|::retain(
-                                                slot,
-                                                child.cursors[depth].marker,
-                                                child.cursors[depth].member,
-                                                evidence,
-                                                seed,
-                                                roots,
-                                                result,
-                                                @child.execution.dependencies,
-                                                queries,
-                                                product_files,
-                                                @child.execution.product_text[..],
-                                                |hosted|::HostTarget::profile(),
-                                                @mutable child.manifest,
-                                                child_manifest,
-                                                @mutable child.plan,
-                                                child_plan
-                                            )
-                                    }
-                                                }
+                                    match check_leaf_sibling_empty(@snapshot[file.body..file.limit]) {
+                                        0u8 -> |leaf|::Result::Invalid,
+                                        1u8 -> |leaf|::Result::Pending,
+                                        _ -> {
+                                            let product_files: u64 = match queries == 0 {
+                                                true -> 0,
+                                                false -> child.query.consumption.product_files
+                                            };
+                                            let seed: |consumed|::Seed = match {
+                                                queries == 0 ->
+                                                    |consumed|::capture(
+                                                        snapshot,
+                                                        members,
+                                                        row.package_key,
+                                                        evidence,
+                                                        @child.inputs.files[..live],
+                                                        @child_slabs.product_pool[..extent],
+                                                        @child.inputs.prepared.units,
+                                                        @child.inputs.selection,
+                                                        @mutable child.query.consumption
+                                                    ),
+                                                _ ->
+                                                    match child.query.capture {
+                                                        |consumed|::Start::Pending -> |consumed|::Seed::Pending,
+                                                        |consumed|::Start::Invalid -> |consumed|::Seed::Invalid,
+                                                        |consumed|::Start::Open -> |consumed|::finish(snapshot, members, @mutable child.query.consumption)
+                                                    }
+                                            };
+                                            match depth == 0 && slot < child.seeds.length {
+                                                true -> {
+                                                    child.seeds[slot] = seed;
+                                                },
+                                                false -> {}
+                                            };
+                                            match depth < child.cursors.length {
+                                                false -> |leaf|::Result::Invalid,
+                                                true ->
+                                                    |leaf|::retain(
+                                                        slot,
+                                                        child.cursors[depth].marker,
+                                                        child.cursors[depth].member,
+                                                        evidence,
+                                                        seed,
+                                                        roots,
+                                                        result,
+                                                        @child.execution.dependencies,
+                                                        queries,
+                                                        product_files,
+                                                        @child.execution.product_text[..],
+                                                        |hosted|::HostTarget::profile(),
+                                                        @mutable child.manifest,
+                                                        child_manifest,
+                                                        @mutable child.plan,
+                                                        child_plan
+                                                    )
                                             }
                                         }
                                     }
@@ -4053,7 +4009,7 @@ machine visit_children_with_workspace(
                 },
                 |db|::GrowOutcome::Ok { buffer as sized } -> {
                     mutable child_artifact: |db|::DynamicBuffer<u8> = move sized;
-                    let visited: bool8 = blocks? visit_children(
+                    let visited: bool8 = blocks? visit_children_with_child_vm(
                         command,
                         path,
                         target,
@@ -4077,6 +4033,108 @@ machine visit_children_with_workspace(
     }
 }
 
+machine visit_children_with_child_vm(
+    command: SourceCommand,
+    path: @[u8],
+    target: u8,
+    requester: |acquisition|::Requester,
+    root: @[u8],
+    base_dir: @[u8],
+    host: @|requests|::Host,
+    library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
+    child: @mutable ChildWorkspace,
+    child_workspace: @mutable |frontend|::Stage06Workspace,
+    child_slabs: @mutable |page_slabs|::PageSlabs,
+    query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_artifact: @mutable [u8],
+    buffers: @mutable BuildBuffers
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
+        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+            mutable child_vm: |storage|::InterpreterState = move live_vm;
+            let done: bool8 = blocks? visit_children_with_stage03(
+                command,
+                path,
+                target,
+                requester,
+                root,
+                base_dir,
+                host,
+                library,
+                library_bytes,
+                child,
+                child_workspace,
+                child_slabs,
+                query_slabs,
+                child_artifact,
+                @mutable child_vm,
+                buffers
+            );
+            |storage|::release_interpreter_state(move child_vm);
+            done
+        }
+    }
+}
+
+machine visit_children_with_stage03(
+    command: SourceCommand,
+    path: @[u8],
+    target: u8,
+    requester: |acquisition|::Requester,
+    root: @[u8],
+    base_dir: @[u8],
+    host: @|requests|::Host,
+    library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
+    child: @mutable ChildWorkspace,
+    child_workspace: @mutable |frontend|::Stage06Workspace,
+    child_slabs: @mutable |page_slabs|::PageSlabs,
+    query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_artifact: @mutable [u8],
+    child_vm: @mutable |storage|::InterpreterState,
+    buffers: @mutable BuildBuffers
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |frontend|::stage03_workspace_create() {
+        |frontend|::Stage03WorkspaceCreateOutcome::Failed -> fail_child(command, path, "virtual memory allocation failed"),
+        |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned_stage03 } -> {
+            mutable stage03_storage: |frontend|::Stage03Workspace = move owned_stage03;
+            let ok: bool8 = blocks? visit_children(
+                command,
+                path,
+                target,
+                requester,
+                root,
+                base_dir,
+                host,
+                library,
+                library_bytes,
+                child,
+                child_workspace,
+                child_slabs,
+                query_slabs,
+                child_artifact,
+                child_vm,
+                @mutable stage03_storage,
+                buffers
+            );
+            |frontend|::stage03_workspace_release(move stage03_storage);
+            ok
+        }
+    }
+}
+
 machine visit_children(
     command: SourceCommand,
     path: @[u8],
@@ -4092,6 +4150,8 @@ machine visit_children(
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
     child_artifact: @mutable [u8],
+    child_vm: @mutable |storage|::InterpreterState,
+    stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
@@ -4143,6 +4203,8 @@ machine visit_children(
                                 child_slabs,
                                 query_slabs,
                                 child_artifact,
+                                child_vm,
+                                stage03,
                                 buffers
                             )
                     }
@@ -4191,6 +4253,8 @@ machine visit_children(
                                 child_slabs,
                                 query_slabs,
                                 child_artifact,
+                                child_vm,
+                                stage03,
                                 buffers
                             )
                     }
@@ -4214,6 +4278,8 @@ machine visit_children(
                         child_slabs,
                         query_slabs,
                         child_artifact,
+                        child_vm,
+                        stage03,
                         buffers
                     )
             }
@@ -4306,6 +4372,8 @@ machine evaluate_and_accept_child(
     child_slabs: @mutable |page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
     child_artifact: @mutable [u8],
+    child_vm: @mutable |storage|::InterpreterState,
+    stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
@@ -4323,6 +4391,8 @@ machine evaluate_and_accept_child(
         child_slabs,
         query_slabs,
         child_artifact,
+        child_vm,
+        stage03,
         buffers
     );
     transition outcome in |plan_core|::BuildInputResult::Capacity && selected in |acquisition|::Result::Bundled {
@@ -4343,6 +4413,8 @@ machine evaluate_and_accept_child(
                 child_slabs,
                 query_slabs,
                 child_artifact,
+                child_vm,
+                stage03,
                 buffers
             )
     }
@@ -4363,6 +4435,8 @@ machine retry_bundled_child_with_capacity(
     fallback_slabs: @|page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs,
     child_artifact: @mutable [u8],
+    child_vm: @mutable |storage|::InterpreterState,
+    stage03: @mutable |frontend|::Stage03Workspace,
     buffers: @mutable BuildBuffers
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
@@ -4411,6 +4485,8 @@ machine retry_bundled_child_with_capacity(
                         @mutable scaled,
                         query_slabs,
                         child_artifact,
+                        child_vm,
+                        stage03,
                         buffers
                     );
                     transition outcome in |plan_core|::BuildInputResult::Capacity {
@@ -4431,6 +4507,8 @@ machine retry_bundled_child_with_capacity(
                                 fallback_slabs,
                                 query_slabs,
                                 child_artifact,
+                                child_vm,
+                                stage03,
                                 buffers
                             )
                         },
@@ -7047,15 +7125,7 @@ machine run_registered_test_groups_with_scratch<'a>(
                 execution,
                 @buffers.root_session.groups_streams
             );
-            |test_report|::finish(
-                @report,
-                build.command,
-                build.display_path,
-                @execution.dependencies.groups,
-                slabs.bound_checked,
-                build.target,
-                result_run
-            )
+            |test_report|::finish(@report, build.command, build.display_path, @execution.dependencies.groups, slabs.bound_checked, build.target, result_run)
         }
     }
 }
@@ -8114,7 +8184,20 @@ machine emit_source_with_policy(
             );
             blocks? publish_product(product, project, emission, @artifact_buf[..], retained_bytes, directory, false, false, "")
         },
-        false -> blocks? emit_native_source(project, workspace, bound_checked, emission, artifact_buf, retained_bytes, installed_policy, directory, slot, bound_pool, 65536)
+        false ->
+            blocks? emit_native_source(
+                project,
+                workspace,
+                bound_checked,
+                emission,
+                artifact_buf,
+                retained_bytes,
+                installed_policy,
+                directory,
+                slot,
+                bound_pool,
+                65536
+            )
     }
 }
 
