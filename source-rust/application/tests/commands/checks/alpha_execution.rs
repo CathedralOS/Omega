@@ -427,27 +427,6 @@ fn alpha_matches_psi_and_native_for_wide_128_and_saturating_arithmetic() {
     check_tape(case, root, false);
 }
 
-#[test]
-fn unsupported_wide_saturating_multiply_rejects_only_alpha_without_publishing_a_tape() {
-    let Some(host) = TargetProfile::host_if_supported() else {
-        return;
-    };
-    let case = "alpha-u128-sat-mul-unsupported";
-    let directory = project::stage(case, &[("main.omg", UNSUPPORTED_WIDE_U128_SATURATING_MUL)]);
-    let root = directory.path();
-    let result = build_pair(root, host);
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stdout).contains("target alpha_bootstrap failed"),
-        "{result:?}"
-    );
-    assert!(
-        !root.join("out/alpha_bootstrap/omega-program.tape").exists(),
-        "{result:?}"
-    );
-    check_native(case, root, host, false);
-}
-
 const CONTROL_FLOW: &str = r#"
 machine expect(value: bool8) crashes? Trap {
     transition value {
@@ -695,12 +674,15 @@ machine expect(cond: bool8) crashes? Trap {
 }
 
 machine add_wide_u(a: u128, b: u128) -> u128 { a +% b }
+machine sat_mul_wide(a: u128, b: u128) -> u128 { a *| b }
 machine mul_wide_i(a: i128, b: i128) -> i128 { a *% b }
 
 machine main() crashes? Trap {
     // 128-bit unsigned and signed wrapping arithmetic, div/rem, shifts, bitwise ops, comparisons.
     let a: u128 = 0x10000000000000001u128;
     let b: u128 = 0x20000000000000002u128;
+    expect(sat_mul_wide(10u128, 2u128) == 20u128);
+    expect(sat_mul_wide(a, b) == 0xffffffffffffffffffffffffffffffffu128);
     expect(add_wide_u(a, b) == 0x30000000000000003u128);
     expect((b -% a) == a);
     expect((a << 4u32) == 0x100000000000000010u128);
@@ -728,19 +710,6 @@ machine main() crashes? Trap {
     expect((100i8 *| 5i8) == 127i8);
     expect((100u64 *| 2u64) == 200u64);
     expect((18446744073709551615u64 +| 1u64) == 18446744073709551615u64);
-}
-"#;
-
-const UNSUPPORTED_WIDE_U128_SATURATING_MUL: &str = r#"
-machine sat_mul_wide(a: u128, b: u128) -> u128 {
-    a *| b
-}
-
-machine main() crashes? Trap {
-    transition sat_mul_wide(10u128, 2u128) == 20u128 {
-        true -> {},
-        false -> { crash Trap; }
-    }
 }
 "#;
 
@@ -1820,42 +1789,33 @@ machine main() crashes? Trap {
 
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once (hit + miss), try_exchange_once.
     c.b.store(false, Publish);
-    let b_swapped: bool8 = c.b.swap(true, ReceivePublish);
-    let b_loaded_1: bool8 = c.b.load(Receive);
-    expect(!b_swapped && b_loaded_1);
+    expect(!c.b.swap(true, ReceivePublish));
+    expect(c.b.load(Receive) == true);
 
-    let b_cas_1: |layout|::AtomicCompareExchangeOutcome<bool8> =
-        c.b.compare_exchange(true, false, GlobalOrder, Receive);
-    let b_cas_hit: bool8 = match b_cas_1 {
+    let b_cas_hit: bool8 = match c.b.compare_exchange(true, false, GlobalOrder, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
     };
-    let b_loaded_2: bool8 = c.b.load(Receive);
-    expect(b_cas_hit && !b_loaded_2);
+    expect(b_cas_hit);
+    expect(!c.b.load(Receive));
 
-    let b_cas_2: |layout|::AtomicCompareExchangeOutcome<bool8> =
-        c.b.compare_exchange(true, true, GlobalOrder, Receive);
-    let b_cas_miss: bool8 = match b_cas_2 {
+    let b_cas_miss: bool8 = match c.b.compare_exchange(true, true, GlobalOrder, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> !observed
     };
     expect(b_cas_miss);
 
-    let b_once_1: |layout|::AtomicCompareExchangeOnceOutcome<bool8> =
-        c.b.compare_exchange_once(false, true, ReceivePublish, Receive);
-    let b_once_hit: bool8 = match b_once_1 {
+    let b_once_hit: bool8 = match c.b.compare_exchange_once(false, true, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> false,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
     };
-    let b_loaded_3: bool8 = c.b.load(Receive);
-    expect(b_once_hit && b_loaded_3);
+    expect(b_once_hit);
+    expect(c.b.load(Receive) == true);
 
-    let b_once_2: |layout|::AtomicCompareExchangeOnceOutcome<bool8> =
-        c.b.compare_exchange_once(false, false, ReceivePublish, Receive);
-    let b_once_miss: bool8 = match b_once_2 {
+    let b_once_miss: bool8 = match c.b.compare_exchange_once(false, false, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> false,
-        |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> observed,
+        |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> observed == true,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
     };
     expect(b_once_miss);

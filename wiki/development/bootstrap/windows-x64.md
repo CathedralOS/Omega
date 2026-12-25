@@ -30,7 +30,7 @@ All measurements below ran on base revision `4001493820e8772c02f558aed6f511c12cc
 ### Resource prerequisites on Windows x64
 
 - **Commit charge:** Lazy commit charges only touched pages (~14–43 MiB for the Beta-written Gamma interpreter, ~65 MiB for 64 MiB Beta source limits, ~134 MiB for `program.omg` OCREQ compilation on the Alpha-compiled Epsilon evaluator, and ~1.3 GiB for `--large-alpha`). A 128 GiB free commit limit is no longer needed.
-- **Disk space:** Temporary `build/` folders store stamped 16 MiB PE containers per generated executable (~240 MiB for `build/source-gamma-reference`, ~50 MiB per `portable` directory, and ~50 MiB for `omega-executable`). Keep at least 1 GiB free when running multiple suites concurrently.
+- Allow space in `build/` for raw tapes, source closures and test outputs. All programs use the same Windows VM executable.
 - **Git long paths:** `tests/bootstrap/interpreted/chain-hygiene.sh` creates a temporary checkout under `%TEMP%`, which pushes nested `source-rust/` paths past Windows `MAX_PATH` (260 bytes) unless `core.longpaths true` is set on the fixture repo.
 - **Native tools:** Git Bash supplies POSIX `sh`, `dd`, `cmp`, `sha256sum`, and `cygpath`; Omega helpers read raw Win32 exit DWORDs (`tests/bootstrap/interpreted/alpha/native_exit/`) and `tests/bootstrap/lib/compiled/` runs compiled helpers.
 

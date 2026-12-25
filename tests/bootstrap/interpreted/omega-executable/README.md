@@ -101,9 +101,9 @@ only pack, run, compare, and save bytes. The separate
 [Alpha-to-Beta gate](../alpha-beta-edge.sh) checks how the native seed binary
 was built; this gate does not rebuild the seed.
 
-Outputs go to ignored `build/omega-executable/`, including `program.tape` and
-`program.exe` (the host Alpha VM carrying the emitted tape, not native machine
-code lowered from Omega). Intermediate evaluator and source files stay there for
+The runner writes `program.tape` under ignored `build/omega-executable/`.
+The unchanged host VM loads it directly. Intermediate evaluator and
+source files stay there for
 inspection. A failed build never overwrites the previous tape, so stale files
 never count as a passing run; only the command's final exit status decides.
 

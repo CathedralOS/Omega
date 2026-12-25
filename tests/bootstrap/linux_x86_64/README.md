@@ -146,7 +146,7 @@ cmp /tmp/omega-bootstrap tests/bootstrap/linux_x86_64/bootstrap
 To inspect labeled functions, drop `,-s` from the linker flags and run
 `objdump -d /tmp/omega-bootstrap`; its `.text` bytes match the stripped binary.
 
-The Linux test script checks every stamped image against the audited seed,
+The Linux test script checks the extracted VM against the audited seed,
 verifies each static executable, compiles two modified Gamma programs, runs
 them on different inputs, and tests malformed inputs. Build and run
 `tests/bootstrap/linux_seed_construction/build.omg` for native images or with
@@ -162,8 +162,7 @@ Add `--delta` to also test the Delta source tree, malformed manifests, and
 compiling and running a Delta program.
 
 Every profile checks the rebuilt Beta tape against the admitted tape and
-checks the generated Gamma evaluator against its recorded length and digest. It checks their stamped
-executables against the Linux Alpha seed, reconstructs the exact compiler
+checks the generated Gamma evaluator against its recorded length and digest. It reconstructs the exact compiler
 request, and compares all three Gamma images. The Omega test executable runs these
 checks outside the construction. The launcher
 and its children receive an empty search path or environment.

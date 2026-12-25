@@ -1184,8 +1184,8 @@ package still needs type checking and executable construction.
 The named `omega-constructor` case packs the complete Epsilon-written Omega
 compiler with its construction entry. Its 111-byte input contains `main.omg`
 in an `app` package. The source is `machine main() -> u8 { 42 }`. The route
-requires the compiler to exit successfully, stamps the emitted tape on the
-Alpha seed and executes it. A match requires exit 42 and empty stdout and
+requires the compiler to exit successfully, streams the emitted tape to the
+Alpha seed and checks its execution. A match requires exit 42 and empty stdout and
 stderr. The row records the tape's size and SHA-256 in `result.json`.
 
 ```sh
@@ -1314,10 +1314,9 @@ peaked at 2,067,836 KiB. Its 26,354,274 bytes of Gamma matched the native
 Delta compiler's output byte for byte, SHA-256
 `215cd20cbc51fcdff281fb1075c474fc0afe3f4d1b89d141c18a974da6cd19cd`.
 
-From the pinned Linux x86-64 checkout, start in a fresh directory with
-`OMEGA_XTASK_BIN` pointing to a built `xtask`. The cold launcher runs the
-Alpha seed, reconstructs Beta and Gamma, builds the Delta compiler on Alpha,
-and uses it to construct the Epsilon compiler on Alpha.
+For a replay with the current Linux x86-64 launcher, start in a fresh
+directory with `OMEGA_XTASK_BIN` pointing to a built `xtask`. The measurements
+above used an earlier source revision. The current launcher writes raw tapes.
 
 ```sh
 set -e
@@ -1325,21 +1324,19 @@ work=$(mktemp -d)
 omega build --build-dir "$work/whole-req" tests/bootstrap/independent/whole_request/cli/build.omg
 "$work/whole-req/omega-program" "$work/inputs"
 tests/bootstrap/linux_x86_64/bootstrap --alpha --delta . "$work/alpha" "$work/inputs/compiler.dcreq"
-"$work/alpha/successor" < "$work/inputs/whole.epsilon" > "$work/module.out"
+export OMEGA_REPO_ROOT=$PWD
+. tools/bootstrap/paths.sh
+. tools/bootstrap/alpha/seed_env.sh
+export OMEGA_ALPHA_SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
+require_alpha_seed_identity "$OMEGA_ALPHA_SEED" || exit 1
+run_alpha "$work/alpha/successor.tape" < "$work/inputs/whole.epsilon" > "$work/module.out"
 "$work/whole-req/omega-program" "$work/inputs" --frame-result "$work/module.out"
-"$work/alpha/program" < "$work/inputs/omega.dcreq" > "$work/omega.gamma"
+run_alpha "$work/alpha/program.tape" < "$work/inputs/omega.dcreq" > "$work/omega.gamma"
 ```
 
 Give the generated Gamma to the original interpreter that the launcher built
-from Beta. The ordinary encoding at this revision exceeds the seed’s tape
-capacity. A later Gamma compiler running on Alpha packed these same
-26,354,274 bytes of Gamma into a 12,074,120-byte constructor tape.
-[Packed constructor and hashes](../../../wiki/development/bootstrap/compiled-alpha.md#building-the-packed-constructor-entirely-on-alpha)
-
-For the interpreter replay below, the host's `xtask` packs the declared
-source members. The shell and Omega bootstrap helpers frame inputs, check the results and
-insert tapes into the seed. The seed runs every
-language implementation. [Source audit and tape-size bound](../../../wiki/development/bootstrap/source-audit.md#why-the-full-constructor-changes-the-host-choice)
+from Beta. This exercises the interpreter. The [compiled constructor](../../../wiki/development/bootstrap/current-construction.md)
+can also run as a single raw tape. [Source audit and tape-size bound](../../../wiki/development/bootstrap/source-audit.md#why-the-full-constructor-changes-the-host-choice)
 
 ```sh
 omega build --build-dir "$work/construct-cli" tests/bootstrap/independent/construct/cli/build.omg
@@ -1351,11 +1348,12 @@ printf '\\%03o\\%03o\\%03o\\%03o' \
   $((omega_len & 255)) $(((omega_len >> 8) & 255)) $(((omega_len >> 16) & 255)) $(((omega_len >> 24) & 255)) |
   xargs printf > "$work/small.req"
 cat "$work/omega.gamma" "$work/small.product" >> "$work/small.req"
-"$work/alpha/gamma-evaluator" < "$work/small.req" > "$work/small.observation"
+run_alpha "$work/alpha/gamma.tape" < "$work/small.req" > "$work/small.observation"
 tail -c +6 "$work/small.observation" > "$work/small.tape"
 . tools/bootstrap/alpha/seed_env.sh
-stamp_seed "$work/small.tape" "bootstrap/alpha/seeds/$ALPHA_SEED" "$work/small.vm"
-"$work/small.vm" < /dev/null
+status=0
+run_alpha "$work/small.tape" </dev/null || status=$?
+test "$status" -eq 42
 ```
 
 The original interpreter consumed the freshly emitted Gamma and the Omega
