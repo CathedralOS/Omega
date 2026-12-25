@@ -436,98 +436,54 @@ impl<'m> ProviderReach<'m> {
     }
 }
 
-pub fn close_providers(
-    module: &TerminalModule,
-    target: &str,
-    entry: Option<MachineId>,
-    selected_requirements: &[BoundaryMachineId],
-) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-    ProviderReach::new(module).close(target, entry, selected_requirements)
+/// Inputs for closing reached logical providers over one target.
+pub struct ProviderClosureRequest<'a, 'm> {
+    pub target: &'a str,
+    pub entry_roots: &'a [MachineId],
+    pub selected_requirements: &'a [BoundaryMachineId],
+    pub numeric_support: Option<&'a language_core::float_operations::NumericTargetCapabilities>,
+    /// Optional prebuilt [`ModuleAnalyses`] over the exact same immutable module.
+    /// Ignored when its module pointer does not match the target module.
+    pub analyses: Option<&'a ModuleAnalyses<'m>>,
 }
 
-/// Close reached logical providers using an already-verified module identity
-/// and shared [`ModuleAnalyses`], avoiding redundant module hashing and
-/// whole-module callable-value projection.
-pub fn close_providers_with_analyses(
-    module: &TerminalModule,
-    identity: terminal_psi::TerminalPsiIdentity,
-    analyses: &ModuleAnalyses<'_>,
-    target: &str,
-    entry: Option<MachineId>,
-    selected_requirements: &[BoundaryMachineId],
-) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-    if !std::ptr::eq(analyses.module(), module) {
-        return ProviderReach::with_identity(module, identity).close(
+impl<'a, 'm> ProviderClosureRequest<'a, 'm> {
+    pub fn for_target(target: &'a str) -> Self {
+        Self {
             target,
-            entry,
-            selected_requirements,
-        );
+            entry_roots: &[],
+            selected_requirements: &[],
+            numeric_support: None,
+            analyses: None,
+        }
     }
-    let roots = entry.as_slice();
-    let (closed, _) = close_roots_with_analyses(
-        module,
-        identity,
-        Ok(analyses),
-        target,
-        roots,
-        selected_requirements,
-        None,
-    )?;
-    Ok(closed)
+}
+
+/// Result of closing reached logical providers.
+pub struct ProviderClosureOutcome {
+    pub closed: ClosedLogicalProviderReach,
+    /// `true` when every member of `selected_requirements` was already reached
+    /// from `entry_roots` alone on every fixpoint iteration, so closing
+    /// `entry_roots` with an empty `selected_requirements` slice yields the
+    /// exact same closure.
+    pub selected_covered_by_entries: bool,
+}
+
+pub fn close_providers(
+    module: &TerminalModule,
+    request: ProviderClosureRequest<'_, '_>,
+) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+    Ok(ProviderReach::new(module).close(request)?.closed)
 }
 
 impl ProviderReach<'_> {
+    /// Close reached logical providers under `request` and report whether every
+    /// member of `selected_requirements` was already reached from `entry_roots`
+    /// alone on every fixpoint iteration.
     pub fn close(
         &self,
-        target: &str,
-        entry: Option<MachineId>,
-        selected_requirements: &[BoundaryMachineId],
-    ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-        self.close_with_numeric_support(target, entry, selected_requirements, None)
-    }
-
-    pub fn close_with_numeric_support(
-        &self,
-        target: &str,
-        entry: Option<MachineId>,
-        selected_requirements: &[BoundaryMachineId],
-        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
-    ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-        self.close_roots_with_numeric_support(
-            target,
-            entry.as_slice(),
-            selected_requirements,
-            numeric_support,
-        )
-    }
-
-    pub fn close_roots_with_numeric_support(
-        &self,
-        target: &str,
-        entry_roots: &[MachineId],
-        selected_requirements: &[BoundaryMachineId],
-        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
-    ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-        let (closed, _) = self.close_roots_with_numeric_support_and_coverage(
-            target,
-            entry_roots,
-            selected_requirements,
-            numeric_support,
-        )?;
-        Ok(closed)
-    }
-
-    /// Close reached logical providers and also report whether every member of
-    /// `selected_requirements` was already reached from `entry_roots` alone on
-    /// every fixpoint iteration. When `true`, closing `entry_roots` with an empty
-    /// `selected_requirements` slice yields the exact same closure.
-    pub fn close_roots_with_numeric_support_and_coverage(
-        &self,
-        target: &str,
-        entry_roots: &[MachineId],
-        selected_requirements: &[BoundaryMachineId],
-        numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
-    ) -> Result<(ClosedLogicalProviderReach, bool), Vec<Diagnostic>> {
+        request: ProviderClosureRequest<'_, '_>,
+    ) -> Result<ProviderClosureOutcome, Vec<Diagnostic>> {
         let module = self.module;
         let program = match self.identity {
             Some(identity) => identity,
@@ -540,17 +496,25 @@ impl ProviderReach<'_> {
                 ]
             })?,
         };
-        // A module that repeats a machine is refused only when a question needs
-        // the call graph, as before.
-        close_roots_with_analyses(
+        let analyses = match request.analyses {
+            Some(provided) if std::ptr::eq(provided.module(), module) => Ok(provided),
+            // A module that repeats a machine is refused only when a question needs
+            // the call graph, as before.
+            _ => self.analyses(),
+        };
+        let (closed, selected_covered_by_entries) = close_roots_with_analyses(
             module,
             program,
-            self.analyses(),
-            target,
-            entry_roots,
-            selected_requirements,
-            numeric_support,
-        )
+            analyses,
+            request.target,
+            request.entry_roots,
+            request.selected_requirements,
+            request.numeric_support,
+        )?;
+        Ok(ProviderClosureOutcome {
+            closed,
+            selected_covered_by_entries,
+        })
     }
 }
 
@@ -1454,11 +1418,12 @@ pub fn admit_interpreted_providers(
                     .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
             ]);
         };
-        let closure = ProviderReach::with_identity(module, artifact.identity()).close(
-            target,
-            Some(entry),
-            &[],
-        )?;
+        let closure = ProviderReach::with_identity(module, artifact.identity())
+            .close(ProviderClosureRequest {
+                entry_roots: &[entry],
+                ..ProviderClosureRequest::for_target(target)
+            })?
+            .closed;
         for provider in closure.selection().providers() {
             let name = module
                 .identities
