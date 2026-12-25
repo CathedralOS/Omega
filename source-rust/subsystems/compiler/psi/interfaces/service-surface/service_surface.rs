@@ -210,13 +210,13 @@ fn identity_sequence_eq(
             .all(|(left, right)| left_table.text(*left) == right_table.text(*right))
 }
 
-pub type ServiceSynchronousInvocation = semantic_vocabulary::SynchronousInvocation<String>;
+pub type ServiceSynchronousInvocation = semantic_vocabulary::SynchronousInvocation<Box<str>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ServiceMethod {
     pub completion: semantic_vocabulary::BoundaryCompletion,
-    pub name: String,
-    pub requirement_owner: String,
+    pub name: Box<str>,
+    pub requirement_owner: Box<str>,
     pub requirement_owner_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub requirement_identity: ProviderIdentityId,
     pub parameter_count: usize,
@@ -229,7 +229,7 @@ pub struct ServiceMethod {
     pub result_type_identity: ProviderIdentityId,
     pub result_claims: Vec<ServiceResultClaim>,
     pub domain_memberships: Vec<ServiceDomainMembership>,
-    pub service_reach: Vec<String>,
+    pub service_reach: Vec<Box<str>>,
     pub synchronous_invocations: Vec<ServiceSynchronousInvocation>,
     pub may_suspend: bool,
     pub may_block: bool,
@@ -350,7 +350,7 @@ impl ServiceSurface {
         let mut methods = self
             .methods
             .iter()
-            .filter(|method| method.requirement_owner == owner && method.name == name);
+            .filter(|method| &*method.requirement_owner == owner && &*method.name == name);
         let (Some(method), None) = (methods.next(), methods.next()) else {
             return Err(format!(
                 "selected entry schema does not declare exactly one `{nominated}` arrival"
@@ -368,7 +368,7 @@ impl ServiceSurface {
         self.receiver_applications
             .iter()
             .filter(move |application| {
-                self.identity_text(application.trait_name) == method.requirement_owner
+                self.identity_text(application.trait_name) == &*method.requirement_owner
                     && application.trait_package_identity
                         == method.requirement_owner_package_identity
                     && application
@@ -582,9 +582,9 @@ impl ServiceSurface {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceProgressPremise {
-    pub profile: String,
+    pub profile: Box<str>,
     pub subject: ServiceProgressSubject,
-    pub subject_projections: Vec<String>,
+    pub subject_projections: Vec<Box<str>>,
     pub establishment_routes: Vec<ServiceProgressEstablishmentRoute>,
 }
 
@@ -631,7 +631,7 @@ impl ServiceEntryAuthorityFlow {
 pub struct ServiceEntryClaim {
     pub parameter_index: usize,
     pub carrier_identity: ProviderIdentityId,
-    pub domain: String,
+    pub domain: Box<str>,
     pub predicate_presence: language_core::DomainPredicatePresence,
     pub effective_carry: language_core::CarryPolicy,
     pub authority_flow: ServiceEntryAuthorityFlow,
@@ -639,7 +639,7 @@ pub struct ServiceEntryClaim {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceResultClaim {
-    pub domain: String,
+    pub domain: Box<str>,
     pub effective_carry: language_core::CarryPolicy,
 }
 
@@ -673,7 +673,7 @@ pub struct ServiceDomainMembership {
     pub subject: ServiceMembershipSubject,
     pub path: Vec<ServiceMembershipProjection>,
     /// Complete canonical declaration/application identity, including indices.
-    pub domain: String,
+    pub domain: Box<str>,
 }
 
 impl std::hash::Hash for ServiceDomainMembership {
@@ -762,7 +762,7 @@ mod receiver_validation_tests {
             let req_id = identities.intern(&req_name);
             req_ids.push(req_id);
             methods.push(ServiceMethod {
-                name: format!("m_{idx:02}"),
+                name: format!("m_{idx:02}").into(),
                 requirement_owner: "BigService".into(),
                 requirement_identity: req_id,
                 terminates_guarantee: true,

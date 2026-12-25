@@ -329,7 +329,7 @@ pub fn direct_compiler_primitive_leaves(
                 ..
             } => {
                 original.rows.push(build_providers::plans::ProviderPlanRow {
-                    method: method.name.clone(),
+                    method: method.name.to_string(),
                     requirement_identity: coordinate,
                     declared_requirement_identity: coordinate,
                     calling_signature: None,
@@ -372,7 +372,7 @@ pub fn direct_compiler_primitive_leaves(
                 original.provider_type = provider_identity.clone();
                 original.origin_package_identity = candidate.source_candidate_package_identity;
                 original.rows.push(build_providers::plans::ProviderPlanRow {
-                    method: method.name.clone(),
+                    method: method.name.to_string(),
                     requirement_identity: coordinate,
                     declared_requirement_identity: coordinate,
                     calling_signature: None,

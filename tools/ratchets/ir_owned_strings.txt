@@ -51,7 +51,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
 1 source-rust/subsystems/compiler/psi/access/extents/src/lib.rs
 1 source-rust/subsystems/compiler/psi/access/policies/diagnostic.rs
-8 source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs
 1 source-rust/subsystems/compiler/runtime_consent.rs
 4 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/side_table.rs

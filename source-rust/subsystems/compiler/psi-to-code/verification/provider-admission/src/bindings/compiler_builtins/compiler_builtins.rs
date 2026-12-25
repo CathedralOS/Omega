@@ -762,7 +762,7 @@ fn validate_access_schema(
         .identities
         .text(method.requirement_identity)
         != requirement
-        || method.name != name
+        || &*method.name != name
         || schema
             .declaration
             .identities

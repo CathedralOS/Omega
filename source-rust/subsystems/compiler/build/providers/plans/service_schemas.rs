@@ -549,7 +549,7 @@ impl ServiceSchema {
         row_identities: &ProviderIdentityTable,
     ) -> bool {
         row.declared_requirement_identity.is_valid()
-            && row.method == method.name
+            && *row.method == *method.name
             && self
                 .declaration
                 .identities
@@ -869,7 +869,7 @@ mod tests {
                 let req_id = identities.intern(&req_str);
                 req_ids.push(req_id);
                 methods.push(ServiceMethod {
-                    name: format!("op_{idx:02}"),
+                    name: format!("op_{idx:02}").into(),
                     requirement_owner: "LargeTrait".into(),
                     requirement_identity: req_id,
                     terminates_guarantee: true,

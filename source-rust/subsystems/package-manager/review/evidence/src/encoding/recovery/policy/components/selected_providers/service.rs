@@ -35,7 +35,7 @@ pub(in crate::encoding::recovery) fn method(
             Ok(ServiceEntryClaim {
                 parameter_index: reader.usize()?,
                 carrier_identity: identities.intern(&reader.string()?),
-                domain: reader.string()?,
+                domain: reader.string()?.into(),
                 predicate_presence: super::super::tag!(reader => {
                     0 => DomainPredicatePresence::Absent,
                     1 => DomainPredicatePresence::Present,
@@ -57,7 +57,7 @@ pub(in crate::encoding::recovery) fn method(
         domain_memberships: reader.sequence(16, membership)?,
         result_claims: reader.sequence(12, |reader| {
             Ok(ServiceResultClaim {
-                domain: reader.string()?,
+                domain: reader.string()?.into(),
                 effective_carry: carry(reader)?,
             })
         })?,
@@ -65,7 +65,7 @@ pub(in crate::encoding::recovery) fn method(
         synchronous_invocations: reader.sequence(5, |reader| {
             Ok(super::super::tag!(reader => {
                 0 => ServiceSynchronousInvocation::Parameter(reader.u32()?),
-                1 => ServiceSynchronousInvocation::Service(reader.string()?),
+                1 => ServiceSynchronousInvocation::Service(reader.string()?.into()),
                 2 => super::super::behavior::projected_parameter(reader)?,
             }))
         })?,
@@ -75,11 +75,11 @@ pub(in crate::encoding::recovery) fn method(
         terminates_guarantee: reader.boolean()?,
         termination_premises: reader.sequence(25, |reader| {
             Ok(ServiceProgressPremise {
-                profile: reader.string()?,
+                profile: reader.string()?.into(),
                 subject: super::super::tag!(reader => {
                     0 => ServiceProgressSubject::Parameter(reader.usize()?),
                 }),
-                subject_projections: reader.sequence(8, Reader::string)?,
+                subject_projections: reader.sequence(8, |reader| Ok(reader.string()?.into()))?,
                 establishment_routes: reader.sequence(9, |reader| {
                     Ok(ServiceProgressEstablishmentRoute {
                         kind: super::super::tag!(reader => {
@@ -121,7 +121,7 @@ fn membership(reader: &mut Reader<'_>) -> Result<ServiceDomainMembership, Error>
     Ok(ServiceDomainMembership {
         subject,
         path,
-        domain: reader.string()?,
+        domain: reader.string()?.into(),
     })
 }
 

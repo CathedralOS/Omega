@@ -1528,7 +1528,7 @@ fn project_unused_generic_import(
         .iter()
         .copied()
         .map(|sig_handle| ast.items.state_signature(sig_handle))
-        .filter(|sig| sig.name.as_str(ast) == surface_method.name);
+        .filter(|sig| sig.name.as_str(ast) == &*surface_method.name);
     let (Some(signature), None) = (sig_matches.next(), sig_matches.next()) else {
         return Err(incomplete());
     };
@@ -1672,7 +1672,11 @@ fn project_unused_generic_import(
         result_type_identity,
         domain_memberships: Vec::new(),
         result_claims: Vec::new(),
-        service_reach: surface_method.service_reach.clone(),
+        service_reach: surface_method
+            .service_reach
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         synchronous_invocations: Vec::new(),
         may_suspend: surface_method.may_suspend,
         may_block: surface_method.may_block,

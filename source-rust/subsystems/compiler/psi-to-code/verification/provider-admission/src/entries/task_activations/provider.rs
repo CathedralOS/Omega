@@ -18,7 +18,7 @@ pub(super) fn validate_selected_runtime(
     let authored_requirement_identity =
         identity_text(identities, demand.authored_requirement_identity)?;
     let binds_authored_requirement = |schema: &ServiceSchema, method: &ServiceMethod| {
-        method.requirement_owner == requirement_owner_path
+        &*method.requirement_owner == requirement_owner_path
             && method.requirement_owner_package_identity == requirement_owner_package
             && schema.identity_text(method.requirement_identity) == authored_requirement_identity
     };

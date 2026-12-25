@@ -160,7 +160,7 @@ pub fn service_memberships(
         actual.push(ServiceDomainMembership {
             subject,
             path: portable,
-            domain: domain.to_owned(),
+            domain: domain.into(),
         });
     }
     if actual.len() > 1 {

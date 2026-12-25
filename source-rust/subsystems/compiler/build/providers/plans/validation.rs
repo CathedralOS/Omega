@@ -710,7 +710,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     .declaration
                     .identities
                     .text(pair[0].carrier_identity),
-                pair[0].domain.as_str(),
+                &*pair[0].domain,
             );
             let right = (
                 pair[1].parameter_index,
@@ -718,7 +718,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     .declaration
                     .identities
                     .text(pair[1].carrier_identity),
-                pair[1].domain.as_str(),
+                &*pair[1].domain,
             );
             if left >= right {
                 errors.push(PlanValidationError::EntryClaimsNotStrictlyIncreasing {
@@ -769,7 +769,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
             }
         }
         for (index, pair) in method.result_claims.windows(2).enumerate() {
-            if pair[0].domain.as_str() >= pair[1].domain.as_str() {
+            if pair[0].domain >= pair[1].domain {
                 errors.push(PlanValidationError::ResultClaimsNotStrictlyIncreasing {
                     context: context(),
                     index,
@@ -953,7 +953,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
         {
             if sorted_methods.is_empty() {
                 for (method_index, method) in methods.iter().enumerate() {
-                    if method.requirement_identity == req && row.method == method.name {
+                    if method.requirement_identity == req && *row.method == *method.name {
                         matched = true;
                         if check_coverage {
                             if methods.len() <= 64 {
@@ -970,7 +970,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     if id != req {
                         break;
                     }
-                    if row.method == methods[method_index].name {
+                    if *row.method == *methods[method_index].name {
                         matched = true;
                         if check_coverage {
                             if methods.len() <= 64 {

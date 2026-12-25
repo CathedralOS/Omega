@@ -411,7 +411,7 @@ pub(crate) fn plan_inputs_and_review(
         external_bindings.push(calling_conventions::ExternalBindingRow {
             target_name: std::sync::Arc::from(profile.target_name()),
             trait_name: std::sync::Arc::clone(&requirement_arc),
-            method: std::sync::Arc::from(method.name.as_str()),
+            method: std::sync::Arc::from(&*method.name),
             requirement_identity: requirement_arc,
             provider_type: std::sync::Arc::from(""),
             calling_applications: applications,

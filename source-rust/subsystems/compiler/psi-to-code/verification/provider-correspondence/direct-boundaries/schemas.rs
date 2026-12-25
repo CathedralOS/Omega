@@ -158,7 +158,7 @@ fn requirement_schema(
     let services = |row: &[semantic_vocabulary::ServiceId]| {
         let mut names = row
             .iter()
-            .map(|id| service_name(*id).map(str::to_owned))
+            .map(|id| service_name(*id).map(Box::<str>::from))
             .collect::<Result<Vec<_>, _>>()?;
         if names.len() > 1 {
             if !names.is_sorted() {
@@ -176,7 +176,7 @@ fn requirement_schema(
     let mut synchronous_invocations = envelope
         .invocations
         .iter()
-        .map(|entry| entry.try_map_service(|id| service_name(*id).map(str::to_owned)))
+        .map(|entry| entry.try_map_service(|id| service_name(*id).map(Box::<str>::from)))
         .collect::<Result<Vec<_>, String>>()?;
     if synchronous_invocations.len() > 1 {
         if !synchronous_invocations.is_sorted() {

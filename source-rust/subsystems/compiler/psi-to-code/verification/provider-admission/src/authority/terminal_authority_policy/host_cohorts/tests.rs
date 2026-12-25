@@ -18,8 +18,8 @@ fn service(package: u8, name: &str, operation: &str) -> ServiceSchema {
     service.trait_package_identity = Some(package);
     service.trait_name = service.identities.intern(name);
     service.methods.push(ServiceMethod {
-        name: operation.to_owned(),
-        requirement_owner: name.to_owned(),
+        name: operation.into(),
+        requirement_owner: name.into(),
         requirement_owner_package_identity: Some(package),
         requirement_identity: service.identities.intern(&format!("{name}::{operation}")),
         ..Default::default()

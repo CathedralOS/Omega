@@ -298,9 +298,9 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                             .module
                             .service(service_id)
                             .and_then(|service| identities.text(service.identity))
-                            .map(str::to_owned)
+                            .map(Box::<str>::from)
                     };
-                    let mut reach: Vec<String> = boundary
+                    let mut reach: Vec<Box<str>> = boundary
                         .published_service_ceiling
                         .iter()
                         .copied()
@@ -355,8 +355,8 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                     )
                 };
                 surface.methods.push(service_surface::ServiceMethod {
-                    name: method.method_name.to_owned(),
-                    requirement_owner: method.requirement_owner.to_owned(),
+                    name: Box::from(method.method_name),
+                    requirement_owner: Box::from(method.requirement_owner),
                     requirement_owner_package_identity: surface.trait_package_identity,
                     requirement_identity: req_id,
                     parameter_count: method.parameter_types.len(),

@@ -18,11 +18,11 @@ impl SynchronousEntryIdentity {
     pub fn covered_by(&self, allowed: &[ServiceSynchronousInvocation]) -> bool {
         allowed.iter().any(|entry| match entry {
             ServiceSynchronousInvocation::Service(name) => {
-                name.as_str() == self.application.as_ref()
+                name.as_ref() == self.application.as_ref()
                     || self
                         .declaration
                         .as_deref()
-                        .is_some_and(|declaration| declaration == name)
+                        .is_some_and(|declaration| declaration == name.as_ref())
             }
             ServiceSynchronousInvocation::Parameter(_)
             | ServiceSynchronousInvocation::ProjectedParameter { .. } => false,
@@ -352,11 +352,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                     .iter()
                     .enumerate()
                     .map(|(method_index, method)| {
-                        (
-                            method.name.as_str(),
-                            method.requirement_identity,
-                            method_index,
-                        )
+                        (&*method.name, method.requirement_identity, method_index)
                     })
                     .collect();
                 if rows.len() > 1
@@ -964,7 +960,7 @@ fn exact_authored_invocations(
         .synchronous_invocations
         .iter()
         .map(|entry| match entry {
-            ServiceSynchronousInvocation::Service(name) => Ok(name.clone()),
+            ServiceSynchronousInvocation::Service(name) => Ok(name.to_string()),
             ServiceSynchronousInvocation::ProjectedParameter { parameter, path } => Err(diagnostics::Diagnostic::error(format!(
                 "ProviderPlan `{}` exact overload `{}` has no checked invocation target for parameter {parameter}{}",
                 plan.name, plan.schema.identity_text(method.requirement_identity), semantic_vocabulary::display_invocation_path(path),

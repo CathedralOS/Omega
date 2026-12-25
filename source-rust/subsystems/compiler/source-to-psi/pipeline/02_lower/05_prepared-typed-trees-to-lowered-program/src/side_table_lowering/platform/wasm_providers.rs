@@ -355,14 +355,14 @@ pub(super) fn attach(
                         .module
                         .service(id)
                         .and_then(|service| identities.text(service.identity))
-                        .map(str::to_owned)
+                        .map(Box::<str>::from)
                         .ok_or("missing Wasm service reach")
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             reach.sort_unstable();
             surface.methods.push(service_surface::ServiceMethod {
-                name: method.method_name.as_ref().to_owned(),
-                requirement_owner: selection.schema_name.as_ref().to_owned(),
+                name: Box::from(method.method_name.as_ref()),
+                requirement_owner: Box::from(selection.schema_name.as_ref()),
                 requirement_identity: surface.identities.intern(callable),
                 parameter_count: method.parameter_types.len(),
                 parameter_type_identities: method
