@@ -343,8 +343,11 @@ fn tier4_native_fact_transport_view_extent() {
     // A mutable byte view permits byte writes. The descriptor's length
     // remains fixed. Inspect the real selected body and change only the
     // correspondence between the formal parameter and the target place.
-    let (bundle, retained) =
-        verify_live_workload("view_extent", &fact_probe_manifest("view_extent"));
+    let (bundle, retained) = verify_live_workload_with_selections(
+        "view_extent",
+        &fact_probe_manifest("view_extent"),
+        &baseline_cleanup_selections(),
+    );
     let root = retained.archive.root().expect("retained view body");
     let current = root.target_operations.target_for_correspondence();
     let execution = current.execution_plan().plan();
@@ -382,8 +385,11 @@ fn tier4_native_fact_transport_view_extent() {
 
 #[test]
 fn tier4_native_fact_transport_distinct_views() {
-    let (bundle, retained) =
-        verify_live_workload("distinct_views", &fact_probe_manifest("distinct_views"));
+    let (bundle, retained) = verify_live_workload_with_selections(
+        "distinct_views",
+        &fact_probe_manifest("distinct_views"),
+        &baseline_cleanup_selections(),
+    );
     let module = bundle.psi.semantic_module();
     let machine = |name: &str| {
         module
@@ -450,8 +456,11 @@ fn tier4_native_fact_transport_distinct_views() {
 
 #[test]
 fn tier4_native_fact_transport_paired_reads() {
-    let (bundle, retained) =
-        verify_live_workload("paired_reads", &fact_probe_manifest("paired_reads"));
+    let (bundle, retained) = verify_live_workload_with_selections(
+        "paired_reads",
+        &fact_probe_manifest("paired_reads"),
+        &baseline_cleanup_selections(),
+    );
     let root = retained.archive.root().expect("retained reads");
     let current = root.target_operations.target_for_correspondence();
     let module = current.lowering_facts().module();
@@ -541,7 +550,7 @@ fn check_byte_comparisons(
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
         TargetProfile::LinuxArm64,
-        &OptimizationSelections::default(),
+        &baseline_cleanup_selections(),
     );
     for body in [retained, &arm] {
         let selection = &body.archive.root().unwrap().selection;
@@ -582,7 +591,11 @@ fn check_byte_comparisons(
 #[test]
 fn tier4_native_fact_transport_hoisted_lengths() {
     let manifest = repo_root().join("samples/programs/collections/masked_pattern_search/build.omg");
-    let (bundle, retained) = verify_live_workload("masked_pattern_search", &manifest);
+    let (bundle, retained) = verify_live_workload_with_selections(
+        "masked_pattern_search",
+        &manifest,
+        &baseline_cleanup_selections(),
+    );
     let root = retained.archive.root().expect("retained search body");
     let current = root.target_operations.target_for_correspondence();
     let audit = |plan| {
@@ -782,11 +795,13 @@ struct RangeProbe {
 }
 
 fn check_range_program(name: &str, probes: &[RangeProbe]) {
-    let (bundle, retained) = verify_live_workload(name, &fact_probe_manifest(name));
+    let selections = baseline_cleanup_selections();
+    let (bundle, retained) =
+        verify_live_workload_with_selections(name, &fact_probe_manifest(name), &selections);
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
         TargetProfile::LinuxArm64,
-        &OptimizationSelections::default(),
+        &selections,
     );
     // On Arm64 the shift is already part of the AND. An x64-only
     // comparison would miss loss of the range on that combined operation.
@@ -878,11 +893,10 @@ fn assert_range_reduces_work(
     let bounded = checked_machine(probe.bounded, 255);
     for &control in probe.controls {
         let wider = checked_machine(control, 256);
-        // Baseline addressing runs the graph and can renumber registers.
-        // From this point compare the actual work at each output. The old
-        // register IDs can no longer establish a bound on the new plan.
+        // Explicit graph extraction (`SelectedBoundedExactExtraction`) runs in
+        // structural rewrites (baseline addressing no longer runs `aegraph`).
+        // Compare actual work at each output after the graph consumer runs.
         for (stage, plan) in [
-            ("address normalization", &root.selection.after_addressing),
             ("structural rewrites", &root.selection.after_structural),
             ("optimization", &root.selection.optimized),
         ] {
@@ -905,16 +919,39 @@ fn assert_range_reduces_work(
     }
 }
 
+// Explicit baseline scalar-cleanup rules gated behind opt-in optimization
+// selections so fact-transport reduction and hoisting checks exercise the
+// actual Stage 01/02 consumers rather than the empty-selection identity path.
+fn baseline_cleanup_selections() -> OptimizationSelections {
+    OptimizationSelections::new([
+        optimization_core::Optimization::InvariantBlockParameterElimination,
+        optimization_core::Optimization::TargetTailCallOptimization,
+        optimization_core::Optimization::TargetScalarCleanup,
+        optimization_core::Optimization::SelectedScalarCleanup,
+        optimization_core::Optimization::SelectedBoundedExactExtraction,
+    ])
+    .expect("unique baseline cleanup selections")
+}
+
 fn verify_live_workload(
     workload_name: &str,
     manifest: &std::path::Path,
 ) -> (ProjectBuildBundle, RetainedNativeAuditBody) {
-    let (psi_artifact, _) = compile_project_to_psi_only(manifest);
-    let retained_body = emit_retained_native_body_for_audit(
-        psi_artifact,
-        TargetProfile::LinuxX64,
+    verify_live_workload_with_selections(
+        workload_name,
+        manifest,
         &OptimizationSelections::default(),
-    );
+    )
+}
+
+fn verify_live_workload_with_selections(
+    workload_name: &str,
+    manifest: &std::path::Path,
+    selections: &OptimizationSelections,
+) -> (ProjectBuildBundle, RetainedNativeAuditBody) {
+    let (psi_artifact, _) = compile_project_to_psi_only(manifest);
+    let retained_body =
+        emit_retained_native_body_for_audit(psi_artifact, TargetProfile::LinuxX64, selections);
     let live_report = published_object_verification::verify_retained_fact_transport(
         retained_body.published.object(),
         &retained_body.archive,

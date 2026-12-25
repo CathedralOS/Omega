@@ -106,7 +106,9 @@ pub(super) fn record_parameter_lengths(
     forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
 ) {
     for (place, value) in reads {
-        if let Ok(index) = lengths.binary_search_by_key(&place, |&(original, _)| original) {
+        if let Ok(index) = lengths.binary_search_by_key(&place, |&(original, _)| original)
+            && value != lengths[index].1
+        {
             forwarded.push((machine, value, lengths[index].1));
         }
     }

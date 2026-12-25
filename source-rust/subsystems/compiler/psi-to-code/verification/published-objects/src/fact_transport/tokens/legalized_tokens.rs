@@ -308,7 +308,190 @@ pub(super) fn collect_integer_constants(
     }
     sort_if_needed(&mut constants);
     constants.dedup();
+    collect_closed_direct_call_constants(terminal_module, lowered_machines, &mut constants);
     constants
+}
+
+/// Independently derives constant scalar parameters for closed private machines
+/// whose only possible callers in `terminal_module` are direct
+/// `module_invocations()` passing the exact same already-proved integer constant
+/// at every call site. Fails closed whenever a machine is an entry, has a
+/// callable descriptor, is exposed through interfaces/callbacks/interrupts/tasks,
+/// or has any call site with a non-constant or disagreeing argument.
+fn collect_closed_direct_call_constants(
+    terminal_module: &TerminalModule,
+    lowered_machines: &[MachineId],
+    constants: &mut Vec<(MachineId, ValueId, i128)>,
+) {
+    let mut base_constants = constants.clone();
+    // Include pure TerminalModule integer constants from callers even if the
+    // caller was not lowered identically or held the literal only in Psi.
+    for machine in &terminal_module.machines {
+        for operation in machine.operations() {
+            if let terminal_psi::OperationKind::IntegerConstant { value: literal } = operation.kind
+                && let Some(value) = integer_value_to_i128(literal)
+                && let Some(result) = operation.result.as_scalar()
+            {
+                base_constants.push((machine.id, result.id, value));
+            }
+        }
+    }
+    sort_if_needed(&mut base_constants);
+    base_constants.dedup();
+
+    // Fail closed if any calling-policy request failed resolution or if any
+    // non-empty provider export / provider candidate surface could expose a
+    // machine outside direct module invocations.
+    let has_unresolved_calling_policy = terminal_module
+        .interfaces
+        .calling_policy_requests
+        .iter()
+        .any(|req| {
+            req.instances.as_ref().is_err()
+                || req
+                    .instances
+                    .as_ref()
+                    .is_ok_and(|insts| insts.iter().any(|inst| inst.policy.is_err()))
+        });
+    if has_unresolved_calling_policy
+        || !terminal_module.interfaces.provider_exports.is_empty()
+        || !terminal_module.interfaces.provider_candidates.is_empty()
+    {
+        return;
+    }
+
+    let is_externally_reachable = |machine: &terminal_psi::TerminalMachine| -> bool {
+        let id = machine.id;
+        if terminal_module.entry == Some(terminal_psi::TargetMachineCallable::Machine(id)) {
+            return true;
+        }
+        if machine.contract.selected_application.is_some() {
+            return true;
+        }
+        if terminal_module
+            .execution
+            .callables
+            .descriptors
+            .iter()
+            .any(|descriptor| descriptor.machine == id)
+        {
+            return true;
+        }
+        if terminal_module
+            .interfaces
+            .program_entry_contracts
+            .iter()
+            .any(|entry| entry.entry == id)
+        {
+            return true;
+        }
+        if terminal_module
+            .interfaces
+            .installed_interrupt_registrations
+            .iter()
+            .any(|reg| reg.machine == id)
+        {
+            return true;
+        }
+        if let Some(decl) = machine.contract.declaration.as_ref() {
+            if terminal_module
+                .interfaces
+                .callback_applications
+                .iter()
+                .any(|cb| &cb.body == decl)
+            {
+                return true;
+            }
+            if terminal_module
+                .execution
+                .task_activation_demands
+                .iter()
+                .any(|task| task.machine_callable_identity == decl.callable)
+            {
+                return true;
+            }
+        } else if !terminal_module.interfaces.callback_applications.is_empty()
+            || !terminal_module.execution.task_activation_demands.is_empty()
+        {
+            return true;
+        }
+        terminal_module
+            .interfaces
+            .calling_policy_requests
+            .iter()
+            .any(|req| {
+                req.instances.as_ref().is_ok_and(|insts| {
+                    insts.iter().any(|inst| {
+                        inst.policy.as_ref()
+                            == Ok(&terminal_psi::TargetMachineCallable::Machine(id))
+                    })
+                })
+            })
+    };
+
+    // Map each direct call site `(callee, caller, arguments)`.
+    let mut sites_by_callee: Vec<(MachineId, MachineId, &[ValueId])> = Vec::new();
+    for caller in &terminal_module.machines {
+        for invocation in caller.module_invocations() {
+            sites_by_callee.push((
+                invocation.inputs.callee,
+                caller.id,
+                invocation.inputs.arguments,
+            ));
+        }
+    }
+    sites_by_callee.sort_unstable_by_key(|row| row.0);
+
+    let mut derived = Vec::new();
+    for machine in &terminal_module.machines {
+        if lowered_machines.binary_search(&machine.id).is_err()
+            || machine.contract.parameters.is_empty()
+            || is_externally_reachable(machine)
+        {
+            continue;
+        }
+        let start = sites_by_callee.partition_point(|row| row.0 < machine.id);
+        let end = start
+            + sites_by_callee[start..]
+                .iter()
+                .take_while(|row| row.0 == machine.id)
+                .count();
+        let sites = &sites_by_callee[start..end];
+        if sites.is_empty() {
+            continue;
+        }
+        let param_count = machine.contract.parameters.len();
+        if sites.iter().any(|row| row.2.len() != param_count) {
+            continue;
+        }
+        for (slot, parameter) in machine.contract.parameters.iter().enumerate() {
+            let mut agreed: Option<i128> = None;
+            let mut valid = true;
+            for &(_, caller_id, args) in sites {
+                let Some(value) = lookup_integer_constant(&base_constants, caller_id, args[slot])
+                else {
+                    valid = false;
+                    break;
+                };
+                match agreed {
+                    None => agreed = Some(value),
+                    Some(prev) if prev == value => {}
+                    Some(_) => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if valid && let Some(value) = agreed {
+                derived.push((machine.id, parameter.id, value));
+            }
+        }
+    }
+    if !derived.is_empty() {
+        constants.extend(derived);
+        sort_if_needed(constants);
+        constants.dedup();
+    }
 }
 
 pub(super) fn lookup_integer_constant(
