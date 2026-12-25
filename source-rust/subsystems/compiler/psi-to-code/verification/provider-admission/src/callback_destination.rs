@@ -30,7 +30,7 @@ pub fn callback_destination_slot<'module>(
         .get(layout.formal_ordinal as usize)
         .and_then(|parameter| parameter.callback_backing)
         .ok_or("installed callback destination has no retained formal backing")?;
-    let mut expected_identity = layout.root.identity.as_str();
+    let mut expected_identity: &str = &layout.root.identity;
     for field in layout.fields()? {
         let record = module
             .layouts
@@ -47,8 +47,7 @@ pub fn callback_destination_slot<'module>(
                 .fields(record)?
                 .iter()
                 .filter(|candidate| {
-                    module.identities.text(candidate.declaration_identity)
-                        == Some(field.identity.as_str())
+                    module.identities.text(candidate.declaration_identity) == Some(&*field.identity)
                 });
         let (Some(selected), None) = (matching.next(), matching.next()) else {
             return Err("installed callback path has no unique declared field".into());
@@ -78,17 +77,17 @@ pub fn callback_destination_slot<'module>(
         .report
         .private_callback_demands
         .iter()
-        .filter(|demand| demand.slot_identity == layout.terminal.identity);
+        .filter(|demand| demand.slot_identity == *layout.terminal.identity);
     let (Some(demand), None) = (demands.next(), demands.next()) else {
         return Err("installed callback destination has no unique selected slot demand".into());
     };
     let slot = &demand.slot_application;
     slot.validate_identity_encoding()?;
     if slot.application_commitment != layout.terminal.conformance_commitment
-        || slot.requirement_identity != layout.terminal.requirement_identity
-        || demand.callback_requirement_identity != layout.terminal.requirement_identity
-        || slot.layout_identity != layout.terminal.policy
-        || demand.layout_subject_identity != layout.terminal.policy
+        || slot.requirement_identity != *layout.terminal.requirement_identity
+        || demand.callback_requirement_identity != *layout.terminal.requirement_identity
+        || slot.layout_identity != *layout.terminal.policy
+        || demand.layout_subject_identity != *layout.terminal.policy
         || demand.placements.as_slice() != layout.terminal.placements.as_slice()
         || module.identities.text(record.semantic_identity) != Some(slot.semantic_identity.as_str())
     {

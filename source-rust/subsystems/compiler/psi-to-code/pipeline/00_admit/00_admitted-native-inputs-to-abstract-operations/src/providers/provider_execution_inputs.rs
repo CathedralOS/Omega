@@ -331,7 +331,7 @@ pub(crate) fn plan_inputs_and_review(
         let mut by_req = calling_applications
             .iter()
             .enumerate()
-            .map(|(position, application)| (application.requirement_identity.as_str(), position))
+            .map(|(position, application)| (&*application.requirement_identity, position))
             .collect::<Vec<_>>();
         if !by_req.is_sorted_by_key(|(requirement, _)| *requirement) {
             by_req.sort_unstable_by_key(|(requirement, _)| *requirement);
@@ -407,12 +407,13 @@ pub(crate) fn plan_inputs_and_review(
                 }
             }
         };
+        let requirement_arc: std::sync::Arc<str> = std::sync::Arc::from(requirement);
         external_bindings.push(calling_conventions::ExternalBindingRow {
-            target_name: profile.target_name().to_owned(),
-            trait_name: requirement.to_owned(),
-            method: method.name.clone(),
-            requirement_identity: requirement.to_owned(),
-            provider_type: String::new(),
+            target_name: std::sync::Arc::from(profile.target_name()),
+            trait_name: std::sync::Arc::clone(&requirement_arc),
+            method: std::sync::Arc::from(method.name.as_str()),
+            requirement_identity: requirement_arc,
+            provider_type: std::sync::Arc::from(""),
             calling_applications: applications,
             binding,
         });

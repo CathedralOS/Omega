@@ -208,7 +208,7 @@ fn join_application<'application>(
     target: target::NativeTarget,
 ) -> Result<&'application ValidatedBoundaryEntryPlan, String> {
     if application.target != target
-        || application.requirement_identity != schema.identity_text(method.requirement_identity)
+        || &*application.requirement_identity != schema.identity_text(method.requirement_identity)
         || schema
             .calling_application(&application.abi)
             .is_none_or(|plan| {

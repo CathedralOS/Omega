@@ -467,7 +467,7 @@ pub(crate) fn admit(
                 )?;
             let mut binders = registrar_parameters.binders.iter().filter(|row| {
                 row.static_machine_ordinal == callback.static_machine_ordinal
-                    && row.requirement_identity == callback.requirement
+                    && *row.requirement_identity == callback.requirement
             });
             let (Some(binder), None) = (binders.next(), binders.next()) else {
                 return Err("entry has no unique declared registrar binder".into());

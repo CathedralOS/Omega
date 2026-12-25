@@ -9,12 +9,13 @@ use crate::{
 };
 use arena::{Arena, HandleSpan};
 use layout_plans::LayoutPlacementReport;
+use std::sync::Arc;
 use target::NativeTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackDataGeometry {
-    pub identity: String,
-    pub policy: Option<String>,
+    pub identity: Arc<str>,
+    pub policy: Option<Arc<str>>,
     pub layout: LayoutPlanId,
     pub size: u64,
     pub alignment: u64,
@@ -23,7 +24,7 @@ pub struct CallbackDataGeometry {
 impl Default for CallbackDataGeometry {
     fn default() -> Self {
         Self {
-            identity: String::new(),
+            identity: Arc::from(""),
             policy: None,
             layout: LayoutPlanId::new(1).expect("nonzero arena sentinel"),
             size: 0,
@@ -34,16 +35,16 @@ impl Default for CallbackDataGeometry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CallbackInlineFieldGeometry {
-    pub identity: String,
+    pub identity: Arc<str>,
     pub offset: u64,
     pub child: CallbackDataGeometry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallbackSlotGeometry {
-    pub identity: String,
-    pub policy: String,
-    pub requirement_identity: String,
+    pub identity: Arc<str>,
+    pub policy: Arc<str>,
+    pub requirement_identity: Arc<str>,
     pub layout: LayoutPlanId,
     pub slot: LayoutSlotId, // Must match `callback_layout_slot_id(layout, &identity)`.
     pub requirement: CallbackRequirementId, // Must match `callback_requirement_id(&requirement_identity)`.
@@ -73,9 +74,9 @@ impl Default for BoundaryCallbackLayout {
             CallbackDataGeometry::default(),
             &[],
             CallbackSlotGeometry {
-                identity: String::new(),
-                policy: String::new(),
-                requirement_identity: String::new(),
+                identity: Arc::from(""),
+                policy: Arc::from(""),
+                requirement_identity: Arc::from(""),
                 layout: LayoutPlanId::new(1).expect("arena sentinel"),
                 slot: LayoutSlotId::new(1).expect("arena sentinel"),
                 requirement: CallbackRequirementId::new(1).expect("arena sentinel"),
@@ -139,9 +140,9 @@ impl BoundaryCallbackLayout {
         if !inline_fields.is_empty() {
             let mut seen: Vec<&str> = Vec::with_capacity(inline_fields.len() + 1);
             let use_binary_search = inline_fields.len() > 8;
-            seen.push(parent.identity.as_str());
+            seen.push(&*parent.identity);
             for (field_index, field) in inline_fields.iter().enumerate() {
-                let child_identity = field.child.identity.as_str();
+                let child_identity: &str = &field.child.identity;
                 let duplicate_identity = if use_binary_search {
                     if seen.last().is_none_or(|last| *last < child_identity) {
                         seen.push(child_identity);
@@ -182,7 +183,7 @@ impl BoundaryCallbackLayout {
             }
         }
         let terminal = &self.terminal;
-        if parent.policy.as_deref() != Some(terminal.policy.as_str())
+        if parent.policy.as_deref() != Some(&*terminal.policy)
             || terminal.identity.is_empty()
             || terminal.requirement_identity.is_empty()
             || terminal.slot != callback_layout_slot_id(terminal.layout, &terminal.identity)
@@ -709,17 +710,17 @@ mod tests {
         };
         let mut fields = Vec::new();
         for i in 0..10u64 {
-            let child_name = if i == 9 {
-                "Nested3".to_owned()
+            let child_name: Arc<str> = if i == 9 {
+                "Nested3".into()
             } else {
-                format!("Nested{i}")
+                format!("Nested{i}").into()
             };
             fields.push(CallbackInlineFieldGeometry {
-                identity: format!("f{i}"),
+                identity: format!("f{i}").into(),
                 offset: 0,
                 child: CallbackDataGeometry {
                     identity: child_name,
-                    policy: (i == 9).then(|| "pol".to_owned()),
+                    policy: (i == 9).then(|| "pol".into()),
                     layout: LayoutPlanId::new(i + 2).unwrap(),
                     size: 16,
                     alignment: 8,

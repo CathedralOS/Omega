@@ -31,7 +31,7 @@ impl TerminalCallingTelescope {
                         .text(binder.requirement_identity)
                         .filter(|identity| !identity.is_empty())
                         .ok_or("Terminal callback binder lost its exact requirement identity")?
-                        .to_owned(),
+                        .into(),
                     invokes_synchronously: binder.invokes_synchronously,
                 })
             })
@@ -53,7 +53,7 @@ impl TerminalCallingTelescope {
             .calling_abi_signature(*declaration.application.as_ref().map_err(Clone::clone)?)
             .ok_or("calling boundary lost its exact declaration ABI")?;
         if signature.identity(&module.identities)? != application.abi
-            || application.requirement_identity != application.abi.requirement_identity.as_ref()
+            || application.requirement_identity != application.abi.requirement_identity
         {
             return Err(
                 "calling application names a different exact Terminal declaration ABI".into(),
@@ -238,7 +238,7 @@ mod tests {
         assert_ne!(first.commitment, sibling.recomputed_commitment().unwrap());
         assert_ne!(first.commitment, default.recomputed_commitment().unwrap());
 
-        let recover = |owner: Option<String>| {
+        let recover = |owner: Option<std::sync::Arc<str>>| {
             super::super::BoundaryCallingApplicationCandidate {
                 calling_owner_application: owner,
                 abi: first.abi.clone(),
@@ -266,7 +266,7 @@ mod tests {
             );
         }
         assert_eq!(
-            recover(Some(String::new())).unwrap_err(),
+            recover(Some("".into())).unwrap_err(),
             "calling application has an empty selected owner"
         );
     }

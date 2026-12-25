@@ -204,14 +204,9 @@ impl SelectedCompilerProgramEntry {
             .storage_entry
             .physical_contract()
             .ok_or_else(|| refuse("entry storage plan has no checked physical arrival contract"))?;
-        if plans.semantic_calling_application.requirement_identity != semantic
+        if &*plans.semantic_calling_application.requirement_identity != semantic
             || physical.identities().text(physical.requirement_identity())
-                != Some(
-                    plans
-                        .physical_calling_application
-                        .requirement_identity
-                        .as_str(),
-                )
+                != Some(&*plans.physical_calling_application.requirement_identity)
         {
             return Err(refuse(
                 "entry arrival plans name different requirements from their storage contract",

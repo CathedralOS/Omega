@@ -26,6 +26,7 @@ use crate::{
     ValueShape,
 };
 use arena::{Arena, HandleSpan};
+use std::sync::Arc;
 use target::NativeTarget;
 
 mod callback_catalog;
@@ -42,8 +43,8 @@ pub use terminal_telescope::TerminalCallingTelescope;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryCallingApplication {
     pub abi: semantic_vocabulary::CallingAbiIdentity,
-    pub calling_owner_application: Option<String>, // Non-empty when present; bound into `commitment`.
-    pub requirement_identity: String,              // Must equal `abi.requirement_identity`.
+    pub calling_owner_application: Option<Arc<str>>, // Non-empty when present; bound into `commitment`.
+    pub requirement_identity: Arc<str>,              // Must equal `abi.requirement_identity`.
     pub target: NativeTarget,
     pub report_fingerprint: u64,
     pub commitment: [u8; 32], // Must equal `recomputed_commitment()` after validation.
@@ -470,7 +471,7 @@ impl BoundaryCallingApplication {
 
     pub fn recomputed_commitment(&self) -> Result<[u8; 32], String> {
         self.abi.validate()?;
-        if self.abi.requirement_identity.as_ref() != self.requirement_identity {
+        if self.abi.requirement_identity != self.requirement_identity {
             return Err("calling application requirement differs from its exact ABI key".into());
         }
         let native_parameters = self
@@ -712,7 +713,7 @@ pub struct BoundaryCallbackBinding {
     pub binder: crate::StaticMachineBinderId,
     pub requirement: crate::CallbackRequirementId,
     pub static_machine_ordinal: u32,
-    pub requirement_identity: String,
+    pub requirement_identity: Arc<str>,
     pub invokes_synchronously: bool,
 }
 
@@ -722,7 +723,7 @@ impl Default for BoundaryCallbackBinding {
             binder: crate::StaticMachineBinderId::new(1).expect("nonzero arena sentinel"),
             requirement: crate::CallbackRequirementId::new(1).expect("nonzero arena sentinel"),
             static_machine_ordinal: 0,
-            requirement_identity: String::new(),
+            requirement_identity: Arc::from(""),
             invokes_synchronously: false,
         }
     }
@@ -783,8 +784,8 @@ pub struct BoundaryOpaqueApplication {
 
 pub struct BoundaryCallingApplicationCandidate {
     pub abi: semantic_vocabulary::CallingAbiIdentity,
-    pub calling_owner_application: Option<String>,
-    pub requirement_identity: String,
+    pub calling_owner_application: Option<Arc<str>>,
+    pub requirement_identity: Arc<str>,
     pub target: NativeTarget,
     pub report_fingerprint: u64,
     pub commitment: [u8; 32],

@@ -379,11 +379,14 @@ pub(crate) fn validate_call_plan_structure(
     signature: &CallSignature,
 ) -> Result<(), PlanDiagnostic> {
     if plan.parameters.len() != signature.parameters.len() {
-        return Err(PlanDiagnostic(format!(
-            "call plan places {} parameters but the signature declares {}",
-            plan.parameters.len(),
-            signature.parameters.len()
-        )));
+        return Err(PlanDiagnostic(
+            format!(
+                "call plan places {} parameters but the signature declares {}",
+                plan.parameters.len(),
+                signature.parameters.len()
+            )
+            .into(),
+        ));
     }
     if plan.result.as_ref().map(|value| value.shape) != signature.result {
         return Err(PlanDiagnostic(
@@ -463,18 +466,21 @@ pub(crate) fn validate_call_plan_structure(
         .enumerate()
     {
         if placement.shape != *shape {
-            return Err(PlanDiagnostic(format!(
-                "parameter {index} placement shape does not match the signature"
-            )));
+            return Err(PlanDiagnostic(
+                format!("parameter {index} placement shape does not match the signature").into(),
+            ));
         }
         validate_value_placement(placement, architecture, index)?;
         for location in &placement.locations {
             match *location {
                 ValueLocation::Register { register, .. } => {
                     if !occupied_registers.insert(register) {
-                        return Err(PlanDiagnostic(format!(
-                            "parameter {index} reuses a register occupied by another parameter"
-                        )));
+                        return Err(PlanDiagnostic(
+                            format!(
+                                "parameter {index} reuses a register occupied by another parameter"
+                            )
+                            .into(),
+                        ));
                     }
                 }
                 ValueLocation::Stack {
@@ -484,9 +490,12 @@ pub(crate) fn validate_call_plan_structure(
                 } => {
                     let end = stack_end(stack_byte_offset, byte_size)?;
                     if !occupied_stack.insert(stack_byte_offset, end) {
-                        return Err(PlanDiagnostic(format!(
-                            "parameter {index} overlaps another parameter's stack placement"
-                        )));
+                        return Err(PlanDiagnostic(
+                            format!(
+                                "parameter {index} overlaps another parameter's stack placement"
+                            )
+                            .into(),
+                        ));
                     }
                 }
                 ValueLocation::Indirect {
@@ -498,9 +507,12 @@ pub(crate) fn validate_call_plan_structure(
                     match pointer {
                         IndirectPointerLocation::Register(register) => {
                             if !occupied_registers.insert(register) {
-                                return Err(PlanDiagnostic(format!(
-                                    "parameter {index} reuses a register occupied by another parameter"
-                                )));
+                                return Err(PlanDiagnostic(
+                                    format!(
+                                        "parameter {index} reuses a register occupied by another parameter"
+                                    )
+                                    .into(),
+                                ));
                             }
                         }
                         IndirectPointerLocation::Stack {
@@ -508,9 +520,12 @@ pub(crate) fn validate_call_plan_structure(
                         } => {
                             let end = stack_end(stack_byte_offset, 8)?;
                             if !occupied_stack.insert(stack_byte_offset, end) {
-                                return Err(PlanDiagnostic(format!(
-                                    "parameter {index} indirect pointer overlaps another stack placement"
-                                )));
+                                return Err(PlanDiagnostic(
+                                    format!(
+                                        "parameter {index} indirect pointer overlaps another stack placement"
+                                    )
+                                    .into(),
+                                ));
                             }
                         }
                     }
@@ -522,9 +537,12 @@ pub(crate) fn validate_call_plan_structure(
                             })?;
                         let end = stack_end(copy_stack_byte_offset, reserved)?;
                         if !occupied_stack.insert(copy_stack_byte_offset, end) {
-                            return Err(PlanDiagnostic(format!(
-                                "parameter {index} indirect copy overlaps another stack placement"
-                            )));
+                            return Err(PlanDiagnostic(
+                                format!(
+                                    "parameter {index} indirect copy overlaps another stack placement"
+                                )
+                                .into(),
+                            ));
                         }
                     }
                 }
@@ -574,9 +592,12 @@ fn validate_value_placement(
             }]
         )
     {
-        return Err(PlanDiagnostic(format!(
-            "borrowed value {value_index} must retain one direct pointer to its caller-owned carrier"
-        )));
+        return Err(PlanDiagnostic(
+            format!(
+                "borrowed value {value_index} must retain one direct pointer to its caller-owned carrier"
+            )
+            .into(),
+        ));
     }
     let mut contiguous_end: Option<u32> = Some(0);
     let mut ranges: Vec<(u32, u32)> = Vec::new();
@@ -588,9 +609,10 @@ fn validate_value_placement(
                 byte_size,
             } => {
                 if register.architecture() != architecture {
-                    return Err(PlanDiagnostic(format!(
-                        "value {value_index} uses a register from the wrong architecture"
-                    )));
+                    return Err(PlanDiagnostic(
+                        format!("value {value_index} uses a register from the wrong architecture")
+                            .into(),
+                    ));
                 }
                 (value_byte_offset, byte_size)
             }
@@ -604,9 +626,9 @@ fn validate_value_placement(
                     || !alignment.is_power_of_two()
                     || stack_byte_offset % u32::from(alignment) != 0
                 {
-                    return Err(PlanDiagnostic(format!(
-                        "value {value_index} has a misaligned stack placement"
-                    )));
+                    return Err(PlanDiagnostic(
+                        format!("value {value_index} has a misaligned stack placement").into(),
+                    ));
                 }
                 (value_byte_offset, byte_size)
             }
@@ -621,16 +643,19 @@ fn validate_value_placement(
                     || alignment == 0
                     || !alignment.is_power_of_two()
                 {
-                    return Err(PlanDiagnostic(format!(
-                        "value {value_index} has an invalid indirect shape"
-                    )));
+                    return Err(PlanDiagnostic(
+                        format!("value {value_index} has an invalid indirect shape").into(),
+                    ));
                 }
                 match pointer {
                     IndirectPointerLocation::Register(register) => {
                         if register.architecture() != architecture {
-                            return Err(PlanDiagnostic(format!(
-                                "value {value_index} uses an indirect pointer register from the wrong architecture"
-                            )));
+                            return Err(PlanDiagnostic(
+                                format!(
+                                    "value {value_index} uses an indirect pointer register from the wrong architecture"
+                                )
+                                .into(),
+                            ));
                         }
                     }
                     IndirectPointerLocation::Stack {
@@ -641,33 +666,34 @@ fn validate_value_placement(
                             || !alignment.is_power_of_two()
                             || stack_byte_offset % u32::from(alignment) != 0
                         {
-                            return Err(PlanDiagnostic(format!(
-                                "value {value_index} has a misaligned indirect pointer"
-                            )));
+                            return Err(PlanDiagnostic(
+                                format!("value {value_index} has a misaligned indirect pointer")
+                                    .into(),
+                            ));
                         }
                     }
                 }
                 if let Some(copy_stack_byte_offset) = copy_stack_byte_offset
                     && copy_stack_byte_offset % u32::from(alignment.clamp(8, 16)) != 0
                 {
-                    return Err(PlanDiagnostic(format!(
-                        "value {value_index} has a misaligned indirect copy"
-                    )));
+                    return Err(PlanDiagnostic(
+                        format!("value {value_index} has a misaligned indirect copy").into(),
+                    ));
                 }
                 (0, byte_size)
             }
         };
         let end = value_byte_offset.checked_add(byte_size).ok_or_else(|| {
-            PlanDiagnostic(format!(
-                "value {value_index} placement exceeds its declared shape"
-            ))
+            PlanDiagnostic(
+                format!("value {value_index} placement exceeds its declared shape").into(),
+            )
         })?;
         if (byte_size == 0 && !borrowed_class(placement.shape.class))
             || end > placement.shape.byte_size
         {
-            return Err(PlanDiagnostic(format!(
-                "value {value_index} placement exceeds its declared shape"
-            )));
+            return Err(PlanDiagnostic(
+                format!("value {value_index} placement exceeds its declared shape").into(),
+            ));
         }
         if contiguous_end == Some(value_byte_offset) {
             contiguous_end = Some(end);
@@ -685,9 +711,9 @@ fn validate_value_placement(
     }
     if let Some(covered_end) = contiguous_end {
         if covered_end != placement.shape.byte_size {
-            return Err(PlanDiagnostic(format!(
-                "value {value_index} placement does not cover every source byte"
-            )));
+            return Err(PlanDiagnostic(
+                format!("value {value_index} placement does not cover every source byte").into(),
+            ));
         }
         return Ok(());
     }
@@ -697,21 +723,22 @@ fn validate_value_placement(
     let mut covered_end = 0;
     for (start, end) in ranges {
         if start < covered_end {
-            return Err(PlanDiagnostic(format!(
-                "value {value_index} placement writes one source byte more than once"
-            )));
+            return Err(PlanDiagnostic(
+                format!("value {value_index} placement writes one source byte more than once")
+                    .into(),
+            ));
         }
         if start != covered_end {
-            return Err(PlanDiagnostic(format!(
-                "value {value_index} placement does not cover every source byte"
-            )));
+            return Err(PlanDiagnostic(
+                format!("value {value_index} placement does not cover every source byte").into(),
+            ));
         }
         covered_end = end;
     }
     if covered_end != placement.shape.byte_size {
-        return Err(PlanDiagnostic(format!(
-            "value {value_index} placement does not cover every source byte"
-        )));
+        return Err(PlanDiagnostic(
+            format!("value {value_index} placement does not cover every source byte").into(),
+        ));
     }
     Ok(())
 }
@@ -1855,16 +1882,22 @@ fn evaluate_syscall(
     let mut parameters = Vec::with_capacity(signature.parameters.len());
     for (parameter_position, shape) in signature.parameters.iter().copied().enumerate() {
         if shape.class != ValueClass::Integer {
-            return Err(PlanDiagnostic(format!(
-                "{policy:?} parameter {parameter_position} requires an integer/pointer carrier"
-            )));
+            return Err(PlanDiagnostic(
+                format!(
+                    "{policy:?} parameter {parameter_position} requires an integer/pointer carrier"
+                )
+                .into(),
+            ));
         }
         let word_count = shape.byte_size.div_ceil(8) as usize;
         if word_count > registers.len() - used_words {
-            return Err(PlanDiagnostic(format!(
-                "{policy:?} admits at most {} physical argument words; parameter {parameter_position} exceeds the remaining capacity",
-                registers.len()
-            )));
+            return Err(PlanDiagnostic(
+                format!(
+                    "{policy:?} admits at most {} physical argument words; parameter {parameter_position} exceeds the remaining capacity",
+                    registers.len()
+                )
+                .into(),
+            ));
         }
         let locations = registers[used_words..used_words + word_count]
             .iter()
