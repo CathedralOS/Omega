@@ -1,6 +1,7 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use bignum.omg as bn;
 use bignum_ops.omg as bo;
+use bignum_text.omg as bt;
 
 /*
 Mechanism (Notes Last Updated: 2026-12-16)
@@ -3886,6 +3887,1032 @@ public machine br_spill_to_f64_bits(
                                                             _ -> 0u64
                                                         };
                                                         sign | u64_wrap_shl(exp_field, 52u64) | frac
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Spill-capable two's-complement bitwise logic (inline fast path + transparent spill) ---
+
+public machine bi_spill_bitwise(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    operation: u8,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid_in_storage_mut(left, storage) || !bi_is_valid_in_storage_mut(right, storage) || operation > 2u8 {
+        true -> |bn|::bi_overflow(),
+        _ -> {
+            let norm_left: |bn|::BigInt = normalize_inline(left);
+            let norm_right: |bn|::BigInt = normalize_inline(right);
+            match bi_is_inline(norm_left) && bi_is_inline(norm_right) {
+                true -> {
+                    let fast: |bn|::BigInt = |bo|::bi_bitwise(norm_left, norm_right, operation);
+                    match fast.overflow == |bn|::BI_STORAGE_INLINE {
+                        true -> fast,
+                        _ -> bitwise_spilled(norm_left, norm_right, operation, storage, pool)
+                    }
+                },
+                _ -> bitwise_spilled(norm_left, norm_right, operation, storage, pool)
+            }
+        }
+    }
+
+    machine bitwise_spilled(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        operation: u8,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let left_len: u64 = bi_limb_count(left);
+        let right_len: u64 = bi_limb_count(right);
+        let max_len: u64 = match left_len >= right_len {
+            true -> left_len,
+            _ -> right_len
+        };
+        transition max_len < 18446744073709551615u64 {
+            false -> |bn|::bi_overflow(),
+            true -> {
+                let word_count: u64 = max_len + 1u64;
+                let saved_used: u64 = pool.used_limbs;
+                let outcome: SpillReserve = reserve_limbs(storage.length, pool, word_count);
+                transition outcome.ok && outcome.offset <= storage.length && word_count <= storage.length - outcome.offset {
+                    false -> {
+                        pool.used_limbs = saved_used;
+                        |bn|::bi_overflow()
+                    },
+                    true -> {
+                        combine_words(left, right, operation, storage, outcome.offset, 0u64, word_count, bi_spill_is_neg(left), bi_spill_is_neg(right));
+                        let top_word: u64 = storage_read(storage, outcome.offset, word_count - 1u64);
+                        let result_neg: bool8 = (top_word >> 63u8) != 0u64;
+                        transition result_neg {
+                            true -> {
+                                let final_carry: bool8 = twos_negate_window(storage, outcome.offset, 0u64, word_count, true);
+                                match final_carry {
+                                    true -> {
+                                        pool.used_limbs = saved_used;
+                                        |bn|::bi_overflow()
+                                    },
+                                    _ -> finalize_window(storage, pool, outcome.offset, word_count, true)
+                                }
+                            },
+                            _ -> finalize_window(storage, pool, outcome.offset, word_count, false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine tc_limb(
+        operand: |bn|::BigInt,
+        storage: @mutable [u64],
+        limb_index: u64,
+        carry: bool8,
+        next_carry: @mutable bool8
+    ) -> u64 {
+        let word: u64 = bi_get_limb_mut(operand, storage, limb_index);
+        match bi_spill_is_neg(operand) {
+            true -> {
+                let inverted: u64 = word ^ 18446744073709551615u64;
+                let carry_word: u64 = match carry {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let twos: u64 = u64_wrap_add(inverted, carry_word);
+                $next_carry = carry && inverted == 18446744073709551615u64;
+                twos
+            },
+            _ -> {
+                $next_carry = false;
+                word
+            }
+        }
+    }
+
+    machine combine_words(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        operation: u8,
+        storage: @mutable [u64],
+        dest_offset: u64,
+        limb_index: u64,
+        word_count: u64,
+        left_carry: bool8,
+        right_carry: bool8
+    )
+        requires dest_offset <= storage.length && word_count <= storage.length - dest_offset && limb_index <= word_count
+        terminates by word_count - limb_index {
+        transition limb_index < word_count {
+            true -> {
+                mutable next_left_carry: bool8 = false;
+                mutable next_right_carry: bool8 = false;
+                let left_word: u64 = tc_limb(left, storage, limb_index, left_carry, @mutable next_left_carry);
+                let right_word: u64 = tc_limb(right, storage, limb_index, right_carry, @mutable next_right_carry);
+                let combined: u64 = match operation {
+                    0u8 -> left_word & right_word,
+                    1u8 -> left_word | right_word,
+                    _ -> left_word ^ right_word
+                };
+                storage[dest_offset + limb_index] = combined;
+                combine_words(left, right, operation, storage, dest_offset, limb_index + 1u64, word_count, next_left_carry, next_right_carry)
+            },
+            _ -> {}
+        }
+    }
+
+    machine twos_negate_window(
+        storage: @mutable [u64],
+        dest_offset: u64,
+        limb_index: u64,
+        word_count: u64,
+        carry: bool8
+    ) -> bool8
+        requires dest_offset <= storage.length && word_count <= storage.length - dest_offset && limb_index <= word_count
+        terminates by word_count - limb_index {
+        transition limb_index < word_count {
+            true -> {
+                let inverted: u64 = storage[dest_offset + limb_index] ^ 18446744073709551615u64;
+                let carry_word: u64 = match carry {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let twos: u64 = u64_wrap_add(inverted, carry_word);
+                let next_carry: bool8 = carry && inverted == 18446744073709551615u64;
+                storage[dest_offset + limb_index] = twos;
+                twos_negate_window(storage, dest_offset, limb_index + 1u64, word_count, next_carry)
+            },
+            _ -> carry
+        }
+    }
+}
+
+// --- Arbitrary-width radix parsing (inline fast path + transparent spill) ---
+
+data SpillHexLimbRes [copy] {
+    ok: bool8;
+    val: u64;
+}
+
+public machine bi_spill_from_str_radix(
+    text: @[u8],
+    base: u32,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition base < 2u32 || base > 36u32 || text.length == 0u64 {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match base == 10u32 {
+                true -> bi_spill_from_decimal(text, storage, pool),
+                _ -> check_sign(text, base, storage, pool)
+            }
+    }
+
+    machine check_sign(
+        text: @[u8],
+        base: u32,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt
+        requires text.length >= 1u64 && base >= 2u32 && base <= 36u32 {
+        let negative: bool8 = text[0u64] == 45u8;
+        let start: u64 = match negative {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        transition start >= text.length {
+            true -> |bn|::bi_overflow(),
+            _ -> {
+                let first_nz: u64 = |bt|::skip_decimal_zeros_in_range(text, start, text.length);
+                transition first_nz == text.length {
+                    true -> |bn|::bi_zero(),
+                    _ ->
+                        match base == 16u32 {
+                            true -> parse_hex_spill(text, first_nz, negative, storage, pool),
+                            _ -> {
+                                let saved_used: u64 = pool.used_limbs;
+                                let mag: |bn|::BigInt = parse_chunked_spill(text, first_nz, base, base as u64, 0u64, 1u64, |bn|::bi_zero(), storage, pool);
+                                match !bi_is_valid(mag) {
+                                    true -> {
+                                        pool.used_limbs = saved_used;
+                                        |bn|::bi_overflow()
+                                    },
+                                    _ ->
+                                        match negative {
+                                            true -> bi_spill_negate(mag),
+                                            _ -> mag
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_hex_limb(
+        text: @[u8],
+        byte_pos: u64,
+        end_pos: u64,
+        accumulator: u64
+    ) -> SpillHexLimbRes
+        requires byte_pos <= end_pos && end_pos <= text.length
+        terminates by end_pos - byte_pos {
+        transition byte_pos < end_pos {
+            true -> {
+                let digit: u32 = |bt|::digit_in_radix(text[byte_pos], 16u32);
+                match digit < 16u32 && accumulator <= 1152921504606846975u64 {
+                    true -> parse_hex_limb(text, byte_pos + 1u64, end_pos, (accumulator * 16u64) + (digit as u64)),
+                    _ -> SpillHexLimbRes { ok: false, val: 0u64 }
+                }
+            },
+            _ -> SpillHexLimbRes { ok: true, val: accumulator }
+        }
+    }
+
+    machine parse_hex_spill(
+        text: @[u8],
+        first_nz: u64,
+        negative: bool8,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt
+        requires first_nz < text.length {
+        let sig_len: u64 = text.length - first_nz;
+        transition sig_len <= 256u64 {
+            true -> |bt|::bi_from_str_radix(text, 16u32),
+            _ -> {
+                let limb_count: u64 = ((sig_len - 1u64) / 16u64) + 1u64;
+                let saved_used: u64 = pool.used_limbs;
+                let outcome: SpillReserve = reserve_limbs(storage.length, pool, limb_count);
+                transition outcome.ok && outcome.offset <= storage.length && limb_count <= storage.length - outcome.offset {
+                    false -> {
+                        pool.used_limbs = saved_used;
+                        |bn|::bi_overflow()
+                    },
+                    true ->
+                        match pack_hex_window(text, first_nz, sig_len, 0u64, limb_count, storage, outcome.offset) {
+                            true -> finalize_window(storage, pool, outcome.offset, limb_count, negative),
+                            _ -> {
+                                pool.used_limbs = saved_used;
+                                |bn|::bi_overflow()
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine pack_hex_window(
+        text: @[u8],
+        first_nz: u64,
+        remaining: u64,
+        limb_index: u64,
+        limb_count: u64,
+        storage: @mutable [u64],
+        dest_offset: u64
+    ) -> bool8
+        requires first_nz <= text.length && remaining <= text.length - first_nz
+        requires dest_offset <= storage.length && limb_count <= storage.length - dest_offset && limb_index <= limb_count
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> true,
+            true -> {
+                transition limb_index < limb_count {
+                    false -> false,
+                    true ->
+                        match remaining > 16u64 {
+                            true -> {
+                                let next_remaining: u64 = remaining - 16u64;
+                                let limb: SpillHexLimbRes = parse_hex_limb(text, first_nz + next_remaining, first_nz + remaining, 0u64);
+                                transition limb.ok {
+                                    true -> {
+                                        storage[dest_offset + limb_index] = limb.val;
+                                        pack_hex_window(text, first_nz, next_remaining, limb_index + 1u64, limb_count, storage, dest_offset)
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                let limb: SpillHexLimbRes = parse_hex_limb(text, first_nz, first_nz + remaining, 0u64);
+                                transition limb.ok {
+                                    true -> {
+                                        storage[dest_offset + limb_index] = limb.val;
+                                        true
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_chunked_spill(
+        text: @[u8],
+        byte_index: u64,
+        base: u32,
+        base_u64: u64,
+        chunk_val: u64,
+        chunk_scale: u64,
+        accumulator: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt
+        requires byte_index <= text.length && base >= 2u32 && base <= 36u32 && base_u64 >= 2u64 && base_u64 <= 36u64
+        terminates by text.length - byte_index {
+        transition !bi_is_valid(accumulator) {
+            true -> |bn|::bi_overflow(),
+            _ ->
+                match byte_index < text.length {
+                    true -> {
+                        let digit: u32 = |bt|::digit_in_radix(text[byte_index], base);
+                        match digit < base {
+                            true ->
+                                match chunk_scale <= 512409557603043100u64 && chunk_val < 512409557603043100u64 {
+                                    true ->
+                                        parse_chunked_spill(
+                                            text,
+                                            byte_index + 1u64,
+                                            base,
+                                            base_u64,
+                                            (chunk_val * base_u64) + (digit as u64),
+                                            chunk_scale * base_u64,
+                                            accumulator,
+                                            storage,
+                                            pool
+                                        ),
+                                    _ -> {
+                                        let flushed: |bn|::BigInt = bi_spill_mul_add_u64(accumulator, chunk_scale, chunk_val, storage, pool);
+                                        parse_chunked_spill(text, byte_index + 1u64, base, base_u64, digit as u64, base_u64, flushed, storage, pool)
+                                    }
+                                },
+                            _ -> |bn|::bi_overflow()
+                        }
+                    },
+                    _ ->
+                        match chunk_scale == 1u64 {
+                            true -> accumulator,
+                            _ ->
+                                match bi_spill_is_zero(accumulator) {
+                                    true -> |bn|::bi_from_u64(chunk_val),
+                                    _ -> bi_spill_mul_add_u64(accumulator, chunk_scale, chunk_val, storage, pool)
+                                }
+                        }
+                }
+        }
+    }
+}
+
+// --- Arbitrary-width atomic base-10 formatting ---
+
+data SpillChunksOutcome [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+public machine bi_spill_write_decimal(
+    value: |bn|::BigInt,
+    out: @mutable [u8],
+    write_pos: u64,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bt|::BignumWriteResult
+    requires write_pos <= out.length {
+    transition !bi_is_valid_in_storage_mut(value, storage) {
+        true -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
+        _ ->
+            match bi_is_inline(value) {
+                true -> |bt|::bi_write_decimal(normalize_inline(value), out, write_pos),
+                _ -> format_spilled(value, out, write_pos, storage, pool)
+            }
+    }
+
+    machine format_spilled(
+        value: |bn|::BigInt,
+        out: @mutable [u8],
+        write_pos: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bt|::BignumWriteResult
+        requires write_pos <= out.length {
+        let source_len: u64 = bi_limb_count(value);
+        let sign_len: u64 = match bi_spill_is_neg(value) {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        let available: u64 = out.length - write_pos;
+        transition source_len <= 16u64 || source_len > 970881267037344821u64 || available <= sign_len {
+            true -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
+            _ -> {
+                let digits_avail: u64 = available - sign_len;
+                let min_digits: u64 = (source_len - 1u64) * 19u64 + 1u64;
+                transition digits_avail < min_digits {
+                    true -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
+                    _ -> {
+                        let max_fit_chunks: u64 = ((digits_avail - 1u64) / 9u64) + 1u64;
+                        let max_val_chunks: u64 = match source_len <= 6148914691236517205u64 {
+                            true -> source_len * 3u64,
+                            _ -> max_fit_chunks
+                        };
+                        let chunk_cap: u64 = match max_val_chunks <= max_fit_chunks {
+                            true -> max_val_chunks,
+                            _ -> max_fit_chunks
+                        };
+                        transition chunk_cap <= 18446744073709551615u64 - source_len {
+                            false -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
+                            true -> {
+                                let saved_used: u64 = pool.used_limbs;
+                                let total_scratch: u64 = source_len + chunk_cap;
+                                let outcome: SpillReserve = reserve_limbs(storage.length, pool, total_scratch);
+                                transition outcome.ok && outcome.offset <= storage.length && total_scratch <= storage.length - outcome.offset {
+                                    false -> {
+                                        pool.used_limbs = saved_used;
+                                        |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                                    },
+                                    true -> {
+                                        let work_offset: u64 = outcome.offset;
+                                        transition source_len <= storage.length - work_offset {
+                                            false -> {
+                                                pool.used_limbs = saved_used;
+                                                |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                                            },
+                                            true -> {
+                                                let chunks_offset: u64 = work_offset + source_len;
+                                                transition chunks_offset <= storage.length && chunk_cap <= storage.length - chunks_offset {
+                                                    false -> {
+                                                        pool.used_limbs = saved_used;
+                                                        |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                                                    },
+                                                    true -> {
+                                                        copy_mag_to_work(value, storage, work_offset, 0u64, source_len);
+                                                        let split: SpillChunksOutcome = collect_chunks(
+                                                            storage,
+                                                            work_offset,
+                                                            source_len,
+                                                            chunks_offset,
+                                                            0u64,
+                                                            chunk_cap
+                                                        );
+                                                        let result: |bt|::BignumWriteResult = match split.ok && split.count >= 1u64 && split.count <= chunk_cap
+                                                                && split.count <= storage.length - chunks_offset {
+                                                            true -> emit_chunks(storage, chunks_offset, split.count, sign_len, out, write_pos, digits_avail),
+                                                            _ -> |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                                                        };
+                                                        pool.used_limbs = saved_used;
+                                                        result
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_mag_to_work(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        work_offset: u64,
+        limb_index: u64,
+        limb_count: u64
+    )
+        requires work_offset <= storage.length && limb_count <= storage.length - work_offset && limb_index <= limb_count
+        terminates by limb_count - limb_index {
+        transition limb_index < limb_count {
+            true -> {
+                let limb_word: u64 = bi_get_limb_mut(value, storage, limb_index);
+                storage_write(storage, work_offset, limb_index, limb_word);
+                copy_mag_to_work(value, storage, work_offset, limb_index + 1u64, limb_count)
+            },
+            _ -> {}
+        }
+    }
+
+    machine div_work_by_1e9(
+        storage: @mutable [u64],
+        work_offset: u64,
+        limbs_remaining: u64,
+        remainder: u64
+    ) -> u64
+        requires work_offset <= storage.length && limbs_remaining <= storage.length - work_offset && remainder < 1000000000u64
+        ensures result < 1000000000u64
+        terminates by limbs_remaining {
+        transition limbs_remaining > 0u64 {
+            true -> {
+                let limb_index: u64 = limbs_remaining - 1u64;
+                let limb: u64 = storage_read(storage, work_offset, limb_index);
+                let high_half: u64 = limb >> 32u8;
+                let low_half: u64 = limb & 4294967295u64;
+                let high_dividend: u64 = remainder * 4294967296u64 + high_half;
+                let high_quotient: u64 = high_dividend / 1000000000u64;
+                let mid_remainder: u64 = high_dividend % 1000000000u64;
+                let low_dividend: u64 = mid_remainder * 4294967296u64 + low_half;
+                let low_quotient: u64 = low_dividend / 1000000000u64;
+                let next_remainder: u64 = low_dividend % 1000000000u64;
+                storage_write(storage, work_offset, limb_index, u64_wrap_shl(high_quotient, 32u64) | low_quotient);
+                div_work_by_1e9(storage, work_offset, limb_index, next_remainder)
+            },
+            _ -> remainder
+        }
+    }
+
+    machine trim_work_len(
+        storage: @mutable [u64],
+        work_offset: u64,
+        remaining: u64
+    ) -> u64
+        requires work_offset <= storage.length && remaining <= storage.length - work_offset
+        ensures result <= remaining
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> 0u64,
+            _ ->
+                match storage_read(storage, work_offset, remaining - 1u64) != 0u64 {
+                    true -> remaining,
+                    _ -> trim_work_len(storage, work_offset, remaining - 1u64)
+                }
+        }
+    }
+
+    machine collect_chunks(
+        storage: @mutable [u64],
+        work_offset: u64,
+        active_len: u64,
+        chunks_offset: u64,
+        chunk_count: u64,
+        chunk_cap: u64
+    ) -> SpillChunksOutcome
+        requires work_offset <= storage.length && active_len <= storage.length - work_offset
+        requires chunks_offset <= storage.length && chunk_cap <= storage.length - chunks_offset && chunk_count <= chunk_cap
+        terminates by chunk_cap - chunk_count {
+        transition active_len == 0u64 {
+            true -> SpillChunksOutcome { ok: true, count: chunk_count },
+            _ -> {
+                transition chunk_count < chunk_cap {
+                    false -> SpillChunksOutcome { ok: false, count: 0u64 },
+                    true -> {
+                        let rem: u64 = div_work_by_1e9(storage, work_offset, active_len, 0u64);
+                        let next_len: u64 = trim_work_len(storage, work_offset, active_len);
+                        storage_write(storage, chunks_offset, chunk_count, rem);
+                        match next_len <= storage.length - work_offset {
+                            true -> collect_chunks(storage, work_offset, next_len, chunks_offset, chunk_count + 1u64, chunk_cap),
+                            _ -> SpillChunksOutcome { ok: false, count: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_u32_digits(
+        val: u32
+    ) -> u64
+        ensures result >= 1u64 && result <= 10u64 {
+        step(val, 1u64)
+
+        machine step(
+            remaining: u32,
+            digits: u64
+        ) -> u64
+            requires digits >= 1u64 && digits <= 10u64
+            ensures result >= 1u64 && result <= 10u64
+            terminates by 10u64 - digits {
+            transition remaining >= 10u32 && digits < 10u64 {
+                true -> step(remaining / 10u32, digits + 1u64),
+                _ -> digits
+            }
+        }
+    }
+
+    machine emit_chunks(
+        storage: @mutable [u64],
+        chunks_offset: u64,
+        chunk_count: u64,
+        sign_len: u64,
+        out: @mutable [u8],
+        write_pos: u64,
+        digits_avail: u64
+    ) -> |bt|::BignumWriteResult
+        requires chunks_offset <= storage.length && chunk_count >= 1u64 && chunk_count <= storage.length - chunks_offset
+        requires sign_len <= 1u64 && write_pos <= out.length && digits_avail <= out.length - write_pos && sign_len <= out.length - write_pos - digits_avail {
+        let top_word: u64 = storage_read(storage, chunks_offset, chunk_count - 1u64);
+        let lower_count: u64 = chunk_count - 1u64;
+        transition top_word < 1000000000u64 {
+            false -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
+            true -> {
+                let top_digits: u64 = count_u32_digits(top_word as u32);
+                transition top_digits <= digits_avail && lower_count <= (digits_avail - top_digits) / 9u64 && sign_len <= out.length - write_pos {
+                    false -> |bt|::BignumWriteResult { ok: false, out_len: write_pos },
+                    true -> {
+                        match sign_len == 1u64 && write_pos < out.length {
+                            true -> {
+                                out[write_pos] = 45u8;
+                            },
+                            _ -> {}
+                        };
+                        let digit_pos: u64 = write_pos + sign_len;
+                        let after_top: |bt|::BignumWriteResult = |bt|::write_u32_unpadded(top_word as u32, out, digit_pos);
+                        match after_top.ok && after_top.out_len <= out.length {
+                            true -> {
+                                let rest_res: |bt|::BignumWriteResult = emit_lower_chunks(storage, chunks_offset, lower_count, out, after_top.out_len);
+                                match rest_res.ok {
+                                    true -> rest_res,
+                                    _ -> |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                                }
+                            },
+                            _ -> |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_lower_chunks(
+        storage: @mutable [u64],
+        chunks_offset: u64,
+        remaining: u64,
+        out: @mutable [u8],
+        write_pos: u64
+    ) -> |bt|::BignumWriteResult
+        requires chunks_offset <= storage.length && remaining <= storage.length - chunks_offset && write_pos <= out.length
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> |bt|::BignumWriteResult { ok: true, out_len: write_pos },
+            true -> {
+                let chunk_index: u64 = remaining - 1u64;
+                let word: u64 = storage_read(storage, chunks_offset, chunk_index);
+                match word < 1000000000u64 {
+                    true -> {
+                        let written: |bt|::BignumWriteResult = |bt|::write_u32_pad9(word as u32, out, write_pos);
+                        match written.ok && written.out_len <= out.length {
+                            true -> emit_lower_chunks(storage, chunks_offset, chunk_index, out, written.out_len),
+                            _ -> |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                        }
+                    },
+                    _ -> |bt|::BignumWriteResult { ok: false, out_len: write_pos }
+                }
+            }
+        }
+    }
+}
+
+// --- Arbitrary-width decimal rational parsing (BigRational::from_decimal_str) ---
+
+public machine br_spill_from_decimal(
+    text: @[u8],
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigRational {
+    let parts: |bt|::DecimalParts = |bt|::parse_decimal_parts(text);
+    transition parts.ok && parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start && parts.frac_start <= text.length
+            && parts.frac_len <= text.length - parts.frac_start {
+        true -> build_spilled_rational(text, parts, storage, pool),
+        _ -> |bn|::br_invalid()
+    }
+
+    machine count_trailing_zeros(
+        text: @[u8],
+        start: u64,
+        range_len: u64,
+        limit: u64,
+        zero_count: u64
+    ) -> u64
+        requires start <= text.length && range_len <= text.length - start && zero_count <= range_len
+        terminates by range_len - zero_count {
+        transition zero_count < range_len && zero_count < limit {
+            true -> {
+                let byte_index: u64 = start + ((range_len - 1u64) - zero_count);
+                match byte_index < text.length {
+                    true ->
+                        match text[byte_index] == 48u8 {
+                            true -> count_trailing_zeros(text, start, range_len, limit, zero_count + 1u64),
+                            _ -> zero_count
+                        },
+                    _ -> zero_count
+                }
+            },
+            _ -> zero_count
+        }
+    }
+
+    machine build_spilled_rational(
+        text: @[u8],
+        parts: |bt|::DecimalParts,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigRational
+        requires parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start
+        requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start {
+        let cancel_frac: u64 = match parts.fractional_scale && parts.places > 0u64 {
+            true -> count_trailing_zeros(text, parts.frac_start, parts.frac_len, parts.places, 0u64),
+            _ -> 0u64
+        };
+        let eff_frac_len: u64 = match cancel_frac <= parts.frac_len {
+            true -> parts.frac_len - cancel_frac,
+            _ -> 0u64
+        };
+        let places_after_frac: u64 = match cancel_frac <= parts.places {
+            true -> parts.places - cancel_frac,
+            _ -> 0u64
+        };
+        let cancel_whole: u64 = match parts.fractional_scale && eff_frac_len == 0u64 && places_after_frac > 0u64 {
+            true -> count_trailing_zeros(text, parts.whole_start, parts.whole_len, places_after_frac, 0u64),
+            _ -> 0u64
+        };
+        let eff_whole_len: u64 = match cancel_whole <= parts.whole_len {
+            true -> parts.whole_len - cancel_whole,
+            _ -> 0u64
+        };
+        let eff_places: u64 = match cancel_whole <= places_after_frac {
+            true -> places_after_frac - cancel_whole,
+            _ -> 0u64
+        };
+        let whole_end: u64 = parts.whole_start + eff_whole_len;
+        let trimmed_whole_start: u64 = |bt|::skip_decimal_zeros_in_range(text, parts.whole_start, whole_end);
+        let trimmed_whole_len: u64 = whole_end - trimmed_whole_start;
+        let frac_end: u64 = parts.frac_start + eff_frac_len;
+        let trimmed_frac_start: u64 = match trimmed_whole_len == 0u64 {
+            true -> |bt|::skip_decimal_zeros_in_range(text, parts.frac_start, frac_end),
+            _ -> parts.frac_start
+        };
+        let trimmed_frac_len: u64 = frac_end - trimmed_frac_start;
+        transition trimmed_whole_start <= text.length && trimmed_whole_len <= text.length - trimmed_whole_start && trimmed_frac_start <= text.length
+                && trimmed_frac_len <= text.length - trimmed_frac_start {
+            false -> |bn|::br_invalid(),
+            true -> {
+                let saved_used: u64 = pool.used_limbs;
+                let whole_val: |bn|::BigInt = parse_decimal_range_spill(text, trimmed_whole_start, trimmed_whole_len, |bn|::bi_zero(), storage, pool);
+                let mantissa: |bn|::BigInt = parse_decimal_range_spill(text, trimmed_frac_start, trimmed_frac_len, whole_val, storage, pool);
+                transition !bi_is_valid(mantissa) {
+                    true -> {
+                        pool.used_limbs = saved_used;
+                        |bn|::br_invalid()
+                    },
+                    _ -> {
+                        transition bi_spill_is_zero(mantissa) {
+                            true -> {
+                                pool.used_limbs = saved_used;
+                                |bn|::br_signed_zero(parts.negative)
+                            },
+                            _ -> {
+                                // Match Rust `MAX_DECIMAL_SCALE_PLACES = 100_000`.
+                                transition eff_places > 100000u64 {
+                                    true -> {
+                                        pool.used_limbs = saved_used;
+                                        |bn|::br_invalid()
+                                    },
+                                    _ -> scale_spilled_rational(mantissa, parts.negative, parts.fractional_scale, eff_places, saved_used, storage, pool)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scale_spilled_rational(
+        magnitude: |bn|::BigInt,
+        negative: bool8,
+        fractional_scale: bool8,
+        places: u64,
+        saved_used: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigRational {
+        let signed_mag: |bn|::BigInt = match negative {
+            true -> bi_spill_negate(magnitude),
+            _ -> magnitude
+        };
+        match fractional_scale && places != 0u64 {
+            true -> {
+                let den: |bn|::BigInt = bi_spill_pow10(places, storage, pool);
+                match !bi_is_valid(den) {
+                    true -> {
+                        pool.used_limbs = saved_used;
+                        |bn|::br_invalid()
+                    },
+                    _ -> {
+                        let reduced: |bn|::BigRational = br_spill_new(signed_mag, den, storage, pool);
+                        match reduced.valid == 0u8 {
+                            true -> {
+                                pool.used_limbs = saved_used;
+                            },
+                            _ -> {}
+                        };
+                        reduced
+                    }
+                }
+            },
+            _ ->
+                match !fractional_scale && places != 0u64 {
+                    true -> {
+                        let scale: |bn|::BigInt = bi_spill_pow10(places, storage, pool);
+                        let scaled: |bn|::BigInt = bi_spill_mul(signed_mag, scale, storage, pool);
+                        match !bi_is_valid(scale) || !bi_is_valid(scaled) {
+                            true -> {
+                                pool.used_limbs = saved_used;
+                                |bn|::br_invalid()
+                            },
+                            _ -> |bn|::BigRational {
+                                    num: scaled,
+                                    den: |bn|::bi_one(),
+                                    neg_zero: 0u8,
+                                    valid: 1u8,
+                                    _pad: 0u16
+                                }
+                        }
+                    },
+                    _ -> |bn|::BigRational {
+                            num: signed_mag,
+                            den: |bn|::bi_one(),
+                            neg_zero: 0u8,
+                            valid: 1u8,
+                            _pad: 0u16
+                        }
+                }
+        }
+    }
+}
+
+// --- Spill-capable ExactFloat binary32 decode & IEEE rounding ---
+
+// Every finite binary32 value (down to 2^-149) fits strictly inline in 16 limbs.
+public machine ef_spill_from_f32_bits(
+    bits: u32,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::ExactFloat {
+    |bn|::ef_from_f32_bits(bits)
+}
+
+public machine br_spill_to_f32_bits(
+    rational: |bn|::BigRational,
+    rounding: u8,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> u32 {
+    transition !br_spill_is_well_formed_in_storage(rational, storage) || rounding > |bn|::IEEE_RTN {
+        true -> 2143289344u32, // canonical qNaN (0x7FC0_0000)
+        _ -> {
+            let norm_rat: |bn|::BigRational = normalize_inline_rational(rational);
+            let neg: bool8 = br_spill_is_neg(norm_rat);
+            let sign: u32 = match neg {
+                true -> 2147483648u32,
+                _ -> 0u32
+            };
+            match bi_spill_is_zero(norm_rat.num) {
+                true -> sign,
+                _ ->
+                    match bi_is_inline(norm_rat.num) && bi_is_inline(norm_rat.den) {
+                        true -> |bn|::br_to_f32_bits(norm_rat, rounding),
+                        _ -> convert_f32(norm_rat, rounding, neg, sign, storage, pool)
+                    }
+            }
+        }
+    }
+
+    machine overflow_bits_f32(
+        neg: bool8,
+        rounding: u8,
+        sign: u32
+    ) -> u32 {
+        match spill_rounding_overflows_to_inf(neg, rounding) {
+            true -> sign | 2139095040u32,
+            _ -> sign | 2139095039u32
+        }
+    }
+
+    machine strict_underflow_bits_f32(
+        neg: bool8,
+        rounding: u8,
+        sign: u32
+    ) -> u32 {
+        match (rounding == |bn|::IEEE_RTP && !neg) || (rounding == |bn|::IEEE_RTN && neg) {
+            true -> sign | 1u32,
+            _ -> sign
+        }
+    }
+
+    machine convert_f32(
+        rational: |bn|::BigRational,
+        rounding: u8,
+        neg: bool8,
+        sign: u32,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> u32 {
+        let abs_num: |bn|::BigInt = bi_spill_abs(rational.num);
+        let num_bits_u: u64 = bi_spill_bit_length_mut(abs_num, storage);
+        let den_bits_u: u64 = bi_spill_bit_length_mut(rational.den, storage);
+        transition num_bits_u == 0u64 || den_bits_u == 0u64 {
+            true -> 2143289344u32,
+            _ -> {
+                transition num_bits_u >= den_bits_u {
+                    true -> {
+                        let diff: u64 = num_bits_u - den_bits_u;
+                        transition diff > 128u64 {
+                            true -> overflow_bits_f32(neg, rounding, sign),
+                            _ -> convert_f32_in_range(abs_num, rational.den, diff as i64, rounding, neg, sign, storage, pool)
+                        }
+                    },
+                    _ -> {
+                        let diff: u64 = den_bits_u - num_bits_u;
+                        transition diff > 150u64 {
+                            true -> strict_underflow_bits_f32(neg, rounding, sign),
+                            _ -> convert_f32_in_range(abs_num, rational.den, 0i64 - (diff as i64), rounding, neg, sign, storage, pool)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine convert_f32_in_range(
+        abs_num: |bn|::BigInt,
+        den: |bn|::BigInt,
+        rough_exponent: i64,
+        rounding: u8,
+        neg: bool8,
+        sign: u32,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> u32
+        requires rough_exponent >= -150i64 && rough_exponent <= 128i64 {
+        let floor_res: SpillFloorLog2 = spill_floor_log2(abs_num, den, rough_exponent, storage, pool);
+        transition !floor_res.ok {
+            true -> 2143289344u32,
+            _ -> {
+                let exp0: i64 = floor_res.exponent;
+                transition exp0 > 127i64 {
+                    true -> overflow_bits_f32(neg, rounding, sign),
+                    _ -> {
+                        transition exp0 < -150i64 {
+                            true -> strict_underflow_bits_f32(neg, rounding, sign),
+                            _ -> {
+                                let subnormal: bool8 = exp0 < -126i64;
+                                let shift: i64 = match subnormal {
+                                    true -> 149i64,
+                                    _ -> 23i64 - exp0
+                                };
+                                let rounded: SpillRoundedQuotient = spill_rounded_scaled_quotient(abs_num, den, shift, neg, rounding, storage, pool);
+                                transition !rounded.ok {
+                                    true -> 2143289344u32,
+                                    _ -> {
+                                        let sig0: u64 = rounded.value;
+                                        match subnormal {
+                                            true -> {
+                                                let min_norm: u64 = 8388608u64; // 1 << 23
+                                                match sig0 == 0u64 {
+                                                    true -> sign,
+                                                    _ ->
+                                                        match sig0 >= min_norm {
+                                                            true -> sign | (min_norm as u32),
+                                                            _ -> sign | (sig0 as u32)
+                                                        }
+                                                }
+                                            },
+                                            _ -> {
+                                                let carry_bit: u64 = 16777216u64; // 1 << 24
+                                                let sig: u64 = match sig0 == carry_bit {
+                                                    true -> sig0 >> 1u8,
+                                                    _ -> sig0
+                                                };
+                                                let exp: i64 = match sig0 == carry_bit {
+                                                    true -> exp0 + 1i64,
+                                                    _ -> exp0
+                                                };
+                                                match exp > 127i64 {
+                                                    true -> overflow_bits_f32(neg, rounding, sign),
+                                                    _ -> {
+                                                        let exp_field: u32 = (exp + 127i64) as u32;
+                                                        let implicit_bit: u64 = 8388608u64;
+                                                        let frac: u32 = match sig >= implicit_bit && sig < 16777216u64 {
+                                                            true -> (sig - implicit_bit) as u32,
+                                                            _ -> 0u32
+                                                        };
+                                                        sign | (exp_field << 23u8) | frac
                                                     }
                                                 }
                                             }

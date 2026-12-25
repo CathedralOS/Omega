@@ -835,6 +835,8 @@ public machine needs_space(
                     },
                     3 -> word[0u64] == 111u8 && word[1u64] == 108u8 && word[2u64] == 100u8,
                     4 -> |byte_obs|::load_u32_le(word, 0u64) == 1702260589u32,
+                    // "invoke"
+                    6 -> |byte_obs|::load_u32_le(word, 0u64) == 1870032489u32 && word[4u64] == 107u8 && word[5u64] == 101u8,
                     7 -> |byte_obs|::load_u32_le(word, 0u64) == 1970499173u32 && word[4u64] == 114u8 && word[5u64] == 101u8 && word[6u64] == 115u8,
                     8 -> |byte_obs|::load_u64_le(word, 0u64) == 8315178084276987250u64,
                     _ -> false
@@ -862,29 +864,45 @@ public machine needs_space(
         token_count: u64,
         lbracket_index: u64
     ) -> bool8 {
-        transition token_count >= 3 && tokens.length >= 3 && lbracket_index <= token_count - 3 && lbracket_index <= tokens.length - 3 {
-            true -> check_attribute_tokens(source, tokens, lbracket_index),
+        let token_limit: u64 = match token_count <= tokens.length {
+            true -> token_count,
+            false -> tokens.length
+        };
+        transition lbracket_index < token_limit && token_limit - lbracket_index >= 3u64 {
+            true -> check_attribute_tokens(source, tokens, token_limit, lbracket_index + 1u64),
             _ -> false
         }
 
+        // `[copy]`, `[linear]`, `[erased]`, `[relevant]`, or comma-separated
+        // combinations such as `[linear, erased]` after a declaration name/param.
         machine check_attribute_tokens(
             source: @[u8],
             tokens: @[|stream|::CodeToken],
-            lbracket_index: u64
+            token_limit: u64,
+            cursor: u64
         ) -> bool8
-            requires tokens.length >= 3, lbracket_index <= tokens.length - 3 {
-            let attr_token: |stream|::CodeToken = tokens[lbracket_index + 1];
-            let rbracket_token: |stream|::CodeToken = tokens[lbracket_index + 2];
-            transition rbracket_token.kind == |stream|::FK_RBRACKET && attr_token.kind == |stream|::FK_IDENT {
+            requires token_limit <= tokens.length, cursor <= token_limit
+            terminates by token_limit - cursor {
+            transition cursor < token_limit {
+                false -> false,
                 true -> {
-                    let a_start: u64 = attr_token.start as u64;
-                    let a_len: u64 = attr_token.len as u64;
-                    transition a_start <= source.length && a_len <= source.length - a_start {
+                    let attr_token: |stream|::CodeToken = tokens[cursor];
+                    let attr_start: u64 = attr_token.start as u64;
+                    let attr_len: u64 = attr_token.len as u64;
+                    let is_known_attr: bool8 = attr_token.kind == |stream|::FK_IDENT && attr_start <= source.length && attr_len <= source.length - attr_start
+                        && check_attr_word(@source[attr_start..attr_start + attr_len]);
+                    let next_cursor: u64 = cursor + 1u64;
+                    transition is_known_attr && next_cursor < token_limit {
                         false -> false,
-                        true -> check_attr_word(@source[a_start..a_start + a_len])
+                        true -> {
+                            let separator_kind: u8 = tokens[next_cursor].kind;
+                            transition separator_kind == |stream|::FK_COMMA {
+                                true -> check_attribute_tokens(source, tokens, token_limit, next_cursor + 1u64),
+                                false -> separator_kind == |stream|::FK_RBRACKET
+                            }
+                        }
                     }
-                },
-                _ -> false
+                }
             }
 
             machine check_attr_word(

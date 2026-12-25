@@ -8,10 +8,12 @@
 
 use bignum.omg as bn;
 use bignum_spill.omg as bs;
+use bignum_text.omg as bt;
 
 public data BignumSpillTestBufs {
     small_storage: [u64; 32];
     storage: [u64; 4096];
+    text_out: [u8; 2048];
 }
 
 public trait BignumSpillTests {
@@ -823,6 +825,241 @@ public machine test_spilled_storage_bounds_unnormalized_inline_and_rollback(
                 fill_zeros_340(destination, index + 1u64, end_idx)
             },
             _ -> {}
+        }
+    }
+}
+
+public machine test_spilled_bitwise_radix_decimal_and_f32_api(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap {
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+    let qnan32: u32 = 2143289344u32;
+    let inf32_pos: u32 = 2139095040u32;
+    let inf32_neg: u32 = 4286578688u32;
+    let max32_pos: u32 = 2139095039u32;
+    let max32_neg: u32 = 4286578687u32;
+    let inf64_pos: u64 = 9218868437227405312u64;
+    let inf64_neg: u64 = 18442240474082181120u64;
+    let max64_pos: u64 = 9218868437227405311u64;
+    let max64_neg: u64 = 18442240474082181119u64;
+    let neg_zero64: u64 = 9223372036854775808u64;
+    let min_sub64_neg: u64 = 9223372036854775809u64;
+
+    // 1. bi_spill_bitwise: inline fast path, 16-limb -> 17-limb carry overflow, spilled ops, and demotion.
+    let small_and: |bn|::BigInt = |bs|::bi_spill_bitwise(
+        |bn|::bi_from_u64(15u64),
+        |bn|::bi_from_u64(6u64),
+        |bn|::BITWISE_AND,
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    require_true(|bs|::bi_is_inline(small_and) && |bn|::bi_eq(small_and, |bn|::bi_from_u64(6u64)) && pool.used_limbs == 0u64);
+
+    let p1024: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1024u64, @mutable bufs.storage[..], @mutable pool);
+    let max_inline_1024: |bn|::BigInt = |bs|::bi_spill_sub(p1024, one, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(max_inline_1024));
+    let neg_p1024: |bn|::BigInt = |bs|::bi_spill_bitwise(max_inline_1024, |bn|::bi_from_i64(-1i64), |bn|::BITWISE_XOR, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(neg_p1024) && |bs|::bi_spill_eq(neg_p1024, |bs|::bi_spill_negate(p1024), @bufs.storage[..]));
+
+    let p1088: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1088u64, @mutable bufs.storage[..], @mutable pool);
+    let tagged: |bn|::BigInt = |bs|::bi_spill_bitwise(p1088, |bn|::bi_from_u64(85u64), |bn|::BITWISE_OR, @mutable bufs.storage[..], @mutable pool);
+    let masked: |bn|::BigInt = |bs|::bi_spill_bitwise(tagged, |bn|::bi_from_u64(255u64), |bn|::BITWISE_AND, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(masked) && |bn|::bi_eq(masked, |bn|::bi_from_u64(85u64)));
+    let neg_p1088_or_1: |bn|::BigInt = |bs|::bi_spill_bitwise(|bs|::bi_spill_negate(p1088), one, |bn|::BITWISE_OR, @mutable bufs.storage[..], @mutable pool);
+    let expected_neg_or: |bn|::BigInt = |bs|::bi_spill_negate(|bs|::bi_spill_sub(p1088, one, @mutable bufs.storage[..], @mutable pool));
+    require_true(|bs|::bi_spill_eq(neg_p1088_or_1, expected_neg_or, @bufs.storage[..]));
+
+    // Negative controls for bi_spill_bitwise: invalid op tag and truncated storage fail closed.
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_bitwise(p1088, one, 3u8, @mutable bufs.storage[..], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_bitwise(p1088, one, |bn|::BITWISE_OR, @mutable bufs.storage[0..16], @mutable pool)));
+
+    // 2. bi_spill_from_str_radix: hex, binary, decimal, and negative controls.
+    mutable hex_1024: [u8; 257];
+    hex_1024[0u64] = 49u8; // '1'
+    fill_byte(@mutable hex_1024[..], 1u64, 257u64, 48u8);
+    let parsed_hex: |bn|::BigInt = |bs|::bi_spill_from_str_radix(@hex_1024[..], 16u32, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(parsed_hex) && |bs|::bi_spill_eq(parsed_hex, p1024, @bufs.storage[..]));
+
+    mutable neg_hex_1024: [u8; 258];
+    neg_hex_1024[0u64] = 45u8; // '-'
+    neg_hex_1024[1u64] = 49u8; // '1'
+    fill_byte(@mutable neg_hex_1024[..], 2u64, 258u64, 48u8);
+    let parsed_neg_hex: |bn|::BigInt = |bs|::bi_spill_from_str_radix(@neg_hex_1024[..], 16u32, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_spill_eq(parsed_neg_hex, neg_p1024, @bufs.storage[..]));
+
+    mutable bin_1024: [u8; 1025];
+    bin_1024[0u64] = 49u8;
+    fill_byte(@mutable bin_1024[..], 1u64, 1025u64, 48u8);
+    let parsed_bin: |bn|::BigInt = |bs|::bi_spill_from_str_radix(@bin_1024[..], 2u32, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(parsed_bin) && |bs|::bi_spill_eq(parsed_bin, p1024, @bufs.storage[..]));
+
+    let parsed_b36_inline: |bn|::BigInt = |bs|::bi_spill_from_str_radix("zz", 36u32, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(parsed_b36_inline) && |bn|::bi_eq(parsed_b36_inline, |bn|::bi_from_u64(1295u64)));
+
+    let used_before_bad_radix: u64 = pool.used_limbs;
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_str_radix("10", 1u32, @mutable bufs.storage[..], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_str_radix("10", 37u32, @mutable bufs.storage[..], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_str_radix("", 16u32, @mutable bufs.storage[..], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_str_radix("-", 16u32, @mutable bufs.storage[..], @mutable pool)));
+    hex_1024[256u64] = 103u8; // 'g'
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_str_radix(@hex_1024[..], 16u32, @mutable bufs.storage[..], @mutable pool)));
+    require_true(pool.used_limbs == used_before_bad_radix);
+
+    // 3. bi_spill_write_decimal: round-trip 10^310 and -10^310, plus atomic failure check.
+    let p10_310: |bn|::BigInt = |bs|::bi_spill_pow10(310u64, @mutable bufs.storage[..], @mutable pool);
+    mutable expected_p10_310: [u8; 311];
+    expected_p10_310[0u64] = 49u8;
+    fill_byte(@mutable expected_p10_310[..], 1u64, 311u64, 48u8);
+    let parsed_p10_310: |bn|::BigInt = |bs|::bi_spill_from_str_radix(@expected_p10_310[..], 10u32, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_spill_eq(p10_310, parsed_p10_310, @bufs.storage[..]));
+
+    let used_before_fmt: u64 = pool.used_limbs;
+    let w_pos: |bt|::BignumWriteResult = |bs|::bi_spill_write_decimal(p10_310, @mutable bufs.text_out[..], 0u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(w_pos.ok && w_pos.out_len == 311u64 && pool.used_limbs == used_before_fmt);
+    require_true(slices_equal(@bufs.text_out[0..311], @expected_p10_310[..]));
+
+    let w_neg: |bt|::BignumWriteResult = |bs|::bi_spill_write_decimal(
+        |bs|::bi_spill_negate(p10_310),
+        @mutable bufs.text_out[..],
+        0u64,
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    require_true(w_neg.ok && w_neg.out_len == 312u64 && bufs.text_out[0u64] == 45u8 && pool.used_limbs == used_before_fmt);
+    require_true(slices_equal(@bufs.text_out[1..312], @expected_p10_310[..]));
+
+    // Atomic failure: 1 byte too short leaves sentinel untouched and rewinds pool.
+    mutable sentinel: [u8; 312];
+    fill_byte(@mutable sentinel[..], 0u64, 312u64, 65u8);
+    let w_short: |bt|::BignumWriteResult = |bs|::bi_spill_write_decimal(p10_310, @mutable sentinel[..310], 0u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(!w_short.ok && w_short.out_len == 0u64 && pool.used_limbs == used_before_fmt && sentinel[0u64] == 65u8 && sentinel[309u64] == 65u8);
+    let w_trunc: |bt|::BignumWriteResult = |bs|::bi_spill_write_decimal(p10_310, @mutable bufs.text_out[..], 0u64, @mutable bufs.storage[0..16], @mutable pool);
+    require_true(!w_trunc.ok && w_trunc.out_len == 0u64);
+
+    // 4. br_spill_from_decimal + exact directed f64 & f32 rounding on extreme decimals.
+    let huge_pos: |bn|::BigRational = |bs|::br_spill_from_decimal("1e309", @mutable bufs.storage[..], @mutable pool);
+    let huge_neg: |bn|::BigRational = |bs|::br_spill_from_decimal("-1e309", @mutable bufs.storage[..], @mutable pool);
+    let tiny_pos: |bn|::BigRational = |bs|::br_spill_from_decimal("1e-325", @mutable bufs.storage[..], @mutable pool);
+    let tiny_neg: |bn|::BigRational = |bs|::br_spill_from_decimal("-1e-325", @mutable bufs.storage[..], @mutable pool);
+    require_true(huge_pos.valid != 0u8 && huge_neg.valid != 0u8 && tiny_pos.valid != 0u8 && tiny_neg.valid != 0u8);
+
+    require_true(|bs|::br_spill_to_f64_bits(huge_pos, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == inf64_pos);
+    require_true(|bs|::br_spill_to_f64_bits(huge_pos, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == max64_pos);
+    require_true(|bs|::br_spill_to_f64_bits(huge_pos, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == inf64_pos);
+    require_true(|bs|::br_spill_to_f64_bits(huge_pos, |bn|::IEEE_RTN, @mutable bufs.storage[..], @mutable pool) == max64_pos);
+    require_true(|bs|::br_spill_to_f64_bits(huge_neg, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == inf64_neg);
+    require_true(|bs|::br_spill_to_f64_bits(huge_neg, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == max64_neg);
+    require_true(|bs|::br_spill_to_f64_bits(huge_neg, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == max64_neg);
+    require_true(|bs|::br_spill_to_f64_bits(huge_neg, |bn|::IEEE_RTN, @mutable bufs.storage[..], @mutable pool) == inf64_neg);
+
+    require_true(|bs|::br_spill_to_f64_bits(tiny_pos, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 0u64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_pos, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == 0u64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_pos, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == 1u64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_pos, |bn|::IEEE_RTN, @mutable bufs.storage[..], @mutable pool) == 0u64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_neg, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == neg_zero64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_neg, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == neg_zero64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_neg, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == neg_zero64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_neg, |bn|::IEEE_RTN, @mutable bufs.storage[..], @mutable pool) == min_sub64_neg);
+
+    // Trailing zero cancellation and signed zero preservation.
+    let one_half_pad: |bn|::BigRational = |bs|::br_spill_from_decimal("1.5000", @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::br_spill_eq(one_half_pad, |bn|::br_new(|bn|::bi_from_i64(3i64), |bn|::bi_from_i64(2i64)), @mutable bufs.storage[..], @mutable pool));
+    let neg_zero_rat: |bn|::BigRational = |bs|::br_spill_from_decimal("-0.0e500", @mutable bufs.storage[..], @mutable pool);
+    require_true(neg_zero_rat.valid != 0u8 && |bs|::br_spill_is_zero(neg_zero_rat) && |bs|::br_spill_is_neg(neg_zero_rat));
+
+    // Negative controls for br_spill_from_decimal: scale > 100_000 and malformed input rewind pool.
+    let used_before_bad_rat: u64 = pool.used_limbs;
+    require_true(|bs|::br_spill_from_decimal("1e100001", @mutable bufs.storage[..], @mutable pool).valid == 0u8);
+    require_true(|bs|::br_spill_from_decimal("1e", @mutable bufs.storage[..], @mutable pool).valid == 0u8);
+    require_true(pool.used_limbs == used_before_bad_rat);
+
+    // 5. ef_spill_from_f32_bits & br_spill_to_f32_bits (inline + spilled + negative controls).
+    let ef_f32_one_half: |bn|::ExactFloat = |bs|::ef_spill_from_f32_bits(1069547520u32, @mutable bufs.storage[..], @mutable pool); // 1.5f32
+    require_true(ef_f32_one_half.kind == |bn|::EF_FINITE && |bs|::br_spill_to_f32_bits(
+        ef_f32_one_half.val,
+        |bn|::IEEE_RNE,
+        @mutable bufs.storage[..],
+        @mutable pool
+    ) == 1069547520u32);
+    let ef_f32_sub: |bn|::ExactFloat = |bs|::ef_spill_from_f32_bits(1u32, @mutable bufs.storage[..], @mutable pool);
+    require_true(ef_f32_sub.kind == |bn|::EF_FINITE && |bs|::br_spill_to_f32_bits(ef_f32_sub.val, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 1u32);
+    require_true(|bs|::ef_spill_from_f32_bits(inf32_pos, @mutable bufs.storage[..], @mutable pool).kind == |bn|::EF_INF);
+    require_true(|bs|::ef_spill_from_f32_bits(qnan32, @mutable bufs.storage[..], @mutable pool).kind == |bn|::EF_NAN);
+
+    require_true(|bs|::br_spill_to_f32_bits(huge_pos, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == inf32_pos);
+    require_true(|bs|::br_spill_to_f32_bits(huge_pos, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == max32_pos);
+    require_true(|bs|::br_spill_to_f32_bits(huge_pos, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == inf32_pos);
+    require_true(|bs|::br_spill_to_f32_bits(huge_pos, |bn|::IEEE_RTN, @mutable bufs.storage[..], @mutable pool) == max32_pos);
+    require_true(|bs|::br_spill_to_f32_bits(huge_neg, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == inf32_neg);
+    require_true(|bs|::br_spill_to_f32_bits(huge_neg, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == max32_neg);
+    require_true(|bs|::br_spill_to_f32_bits(huge_neg, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == max32_neg);
+    require_true(|bs|::br_spill_to_f32_bits(huge_neg, |bn|::IEEE_RTN, @mutable bufs.storage[..], @mutable pool) == inf32_neg);
+    require_true(|bs|::br_spill_to_f32_bits(tiny_pos, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == 1u32);
+    require_true(|bs|::br_spill_to_f32_bits(tiny_neg, |bn|::IEEE_RTN, @mutable bufs.storage[..], @mutable pool) == 2147483649u32);
+    require_true(|bs|::br_spill_to_f32_bits(tiny_pos, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 0u32);
+    require_true(|bs|::br_spill_to_f32_bits(tiny_neg, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 2147483648u32);
+
+    // Spilled irreducible rational close to 1.5f32 rounds accurately to 0x3FC0_0000.
+    let p1087: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1087u64, @mutable bufs.storage[..], @mutable pool);
+    let num_near_1_5: |bn|::BigInt = |bs|::bi_spill_add(
+        |bs|::bi_spill_mul(p1087, |bn|::bi_from_u64(3u64), @mutable bufs.storage[..], @mutable pool),
+        one,
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let rat_near_1_5: |bn|::BigRational = |bs|::br_spill_new(num_near_1_5, p1088, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(rat_near_1_5.num) && |bs|::bi_is_spilled(rat_near_1_5.den));
+    require_true(|bs|::br_spill_to_f32_bits(rat_near_1_5, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 1069547520u32);
+
+    // Negative controls for br_spill_to_f32_bits.
+    require_true(|bs|::br_spill_to_f32_bits(rat_near_1_5, 4u8, @mutable bufs.storage[..], @mutable pool) == qnan32);
+    require_true(|bs|::br_spill_to_f32_bits(|bn|::br_invalid(), |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == qnan32);
+    require_true(|bs|::br_spill_to_f32_bits(rat_near_1_5, |bn|::IEEE_RNE, @mutable bufs.storage[0..16], @mutable pool) == qnan32);
+
+    machine fill_byte(
+        destination: @mutable [u8],
+        index: u64,
+        end_idx: u64,
+        byte_val: u8
+    )
+        requires index <= end_idx && end_idx <= destination.length
+        terminates by end_idx - index {
+        transition index < end_idx {
+            true -> {
+                destination[index] = byte_val;
+                fill_byte(destination, index + 1u64, end_idx, byte_val)
+            },
+            _ -> {}
+        }
+    }
+
+    machine slices_equal(
+        left: @[u8],
+        right: @[u8]
+    ) -> bool8 {
+        match left.length == right.length {
+            true -> compare(left, right, 0u64),
+            _ -> false
+        }
+
+        machine compare(
+            left: @[u8],
+            right: @[u8],
+            index: u64
+        ) -> bool8
+            requires left.length == right.length && index <= left.length
+            terminates by left.length - index {
+            transition index < left.length {
+                true ->
+                    match left[index] == right[index] {
+                        true -> compare(left, right, index + 1u64),
+                        _ -> false
+                    },
+                _ -> true
+            }
         }
     }
 }

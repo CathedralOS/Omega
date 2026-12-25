@@ -951,3 +951,81 @@ public machine test_fail_closed_corrupt_limbs_rounding_modes_and_atomic_display(
     require_true(|bt|::br_from_decimal("0.0e-9223372036854775808").valid == 0u8);
     require_true(|bt|::br_from_decimal("0.00e-9223372036854775807").valid == 0u8);
 }
+
+public machine test_ef_from_decimal_for_ieee_rounding_extreme_exponents(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap {
+    let inf64_pos: u64 = 9218868437227405312u64;
+    let inf64_neg: u64 = 18442240474082181120u64;
+    let max64_pos: u64 = 9218868437227405311u64;
+    let max64_neg: u64 = 18442240474082181119u64;
+    let neg_zero64: u64 = 9223372036854775808u64;
+    let inf32_pos: u32 = 2139095040u32;
+    let inf32_neg: u32 = 4286578688u32;
+    let max32_pos: u32 = 2139095039u32;
+    let max32_neg: u32 = 4286578687u32;
+    let neg_zero32: u32 = 2147483648u32;
+    let min_sub32_neg: u32 = 2147483649u32;
+
+    // 1. Extreme binary64 overflow/underflow short-circuit without limb overflow (matches Rust tests.rs).
+    let huge_pos_309: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e309", 309i128, -325i128);
+    let huge_neg_309: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e309", 309i128, -325i128);
+    let huge_pos_1m: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e1000000", 310i128, -326i128);
+    let huge_neg_1m: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e1000000", 310i128, -326i128);
+    require_true(huge_pos_309.ok && huge_neg_309.ok && huge_pos_1m.ok && huge_neg_1m.ok);
+    require_true(huge_pos_309.value.kind == |bn|::EF_FINITE && huge_neg_309.value.kind == |bn|::EF_FINITE);
+    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RNE) == inf64_pos);
+    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RTZ) == max64_pos);
+    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RTP) == inf64_pos);
+    require_true(|bn|::ef_to_f64_bits(huge_pos_309.value, |bn|::IEEE_RTN) == max64_pos);
+    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RNE) == inf64_neg);
+    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RTZ) == max64_neg);
+    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RTP) == max64_neg);
+    require_true(|bn|::ef_to_f64_bits(huge_neg_1m.value, |bn|::IEEE_RTN) == inf64_neg);
+
+    let tiny_pos_325: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e-325", 309i128, -325i128);
+    let tiny_neg_1m: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e-1000000", 310i128, -326i128);
+    let zero_pos: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("0e-1000000", 310i128, -326i128);
+    let zero_neg: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-0.0e1000000", 310i128, -326i128);
+    require_true(tiny_pos_325.ok && tiny_neg_1m.ok && zero_pos.ok && zero_neg.ok);
+    require_true(|bn|::ef_to_f64_bits(tiny_pos_325.value, |bn|::IEEE_RNE) == 0u64);
+    require_true(|bn|::ef_to_f64_bits(tiny_neg_1m.value, |bn|::IEEE_RTZ) == neg_zero64);
+    require_true(|bn|::ef_to_f64_bits(zero_pos.value, |bn|::IEEE_RNE) == 0u64);
+    require_true(|bn|::ef_to_f64_bits(zero_neg.value, |bn|::IEEE_RNE) == neg_zero64);
+
+    // 2. Binary32 exact inline power-of-two sentinels preserve all 4 directed rounding modes.
+    let huge_pos_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e1000000", 40i128, -48i128);
+    let huge_neg_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e1000000", 40i128, -48i128);
+    let tiny_pos_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e-1000000", 40i128, -48i128);
+    let tiny_neg_f32: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-1e-1000000", 40i128, -48i128);
+    require_true(huge_pos_f32.ok && huge_neg_f32.ok && tiny_pos_f32.ok && tiny_neg_f32.ok);
+    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RNE) == inf32_pos);
+    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RTZ) == max32_pos);
+    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RTP) == inf32_pos);
+    require_true(|bn|::ef_to_f32_bits(huge_pos_f32.value, |bn|::IEEE_RTN) == max32_pos);
+    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RNE) == inf32_neg);
+    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RTZ) == max32_neg);
+    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RTP) == max32_neg);
+    require_true(|bn|::ef_to_f32_bits(huge_neg_f32.value, |bn|::IEEE_RTN) == inf32_neg);
+    require_true(|bn|::ef_to_f32_bits(tiny_pos_f32.value, |bn|::IEEE_RNE) == 0u32);
+    require_true(|bn|::ef_to_f32_bits(tiny_pos_f32.value, |bn|::IEEE_RTP) == 1u32);
+    require_true(|bn|::ef_to_f32_bits(tiny_neg_f32.value, |bn|::IEEE_RTZ) == neg_zero32);
+    require_true(|bn|::ef_to_f32_bits(tiny_neg_f32.value, |bn|::IEEE_RTN) == min_sub32_neg);
+
+    // 3. In-range value parses exactly, explicit infinities stay infinite, unbounded sentinel returns inf.
+    let one_half: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1.5", 40i128, -48i128);
+    require_true(one_half.ok && |bn|::ef_to_f32_bits(one_half.value, |bn|::IEEE_RNE) == 1069547520u32);
+    let pos_inf: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("+inf", 310i128, -326i128);
+    let neg_inf: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("-infinity", 310i128, -326i128);
+    require_true(pos_inf.ok && |bn|::ef_to_f64_bits(pos_inf.value, |bn|::IEEE_RTZ) == inf64_pos);
+    require_true(neg_inf.ok && |bn|::ef_to_f64_bits(neg_inf.value, |bn|::IEEE_RTP) == inf64_neg);
+    let unbounded_inf: |bt|::ExactFloatParseResult = |bt|::ef_from_decimal_for_ieee_rounding("1e20000", 10001i128, -10001i128);
+    require_true(unbounded_inf.ok && unbounded_inf.value.kind == |bn|::EF_INF && unbounded_inf.value.neg == 0u8);
+
+    // 4. Negative controls: invalid syntax and overflowing i64 exponents fail closed.
+    require_true(!|bt|::ef_from_decimal_for_ieee_rounding("", 310i128, -326i128).ok);
+    require_true(!|bt|::ef_from_decimal_for_ieee_rounding("1e", 310i128, -326i128).ok);
+    require_true(!|bt|::ef_from_decimal_for_ieee_rounding("1e9223372036854775808", 310i128, -326i128).ok);
+}
