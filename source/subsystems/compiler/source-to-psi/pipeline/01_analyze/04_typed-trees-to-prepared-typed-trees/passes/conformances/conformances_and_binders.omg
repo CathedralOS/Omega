@@ -89,55 +89,25 @@ public machine check_callback_binder(
     binder: CallbackBinderSpec,
     cb: CallbackMachineSpec
 ) -> u8 {
-    match binder.has_invokes || binder.reaches_closed {
-        true -> BINDER_UNSERVED_FULL_INTERFACE,
-        _ ->
-            match binder.has_conformance_bounds || binder.has_native_callback_params || !binder.all_static_params_standard {
-                true -> BINDER_UNSERVED_FULL_INTERFACE,
-                _ ->
-                    match cb.static_param_count != binder.static_param_count || cb.has_conformance_bounds {
-                        true -> BINDER_REJECT_STATIC_PARAMS,
-                        _ ->
-                            match !cb.has_entry {
-                                true -> BINDER_UNSERVED_FULL_INTERFACE,
-                                _ ->
-                                    match cb.runtime_param_count != binder.runtime_param_count {
-                                        true -> BINDER_REJECT_RUNTIME_ARITY,
-                                        _ ->
-                                            match binder.has_non_crash_contracts {
-                                                true -> BINDER_UNSERVED_CONTRACT_PROOF,
-                                                _ ->
-                                                    match cb.has_unproved_requires {
-                                                        true -> BINDER_REJECT_PRECONDITION,
-                                                        _ ->
-                                                            match binder.declares_no_crash_route && cb.has_authored_crashes {
-                                                                true -> BINDER_REJECT_CRASHES_NONE,
-                                                                _ ->
-                                                                    match binder.has_explicit_crash_routes {
-                                                                        true -> BINDER_UNSERVED_CRASH_ROUTES,
-                                                                        _ ->
-                                                                            match (cb.suspends && !binder.suspends) || (cb.blocks && !binder.blocks) {
-                                                                                true -> BINDER_REJECT_EFFECTS,
-                                                                                _ ->
-                                                                                    match binder.termination_guarantee {
-                                                                                        0u8 -> BINDER_OK,
-                                                                                        1u8 ->
-                                                                                            match cb.published_termination {
-                                                                                                1u8 -> BINDER_OK,
-                                                                                                0u8 -> BINDER_REJECT_NON_TERMINATING,
-                                                                                                _ -> BINDER_UNSERVED_TERMINATION_PROOF
-                                                                                            },
-                                                                                        _ -> BINDER_UNSERVED_TERMINATION_PROOF
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        binder.has_invokes || binder.reaches_closed -> BINDER_UNSERVED_FULL_INTERFACE,
+        binder.has_conformance_bounds || binder.has_native_callback_params || !binder.all_static_params_standard -> BINDER_UNSERVED_FULL_INTERFACE,
+        cb.static_param_count != binder.static_param_count || cb.has_conformance_bounds -> BINDER_REJECT_STATIC_PARAMS,
+        !cb.has_entry -> BINDER_UNSERVED_FULL_INTERFACE,
+        cb.runtime_param_count != binder.runtime_param_count -> BINDER_REJECT_RUNTIME_ARITY,
+        binder.has_non_crash_contracts -> BINDER_UNSERVED_CONTRACT_PROOF,
+        cb.has_unproved_requires -> BINDER_REJECT_PRECONDITION,
+        binder.declares_no_crash_route && cb.has_authored_crashes -> BINDER_REJECT_CRASHES_NONE,
+        binder.has_explicit_crash_routes -> BINDER_UNSERVED_CRASH_ROUTES,
+        (cb.suspends && !binder.suspends) || (cb.blocks && !binder.blocks) -> BINDER_REJECT_EFFECTS,
+        binder.termination_guarantee == 0u8 -> BINDER_OK,
+        binder.termination_guarantee == 1u8 ->
+            match cb.published_termination {
+                1u8 -> BINDER_OK,
+                0u8 -> BINDER_REJECT_NON_TERMINATING,
+                _ -> BINDER_UNSERVED_TERMINATION_PROOF
+            },
+        _ -> BINDER_UNSERVED_TERMINATION_PROOF
     }
 }
 
