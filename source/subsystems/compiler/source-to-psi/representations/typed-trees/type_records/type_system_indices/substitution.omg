@@ -1,6 +1,8 @@
 // Substitute the receiver's parameters into a declared type. Pool
 // entries are interned after their children. Mark only reachable entries in
 // descending order, then rebuild them bottom up, sharing unchanged types.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as types;
@@ -11,7 +13,8 @@ public machine instantiate(
     receiver: u32,
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let root: u64 = declared as u64;
     transition {
         |types|::type_kind(@typed.pool, receiver) != |types|::TY_KIND_GENERIC_INSTANCE -> declared,
@@ -34,7 +37,8 @@ machine instantiate_composite(
     receiver: u32,
     declared: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     mutable rows: [|type_rows|::TypeRow; |type_rows|::SMALL_TYPE_ROWS];
     transition {
         mark_types(resolved, receiver, declared, typed, @mutable rows[..]) -> rebuild_types(resolved, receiver, declared, typed, @mutable rows[..]),
@@ -43,17 +47,32 @@ machine instantiate_composite(
         _ -> |types|::TYPE_NONE
     }
 
-    // Every type has its own row here, so this table cannot fill up.
+    // Children always have smaller IDs than `declared`, so `declared` rows
+    // cannot fill up while avoiding the old 512 KiB `MAX_TYPES` stack frame.
     machine instantiate_large(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         receiver: u32,
         declared: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
-    ) -> u32 {
-        mutable rows: [|type_rows|::TypeRow; |types|::MAX_TYPES];
-        transition mark_types(resolved, receiver, declared, typed, @mutable rows[..]) {
-            true -> rebuild_types(resolved, receiver, declared, typed, @mutable rows[..]),
-            false -> |types|::TYPE_NONE
+    ) -> u32
+        reaches |vm|::OsPageMemory {
+        let row_count: u64 = declared as u64;
+        transition row_count == 0u64 || row_count > |types|::MAX_TYPES {
+            true -> |types|::TYPE_NONE,
+            false ->
+                match |dyn|::allocate_zeroed::<|type_rows|::TypeRow>(row_count) {
+                    |dyn|::CreateOutcome::Failed -> |types|::TYPE_NONE,
+                    |dyn|::CreateOutcome::Ok { buffer } -> {
+                        mutable wide_rows: |dyn|::DynamicBuffer<|type_rows|::TypeRow> = move buffer;
+                        let rows_view: @mutable [|type_rows|::TypeRow] = |dyn|::as_mut_slice::<|type_rows|::TypeRow>(@mutable wide_rows);
+                        let outcome: u32 = match mark_types(resolved, receiver, declared, typed, rows_view) {
+                            true -> rebuild_types(resolved, receiver, declared, typed, rows_view),
+                            false -> |types|::TYPE_NONE
+                        };
+                        |dyn|::release::<|type_rows|::TypeRow>(move wide_rows);
+                        outcome
+                    }
+                }
         }
     }
 

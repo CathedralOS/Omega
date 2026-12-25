@@ -7912,7 +7912,8 @@ public machine structured_argument(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
     ty: u32
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     closed_argument(resolved, pool, ty, false)
 }
 
@@ -7923,7 +7924,8 @@ public machine portable_boundary_receiver(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
     receiver: u32
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     type_kind(pool, receiver) == TY_KIND_GENERIC_INSTANCE && closed_argument(resolved, pool, receiver, true) == receiver
 }
 
@@ -7982,7 +7984,8 @@ machine closed_argument(
     pool: @TypePool,
     ty: u32,
     boundary: bool8
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let kind: u8 = type_kind(pool, ty);
     let limit: u64 = ty as u64;
     transition {
@@ -7995,16 +7998,25 @@ machine closed_argument(
         _ -> closed_argument_large(resolved, pool, limit, boundary)
     }
 
-    // Isolate the 64 KiB `MAX_TYPES` buffer so small pools avoid probing it.
+    // Allocate only `limit` bytes instead of probing a 64 KiB `MAX_TYPES` stack buffer.
     machine closed_argument_large(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @TypePool,
         limit: u64,
         boundary: bool8
     ) -> u32
-        requires limit > 0u64 && limit <= MAX_TYPES {
-        mutable closed: [bool8; MAX_TYPES];
-        scan_closed_argument(resolved, pool, @mutable closed[..], 0, limit, boundary)
+        requires limit > 0u64 && limit <= MAX_TYPES
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<bool8>(limit) {
+            |dyn|::CreateOutcome::Failed -> TYPE_NONE,
+            |dyn|::CreateOutcome::Ok { buffer } -> {
+                mutable closed: |dyn|::DynamicBuffer<bool8> = move buffer;
+                let closed_view: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable closed);
+                let result: u32 = scan_closed_argument(resolved, pool, closed_view, 0, limit, boundary);
+                |dyn|::release::<bool8>(move closed);
+                result
+            }
+        }
     }
 }
 
