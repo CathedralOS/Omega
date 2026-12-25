@@ -1,0 +1,529 @@
+// Positive round-trip and negative fail-closed tests for extended operation
+// wire encoders and validators in `extended_operation_encoding.omg`.
+
+use codec_test.omg as fixture;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_wire;
+use {psi_wire_call_operations}/call_operations.omg as call_ops;
+use {wire}/cpu_feature_tags.omg as cpu_tags;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/operation_kinds.omg as op_decode;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as cat_root;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use publication/canonical_publish.omg as canon;
+use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+
+public trait ExtendedOperationEncodingTests {
+    machine run(
+        buffers: @mutable |fixture|::PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine pack_atomic_meta(
+    ord_a: u8,
+    ord_b: u8,
+    rmw_op: u8
+) -> u32 {
+    (ord_a as u32) + ((ord_b as u32) * 256u32) + ((rmw_op as u32) * 65536u32)
+}
+
+machine pack_custody(
+    attempt: u8,
+    observation: u8,
+    outcome_id: u8
+) -> u32 {
+    (attempt as u32) + ((observation as u32) * 256u32) + ((outcome_id as u32) * 65536u32)
+}
+
+machine reset_input(
+    input: @mutable |canon|::CanonicalPublishInput
+) {
+    |canon|::reset_publish_input(input);
+    input.path_seg_count = 1u64;
+    input.path_segs[0] = |canon|::PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: 2u32, .. };
+    input.struct_id_count = 2u64;
+    input.struct_ids[0] = 41u64;
+    input.struct_ids[1] = 42u64;
+}
+
+machine verify_decode_exact(
+    bytes: @[u8],
+    encoded_len: u64
+) -> bool8 {
+    transition encoded_len <= bytes.length {
+        false -> false,
+        true -> {
+            mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: 0u64 };
+            mutable selected: |cat_root|::DescriptorSpan = |cat_root|::DescriptorSpan { .. };
+            mutable edges: [u64; 1];
+            let formals: [|contracts|::CallableContractRow; 0] = [];
+            let descriptors: [|contracts|::MachineDescriptorRow; 0] = [];
+            mutable values: [|evidence|::ValueSlot; 0] = [];
+            let keys: [|prefix|::IdentitySlot; 0] = [];
+            mutable sites: |evidence|::SiteMatches = |evidence|::SiteMatches { .. };
+            mutable goals: [|evidence|::GoalLink; 0] = [];
+            let result: |mb_fields|::OperationResult = |mb_fields|::OperationResult { .. };
+            let status: u8 = |op_decode|::decode_operation_kind(
+                @mutable reader,
+                @bytes[0u64..encoded_len],
+                @mutable selected,
+                @mutable edges[..],
+                |cat_root|::CallableScope::Detached,
+                @formals[..],
+                @descriptors[..],
+                @mutable values[..],
+                @keys[..],
+                @mutable sites,
+                1u64,
+                @mutable goals[..],
+                result
+            );
+            status == |decl_err|::CODEC_OK && reader.offset == encoded_len
+        }
+    }
+}
+
+machine round_trip_ok(
+    input: @|canon|::CanonicalPublishInput,
+    artifact: @mutable [u8],
+    sop: |canon|::PublishedStructOp,
+    expected_len: u64
+) -> bool8 {
+    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && expected_len >= 1u64
+            && expected_len <= artifact.length {
+        false -> false,
+        true -> {
+            let valid: bool8 = |ext_enc|::is_extended_struct_op_tag(sop.op_tag) && |ext_enc|::validate_extended_struct_op(input, sop);
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            mutable short_writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let short_status: u8 = |ext_enc|::encode_struct_op_extended(input, @mutable artifact[0u64..expected_len - 1u64], @mutable short_writer, sop);
+            let truncated_ok: bool8 = short_status == |decl_err|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
+            valid && enc_status == |decl_err|::CODEC_OK && writer.offset == expected_len && artifact[0] == sop.op_tag && truncated_ok && verify_decode_exact(
+                @artifact[..],
+                expected_len
+            )
+        }
+    }
+}
+
+machine rejects_without_writing(
+    input: @|canon|::CanonicalPublishInput,
+    artifact: @mutable [u8],
+    sop: |canon|::PublishedStructOp
+) -> bool8 {
+    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && artifact.length >= 2u64 {
+        false -> false,
+        true -> {
+            artifact[0] = 0xAAu8;
+            artifact[1] = 0xBBu8;
+            mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+            let valid: bool8 = |ext_enc|::validate_extended_struct_op(input, sop);
+            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            !valid && enc_status != |decl_err|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8
+        }
+    }
+}
+
+public machine test_extended_scalar_and_hardware_ops_round_trip(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap {
+    reset_input(@mutable buffers.input);
+
+    // CpuSupports (159): x86-64 feature 1 and AArch64 feature 1.
+    let cpu_x86: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |bwire|::OP_CPU_SUPPORTS,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |cpu_tags|::X86_64,
+        id_a: 1u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], cpu_x86, 3u64));
+    require_ok(buffers.artifact[1] == |cpu_tags|::X86_64 && buffers.artifact[2] == 1u8);
+
+    let cpu_arm: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |bwire|::OP_CPU_SUPPORTS,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |cpu_tags|::AARCH64,
+        id_a: |cpu_tags|::AARCH64_FEATURE_COUNT,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], cpu_arm, 3u64));
+
+    // PortWrite (36).
+    let port_write: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_PORT_WRITE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        sub_tag: 0x41u8,
+        id_a: 3u64,
+        id_b: 0x3F8u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], port_write, 12u64));
+
+    // NearestIeeeFloatFusedMultiplyAdd (45).
+    let fma: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_NEAREST_IEEE_FLOAT_FMA,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 1u64,
+        id_b: 2u64,
+        id_c: 3u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], fma, 25u64));
+
+    // ScalarRepresentationView plain (101) and landing (102).
+    let view_plain: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |bwire|::OP_SCALAR_REPR_VIEW_PLAIN,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 5u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], view_plain, 9u64));
+
+    let view_landing: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |bwire|::OP_SCALAR_REPR_VIEW_LANDING,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 5u64,
+        id_b: 9u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], view_landing, 17u64));
+
+    // AtomicFence (119).
+    let fence: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_ATOMIC_FENCE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        sub_tag: |atomic_wire|::TAG_FENCE_RECEIVE_PUBLISH,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], fence, 2u64));
+
+    // RegisterAccess privileged (121) and unprivileged (126).
+    let reg_priv: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |call_ops|::OP_REGISTER_ACCESS_SERVICE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        id_a: 4u64,
+        id_b: 10u64,
+        id_c: 11u64,
+        first_a: |call_ops|::TAG_MSR_WRITE as u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], reg_priv, 27u64));
+
+    let reg_plain: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        first_a: |call_ops|::TAG_CPU_PAUSE as u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], reg_plain, 3u64));
+}
+
+public machine test_extended_atomic_and_byte_field_ops_round_trip(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap {
+    reset_input(@mutable buffers.input);
+
+    // AtomicAccess (93): Load, Store, RMW, Swap, CompareExchange, CompareExchangeOnce.
+    let load_op: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |atomic_wire|::OP_ATOMIC_ACCESS,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |atomic_wire|::TAG_EVENT_LOAD,
+        id_a: 2u64,
+        first_a: 0u32,
+        count_a: 1u32,
+        first_b: pack_atomic_meta(|atomic_wire|::TAG_ORD_RECEIVE, 0u8, 0u8),
+        ..
+    };
+    // tag(1) + place(8) + path(4 + 5) + load_event(2) = 20
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], load_op, 20u64));
+
+    let store_op: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |atomic_wire|::OP_ATOMIC_ACCESS,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        sub_tag: |atomic_wire|::TAG_EVENT_STORE,
+        id_a: 2u64,
+        id_b: 7u64,
+        first_b: pack_atomic_meta(|atomic_wire|::TAG_ORD_PUBLISH, 0u8, 0u8),
+        ..
+    };
+    // tag(1) + place(8) + empty_path(4) + store_event(10) = 23
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], store_op, 23u64));
+
+    let rmw_op: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |atomic_wire|::OP_ATOMIC_ACCESS,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |atomic_wire|::TAG_EVENT_RMW,
+        id_a: 2u64,
+        id_b: 8u64,
+        first_b: pack_atomic_meta(|atomic_wire|::TAG_ORD_GLOBAL_ORDER, 0u8, |atomic_wire|::TAG_RMW_FETCH_ADD),
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], rmw_op, 24u64));
+
+    let cas_restricted: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        sub_tag: |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE,
+        id_a: 2u64,
+        id_b: 3u64,
+        id_c: 4u64,
+        id_d: 99u64,
+        first_b: pack_atomic_meta(|atomic_wire|::TAG_ORD_RECEIVE_PUBLISH, |atomic_wire|::TAG_ORD_RECEIVE, 0u8),
+        ..
+    };
+    // tag(1) + resident(8) + place(8) + empty_path(4) + cas_event(19) = 40
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], cas_restricted, 40u64));
+
+    let cas_once: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |atomic_wire|::OP_ATOMIC_ACCESS,
+        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+        sub_tag: |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE_ONCE,
+        id_a: 2u64,
+        id_b: 3u64,
+        id_c: 4u64,
+        first_b: pack_atomic_meta(|atomic_wire|::TAG_ORD_GLOBAL_ORDER, |atomic_wire|::TAG_ORD_RECEIVE, 0u8),
+        count_b: pack_custody(
+            |atomic_wire|::TAG_ATTEMPT_SINGLE_ATTEMPT,
+            |atomic_wire|::TAG_OBSERVATION_OBSERVING,
+            |atomic_wire|::TAG_OUTCOME_COMPARE_EXCHANGE_ONCE
+        ),
+        ..
+    };
+    // tag(1) + place(8) + empty_path(4) + cas_once_event(22) = 35
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], cas_once, 35u64));
+
+    // Structural byte-sequence ops (58, 59, 60, 86, 96, 106).
+    let field_store: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_STORE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        id_a: 1u64,
+        id_b: 2u64,
+        id_c: 3u64,
+        id_d: 4u64,
+        first_a: 0u32,
+        count_a: 1u32,
+        first_b: 0u32,
+        count_b: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_store, 50u64));
+
+    let field_len: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_LENGTH,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 1u64,
+        id_b: 2u64,
+        first_a: 0u32,
+        count_a: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_len, 26u64));
+
+    let field_byte_store: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_BYTE_STORE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        id_a: 1u64,
+        id_b: 2u64,
+        id_c: 3u64,
+        id_d: 4u64,
+        first_b: 0u32,
+        count_b: 2u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_byte_store, 53u64));
+
+    let field_read: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_STRUCTURAL_BYTE_SEQ_FIELD_READ,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 1u64,
+        id_b: 2u64,
+        id_c: 3u64,
+        id_d: 4u64,
+        first_b: 0u32,
+        count_b: 1u32,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], field_read, 45u64));
+
+    let seq_store: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |ext_enc|::OP_BYTE_SEQUENCE_STORE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        id_a: 1u64,
+        id_b: 2u64,
+        id_c: 3u64,
+        id_d: 4u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], seq_store, 33u64));
+
+    let pred_store_whole: |canon|::PublishedStructOp = |canon|::PublishedStructOp {
+        op_tag: |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE,
+        result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+        id_a: 1u64,
+        id_b: 0u64,
+        id_c: 2u64,
+        id_d: 9u64,
+        ..
+    };
+    require_ok(round_trip_ok(@buffers.input, @mutable buffers.artifact[..], pred_store_whole, 37u64));
+}
+
+public machine test_extended_ops_fail_closed_without_partial_writes(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ExtendedOperationEncodingTests::run
+    crashes? Trap {
+    reset_input(@mutable buffers.input);
+
+    // Invalid CPU feature tag (0) and unknown architecture (9).
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |bwire|::OP_CPU_SUPPORTS,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: 0u8,
+            id_a: 0u64,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |bwire|::OP_CPU_SUPPORTS,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: 9u8,
+            id_a: 1u64,
+            ..
+        }
+    ));
+    // Invalid fence ordering (0, 4).
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |ext_enc|::OP_ATOMIC_FENCE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: 0u8,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |ext_enc|::OP_ATOMIC_FENCE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            sub_tag: 4u8,
+            ..
+        }
+    ));
+    // Non-canonical OnceCustody (single attempt + observing + wrong outcome).
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |atomic_wire|::OP_ATOMIC_ACCESS,
+            result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+            sub_tag: |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE_ONCE,
+            id_a: 2u64,
+            id_b: 3u64,
+            id_c: 4u64,
+            first_b: pack_atomic_meta(|atomic_wire|::TAG_ORD_GLOBAL_ORDER, |atomic_wire|::TAG_ORD_RECEIVE, 0u8),
+            count_b: pack_custody(
+                |atomic_wire|::TAG_ATTEMPT_SINGLE_ATTEMPT,
+                |atomic_wire|::TAG_OBSERVATION_OBSERVING,
+                |atomic_wire|::TAG_OUTCOME_COMPARE_EXCHANGE
+            ),
+            ..
+        }
+    ));
+    // Restricted atomic access missing resident obligation.
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: |atomic_wire|::TAG_EVENT_LOAD,
+            id_a: 2u64,
+            first_b: pack_atomic_meta(|atomic_wire|::TAG_ORD_RECEIVE, 0u8, 0u8),
+            ..
+        }
+    ));
+    // RegisterAccess mismatched service authority & descriptor-table tag.
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            first_a: |call_ops|::TAG_MSR_WRITE as u32,
+            id_b: 1u64,
+            id_c: 2u64,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |call_ops|::OP_REGISTER_ACCESS_SERVICE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            id_a: 1u64,
+            first_a: |call_ops|::TAG_GDT_STORE as u32,
+            ..
+        }
+    ));
+    // PortWrite with port > u16::MAX, FMA with zero operand, unknown tag 255.
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |ext_enc|::OP_PORT_WRITE,
+            result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+            id_a: 1u64,
+            id_b: 65536u64,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(
+        @buffers.input,
+        @mutable buffers.artifact[..],
+        |canon|::PublishedStructOp {
+            op_tag: |ext_enc|::OP_NEAREST_IEEE_FLOAT_FMA,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            id_a: 1u64,
+            id_b: 2u64,
+            id_c: 0u64,
+            ..
+        }
+    ));
+    require_ok(rejects_without_writing(@buffers.input, @mutable buffers.artifact[..], |canon|::PublishedStructOp { op_tag: 255u8,.. }));
+}

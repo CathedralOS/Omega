@@ -13,6 +13,7 @@ use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_artifact_wire}/codecs/structural/structural_stores.omg as sstores;
 use publication/canonical_publish.omg as canon;
 use publication/machines/encoding/operand_paths.omg;
+use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
 use publication/sections/tables/publication_lists.omg;
 
 machine write_one_scalar_op(
@@ -623,9 +624,13 @@ machine write_one_struct_op(
                         true -> encode_struct_op_calls(input, out, @mutable writer, operation, sop, sargs),
                         false -> st1
                     };
-                    let st: u8 = match st2 == |decl_err|::CODEC_ERR_INVALID_TAG {
+                    let st3: u8 = match st2 == |decl_err|::CODEC_ERR_INVALID_TAG {
                         true -> encode_struct_op_arith_and_bits(out, @mutable writer, sop),
                         false -> st2
+                    };
+                    let st: u8 = match st3 == |decl_err|::CODEC_ERR_INVALID_TAG {
+                        true -> |ext_enc|::encode_struct_op_extended(input, out, @mutable writer, sop),
+                        false -> st3
                     };
                     match st == |decl_err|::CODEC_OK {
                         true -> |codec_bytes|::write_byte(out, writer.offset, 0u8),

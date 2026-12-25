@@ -270,6 +270,18 @@ machine mark_value_uses(
                 mark_index_write(insts, needed, last_storage_use, cursor);
                 true
             },
+            |lowered_ir|::OP_BYTE_WORD_WRITE -> {
+                mark_index_write(insts, needed, last_storage_use, cursor);
+                true
+            },
+            |lowered_ir|::OP_BYTE_WORD_READ -> {
+                mark_borrow_or_query(insts, needed, last_storage_use, cursor, opcode);
+                true
+            },
+            |lowered_ir|::OP_SCALAR_BIT -> {
+                mark(needed, insts[cursor].arg_b);
+                true
+            },
             _ -> false
         }
     }

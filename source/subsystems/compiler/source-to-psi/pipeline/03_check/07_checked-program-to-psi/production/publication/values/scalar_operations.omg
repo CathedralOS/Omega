@@ -13,6 +13,7 @@ use {psi_wire_block_wire}/block_wire.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
+use {wire}/cpu_feature_tags.omg as cpu_tags;
 
 // Scalar successors carry one value. A checked case can refine the
 // source type, but a wire edge cannot change its payload carrier.
@@ -551,6 +552,174 @@ public machine emit_logical(
             next.segment_param = param;
             next.entry_block = false;
             next
+        }
+    }
+}
+
+machine emit_scalar_dispatch_value(
+    inst_slot: u64,
+    result_scalar: |scalar_body|::ScalarType,
+    struct_op: |canonical_publish|::PublishedStructOp,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let op_slot: u64 = workspace.input.op_count;
+    let struct_slot: u64 = workspace.input.struct_op_count;
+    transition op_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length {
+        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        false -> {
+            workspace.input.struct_ops[struct_slot] = struct_op;
+            workspace.input.struct_op_count = struct_slot + 1u64;
+            workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: result_scalar },
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: struct_slot,
+                ..
+            };
+            workspace.input.op_count = op_slot + 1u64;
+            |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
+            |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar));
+            |block_state|::block_state_with_op_and_value(
+                state,
+                |block_state|::increment_u64_clamped(state.next_op_id),
+                |block_state|::increment_u64_clamped(state.next_value_id)
+            )
+        }
+    }
+}
+
+// Publishes OP_SCALAR_BIT (59) as Psi wire tag 155 (IntegerBitOp).
+public machine emit_scalar_bit_op(
+    typed: @|typed_table|::LoweredTypes,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let bit_op: u32 = instruction.arg_a;
+    let is_word: bool8 = instruction.type_id == |typed_table|::TYPE_U32 || instruction.type_id == |typed_table|::TYPE_U64;
+    let operand_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
+    let operand_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
+    let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+    transition bit_op <= (|structural|::BIT_OP_COUNT_ONES as u32) && instruction.imm_u64 == 0u64 && is_word && operand_id != 0u64 && |scalar_body|::same_type(
+            operand_type,
+            result_scalar
+        ) {
+        false -> invalid,
+        true ->
+            emit_scalar_dispatch_value(
+                inst_slot,
+                result_scalar,
+                |canonical_publish|::PublishedStructOp {
+                    op_tag: |structural|::OP_INTEGER_BIT_OP,
+                    result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                    sub_tag: bit_op as u8,
+                    id_a: operand_id,
+                    ..
+                },
+                state,
+                workspace,
+                arenas
+            )
+    }
+}
+
+// Publishes OP_CPU_SUPPORTS (58) as Psi wire tag 159 (CpuSupports).
+public machine emit_cpu_supports_op(
+    typed: @|typed_table|::LoweredTypes,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+    transition instruction.imm_u64 == 0u64 && |scalar_body|::is_boolean(result_scalar) && instruction.arg_a <= 255u32 && instruction.arg_b <= 255u32
+            && |cpu_tags|::is_valid(instruction.arg_a as u8, instruction.arg_b as u8) {
+        false -> invalid,
+        true ->
+            emit_scalar_dispatch_value(
+                inst_slot,
+                result_scalar,
+                |canonical_publish|::PublishedStructOp {
+                    op_tag: |block_wire|::OP_CPU_SUPPORTS,
+                    result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                    sub_tag: instruction.arg_a as u8,
+                    id_a: instruction.arg_b as u64,
+                    ..
+                },
+                state,
+                workspace,
+                arenas
+            )
+    }
+}
+
+// Publishes exact nearest IEEE F32/F64 fused multiply-add (float_operations
+// indices 14 and 15 with default rounding policy 0) as Psi wire tag 45.
+// Other float operations have no direct Psi OperationKind wire tag and fail
+// closed with CANONICAL_PUB_UNSUPPORTED_OP.
+public machine emit_float_operation_op(
+    typed: @|typed_table|::LoweredTypes,
+    program: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    let unsupported: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
+    let is_f32_fma: bool8 = instruction.arg_a == 14u32 && instruction.selection == 0u32;
+    let is_f64_fma: bool8 = instruction.arg_a == 15u32 && instruction.selection == 0u32;
+    let args_start: u64 = instruction.arg_b as u64;
+    let arg_count: u64 = instruction.imm_u64;
+    transition {
+        !is_f32_fma && !is_f64_fma -> unsupported,
+        arg_count != 3u64 || args_start >(program.arg_count as u64) || 3u64 >(program.arg_count as u64) - args_start || args_start > program.args.length || 3u64 > program.args.length - args_start ->
+            invalid,
+        _ -> {
+            let expected_type_id: u32 = match is_f32_fma {
+                true -> |typed_table|::TYPE_F32,
+                false -> |typed_table|::TYPE_F64
+            };
+            let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+            let left_raw: u32 = |lowered_ir|::args_at(program, args_start);
+            let right_raw: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
+            let addend_raw: u32 = |lowered_ir|::args_at(program, args_start + 2u64);
+            let left_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), left_raw);
+            let right_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), right_raw);
+            let addend_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), addend_raw);
+            let left_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), left_raw);
+            let right_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), right_raw);
+            let addend_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), addend_raw);
+            transition instruction.type_id == expected_type_id && left_id != 0u64 && right_id != 0u64 && addend_id != 0u64 && |scalar_body|::same_type(
+                    left_ty,
+                    result_scalar
+                ) && |scalar_body|::same_type(right_ty, result_scalar) && |scalar_body|::same_type(addend_ty, result_scalar) {
+                false -> invalid,
+                true ->
+                    emit_scalar_dispatch_value(
+                        inst_slot,
+                        result_scalar,
+                        |canonical_publish|::PublishedStructOp {
+                            op_tag: 45u8,
+                            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                            id_a: left_id,
+                            id_b: right_id,
+                            id_c: addend_id,
+                            ..
+                        },
+                        state,
+                        workspace,
+                        arenas
+                    )
+            }
         }
     }
 }
