@@ -987,9 +987,9 @@ public machine prepare_publication_buffer(
     |compiler|::ensure_artifact_capacity(workspace, ALPHA_PSIART_CAPACITY)
 }
 
-public machine publication_buffer<'view>(
-    workspace: @'view mutable |compiler|::Workspace
-) -> @'view mutable [u8]
+public machine publication_buffer(
+    workspace: @mutable |compiler|::Workspace
+) -> @mutable [u8]
     reaches none {
     |compiler|::artifact_mut_slice(workspace)
 }

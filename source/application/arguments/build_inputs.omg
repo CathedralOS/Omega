@@ -29,9 +29,9 @@ public data Inventory {
     issue: Issue;
 }
 
-public machine profile_name<'invocation>(
-    inventory: @'invocation Inventory
-) -> @'invocation [u8] {
+public machine profile_name(
+    inventory: @Inventory
+) -> @[u8] {
     let length: u64 = inventory.profile.length;
     match length <= inventory.profile.bytes.length {
         true -> @inventory.profile.bytes[..length],

@@ -763,7 +763,8 @@ machine retain_supplier(
                                     |packages|::retain(
                                         graph,
                                         @execution.product_text[..length],
-                                        |packages|::Issuer::Request { bytes: bytes, count: count, member: member },
+                                        |packages|::Issuer::Request { count: count, member: member },
+                                        bytes,
                                         @execution.dependencies.host,
                                         candidates,
                                         batch
@@ -861,7 +862,8 @@ machine plan(
                             };
                             |packages|::finish_application(
                                 @mutable pages.packages,
-                                |packages|::Issuer::Request { bytes: bytes, count: inventory.length, member: member },
+                                |packages|::Issuer::Request { count: inventory.length, member: member },
+                                bytes,
                                 @execution.dependencies.host,
                                 @buffers.session.activation,
                                 candidates,
