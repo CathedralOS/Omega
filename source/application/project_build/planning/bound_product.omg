@@ -4,7 +4,6 @@ use {build_entry}/product/declarations/imported_member.omg as imported;
 // Resolve the alias while the Build page is live. The imported Product has
 // its own file table, syntax and checked workspace, including on a second
 // target in the same command.
-use arguments/build_inputs.omg as capture;
 use project_build/inputs/build_sources.omg as build;
 use project_build/inputs/slab_views.omg as page_slabs;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
@@ -25,8 +24,6 @@ use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {backend_target}/target_profile.omg as targets;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Workspace {
     selected: |product|::SelectedRoots;
@@ -216,12 +213,12 @@ public data Member [copy] {
 
 // Resolve every executed operand against the same authored Build page.
 // The selected target's binding can be later than the first occurrence.
-data Imports [copy] {
+public data Imports [copy] {
     case Selected(primary: u64, size: u64);
     case Failed(reason: Preparation);
 }
 
-machine select_imports(
+public machine select_imports(
     inputs: @|build|::Workspace,
     inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -272,7 +269,7 @@ machine select_imports(
     }
 }
 
-machine captured(
+public machine captured(
     primary: u64,
     size: u64,
     frozen: bool8,
@@ -289,40 +286,6 @@ machine captured(
     workspace.file_count = size;
     workspace.frozen = frozen;
     Member::Captured
-}
-
-public machine capture_entry(
-    frozen: bool8,
-    inputs: @|build|::Workspace,
-    inputs_pool: @[u8],
-    inputs_successor_pool: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    inventory: @|capture|::Inventory,
-    prefix: @[u8],
-    workspace: @mutable Workspace,
-    bound_pool: @mutable [u8],
-    plan_buffers: @|planner|::DynamicPlanBuffers
-) -> Member
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition select_imports(inputs, inputs_pool, roots, workspace, plan_buffers) {
-        Imports::Failed { reason } -> Member::Failed { reason: reason },
-        Imports::Selected { primary, size } -> {
-            transition {
-                workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
-                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, bound_pool, 0)) ->
-                    Member::Failed { reason: Preparation::PathChanged },
-                workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, inputs_pool: inputs_pool, inputs_successor_pool: inputs_successor_pool, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, bound_pool, @mutable workspace.files, 0) -> {
-                    workspace.capture_failed = true;
-                    Member::Failed { reason: Preparation::ReadFailed }
-                },
-                _ -> captured(primary, size, frozen, workspace)
-            }
-        }
-    }
 }
 
 // The owner range is already bounded to the snapshot that supplied this
@@ -347,7 +310,10 @@ public machine capture_snapshot(
                     @inputs.successors,
                     inputs_successor_pool,
                     @inputs.packages,
-                    |build|::Retained::Bundled { bytes: bytes, entries: entries },
+                    |build|::Retained::Bundled,
+                    bytes,
+                    entries,
+                    @entries[..0],
                     bound_pool,
                     @mutable workspace.files,
                     0
@@ -376,7 +342,7 @@ machine capture_slot(
     }
 }
 
-machine same_members(
+public machine same_members(
     workspace: @Workspace,
     bound_pool: @[u8],
     index: u64

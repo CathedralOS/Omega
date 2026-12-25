@@ -41,9 +41,15 @@ public machine borrow_pages<'pages>(
     };
 }
 
+public data ProjectSlabs<'pages> {
+    root: |views|::PageSlabs<'pages>;
+    child: |views|::PageSlabs<'pages>;
+    query: |views|::PageSlabs<'pages>;
+}
+
 public data ProjectLoan<'pages> {
     case Idle;
-    case Active(pages: |views|::ProjectSlabs<'pages>);
+    case Active(pages: ProjectSlabs<'pages>);
 }
 
 public machine borrow_project<'pages>(
@@ -52,7 +58,7 @@ public machine borrow_project<'pages>(
 )
     crashes? Trap {
     $loan = ProjectLoan::Active {
-        pages: |views|::ProjectSlabs {
+        pages: ProjectSlabs {
             root: |views|::PageSlabs {
                 additional: |pages|::as_mut_slice::<|batch|::ParsedSource>(@mutable storage.root.additional),
                 additional_bindings: |pages|::as_mut_slice::<|resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),

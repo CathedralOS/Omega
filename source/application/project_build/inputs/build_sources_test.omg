@@ -1,0 +1,97 @@
+use project_build/inputs/build_sources.omg as sources;
+use project_build/inputs/hosted_sources.omg as hosted;
+use project_build/planning/local_build_imports.omg as local;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
+use {pm_bundled_build_store}/member.omg;
+use {source_admission}/custody.omg;
+
+public trait CapturedSourceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_hosted_build_and_product_keep_distinct_import_policies()
+    satisfies CapturedSourceTests::run
+    crashes? Trap {
+    check(|hosted|::stage_origin(|hosted|::Stage::Build) in |sources|::Origin::Build);
+    check(|hosted|::stage_origin(|hosted|::Stage::Product) in |sources|::Origin::Product);
+}
+
+// Both packages contain a.omg. The root must never search a sibling's range.
+public machine test_request_root_uses_only_its_own_members()
+    satisfies CapturedSourceTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "a.omgAa.omgB";
+    let root: [|member|::Entry; 1] = [|member|::Entry { start: 0, end: 5, body: 5, limit: 6,.. }];
+    let other: [|member|::Entry; 1] = [|member|::Entry { start: 6, end: 11, body: 11, limit: 12,.. }];
+    mutable requests: |authored|::EntryImports;
+    mutable held: |sources|::Successors;
+    mutable graph: |packages|::Closure;
+    mutable captured: |local|::Captured;
+    mutable pool: [u8; 6];
+    requests.local_count = 1;
+    requests.local_paths[0] = |custody|::TextSpan { start: 0, len: 5 };
+    requests.used = 5;
+    requests.owners[0] = 0;
+    requests.paths[0] = 97;
+    requests.paths[1] = 46;
+    requests.paths[2] = 111;
+    requests.paths[3] = 109;
+    requests.paths[4] = 103;
+    check(!|sources|::load_retained(
+        @requests,
+        @held,
+        "",
+        @graph,
+        |sources|::Retained::Request,
+        bytes,
+        @root[..0],
+        @other[..],
+        @mutable pool[..],
+        @mutable captured,
+        0
+    ));
+    check(captured.used == 0);
+    check(|sources|::load_retained(
+        @requests,
+        @held,
+        "",
+        @graph,
+        |sources|::Retained::Request,
+        bytes,
+        @root[..],
+        @other[..],
+        @mutable pool[..],
+        @mutable captured,
+        0
+    ));
+    check(captured.used == 6 && pool[5] == 65 && captured.files[0].has_package_identity);
+    requests.owners[0] = 1;
+    captured.used = 0;
+    check(!|sources|::load_retained(
+        @requests,
+        @held,
+        "",
+        @graph,
+        |sources|::Retained::Bundled,
+        bytes,
+        @root[..],
+        @other[..],
+        @mutable pool[..],
+        @mutable captured,
+        0
+    ));
+}

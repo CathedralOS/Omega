@@ -1,8 +1,3 @@
 # Temporary per-file ceilings for subset diagnostics on the Alpha application import closure.
 # Reduce counts as declarations leave the closure. Files absent here start at zero.
-25 source/application/project_build/inputs/build_sources.omg
-2 source/application/project_build/inputs/slab_views.omg
-1 source/application/project_build/planning/local_build_imports.omg
-10 source/application/project_build/planning/project_plan.omg
-2 source/application/project_build/queries/bundled_view.omg
-6 source/application/read_file.omg
+1 source/application/project_build/inputs/slab_views.omg

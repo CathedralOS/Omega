@@ -1,4 +1,5 @@
-use project_build/planning/local_build_imports.omg as local;
+use project_build/planning/hosted_imports.omg;
+use project_build/inputs/hosted_sources.omg;
 // A Path registration names a member below a caller-supplied workspace.
 // Resolve that exact issued row before querying the filesystem. The child
 // has its own implicit inventory and never inherits the parent's arguments.
@@ -69,7 +70,7 @@ public machine retain(
                 |paths|::Resolution::Selected { slot, alias, length } -> {
                     transition {
                         length == 0 || length > path.length - start -> Result::Capacity,
-                        !blocks? |local|::canonical(root) -> Result::InvalidRoot,
+                        !blocks? |hosted_imports|::canonical(root) -> Result::InvalidRoot,
                         _ -> {
                             let parent: |wire|::WriteResult = |wire|::write_bytes(path, 0, root);
                             match start > root.length {
@@ -135,7 +136,7 @@ public machine retain_external(
                     Result::InvalidInventory,
                 length == 0 || length > candidate.length || path.length == 0 -> Result::Capacity,
                 !|bytes|::no_nul(requester) -> Result::InvalidRoot,
-                !blocks? |local|::canonical(requester) -> Result::InvalidRoot,
+                !blocks? |hosted_imports|::canonical(requester) -> Result::InvalidRoot,
                 _ -> {
                     // Reject links in the authored walk before canonicalization
                     // can hide them. The implicit inventory checks build.omg too.
@@ -419,7 +420,16 @@ machine load(
                             let status: |syntax|::ParseResult = |syntax|::parse_text(source, parsed);
                             match status {
                                 |syntax|::ParseResult::Complete ->
-                                    blocks? |sources|::retain(source, parsed, "build.omg", prefix, child, inputs, slabs, |sources|::Origin::Build),
+                                    blocks? |hosted_sources|::retain(
+                                        source,
+                                        parsed,
+                                        "build.omg",
+                                        prefix,
+                                        child,
+                                        inputs,
+                                        slabs,
+                                        |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Build }
+                                    ),
                                 _ -> |batch|::BatchResult::Refused { source_id: 0, error: status }
                             }
                         }

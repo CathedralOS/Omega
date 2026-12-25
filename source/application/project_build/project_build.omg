@@ -1,3 +1,6 @@
+use project_build/planning/installed_libraries.omg;
+use project_build/planning/hosted_product.omg;
+use project_build/inputs/hosted_sources.omg;
 use {compiler_facade}/source/source_imports.omg as import_paths;
 use {compiler_facade}/publication/installed_publication.omg as publication_api;
 use {compiler_facade}/publication/build_publication.omg;
@@ -550,7 +553,7 @@ public machine load_with_prior(
                                 false -> |plan_core|::SourceCheck::InvalidImports,
                                 true ->
                                     blocks? check_product_with_prior(
-                                        |build_sources|::Origin::Product,
+                                        |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
                                         source,
                                         @manifest_path[prefix.length..],
                                         prefix,
@@ -621,7 +624,16 @@ public machine retain_build(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition blocks? |build_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs, slabs, |build_sources|::Origin::Build) {
+    transition blocks? |hosted_sources|::retain(
+            source,
+            parsed,
+            logical_path,
+            prefix,
+            inventory,
+            inputs,
+            slabs,
+            |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Build }
+        ) {
         |batch|::BatchResult::Complete { .. } -> true,
         |batch|::BatchResult::Refused { source_id, error } -> {
             report_build_input_error(
@@ -652,7 +664,7 @@ public machine accepted(
 // Even an entry with no imports needs its logical filename in Stage 02.
 // A one-page Product has an empty suffix of additional pages.
 public machine check_product<'stage, 'library>(
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -674,7 +686,7 @@ public machine check_product<'stage, 'library>(
         prefix,
         inventory,
         @empty_children,
-        |plan_core|::RootProviders::None,
+        RootProviders::None,
         inputs,
         slabs,
         workspace
@@ -696,7 +708,7 @@ public machine check_product<'stage, 'library>(
 }
 
 machine check_product_with_prior<'stage, 'library>(
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -722,7 +734,7 @@ machine check_product_with_prior<'stage, 'library>(
         prefix,
         inventory,
         @empty_children,
-        |plan_core|::RootProviders::None,
+        RootProviders::None,
         inputs,
         slabs,
         workspace
@@ -762,7 +774,7 @@ machine check_product_with_prior<'stage, 'library>(
 
 machine retry_check_product_with_prior<'stage, 'library>(
     capacity: u64,
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -802,7 +814,7 @@ machine retry_check_product_with_prior<'stage, 'library>(
                         prefix,
                         inventory,
                         @empty_children,
-                        |plan_core|::RootProviders::None,
+                        RootProviders::None,
                         inputs,
                         @mutable scaled,
                         workspace
@@ -851,7 +863,7 @@ machine retry_check_product_with_prior<'stage, 'library>(
 
 machine retry_check_product<'stage, 'library>(
     capacity: u64,
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -887,7 +899,7 @@ machine retry_check_product<'stage, 'library>(
                         prefix,
                         inventory,
                         @empty_children,
-                        |plan_core|::RootProviders::None,
+                        RootProviders::None,
                         inputs,
                         @mutable scaled,
                         workspace
@@ -918,16 +930,26 @@ machine retry_check_product<'stage, 'library>(
     }
 }
 
+data RootProviders<'build> [copy] {
+    case None;
+    case Active(
+        build: @'build |build_sources|::Workspace,
+        build_pool: @'build [u8],
+        roots: @'build |parser|::ParsedRootItems,
+        planning: @'build |local|::Planning
+    );
+}
+
 // Each newly selected implementation can introduce more boundary calls.
 // Resolve one source set at a time. Only the closed set enters typing.
 machine resolve_product<'stage, 'library, 'build>(
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     retained_children: @|child_selections|::Retained,
-    root_providers: |plan_core|::RootProviders<'build>,
+    root_providers: RootProviders<'build>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     parsed: @|syntax|::ParsedText,
@@ -940,7 +962,7 @@ machine resolve_product<'stage, 'library, 'build>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let captured: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
+    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain_with_extra(
         source,
         parsed,
         logical_path,
@@ -951,7 +973,24 @@ machine resolve_product<'stage, 'library, 'build>(
         origin,
         extras
     );
-    transition |plan_core|::resolve_retained_product(captured, @parsed.roots, retained_children, root_providers, inputs, slabs, resolved, extras) {
+    let pass: |plan_core|::ProductPass = match root_providers {
+        RootProviders::None -> |plan_core|::resolve_unbound_product(captured, @parsed.roots, retained_children, inputs, slabs, resolved, extras),
+        RootProviders::Active { build, build_pool, roots, planning } ->
+            |plan_core|::resolve_retained_product(
+                captured,
+                @parsed.roots,
+                retained_children,
+                build,
+                build_pool,
+                roots,
+                planning,
+                inputs,
+                slabs,
+                resolved,
+                extras
+            )
+    };
+    transition pass {
         |plan_core|::ProductPass::Finished { result } -> result,
         |plan_core|::ProductPass::RetainMore -> {
             transition remaining == 0 {
@@ -978,13 +1017,13 @@ machine resolve_product<'stage, 'library, 'build>(
 }
 
 machine lower_product<'stage, 'library, 'build>(
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     retained_children: @|child_selections|::Retained,
-    root_providers: |plan_core|::RootProviders<'build>,
+    root_providers: RootProviders<'build>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
@@ -1853,7 +1892,7 @@ public machine evaluate_build_with_grants(
             let first: |plan_core|::BuildInputResult = evaluate_stage_in_scratch(
                 plan,
                 logical_path,
-                |plan_core|::Supply::None,
+                |installed_libraries|::Supply::None,
                 @inventory.arguments,
                 inputs,
                 root_slabs,
@@ -1965,12 +2004,15 @@ machine follow(
                                 },
                                 false -> {}
                             };
+                            let no_members: [|member|::Entry; 0] = [];
                             let selected: |build_sources|::Successor = match {
                                 pending != 0 && !(child.preparing in |entered|::Evidence::Entered) ->
                                     |build_sources|::Successor::Refused { reason: |successor|::Selection::InvalidCapture },
                                 _ ->
                                     |build_sources|::prepare_successor(
                                         |build_sources|::Retained::Local,
+                                        "",
+                                        @no_members[..],
                                         path,
                                         chain,
                                         @mutable frontend_workspace.parsed,
@@ -2075,14 +2117,14 @@ machine evaluate_successor_in_scratch(
         target,
         match imported {
             true ->
-                |plan_core|::Supply::Bundles {
+                |installed_libraries|::Supply::Bundles {
                     opened: library.opened,
                     view: |bundled|::view(library, library_bytes),
                     plan: @child.plan,
                     plan_buffers: @buffers.child_plan,
                     candidates: @child.candidates
                 },
-            false -> |plan_core|::Supply::None
+            false -> |installed_libraries|::Supply::None
         },
         arguments,
         inputs,
@@ -2134,7 +2176,7 @@ machine evaluate_child_in_scratch(
                 retained,
                 path,
                 target,
-                |plan_core|::Supply::None,
+                |installed_libraries|::Supply::None,
                 arguments,
                 inputs,
                 slabs,
@@ -2149,11 +2191,11 @@ machine evaluate_child_in_scratch(
     }
 }
 
-machine evaluate_retained_in_scratch<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
+machine evaluate_retained_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
     retained: |batch|::BatchResult,
     path: @[u8],
     target: u8,
-    supply: |plan_core|::Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
+    supply: |installed_libraries|::Supply<'library, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -2190,10 +2232,10 @@ machine evaluate_retained_in_scratch<'library, 'entries, 'plan, 'plan_bufs, 'can
     }
 }
 
-machine evaluate_captured_in_scratch<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
+machine evaluate_captured_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
     path: @[u8],
     target: u8,
-    supply: |plan_core|::Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
+    supply: |installed_libraries|::Supply<'library, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -2238,10 +2280,10 @@ machine evaluate_captured_in_scratch<'library, 'entries, 'plan, 'plan_bufs, 'can
     }
 }
 
-machine evaluate_stage_in_scratch<'library, 'entries, 'plan, 'plan_bufs, 'candidates>(
+machine evaluate_stage_in_scratch<'library, 'plan, 'plan_bufs, 'candidates>(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
-    supply: |plan_core|::Supply<'library, 'entries, 'plan, 'plan_bufs, 'candidates>,
+    supply: |installed_libraries|::Supply<'library, 'plan, 'plan_bufs, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |slab_views|::PageSlabs,
@@ -2261,7 +2303,13 @@ machine evaluate_stage_in_scratch<'library, 'entries, 'plan, 'plan_bufs, 'candid
         |batch|::BatchResult::PageCapacity -> |plan_core|::BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> |plan_core|::BuildInputResult::ParseFailed { source_id: source_id, error: error },
         |batch|::BatchResult::Complete { .. } -> {
-            let bound: |plan_core|::Libraries = |plan_core|::bind_libraries(supply, @runtime.dependencies.host, @frontend_workspace.parsed, inputs, slabs);
+            let bound: |plan_core|::Libraries = |installed_libraries|::bind_libraries(
+                supply,
+                @runtime.dependencies.host,
+                @frontend_workspace.parsed,
+                inputs,
+                slabs
+            );
             transition bound in |plan_core|::Libraries::Selected {
                 false -> |plan_core|::BuildInputResult::LibraryFailure { reason: bound },
                 true -> {
@@ -2995,7 +3043,7 @@ machine evaluate_selected_with_artifact(
                             let path_outcome: |plan_core|::BuildInputResult = evaluate_captured_in_scratch(
                                 "build.omg",
                                 target,
-                                |plan_core|::Supply::None,
+                                |installed_libraries|::Supply::None,
                                 @child.inventory.arguments,
                                 @mutable child.inputs,
                                 child_slabs,
@@ -4563,7 +4611,7 @@ machine check_named_product_pending(
                 true -> false,
                 false -> {
                     project.source_check = blocks? check_product_with_prior(
-                        |build_sources|::Origin::Product,
+                        |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product },
                         source,
                         @path[prefix..],
                         @path[..prefix],
@@ -5191,14 +5239,14 @@ machine prepare_after_admission(
                             },
                         false -> inputs.files[0]
                     };
-                    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
-                        entries: |build_sources|::Entries::Empty,
+                    let origin: |hosted_sources|::Origin = |hosted_sources|::Origin::Bound {
+                        entries: |hosted_sources|::Entries::Empty,
                         inputs: inputs,
                         inputs_pool: @root_slabs.product_pool[..],
                         inputs_successor_pool: @root_slabs.successor_pool[..],
                         frozen: frozen_successor,
                         author: author,
-                        access: |build_sources|::Access::Application {
+                        access: |hosted_sources|::Access::Application {
                             registered: registered,
                             library: |bundled_view|::View {
                                 snapshot: match registered && children.opened {
@@ -5402,7 +5450,7 @@ machine prepare_bound_member<'stage, 'library>(
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |slab_views|::PageSlabs,
     frozen: bool8,
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace,
     bound_pool: @mutable [u8],
     buffers: @BuildBuffers
@@ -5413,14 +5461,14 @@ machine prepare_bound_member<'stage, 'library>(
     crashes? Trap
     crashes? Abort {
     let inputs_pool: @[u8] = match origin {
-        |build_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
+        |hosted_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
         _ -> ""
     };
     let inputs_successor_pool: @[u8] = match origin {
-        |build_sources|::Origin::Bound { inputs_successor_pool as pointer,.. } -> pointer,
+        |hosted_sources|::Origin::Bound { inputs_successor_pool as pointer,.. } -> pointer,
         _ -> ""
     };
-    transition blocks? |bound|::capture_entry(
+    transition blocks? |hosted_product|::capture_entry(
             frozen,
             inputs,
             inputs_pool,
@@ -5473,7 +5521,7 @@ machine lower_bound_member<'stage, 'library>(
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |slab_views|::PageSlabs,
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5491,14 +5539,14 @@ machine lower_bound_member<'stage, 'library>(
         false -> {
             let source: @[u8] = @bound_pool[body.start..body.start + body.len];
             let logical_path: @[u8] = @bound_pool[path.start..body.start];
-            let bound_origin: |build_sources|::Origin = |build_sources|::with_entries(
+            let bound_origin: |hosted_sources|::Origin = |hosted_sources|::with_entries(
                 origin,
                 @product.files.files[..product.file_count],
                 @bound_pool[..used],
                 product.primary
             );
             let inputs_pool: @[u8] = match bound_origin {
-                |build_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
+                |hosted_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
                 _ -> ""
             };
             blocks? lower_product(
@@ -5508,7 +5556,7 @@ machine lower_bound_member<'stage, 'library>(
                 prefix,
                 inventory,
                 retained_children,
-                |plan_core|::RootProviders::Active {
+                RootProviders::Active {
                     build: build_inputs,
                     build_pool: inputs_pool,
                     roots: build_roots,
@@ -5631,7 +5679,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |slab_views|::PageSlabs,
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5645,7 +5693,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     crashes? Trap
     crashes? Abort {
     let inputs_pool: @[u8] = match origin {
-        |build_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
+        |hosted_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
         _ -> ""
     };
     let loaded: |plan_core|::SourceCheck = blocks? lower_bound_member(
@@ -5714,7 +5762,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
     target: u8,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5743,7 +5791,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                         }
                     };
                     let inputs_pool: @[u8] = match origin {
-                        |build_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
+                        |hosted_sources|::Origin::Bound { inputs_pool as position,.. } -> position,
                         _ -> ""
                     };
                     let loaded: |plan_core|::SourceCheck = blocks? lower_bound_member(
@@ -5837,7 +5885,7 @@ machine finish_application<'stage, 'library>(
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |slab_views|::PageSlabs,
     frozen: bool8,
-    origin: |build_sources|::Origin<'stage, 'library>,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace,
     bound_pool: @mutable [u8],
     buffers: @BuildBuffers
@@ -6068,7 +6116,7 @@ machine prepare_test_sources<'a>(
     children: @mutable |bundled|::Workspace,
     library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     product: @mutable |bound|::Workspace,
     buffers: @mutable BuildBuffers
 ) -> bool8
@@ -6098,7 +6146,7 @@ machine prepare_test_sources<'a>(
         _ -> {
             // The backing stays fixed across both routes. Only a checked
             // graph may enable reads from non-local owners.
-            let access: |build_sources|::Access = |build_sources|::Access::Application {
+            let access: |hosted_sources|::Access = |hosted_sources|::Access::Application {
                 registered: registered,
                 library: |bundled_view|::View {
                     snapshot: match registered && children.opened {
@@ -6243,7 +6291,7 @@ machine prepare_registered_test_product<'library>(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     frozen: bool8,
-    access: |build_sources|::Access<'library>,
+    access: |hosted_sources|::Access<'library>,
     pages: @mutable |build_sources|::Workspace,
     page_slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |bound|::Workspace,
@@ -6254,8 +6302,8 @@ machine prepare_registered_test_product<'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
-        entries: |build_sources|::Entries::Empty,
+    let origin: |hosted_sources|::Origin = |hosted_sources|::Origin::Bound {
+        entries: |hosted_sources|::Entries::Empty,
         inputs: inputs,
         inputs_pool: inputs_pool,
         inputs_successor_pool: inputs_successor_pool,
@@ -6264,7 +6312,7 @@ machine prepare_registered_test_product<'library>(
         access: access
     };
     transition {
-        !blocks? |build_sources|::read(origin, @pages.packages, @product.imports, inventory, prefix, bound_pool, @mutable product.files, 0) -> {
+        !blocks? |hosted_sources|::read(origin, @pages.packages, @product.imports, inventory, prefix, bound_pool, @mutable product.files, 0) -> {
             source_error(command, "", display_path, "", ": ", "could not read registered test Product source");
             false
         },
@@ -6292,7 +6340,7 @@ machine prepare_registered_test_product<'library>(
                             false
                         },
                         _ -> {
-                            let captured: |build_sources|::Origin = |build_sources|::with_entries(
+                            let captured: |hosted_sources|::Origin = |hosted_sources|::with_entries(
                                 origin,
                                 @product.files.files[..product.file_count],
                                 @bound_pool[..used],
@@ -6309,7 +6357,7 @@ machine prepare_registered_test_product<'library>(
                                 prefix,
                                 inventory,
                                 @empty_children,
-                                |plan_core|::RootProviders::None,
+                                RootProviders::None,
                                 pages,
                                 page_slabs,
                                 @mutable product.checked
@@ -6379,7 +6427,7 @@ machine prepare_test_run<'a>(
     children: @mutable |bundled|::Workspace,
     library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     product: @mutable |bound|::Workspace,
     parsed_scratch: @mutable [|syntax|::ParsedText],
     buffers: @mutable BuildBuffers
@@ -6574,7 +6622,7 @@ public machine run_registered_test_groups<'a>(
     children: @mutable |bundled|::Workspace,
     library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     product: @mutable |bound|::Workspace,
     buffers: @mutable BuildBuffers
 ) -> TestGroupOutcome
@@ -6662,7 +6710,7 @@ machine build_registered_test_groups<'a>(
     children: @mutable |bundled|::Workspace,
     library_bytes: @mutable [u8],
     child: @mutable ChildWorkspace,
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     product: @mutable |bound|::Workspace,
     buffers: @mutable BuildBuffers
 ) -> TestGroupOutcome
@@ -6738,7 +6786,7 @@ machine run_build_root_stage(
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     display_path: @[u8],
     root: @[u8],
     manifest_path: @[u8],
@@ -6809,7 +6857,7 @@ machine drive_root_build_query(
     workspace: @|frontend|::Stage06Workspace,
     emission: @|executable|::Workspace,
     artifact_buf: @[u8],
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     root: @[u8],
     manifest_path: @[u8],
     logical_path: @[u8],
@@ -6864,7 +6912,7 @@ public machine plan_target(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     display_path: @[u8],
     root: @[u8],
     manifest_path: @[u8],
@@ -7063,7 +7111,7 @@ machine build_returned_product(
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
     retained_bytes: @mutable [u8],
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     display_path: @[u8],
     root: @[u8],
     logical_path: @[u8],
@@ -7323,7 +7371,7 @@ machine check_package_with_dependencies(
     library_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |slab_views|::ProjectSlabs,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
     display_path: @[u8],
     root: @[u8],
     logical_path: @[u8],
@@ -7465,7 +7513,7 @@ machine check_package_with_dependencies(
         subject_bytes: @[u8],
         library_bytes: @[u8],
         project: @mutable Project,
-        slabs: @mutable |slab_views|::ProjectSlabs
+        slabs: @mutable |page_slabs|::ProjectSlabs
     ) -> bool8
         requires prefix_len < end && end <= project.product.path.length && start <= total && total <= subject_bytes.length
         reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
@@ -7482,14 +7530,14 @@ machine check_package_with_dependencies(
             true -> project.children.library,
             false -> |toolchain|::Snapshot::Unavailable
         };
-        let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
-            entries: |build_sources|::Entries::Empty,
+        let origin: |hosted_sources|::Origin = |hosted_sources|::Origin::Bound {
+            entries: |hosted_sources|::Entries::Empty,
             inputs: @project.build_inputs,
             inputs_pool: @slabs.root.product_pool[..],
             inputs_successor_pool: @slabs.root.successor_pool[..],
             frozen: false,
             author: author,
-            access: |build_sources|::Access::Application {
+            access: |hosted_sources|::Access::Application {
                 registered: true,
                 library: |bundled_view|::View {
                     snapshot: lib_snapshot,
