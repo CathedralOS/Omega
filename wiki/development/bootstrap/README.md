@@ -2,6 +2,8 @@
 
 ## Construction status
 
+See the [cold construction measurements](current-construction.md) for the 2,871,416-byte Epsilon source and the positive and negative controls.
+
 Follow the [current bootstrap route](../../../bootstrap/README.md) to see what each stage runs. The regular Omega compiler still needs Alpha emission through its shared pipeline. Self-rebuilds of the retired program below are historical measurements.
 
 After the shared Alpha and Beta steps, route names give the Gamma, Delta and Epsilon modes in that order. The lower-rung reconstruction records the seed inputs, compiler hashes and the same Delta program on all three execution modes. [Alpha through Delta](interpreted.md#build-delta-from-the-alpha-seed-on-linux-x86-64)
