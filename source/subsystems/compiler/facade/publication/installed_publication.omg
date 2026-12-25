@@ -104,6 +104,13 @@ public machine target_input_mut(
     |driver|::target_input_mut(workspace)
 }
 
+public machine encode_installed_source(
+    workspace: @mutable |driver|::Workspace,
+    output: @mutable [u8]
+) -> |canon|::CanonicalPublishResult {
+    |driver|::encode_installed_source(workspace, output)
+}
+
 public machine encode_saved_targets(
     workspace: @mutable |driver|::Workspace,
     output: @mutable [u8]

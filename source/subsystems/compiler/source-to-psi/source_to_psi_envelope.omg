@@ -2871,6 +2871,17 @@ public machine publish_checked_cli_application(
     }
 }
 
+public machine stage_checked_application(
+    entry_name: @[u8],
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace
+) -> ApplicationPublication
+    crashes? Trap {
+    let entries: [|tests|::Entry; 0] = [];
+    stage_direct(@entries[..], entry_name, target, workspace, publish_workspace)
+}
+
 public machine publish_checked_application(
     entry_name: @[u8],
     target: u8,
@@ -3164,6 +3175,36 @@ machine application_custody(
         false -> {}
     };
     custody
+}
+
+machine stage_direct(
+    entries: @[|tests|::Entry],
+    entry_name: @[u8],
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace
+) -> ApplicationPublication
+    crashes? Trap {
+    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
+    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
+    transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
+        true -> {
+            let staged: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::stage_for_entry(
+                @workspace.lowered,
+                @workspace.verdict,
+                @custody,
+                entry_name,
+                @mutable publish_workspace.publication
+            );
+            ApplicationPublication {
+                ok: staged.ok,
+                written: 0u64,
+                entry_machine_id: staged.entry_machine_id,
+                ..
+            }
+        },
+        false -> ApplicationPublication { ok: false, .. }
+    }
 }
 
 machine publish_direct(

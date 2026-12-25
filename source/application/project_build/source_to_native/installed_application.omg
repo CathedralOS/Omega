@@ -10,9 +10,9 @@ use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as se
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 use {backend_target}/target_profile.omg as targets;
 
-public machine publish(
+public machine publish_staged(
     slot: |targets|::EntrySlotInfo,
-    application: |frontend|::ApplicationPublication,
+    entry_machine_id: u64,
     sources: @mutable |installed|::InstalledSources,
     projection: @mutable |installed|::InstalledProjection,
     workspace: @mutable |frontend|::CanonicalPsiartWorkspace,
@@ -30,11 +30,11 @@ public machine publish(
             |publication|::record_diagnostic_step(workspace, 27u8);
             failed
         },
-        !application.ok || application.written == 0 || application.written > output.length -> {
+        output.length == 0 -> {
             |publication|::record_diagnostic_step(workspace, 28u8);
             failed
         },
-        application.entry_machine_id == 0 || application.entry_machine_id > base -> {
+        entry_machine_id == 0 || entry_machine_id > base -> {
             |publication|::record_diagnostic_step(workspace, 29u8);
             failed
         },
@@ -71,10 +71,29 @@ public machine publish(
                         ok: sealed.ok,
                         written: sealed.written,
                         fingerprint: sealed.fingerprint,
-                        entry_machine_id: application.entry_machine_id
+                        entry_machine_id: entry_machine_id
                     }
                 }
             }
         }
+    }
+}
+
+public machine publish(
+    slot: |targets|::EntrySlotInfo,
+    application: |frontend|::ApplicationPublication,
+    sources: @mutable |installed|::InstalledSources,
+    projection: @mutable |installed|::InstalledProjection,
+    workspace: @mutable |frontend|::CanonicalPsiartWorkspace,
+    output: @mutable [u8]
+) -> |frontend|::ApplicationPublication
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition !application.ok || application.written == 0 || application.written > output.length {
+        true -> {
+            |publication|::record_diagnostic_step(workspace, 28u8);
+            |frontend|::ApplicationPublication { .. }
+        },
+        false -> publish_staged(slot, application.entry_machine_id, sources, projection, workspace, output)
     }
 }

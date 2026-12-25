@@ -1093,6 +1093,41 @@ machine predicates(
     }
 }
 
+public data PolicyCheckScratch = |checker|::MachineCheckScratch;
+
+// Validate helper bodies using a caller-owned demand-zero scratch slab so
+// hosted native emission never zero-initializes Stage 06 scratch on the stack.
+public machine check_policy_in(
+    body: @mutable PolicyBody,
+    owner: |realized|::Realization,
+    helper: u32,
+    source_id: u64,
+    types: @|typed|::TypedSyntaxSideTable,
+    scratch: @mutable PolicyCheckScratch
+) -> bool8 {
+    body.entry_id = 0;
+    let entry: u32 = match source_id != 0 && body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |typed|::is_ok(types) {
+        true -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper),
+        false -> 0
+    };
+    transition entry == 0 {
+        true -> {
+            |checked|::init_checked_verdict(@mutable body.verdict);
+            false
+        },
+        false -> {
+            |checker|::check_lowered_program_in(@body.lowered.program, scratch, @mutable body.verdict);
+            transition |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
+                true -> {
+                    body.entry_id = entry;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
 // The selected forwarding call identifies the entry but says nothing
 // about the rest of the helper bodies. Validate them before the projection
 // workspace can supply a policy to the saved application.
