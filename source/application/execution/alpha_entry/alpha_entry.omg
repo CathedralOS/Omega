@@ -76,50 +76,11 @@ public data BuildSources {
     members: [|member|::Entry; ALPHA_MAX_BUILD_MEMBERS];
 }
 
-public data AlphaCompileWorkspace [linear] {
+public data AlphaCompileWorkspace {
     catalog_files: [|compiler|::SourceFile; ALPHA_MAX_CATALOG_FILES];
     builds: BuildSources;
     activation_order: [u32; ALPHA_MAX_OWNERS];
     compilation: |compiler|::Workspace;
-}
-
-public data AlphaCompileWorkspaceOutcome {
-    case Ok(workspace: AlphaCompileWorkspace);
-    case Failed;
-}
-
-public machine allocate_compile_workspace(
-) -> AlphaCompileWorkspaceOutcome
-    reaches |vm|::OsPageMemory {
-    transition |compiler|::allocate_workspace(ALPHA_PSIART_CAPACITY) {
-        |compiler|::WorkspaceOutcome::Failed -> AlphaCompileWorkspaceOutcome::Failed,
-        |compiler|::WorkspaceOutcome::Ok { workspace as compilation } -> {
-            mutable catalog_files: [|compiler|::SourceFile; ALPHA_MAX_CATALOG_FILES];
-            mutable builds: BuildSources;
-            mutable activation_order: [u32; ALPHA_MAX_OWNERS];
-            AlphaCompileWorkspaceOutcome::Ok {
-                workspace: AlphaCompileWorkspace {
-                    catalog_files: catalog_files,
-                    builds: builds,
-                    activation_order: activation_order,
-                    compilation: move compilation
-                }
-            }
-        }
-    }
-}
-
-public machine release_compile_workspace(
-    workspace: AlphaCompileWorkspace
-)
-    reaches |vm|::OsPageMemory {
-    let {
-        catalog_files as _,
-        builds as _,
-        activation_order as _,
-        compilation
-    } = move workspace;
-    |compiler|::release_workspace(move compilation);
 }
 
 public data StandaloneDispatchOutcome [copy] {
@@ -978,23 +939,9 @@ machine compile_extracted_subject_to_alpha(
     dispatch_compilation(outcome, response_output)
 }
 
-// The authored Build publishes into the same workspace as the default
-// compiler. Only the committed prefix may reach the Alpha backend.
-public machine prepare_publication_buffer(
-    workspace: @mutable |compiler|::Workspace
-) -> bool8
-    reaches |vm|::OsPageMemory {
-    |compiler|::ensure_artifact_capacity(workspace, ALPHA_PSIART_CAPACITY)
-}
-
-public machine publication_buffer(
-    workspace: @mutable |compiler|::Workspace
-) -> @mutable [u8]
-    reaches none {
-    |compiler|::artifact_mut_slice(workspace)
-}
-
+// The authored Build owns the bytes until the backend returns.
 public machine emit_published(
+    artifact: @[u8],
     written: u64,
     workspace: @mutable |compiler|::Workspace,
     response_output: @mutable [u8]
@@ -1003,7 +950,7 @@ public machine emit_published(
     ensures result.response_length <= response_output.length
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    let outcome: |compiler|::Outcome = |compiler|::emit_from_artifact(@workspace.artifact, written, @mutable workspace.backend, response_output);
+    let outcome: |compiler|::Outcome = |compiler|::emit_from_artifact(artifact, written, @mutable workspace.backend, response_output);
     dispatch_compilation(outcome, response_output)
 }
 
@@ -1043,6 +990,7 @@ machine dispatch_compilation(
             );
             dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
         },
+        |compiler|::Outcome::InvalidPublication -> unsupported_request(response_output),
         |compiler|::Outcome::Incomplete -> {
             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                 response_output,

@@ -1104,7 +1104,7 @@ machine check_cross_package_and_refusals(
     require_ok(local_build_out.encoded && local_build_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 }
 
-public data AlphaEntryTestBufs [linear] {
+public data AlphaEntryTestBufs {
     workspace: |entry|::AlphaCompileWorkspace;
     response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
     request_buffer: [u8; 2048];
@@ -1114,23 +1114,8 @@ public data AlphaEntryAggregateTestFn = machine(bufs: @mutable AlphaEntryTestBuf
 
 public machine with_alpha_entry_bufs<const Test: AlphaEntryAggregateTestFn>()
     crashes? Trap {
-    transition |entry|::allocate_compile_workspace() {
-        |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
-            crash Trap;
-        },
-        |entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as allocated } -> {
-            mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
-            mutable request_buffer: [u8; 2048];
-            mutable bufs: AlphaEntryTestBufs = AlphaEntryTestBufs {
-                workspace: move allocated,
-                response: response,
-                request_buffer: request_buffer
-            };
-            Test(@mutable bufs);
-            let { workspace as used, response as _, request_buffer as _ } = move bufs;
-            |entry|::release_compile_workspace(move used);
-        }
-    }
+    mutable bufs: AlphaEntryTestBufs;
+    Test(@mutable bufs);
 }
 
 public trait AlphaEntryAggregateTests {
@@ -1182,13 +1167,20 @@ public machine test_alpha_entry_publication_span(
     satisfies AlphaEntryAggregateTests::run
     crashes? Trap {
     let capacity: u64 = |entry|::ALPHA_PSIART_CAPACITY;
-    require_ok(|entry|::prepare_publication_buffer(@mutable bufs.workspace.compilation));
-    let publication: @mutable [u8] = |entry|::publication_buffer(@mutable bufs.workspace.compilation);
+    mutable publication: [u8; |entry|::ALPHA_PSIART_CAPACITY];
     require_ok(capacity > 0 && publication.length == capacity);
     publication[capacity - 1] = 42u8;
-    let view: @[u8] = |compiler|::artifact_slice(@bufs.workspace.compilation);
+    let view: @[u8] = @publication[..];
     require_ok(view.length == capacity && view[capacity - 1] == 42u8);
-    let oversized: |entry|::StandaloneDispatchOutcome = |entry|::emit_published(capacity + 1, @mutable bufs.workspace.compilation, @mutable bufs.response[..]);
+    let short: |entry|::StandaloneDispatchOutcome = |entry|::emit_published(@view[..1], 2, @mutable bufs.workspace.compilation, @mutable bufs.response[..]);
+    require_ok(short.encoded && short.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && short.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(bufs.response[8] == |standalone|::HALT_INCOMPLETE && bufs.response[9] == |standalone|::SPACE_NONE && bufs.response[12] == 25u8);
+    let oversized: |entry|::StandaloneDispatchOutcome = |entry|::emit_published(
+        view,
+        capacity + 1,
+        @mutable bufs.workspace.compilation,
+        @mutable bufs.response[..]
+    );
     require_ok(oversized.encoded && oversized.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && oversized.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
     require_ok(bufs.response[8] == |standalone|::HALT_INCOMPLETE && bufs.response[9] == |standalone|::SPACE_NONE && bufs.response[12] == 25u8);
 }
@@ -1406,20 +1398,12 @@ public machine test_alpha_entry_packed_import_chain(
 public machine test_alpha_entry_e2e_compile_and_fail_closed()
     satisfies AlphaEntryTests::run
     crashes? Trap {
-    transition |entry|::allocate_compile_workspace() {
-        |entry|::AlphaCompileWorkspaceOutcome::Failed -> {
-            crash Trap;
-        },
-        |entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as allocated } -> {
-            mutable workspace: |entry|::AlphaCompileWorkspace = move allocated;
-            mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
-            mutable request_buffer: [u8; 2048];
-            require_ok(|entry|::ALPHA_RESPONSE_CAPACITY == |standalone|::scalar_resource_default_limit(12u32));
-            check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
-            check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
-            check_owner_graph(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
-            check_cross_package_and_refusals(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
-            |entry|::release_compile_workspace(move workspace);
-        }
-    }
+    mutable workspace: |entry|::AlphaCompileWorkspace;
+    mutable response: [u8; |entry|::ALPHA_RESPONSE_CAPACITY];
+    mutable request_buffer: [u8; 2048];
+    require_ok(|entry|::ALPHA_RESPONSE_CAPACITY == |standalone|::scalar_resource_default_limit(12u32));
+    check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+    check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+    check_owner_graph(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+    check_cross_package_and_refusals(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
 }
