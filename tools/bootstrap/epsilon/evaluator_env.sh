@@ -13,12 +13,12 @@
 # epsilon_compiler.delta.sources is the ordered source authority whose
 # DeltaSourceClosureV1 rows bind every member length, digest, and path, and
 # repacking it reproduces the packed evaluator bytes pinned in
-# bootstrap/epsilon/interpreter/README.md ("Exact source closure"). A digest here is an
+# bootstrap/epsilon/language/README.md ("Exact source closure"). A digest here is an
 # identity check that the bytes being materialized are the bound ones; it is
 # not a proof that the evaluator implements Epsilon. Changing a member or the
 # manifest invalidates the dependent evidence and must update every record.
-EPSILON_EVALUATOR_MANIFEST_SIZE=16915
-EPSILON_EVALUATOR_MANIFEST_SHA256=4ddc6e97244882245adcfa65e174152100b1f96278e2acaf4655a57ca1a917fe
+EPSILON_EVALUATOR_MANIFEST_SIZE=17239
+EPSILON_EVALUATOR_MANIFEST_SHA256=0f2244b402a0a4bba0fc0aa628cb6194557da3dd0eb39c56d95670f4f228e8cd
 EPSILON_EVALUATOR_PACKED_SIZE=649197
 EPSILON_EVALUATOR_PACKED_SHA256=402b74d5694ff8557f178772642fec04993506191dfea7c3ec539fb71fff1e6e
 
@@ -37,7 +37,7 @@ EPSILON_EVALUATOR_RECEIPT_SHA256=2557b81c5466a0ad381161d5c6478a1536499e748d94a05
 # accepts the EEREQ envelope and publishes observations or EEOUT refusals.
 # The entry sits beside the interpreter directory so its digest and the
 # interpreter manifest can each be checked independently.
-# See bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md.
+# See bootstrap/epsilon/language/EVALUATOR_ENTRY.md.
 EPSILON_EVALUATOR_ENTRY_SIZE=6359
 EPSILON_EVALUATOR_ENTRY_SHA256=0c1ef9b9517385eecf1c0a0b6b422f518b4bf3d6f9a4dc81de224219f1b422cc
 EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE=744175
@@ -85,10 +85,10 @@ require_epsilon_evaluator_identity() {
   require_bound_identity "epsilon_compiler.delta.sources" \
     "$OMEGA_PATH_EPSILON_EVALUATOR_SOURCES" \
     "$EPSILON_EVALUATOR_MANIFEST_SIZE" "$EPSILON_EVALUATOR_MANIFEST_SHA256" \
-    "bootstrap/epsilon/interpreter/README.md" || return $?
+    "bootstrap/epsilon/language/README.md" || return $?
   require_packed_closure_identity "$OMEGA_PATH_EPSILON_EVALUATOR_SOURCES" evaluator.delta \
     "$EPSILON_EVALUATOR_PACKED_SIZE" "$EPSILON_EVALUATOR_PACKED_SHA256" \
-    "bootstrap/epsilon/interpreter/README.md" "canonical Epsilon evaluator closure" "Epsilon source closure"
+    "bootstrap/epsilon/language/README.md" "canonical Epsilon evaluator closure" "Epsilon source closure"
 }
 
 # Check the interpreted Omega executable gate's private framing adapter.
@@ -107,7 +107,7 @@ require_epsilon_execution_driver_identity() {
 require_epsilon_evaluator_receipt_identity() {
   require_bound_identity "Epsilon evaluator receipt" "$1" \
     "$EPSILON_EVALUATOR_RECEIPT_SIZE" "$EPSILON_EVALUATOR_RECEIPT_SHA256" \
-    "bootstrap/epsilon/interpreter/EVALUATOR_PROFILE.md"
+    "bootstrap/epsilon/language/EVALUATOR_PROFILE.md"
 }
 
 # require_epsilon_evaluator_entry_identity : the canonical section-11 entry
@@ -120,7 +120,7 @@ require_epsilon_evaluator_entry_identity() {
   require_bound_identity "interpreter.delta" \
     "${OMEGA_PATH_EPSILON_EVALUATOR_ENTRY:-$OMEGA_REPO_ROOT/bootstrap/epsilon/interpreter.delta}" \
     "$EPSILON_EVALUATOR_ENTRY_SIZE" "$EPSILON_EVALUATOR_ENTRY_SHA256" \
-    "bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md"
+    "bootstrap/epsilon/language/EVALUATOR_ENTRY.md"
 }
 
 # require_epsilon_evaluator_entry_receipt_identity RECEIPT : the canonical
@@ -132,7 +132,7 @@ require_epsilon_evaluator_entry_receipt_identity() {
   require_bound_identity "Epsilon evaluator canonical receipt" "$1" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256" \
-    "bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md"
+    "bootstrap/epsilon/language/EVALUATOR_ENTRY.md"
 }
 
 # require_epsilon_checking_driver_identity : the checking gate's

@@ -1,6 +1,8 @@
-# Epsilon interpreter
+# Epsilon language and interpreter
 
-The Delta modules in this directory check and run Epsilon programs. The
+The compiler and evaluator share the syntax, checking and execution helpers
+in this directory. Only [interpreter/](interpreter/) contains the evaluator-specific
+Delta modules. The
 [entry](../interpreter.delta) reads source and stdin and emits the result. The
 [compiler](../compiler/) shares this frontend to check source before emitting
 Delta.
@@ -41,7 +43,7 @@ rebuild its own source reproducibly.
 
 - [`FEATURE_LEDGER.md`](FEATURE_LEDGER.md) tracks feature rationale and change
   control.
-- [`epsilon_compiler.delta`](epsilon_compiler.delta) is the Delta evaluator's
+- [`interpreter/epsilon_compiler.delta`](interpreter/epsilon_compiler.delta) is the Delta evaluator's
   library entry; `epsilon_compiler.delta.sources` orders its files into one
   Delta translation unit. It currently implements full parsing, scoped name
   collection (including receiver-only qualified machines), type formation
@@ -94,14 +96,14 @@ Active work is tracked in GitHub issues under [bootstrap/CONTRACT.md](../../CONT
 | `../LANGUAGE.md` and `FEATURE_LEDGER.md` | Canonical spec and feature/change rationale. | Replace only with synchronized specs and tests. |
 | `EVALUATOR_PROFILE.md` | Resource, request, and observation profile of the diagnostic entry on the lower chain, with exact/adjacent refusal tests. | Replace only when re-derived for a changed diagnostic build. |
 | `EVALUATOR_ENTRY.md` | Section-11 request/observation envelope, canonical receipt build, and resource profile. | Replace only with an updated envelope for a changed canonical build. |
-| `epsilon_compiler.delta` and `epsilon_compiler.delta.sources` | Evaluator library entry and exact ordered Delta file list. | Replace only atomically with a new evaluator stage. |
+| `interpreter/epsilon_compiler.delta` and `epsilon_compiler.delta.sources` | Evaluator library entry and exact ordered Delta file list. | Replace only atomically with a new evaluator stage. |
 | Source files and folders below | Checking, execution, and shared data types within that closure. | Replace while keeping the compiler customer and conformance tests passing. |
 
 Do not retain example programs that lack a compiler or spec-test purpose.
 
 ## Epsilon evaluator source guide
 
-Start at [`epsilon_compiler.delta`](epsilon_compiler.delta). Its
+Start at [`interpreter/epsilon_compiler.delta`](interpreter/epsilon_compiler.delta). Its
 `epsilon_evaluate_entry_slice` takes source and stdin, checks the source,
 separates source rejections from internal errors, and runs entry execution. That
 function is the semantic core, not the wire entry; the canonical `main` is
@@ -125,16 +127,16 @@ mapping, and canonical receipt, tested by
 | Checking | [`checking/check.delta`](checking/check.delta) runs parsing and checking in order. Subfolders handle declarations, types, catalogs, resolution, calls, expressions, and control flow. |
 | Lexical validation | [`lexical/validation.delta`](lexical/validation.delta) checks source bytes and tokens; [`tokens.delta`](lexical/tokens.delta) provides syntax-token lookahead. |
 | Parsing | [`parsing/machine_declarations.delta`](parsing/machine_declarations.delta) parses top-level declarations. Sibling files parse expressions, transitions, statements, blocks, and data declarations. |
-| Execution | [`execution/invocation.delta`](execution/invocation.delta) starts entry and switches states. [`control/blocks.delta`](execution/control/blocks.delta) runs statements and terminal control. |
-| Calls | [`execution/calls.delta`](execution/calls.delta) dispatches checked calls. [`calls/receivers.delta`](execution/calls/receivers.delta) resolves receiver places; [`arguments.delta`](execution/arguments.delta) evaluates arguments; [`calls/parameters.delta`](execution/calls/parameters.delta) binds and frees callee locals. |
-| Expressions | [`execution/expressions.delta`](execution/expressions.delta) evaluates expressions and threads side effects through operators, calls, and storage reads. |
-| Sums | [`execution/sums/construction.delta`](execution/sums/construction.delta) evaluates constructor payloads; [`defaults.delta`](execution/sums/defaults.delta) creates lazy zero sums. [`transitions.delta`](execution/sums/transitions.delta) picks matching cases; [`bindings.delta`](execution/sums/bindings.delta) creates independent arm-local payload bindings. |
+| Execution | [`interpreter/execution/invocation.delta`](interpreter/execution/invocation.delta) starts entry and switches states. [`control/blocks.delta`](interpreter/execution/control/blocks.delta) runs statements and terminal control. |
+| Calls | [`interpreter/execution/calls.delta`](interpreter/execution/calls.delta) dispatches checked calls. [`calls/receivers.delta`](interpreter/execution/calls/receivers.delta) resolves receiver places; [`arguments.delta`](interpreter/execution/arguments.delta) evaluates arguments; [`calls/parameters.delta`](interpreter/execution/calls/parameters.delta) binds and frees callee locals. |
+| Expressions | [`interpreter/execution/expressions.delta`](interpreter/execution/expressions.delta) evaluates expressions and threads side effects through operators, calls, and storage reads. |
+| Sums | [`interpreter/execution/sums/construction.delta`](interpreter/execution/sums/construction.delta) evaluates constructor payloads; [`defaults.delta`](interpreter/execution/sums/defaults.delta) creates lazy zero sums. [`transitions.delta`](interpreter/execution/sums/transitions.delta) picks matching cases; [`bindings.delta`](interpreter/execution/sums/bindings.delta) creates independent arm-local payload bindings. |
 | Runtime references | [`execution/references.delta`](execution/references.delta) builds the lookup index and linear fallback. [`rows.delta`](execution/references/rows.delta) threads expression tables; [`control_rows.delta`](execution/references/control_rows.delta) looks up state, subject, and pattern records. [`construction.delta`](execution/references/construction.delta) inserts into the interval tree, [`buckets.delta`](execution/references/buckets.delta) preserves table order, and [`lookup.delta`](execution/references/lookup.delta) runs exact queries. |
-| Projections | [`execution/projections/fields.delta`](execution/projections/fields.delta) reads checked record fields and contextual array/view members; [`indexes.delta`](execution/projections/indexes.delta) checks index bounds before reading. |
-| Views | [`execution/views/slices.delta`](execution/views/slices.delta) evaluates slice bases and bounds. [`backing.delta`](execution/views/backing.delta) reads backing storage and handles place-only `.as_slice`; [`strings.delta`](execution/views/strings.delta) decodes string literals. |
-| Storage | [`execution/storage/homes.delta`](execution/storage/homes.delta) manages runtime roots, reads, writes, and cleanup. [`places.delta`](execution/storage/places.delta) walks field/index paths; [`children.delta`](execution/storage/children.delta) handles record-field and array-index access. [`arrays.delta`](execution/storage/arrays.delta) validates array bounds and calls [`arrays/lookup.delta`](execution/storage/arrays/lookup.delta) and [`arrays/updates.delta`](execution/storage/arrays/updates.delta). [`liveness.delta`](execution/storage/liveness.delta) keeps roots still referenced by live state views. |
-| Console | [`execution/console.delta`](execution/console.delta) evaluates arguments and dispatches Console calls. [`console/input.delta`](execution/console/input.delta) advances stdin; [`console/output.delta`](execution/console/output.delta) handles byte/line writes and exit. |
-| Runtime operations | [`execution/statements.delta`](execution/statements.delta) runs statements. `scalars/` and `control/` implement scalar ops and block/state flow. |
+| Projections | [`interpreter/execution/projections/fields.delta`](interpreter/execution/projections/fields.delta) reads checked record fields and contextual array/view members; [`indexes.delta`](interpreter/execution/projections/indexes.delta) checks index bounds before reading. |
+| Views | [`interpreter/execution/views/slices.delta`](interpreter/execution/views/slices.delta) evaluates slice bases and bounds. [`backing.delta`](execution/views/backing.delta) reads backing storage and handles place-only `.as_slice`; [`strings.delta`](execution/views/strings.delta) decodes string literals. |
+| Storage | [`execution/storage/homes.delta`](execution/storage/homes.delta) manages runtime roots, reads, writes, and cleanup. [`places.delta`](interpreter/execution/storage/places.delta) walks field/index paths; [`children.delta`](interpreter/execution/storage/children.delta) handles record-field and array-index access. [`arrays.delta`](interpreter/execution/storage/arrays.delta) validates array bounds and calls [`arrays/lookup.delta`](interpreter/execution/storage/arrays/lookup.delta) and [`arrays/updates.delta`](interpreter/execution/storage/arrays/updates.delta). [`liveness.delta`](execution/storage/liveness.delta) keeps roots still referenced by live state views. |
+| Console | [`interpreter/execution/console.delta`](interpreter/execution/console.delta) evaluates arguments and dispatches Console calls. [`console/input.delta`](execution/console/input.delta) advances stdin; [`console/output.delta`](execution/console/output.delta) handles byte/line writes and exit. |
+| Runtime operations | [`interpreter/execution/statements.delta`](interpreter/execution/statements.delta) runs statements. `scalars/` and `control/` implement scalar ops and block/state flow. |
 | Shared representations | [`representations/`](representations) defines syntax trees, parse results, checked facts, diagnostics, and runtime values. |
 
 Each of the 96 source files has at most 450 lines; the entry file has 26. Every
@@ -159,8 +161,8 @@ treating the entry file as the whole program.
 
 The packed library is 12,786 lines / 649,197 bytes (SHA-256
 `402b74d5694ff8557f178772642fec04993506191dfea7c3ec539fb71fff1e6e`). The manifest
-is 16,915 bytes (SHA-256
-`4ddc6e97244882245adcfa65e174152100b1f96278e2acaf4655a57ca1a917fe`).
+is 17,239 bytes (SHA-256
+`0f2244b402a0a4bba0fc0aa628cb6194557da3dd0eb39c56d95670f4f228e8cd`).
 `tools/bootstrap/epsilon/evaluator_env.sh` verifies both hashes on every build.
 The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
 checks mismatch refusals for every byte of the closure hash. A hash verifies

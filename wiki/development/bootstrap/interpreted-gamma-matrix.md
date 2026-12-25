@@ -532,7 +532,7 @@ adapters on the original Gamma interpreter. Empty, right-deep, shared and
 sealed-input ropes also agreed. The final column selects the construction walk in
 scratch while retaining the conformance input and output checks.
 [Rope definitions](../../../bootstrap/delta/compiler/support/bytes.gamma) ·
-[Console output](../../../bootstrap/epsilon/interpreter/execution/console/output.delta)
+[Console output](../../../bootstrap/epsilon/language/execution/console/output.delta)
 
 | Appended bytes | Conformance CPU s | Construction CPU s | Walker with 4 MiB limits CPU s |
 | ---: | ---: | ---: | ---: |

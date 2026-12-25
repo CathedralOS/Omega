@@ -620,7 +620,7 @@ machine main()
                     true -> {
                         let closure_res: |source_lib|::ReadFileOutcome = blocks? |replay_loader|::pack_sources_manifest(
                             repo_root,
-                            "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources"
+                            "bootstrap/epsilon/language/epsilon_compiler.delta.sources"
                         );
                         let driver_res: |source_lib|::ReadFileOutcome = blocks? |replay_loader|::build_deployment_observer_driver(
                             repo_root,

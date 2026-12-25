@@ -1021,7 +1021,7 @@ machine main()
                     total_programmatic
                 ),
             true -> {
-                match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources") {
+                match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources") {
                     |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         1i32

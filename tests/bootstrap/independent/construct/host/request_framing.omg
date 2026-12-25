@@ -540,10 +540,10 @@ public machine compose_compiler_parts(
                                             false -> blocks? process_part_lines(repo_root, text, next_cursor, generated, driver, move output)
                                         },
                                     false -> {
-                                        let interp_prefix: @[u8] = "../interpreter/";
-                                        match line.length >= interp_prefix.length {
+                                        let language_prefix: @[u8] = "../language/";
+                                        match line.length >= language_prefix.length {
                                             true ->
-                                                match |buffer_lib|::bytes_starts_with(line, interp_prefix) {
+                                                match |buffer_lib|::bytes_starts_with(line, language_prefix) {
                                                     true ->
                                                         blocks? join_and_append_part(
                                                             repo_root,
@@ -551,8 +551,8 @@ public machine compose_compiler_parts(
                                                             next_cursor,
                                                             generated,
                                                             driver,
-                                                            "bootstrap/epsilon/interpreter",
-                                                            @line[interp_prefix.length..line.length],
+                                                            "bootstrap/epsilon/language",
+                                                            @line[language_prefix.length..line.length],
                                                             move output
                                                         ),
                                                     false ->

@@ -26,7 +26,7 @@ AUDITOR=${OMEGA_XTASK_BIN:-"$OMEGA_REPO_ROOT/target/release/xtask"}
 if [ "$#" -eq 0 ]; then
     cd "$OMEGA_REPO_ROOT"
     manifests=$(find bootstrap/alpha bootstrap/beta bootstrap/gamma/interpreter bootstrap/gamma/compiler \
-        bootstrap/delta/compiler bootstrap/epsilon/interpreter bootstrap/epsilon/compiler bootstrap/omega/compiler \
+        bootstrap/delta/compiler bootstrap/epsilon/language bootstrap/epsilon/compiler bootstrap/omega/compiler \
         -type f -name '*.sources')
     manifests=$(printf '%s\n' "$manifests" | LC_ALL=C sort)
     steps=$(find tools/bootstrap -type f -name '*.sh' \

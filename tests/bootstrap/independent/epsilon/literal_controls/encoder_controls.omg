@@ -592,7 +592,7 @@ public machine run_encoder_and_report(
     match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as base_init } ->
-            match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", false, "", move base_init) {
+            match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", false, "", move base_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_buffer|::buffer_close(move kept);
                     false
@@ -909,7 +909,7 @@ public machine run_encoder_and_report(
         match |byte_buffer|::buffer_open(16384u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as m_init } ->
-                match blocks? read_joined_file(repo_root, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", move m_init) {
+                match blocks? read_joined_file(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", move m_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -977,11 +977,11 @@ public machine run_encoder_and_report(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let prefix_len: u64 = "bootstrap/epsilon/interpreter/".length;
+        let prefix_len: u64 = "bootstrap/epsilon/language/".length;
         match |byte_buffer|::buffer_open(prefix_len +| member_rel.length +| 8u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
-                match |byte_buffer|::buffer_push_slice(move p_init, "bootstrap/epsilon/interpreter/") {
+                match |byte_buffer|::buffer_push_slice(move p_init, "bootstrap/epsilon/language/") {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }

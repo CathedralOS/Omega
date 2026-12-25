@@ -936,7 +936,7 @@ machine main()
                 let packet_slice: @[u8] = @packet_storage[0..packet_len];
                 match use_evaluator {
                     true -> {
-                        match blocks? |replay_loader|::pack_sources_manifest(repo_root, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources") {
+                        match blocks? |replay_loader|::pack_sources_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources") {
                             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 false

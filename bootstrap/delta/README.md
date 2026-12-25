@@ -14,5 +14,5 @@ Gamma program and leaves the choice of machine code to the Gamma backend.
 
 Another tested composition runs the emitted Gamma on the [Gamma interpreter](../gamma/interpreter/).
 It exercises the compiler's translation and provides a comparison with direct
-Delta execution. The [Epsilon evaluator](../epsilon/interpreter/) is a Delta
+Delta execution. The [Epsilon evaluator](../epsilon/language/) is a Delta
 customer on both paths. [Language](LANGUAGE.md) · [Tested routes](../../wiki/development/bootstrap/README.md)
