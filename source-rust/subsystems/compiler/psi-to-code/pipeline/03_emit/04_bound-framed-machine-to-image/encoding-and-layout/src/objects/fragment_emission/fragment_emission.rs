@@ -154,7 +154,10 @@ pub(super) fn emit_functions(
     let run_post_alloc_peephole =
         selections.contains(optimization_core::Optimization::PostAllocPeephole);
     let ipra_callees = if run_post_alloc_peephole
-        && source.target.architecture == target::Architecture::Aarch64
+        && matches!(
+            source.target.architecture,
+            target::Architecture::Aarch64 | target::Architecture::X86_64
+        )
         && source.functions.len() >= 2
         && selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation)
     {
@@ -162,6 +165,8 @@ pub(super) fn emit_functions(
     } else {
         Vec::new()
     };
+    let run_ipra =
+        selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation);
     let pgo_profile = if run_pgo_layout
         || worker_budget::experiment::<optimization_core::emission::Comparison>().is_some()
     {
@@ -275,6 +280,7 @@ pub(super) fn emit_functions(
                     preserve_unwritten_volatiles: ipra_callees
                         .binary_search(&function.machine)
                         .is_ok(),
+                    ipra_enabled: run_ipra,
                 }),
                 frame_layout,
                 scratch,

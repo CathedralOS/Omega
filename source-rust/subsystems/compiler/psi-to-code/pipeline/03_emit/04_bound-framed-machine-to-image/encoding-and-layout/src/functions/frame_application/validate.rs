@@ -153,7 +153,10 @@ pub(crate) fn validate_frame_protocol_application(
     let frame_lookup = FrameLookup::build(frame_plan);
     let protocol_lookup = ProtocolLookup::build(&source.functions, &protocol.functions);
     let ipra_callees = if run_post_alloc_peephole
-        && source.target.architecture == Architecture::Aarch64
+        && matches!(
+            source.target.architecture,
+            Architecture::Aarch64 | Architecture::X86_64
+        )
         && source.functions.len() >= 2
         && run_ipra
     {
@@ -203,6 +206,7 @@ pub(crate) fn validate_frame_protocol_application(
                 .filter(|_| adjacent_tails)
                 .map(|next| next.machine),
             ipra_callees.binary_search(&source_function.machine).is_ok(),
+            run_ipra,
         )?);
     }
     if protocol.functions.len() != source.functions.len() {
@@ -278,6 +282,7 @@ fn validate_function(
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     next_machine: Option<MachineId>,
     preserve_unwritten_volatiles: bool,
+    ipra_enabled: bool,
 ) -> Result<FunctionFrameBranchOrigins, FunctionFragmentFrameApplicationError> {
     let (reordered, mut resolved_controls) = if run_pgo_layout {
         let (reordered, resolved_controls) = crate::pgo_layout::replay_reordered_source(
@@ -304,6 +309,7 @@ fn validate_function(
                 contracts,
                 next_machine,
                 preserve_unwritten_volatiles,
+                ipra_enabled,
             }),
             frame_layout,
         )?)

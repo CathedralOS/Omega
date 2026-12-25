@@ -67,6 +67,17 @@ fn overwritten(
     })
 }
 
+fn fully_implicitly_defined(
+    inst: &PostAllocationMachineInstruction,
+    pointer: &PhysicalOperandFootprint,
+) -> bool {
+    !pointer.storage_units.is_empty()
+        && pointer
+            .storage_units
+            .iter()
+            .all(|unit| inst.implicit_unit_defs.contains(unit))
+}
+
 fn fully_clobbered(
     inst: &PostAllocationMachineInstruction,
     pointer: &PhysicalOperandFootprint,
@@ -75,6 +86,35 @@ fn fully_clobbered(
         && pointer.storage_units.iter().all(|unit| {
             inst.unit_clobbers.contains(unit) || inst.implicit_unit_clobbers.contains(unit)
         })
+}
+
+fn is_direct_internal_call(selected_inst: &SelectedInstruction) -> bool {
+    matches!(
+        selected_inst.kind,
+        SelectedInstructionKind::CallUnit {
+            target: SelectedCallTarget::Machine(_),
+        } | SelectedInstructionKind::CallScalar {
+            target: SelectedCallTarget::Machine(_),
+        } | SelectedInstructionKind::CallAggregate {
+            target: SelectedCallTarget::Machine(_),
+        }
+    )
+}
+
+fn is_opaque_call(selected_inst: &SelectedInstruction) -> bool {
+    matches!(
+        selected_inst.kind,
+        SelectedInstructionKind::NormalizedForeignCall { .. }
+            | SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Callable { .. },
+            }
+            | SelectedInstructionKind::CallScalar {
+                target: SelectedCallTarget::Callable { .. },
+            }
+            | SelectedInstructionKind::CallAggregate {
+                target: SelectedCallTarget::Callable { .. },
+            }
+    )
 }
 
 fn in_place_pointer_copy<'rows>(
@@ -700,6 +740,7 @@ pub(super) fn confined_accesses(
     let mut accesses = Vec::new();
     let mut pointer = pointer;
     let mut indexed = false;
+    let mut crossed_direct_call_clobber = false;
     let mut budget = 4096usize;
     let mut killed = false;
     for (position, inst) in function
@@ -759,7 +800,7 @@ pub(super) fn confined_accesses(
                 slot,
                 byte_offset,
                 size,
-                true,
+                !crossed_direct_call_clobber,
                 indexed,
             )?;
             accesses.push(super::Access {
@@ -770,15 +811,33 @@ pub(super) fn confined_accesses(
                 write,
             });
         }
-        if overwritten(&inst, pointer) || fully_clobbered(&inst, pointer) {
+        if overwritten(&inst, pointer) || fully_implicitly_defined(&inst, pointer) {
             killed = true;
             break;
         }
         if pointer_units.intersects(&inst.unit_defs)
             || pointer_units.intersects(&inst.implicit_unit_defs)
-            || pointer_units.intersects(&inst.unit_clobbers)
+        {
+            return None;
+        }
+        if pointer_units.intersects(&inst.unit_clobbers)
             || pointer_units.intersects(&inst.implicit_unit_clobbers)
         {
+            let selected_inst = selected_instruction_at(selected, origin, position)?;
+            if is_opaque_call(selected_inst) && fully_clobbered(&inst, pointer) {
+                killed = true;
+                break;
+            }
+            // Direct internal calls retain conservative ABI clobber sets on
+            // `PostAllocationMachineInstruction`, but IPRA may preserve
+            // `pointer` across the call when the callee never writes it.
+            // Never treat a direct call's conservative clobber as a must-kill:
+            // keep walking so post-call accesses through `pointer` remain
+            // tracked (and disallow killing writes past the call).
+            if is_direct_internal_call(selected_inst) {
+                crossed_direct_call_clobber = true;
+                continue;
+            }
             return None;
         }
     }
@@ -832,15 +891,26 @@ pub(super) fn confined_accesses(
                     write,
                 });
             }
-            if overwritten(&inst, block_pointer) || fully_clobbered(&inst, block_pointer) {
+            if overwritten(&inst, block_pointer) || fully_implicitly_defined(&inst, block_pointer) {
                 block_killed = true;
                 break;
             }
             if pointer_units.intersects(&inst.unit_defs)
                 || pointer_units.intersects(&inst.implicit_unit_defs)
-                || pointer_units.intersects(&inst.unit_clobbers)
+            {
+                return None;
+            }
+            if pointer_units.intersects(&inst.unit_clobbers)
                 || pointer_units.intersects(&inst.implicit_unit_clobbers)
             {
+                let selected_inst = selected_instruction_at(selected, block, position)?;
+                if is_opaque_call(selected_inst) && fully_clobbered(&inst, block_pointer) {
+                    block_killed = true;
+                    break;
+                }
+                if is_direct_internal_call(selected_inst) {
+                    continue;
+                }
                 return None;
             }
         }
@@ -1247,6 +1317,569 @@ mod tests {
         assert!(
             confined_accesses(&post, &selected, 0, 0, slot_x, 0, 32).is_none(),
             "escaping edge transport in sibling branch B1 must not be masked by B2's in-place copy"
+        );
+    }
+
+    #[test]
+    fn direct_internal_call_clobbers_do_not_hide_post_call_pointer_uses_or_alias_slots() {
+        use selected_instructions::{
+            MachineEffectDeclaration, MachineSizeKnowledge, SelectedLocalStorageSlot,
+            StackSlotReason,
+        };
+        use semantic_vocabulary::BoundaryMachineId;
+
+        let caller_machine = MachineId::new(1).unwrap();
+        let callee_machine = MachineId::new(2).unwrap();
+        let operation_id = OperationId::new(1).unwrap();
+        let place_alpha = PlaceId::new(1).unwrap();
+        let place_beta = PlaceId::new(2).unwrap();
+        let slot_alpha = LocalStorageSlotId::Structural {
+            operation: operation_id,
+            place: place_alpha,
+        };
+        let slot_beta = LocalStorageSlotId::Structural {
+            operation: operation_id,
+            place: place_beta,
+        };
+
+        let pointer_alpha_vreg = VirtualRegisterId(0);
+        let pointer_beta_vreg = VirtualRegisterId(1);
+        let value_vreg = VirtualRegisterId(2);
+        let unit_alpha = RegisterUnitList::from_slice(&[RegisterUnitId(13)]);
+        let unit_beta = RegisterUnitList::from_slice(&[RegisterUnitId(8)]);
+        let unit_value = RegisterUnitList::from_slice(&[RegisterUnitId(0)]);
+        let call_clobber_units = RegisterUnitList::from_slice(&[
+            RegisterUnitId(0),
+            RegisterUnitId(8),
+            RegisterUnitId(13),
+        ]);
+
+        let make_selected_inst =
+            |instruction_id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+                SelectedInstruction {
+                    id: SelectedInstructionId(instruction_id),
+                    kind,
+                    constraint: RegisterConstraintKey::instruction(0),
+                    operands: operands.into(),
+                    implicit_uses: Vec::new().into(),
+                    implicit_defs: Vec::new().into(),
+                    clobbers: Vec::new().into(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }
+            };
+        let make_selected_operand =
+            |operand: u16, virtual_register: VirtualRegisterId, access: RegisterOperandAccess| {
+                SelectedOperand {
+                    operand,
+                    virtual_register,
+                    class: RegisterClassId(0),
+                    access,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }
+            };
+        let make_use_footprint =
+            |operand: u16, virtual_register: VirtualRegisterId, view: u16, unit: u16| {
+                let units = RegisterUnitList::from_slice(&[RegisterUnitId(unit)]);
+                PhysicalOperandFootprint {
+                    operand,
+                    virtual_register,
+                    class: RegisterClassId(0),
+                    view: RegisterViewId(view),
+                    access: RegisterOperandAccess::Use,
+                    storage_units: units,
+                    read_units: units,
+                    write_units: RegisterUnitList::default(),
+                    write_semantics: None,
+                }
+            };
+
+        let dummy_alternative = MachineEffectDeclaration::prefetch_read(
+            RegisterConstraintKey::instruction(0),
+            MachineSizeKnowledge::ExactBytes(4),
+        )
+        .alternatives[0]
+            .clone();
+
+        let make_phys = |instruction_id: u32,
+                         operands: Vec<PhysicalOperandFootprint>,
+                         address: Option<Op>,
+                         unit_uses: RegisterUnitList,
+                         unit_defs: RegisterUnitList,
+                         unit_clobbers: RegisterUnitList| {
+            post_allocation_machine::editable::EditableInstruction {
+                instruction: SelectedInstructionId(instruction_id),
+                alternative: dummy_alternative.clone(),
+                operands,
+                address,
+                implicit_unit_uses: RegisterUnitList::default(),
+                implicit_unit_defs: RegisterUnitList::default(),
+                implicit_unit_clobbers: RegisterUnitList::default(),
+                unit_uses,
+                unit_defs,
+                unit_clobbers,
+            }
+        };
+
+        let slot_descriptors = vec![
+            SelectedLocalStorageSlot {
+                id: slot_alpha,
+                byte_size: 16,
+                alignment: 8,
+                reason: StackSlotReason::NonRegisterAggregate(place_alpha),
+            },
+            SelectedLocalStorageSlot {
+                id: slot_beta,
+                byte_size: 16,
+                alignment: 8,
+                reason: StackSlotReason::NonRegisterAggregate(place_beta),
+            },
+        ];
+
+        // Case 1 (IPRA regression): `pointer_alpha` (unit 13) holds `&slot_alpha`,
+        // survives a direct internal call whose conservative ABI `unit_clobbers`
+        // includes unit 13, then is read after `slot_beta` is initialized and used.
+        // `confined_accesses` must track both post-call accesses through `pointer_alpha`
+        // (and disallow killing writes after the call), and `local_storage_overlays`
+        // must keep `slot_alpha` and `slot_beta` disjoint.
+        let selected_ipra = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: caller_machine,
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: slot_descriptors.clone(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    make_selected_inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_alpha),
+                            byte_offset: 0,
+                        },
+                        vec![make_selected_operand(
+                            0,
+                            pointer_alpha_vreg,
+                            RegisterOperandAccess::Def,
+                        )],
+                    ),
+                    make_selected_inst(
+                        1,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        vec![
+                            make_selected_operand(
+                                0,
+                                pointer_alpha_vreg,
+                                RegisterOperandAccess::Use,
+                            ),
+                            make_selected_operand(1, value_vreg, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    make_selected_inst(
+                        2,
+                        SelectedInstructionKind::CallUnit {
+                            target: SelectedCallTarget::Machine(callee_machine),
+                        },
+                        Vec::new(),
+                    ),
+                    make_selected_inst(
+                        3,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_beta),
+                            byte_offset: 0,
+                        },
+                        vec![make_selected_operand(
+                            0,
+                            pointer_beta_vreg,
+                            RegisterOperandAccess::Def,
+                        )],
+                    ),
+                    make_selected_inst(
+                        4,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        vec![
+                            make_selected_operand(0, pointer_beta_vreg, RegisterOperandAccess::Use),
+                            make_selected_operand(1, value_vreg, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    make_selected_inst(
+                        5,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 8,
+                            byte_size: 8,
+                        },
+                        vec![
+                            make_selected_operand(
+                                0,
+                                pointer_alpha_vreg,
+                                RegisterOperandAccess::Use,
+                            ),
+                            make_selected_operand(1, value_vreg, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    make_selected_inst(
+                        6,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        vec![
+                            make_selected_operand(0, value_vreg, RegisterOperandAccess::Def),
+                            make_selected_operand(
+                                1,
+                                pointer_alpha_vreg,
+                                RegisterOperandAccess::Use,
+                            ),
+                        ],
+                    ),
+                    make_selected_inst(
+                        7,
+                        SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        vec![
+                            make_selected_operand(0, value_vreg, RegisterOperandAccess::Def),
+                            make_selected_operand(1, pointer_beta_vreg, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: make_selected_inst(
+                        8,
+                        SelectedInstructionKind::ReturnUnit,
+                        Vec::new(),
+                    ),
+                    psi_return_edge: EdgeId::new(10).unwrap(),
+                },
+            }]),
+        };
+
+        let post_rows_ipra = post_allocation_machine::MachineRows::from_editable(&[
+            post_allocation_machine::editable::EditableFunction {
+                machine: caller_machine,
+                local_storage_slots: slot_descriptors.clone(),
+                outgoing_arguments: Vec::new(),
+                blocks: vec![post_allocation_machine::editable::EditableBlock {
+                    block: SelectedBlockId(0),
+                    instructions: vec![
+                        make_phys(
+                            0,
+                            vec![dummy_footprint(0, 13, 13)],
+                            None,
+                            RegisterUnitList::default(),
+                            unit_alpha,
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            1,
+                            vec![
+                                make_use_footprint(0, pointer_alpha_vreg, 13, 13),
+                                make_use_footprint(1, value_vreg, 0, 0),
+                            ],
+                            Some(Op::Store {
+                                base_operand: 0,
+                                byte_offset: 0,
+                                byte_size: 8,
+                            }),
+                            RegisterUnitList::from_slice(&[RegisterUnitId(0), RegisterUnitId(13)]),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            2,
+                            Vec::new(),
+                            None,
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                            call_clobber_units,
+                        ),
+                        make_phys(
+                            3,
+                            vec![dummy_footprint(1, 8, 8)],
+                            None,
+                            RegisterUnitList::default(),
+                            unit_beta,
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            4,
+                            vec![
+                                make_use_footprint(0, pointer_beta_vreg, 8, 8),
+                                make_use_footprint(1, value_vreg, 0, 0),
+                            ],
+                            Some(Op::Store {
+                                base_operand: 0,
+                                byte_offset: 0,
+                                byte_size: 8,
+                            }),
+                            RegisterUnitList::from_slice(&[RegisterUnitId(0), RegisterUnitId(8)]),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            5,
+                            vec![
+                                make_use_footprint(0, pointer_alpha_vreg, 13, 13),
+                                make_use_footprint(1, value_vreg, 0, 0),
+                            ],
+                            Some(Op::Store {
+                                base_operand: 0,
+                                byte_offset: 8,
+                                byte_size: 8,
+                            }),
+                            RegisterUnitList::from_slice(&[RegisterUnitId(0), RegisterUnitId(13)]),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            6,
+                            vec![
+                                dummy_footprint(2, 0, 0),
+                                make_use_footprint(1, pointer_alpha_vreg, 13, 13),
+                            ],
+                            Some(Op::Load {
+                                base_operand: 1,
+                                byte_offset: 0,
+                                byte_size: 8,
+                            }),
+                            unit_alpha,
+                            unit_value,
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            7,
+                            vec![
+                                dummy_footprint(2, 0, 0),
+                                make_use_footprint(1, pointer_beta_vreg, 8, 8),
+                            ],
+                            Some(Op::Load {
+                                base_operand: 1,
+                                byte_offset: 0,
+                                byte_size: 8,
+                            }),
+                            unit_beta,
+                            unit_value,
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            8,
+                            Vec::new(),
+                            None,
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                    ],
+                }],
+            },
+        ]);
+        let post_ipra = post_rows_ipra.functions().at(0);
+        let alpha_accesses = confined_accesses(&post_ipra, &selected_ipra, 0, 0, slot_alpha, 0, 16)
+            .expect("post-call accesses through IPRA-preserved pointer remain confined");
+        assert!(
+            alpha_accesses
+                .iter()
+                .any(|access| access.point == 6 && !access.write),
+            "post-call load at instruction 6 must remain tracked across direct internal call clobber"
+        );
+        assert!(
+            alpha_accesses
+                .iter()
+                .any(|access| access.point == 5 && !access.write),
+            "post-call store after direct internal call clobber must not act as a killing write"
+        );
+        let overlays_ipra = super::super::local_storage_overlays(&post_ipra, Some(&selected_ipra));
+        assert!(
+            overlays_ipra.is_empty(),
+            "overlapping slot_alpha (live across direct call) and slot_beta must not alias: {overlays_ipra:?}"
+        );
+
+        // Case 2 (Positive control): an opaque `NormalizedForeignCall` (never IPRA-narrowed)
+        // genuinely kills `pointer_alpha` when `unit_clobbers` covers it, allowing a subsequent
+        // disjoint `slot_beta` to overlay `slot_alpha`.
+        let selected_opaque = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: caller_machine,
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: slot_descriptors.clone(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    make_selected_inst(
+                        0,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_alpha),
+                            byte_offset: 0,
+                        },
+                        vec![make_selected_operand(
+                            0,
+                            pointer_alpha_vreg,
+                            RegisterOperandAccess::Def,
+                        )],
+                    ),
+                    make_selected_inst(
+                        1,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        vec![
+                            make_selected_operand(
+                                0,
+                                pointer_alpha_vreg,
+                                RegisterOperandAccess::Use,
+                            ),
+                            make_selected_operand(1, value_vreg, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    make_selected_inst(
+                        2,
+                        SelectedInstructionKind::NormalizedForeignCall {
+                            boundary: BoundaryMachineId::new(1).unwrap(),
+                            ordinal: 0,
+                        },
+                        Vec::new(),
+                    ),
+                    make_selected_inst(
+                        3,
+                        SelectedInstructionKind::FrameAddress {
+                            slot: selected_instructions::FrameStorageSlotId::Local(slot_beta),
+                            byte_offset: 0,
+                        },
+                        vec![make_selected_operand(
+                            0,
+                            pointer_beta_vreg,
+                            RegisterOperandAccess::Def,
+                        )],
+                    ),
+                    make_selected_inst(
+                        4,
+                        SelectedInstructionKind::Store {
+                            byte_offset: 0,
+                            byte_size: 8,
+                        },
+                        vec![
+                            make_selected_operand(0, pointer_beta_vreg, RegisterOperandAccess::Use),
+                            make_selected_operand(1, value_vreg, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: make_selected_inst(
+                        5,
+                        SelectedInstructionKind::ReturnUnit,
+                        Vec::new(),
+                    ),
+                    psi_return_edge: EdgeId::new(10).unwrap(),
+                },
+            }]),
+        };
+        let post_rows_opaque = post_allocation_machine::MachineRows::from_editable(&[
+            post_allocation_machine::editable::EditableFunction {
+                machine: caller_machine,
+                local_storage_slots: slot_descriptors,
+                outgoing_arguments: Vec::new(),
+                blocks: vec![post_allocation_machine::editable::EditableBlock {
+                    block: SelectedBlockId(0),
+                    instructions: vec![
+                        make_phys(
+                            0,
+                            vec![dummy_footprint(0, 13, 13)],
+                            None,
+                            RegisterUnitList::default(),
+                            unit_alpha,
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            1,
+                            vec![
+                                make_use_footprint(0, pointer_alpha_vreg, 13, 13),
+                                make_use_footprint(1, value_vreg, 0, 0),
+                            ],
+                            Some(Op::Store {
+                                base_operand: 0,
+                                byte_offset: 0,
+                                byte_size: 8,
+                            }),
+                            RegisterUnitList::from_slice(&[RegisterUnitId(0), RegisterUnitId(13)]),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            2,
+                            Vec::new(),
+                            None,
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                            call_clobber_units,
+                        ),
+                        make_phys(
+                            3,
+                            vec![dummy_footprint(1, 8, 8)],
+                            None,
+                            RegisterUnitList::default(),
+                            unit_beta,
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            4,
+                            vec![
+                                make_use_footprint(0, pointer_beta_vreg, 8, 8),
+                                make_use_footprint(1, value_vreg, 0, 0),
+                            ],
+                            Some(Op::Store {
+                                base_operand: 0,
+                                byte_offset: 0,
+                                byte_size: 8,
+                            }),
+                            RegisterUnitList::from_slice(&[RegisterUnitId(0), RegisterUnitId(8)]),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                        make_phys(
+                            5,
+                            Vec::new(),
+                            None,
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                            RegisterUnitList::default(),
+                        ),
+                    ],
+                }],
+            },
+        ]);
+        let post_opaque = post_rows_opaque.functions().at(0);
+        let overlays_opaque =
+            super::super::local_storage_overlays(&post_opaque, Some(&selected_opaque));
+        assert_eq!(
+            overlays_opaque,
+            vec![super::super::NO_LOCAL_OVERLAY, 0],
+            "disjoint slot_beta after an opaque foreign call should still overlay slot_alpha"
         );
     }
 }

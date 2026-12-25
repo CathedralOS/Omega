@@ -90,7 +90,8 @@ pub(crate) struct PlacementContext<'a, 'controls> {
     pub controls: &'a mut crate::pgo_layout::ResolvedControls<'controls>, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Deployment features and ABI scratch-register queries.
     pub next_machine: Option<semantic_vocabulary::MachineId>, // Immediately following function in `.text` when adjacent-tail elision is enabled.
-    pub preserve_unwritten_volatiles: bool, // True for AArch64 IPRA callees whose callers may keep live values in unwritten caller-saved registers.
+    pub preserve_unwritten_volatiles: bool, // True for IPRA callees whose callers may keep live values in unwritten caller-saved registers.
+    pub ipra_enabled: bool, // True when InterproceduralRegisterAllocation is active so callers may keep caller-saved registers live across direct internal calls.
 }
 
 const AARCH64_IPRA_FRAME_SCRATCH_GPRS: u32 = (1 << 16) | (1 << 17);
@@ -199,19 +200,22 @@ pub(crate) fn optimize_function_fragment_with_scratch(
     let Some(mut successors) = spill_reload::build_successors(fragment) else {
         return Ok(());
     };
-    let (writable_gprs, writable_vectors) = if architecture == Architecture::Aarch64
-        && placement
-            .as_ref()
-            .is_some_and(|context| context.preserve_unwritten_volatiles)
-    {
-        let (written_gprs, written_vectors) = aarch64_written_registers(fragment);
-        (
-            written_gprs | AARCH64_IPRA_FRAME_SCRATCH_GPRS,
-            written_vectors,
-        )
-    } else {
-        (u32::MAX, u32::MAX)
-    };
+    let preserve_unwritten_volatiles = placement
+        .as_ref()
+        .is_some_and(|context| context.preserve_unwritten_volatiles);
+    let ipra_enabled = placement
+        .as_ref()
+        .is_some_and(|context| context.ipra_enabled);
+    let (writable_gprs, writable_vectors) =
+        if architecture == Architecture::Aarch64 && preserve_unwritten_volatiles {
+            let (written_gprs, written_vectors) = aarch64_written_registers(fragment);
+            (
+                written_gprs | AARCH64_IPRA_FRAME_SCRATCH_GPRS,
+                written_vectors,
+            )
+        } else {
+            (u32::MAX, u32::MAX)
+        };
     let escape = spill_reload::StackEscapeInfo::build(fragment, architecture, frame_layout);
     let mut changed = spill_reload::forward_reloads_with_escape(
         fragment,
@@ -240,13 +244,14 @@ pub(crate) fn optimize_function_fragment_with_scratch(
     scratch.liveness.has_row_transfers = false;
     if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        compute_x86_64_live_in_out_into(fragment, contracts, &mut scratch.liveness);
+        compute_x86_64_live_in_out_into(fragment, contracts, ipra_enabled, &mut scratch.liveness);
     } else {
         scratch.liveness.live_in.clear();
         scratch.liveness.live_out.clear();
     }
     let mut rebuilt_escape = None;
     if architecture == Architecture::X86_64
+        && !preserve_unwritten_volatiles
         && (2..=512).contains(&fragment.blocks.len())
         && scratch.liveness.live_in.len() == fragment.blocks.len()
         && spill_reload::has_any_cycle(
@@ -272,7 +277,12 @@ pub(crate) fn optimize_function_fragment_with_scratch(
         ) {
             changed = true;
             let contracts = placement.as_ref().and_then(|context| context.contracts);
-            compute_x86_64_live_in_out_into(fragment, contracts, &mut scratch.liveness);
+            compute_x86_64_live_in_out_into(
+                fragment,
+                contracts,
+                ipra_enabled,
+                &mut scratch.liveness,
+            );
         }
     }
     let deployment = placement
@@ -416,6 +426,7 @@ const LIVE_ALL_MASK: u32 = 0xffff | LIVE_FLAGS_BIT;
 fn compute_x86_64_live_in_out_into(
     fragment: &FunctionFragment,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    ipra_enabled: bool,
     scratch: &mut LivenessScratch,
 ) {
     scratch.live_in.clear();
@@ -643,7 +654,7 @@ fn compute_x86_64_live_in_out_into(
                 .resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
         }
         for (rev_offset, row) in block.instructions.iter().rev().enumerate() {
-            let (keep, use_mask) = x86_64_row_liveness_transfer(row, contracts);
+            let (keep, use_mask) = x86_64_row_liveness_transfer(row, contracts, ipra_enabled);
             pass &= keep;
             gen_mask = (gen_mask & keep) | use_mask;
             if transfers_ok {
@@ -843,6 +854,7 @@ fn x86_64_call_arg_live_mask(
 fn x86_64_row_liveness_transfer(
     row: &FunctionFragmentInstructionSpan,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    ipra_enabled: bool,
 ) -> (u32, u32) {
     if let Some(branch) = row.branch.as_deref() {
         let use_mask = if matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
@@ -856,27 +868,31 @@ fn x86_64_row_liveness_transfer(
         return (u32::MAX, 0);
     }
     if !matches!(row.control, FunctionFragmentControlProvenance::None) {
-        let live = match row.control {
+        let (keep, live) = match row.control {
             FunctionFragmentControlProvenance::InternalCall {
                 target: selected_instructions::SelectedCallTarget::Machine(callee),
                 ..
-            } => x86_64_call_arg_live_mask(callee, contracts),
+            } => (
+                if ipra_enabled { 0xffff } else { 0 },
+                x86_64_call_arg_live_mask(callee, contracts),
+            ),
             FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
                 // Direct import/fixed-activation calls follow System V AMD64 or Win64
                 // C ABI (never passing arguments in r10/r11); syscalls (r10) and table
                 // dispatch calls have no direct call fixup and may read any GPR.
-                if row.normalized_foreign_call_fixup.is_some() {
+                let mask = if row.normalized_foreign_call_fixup.is_some() {
                     0xffff & !((1u32 << 10) | (1u32 << 11))
                 } else {
                     0xffff
-                }
+                };
+                (0, mask)
             }
             FunctionFragmentControlProvenance::Return { .. }
             | FunctionFragmentControlProvenance::TailCall { .. }
             | FunctionFragmentControlProvenance::InternalCall {
                 target: selected_instructions::SelectedCallTarget::Callable { .. },
                 ..
-            } => 0xffff,
+            } => (0, 0xffff),
             FunctionFragmentControlProvenance::None
             | FunctionFragmentControlProvenance::Jump { .. }
             | FunctionFragmentControlProvenance::ConditionalBranch { .. }
@@ -884,9 +900,9 @@ fn x86_64_row_liveness_transfer(
             | FunctionFragmentControlProvenance::OperationTrap { .. }
             | FunctionFragmentControlProvenance::Crash { .. }
             | FunctionFragmentControlProvenance::PrivilegeExit { .. }
-            | FunctionFragmentControlProvenance::HostedExitProcess { .. } => LIVE_ALL_MASK,
+            | FunctionFragmentControlProvenance::HostedExitProcess { .. } => (0, LIVE_ALL_MASK),
         };
-        return (0, live);
+        return (keep, live);
     }
     if row.alternative.family.is_external_effect_barrier() {
         return (0, LIVE_ALL_MASK);
@@ -922,7 +938,7 @@ fn x86_64_row_liveness_transfer(
 }
 
 fn step_backward_x86_64_liveness(row: &FunctionFragmentInstructionSpan, live: &mut u32) {
-    let (keep, use_mask) = x86_64_row_liveness_transfer(row, None);
+    let (keep, use_mask) = x86_64_row_liveness_transfer(row, None, true);
     *live = (*live & keep) | use_mask;
 }
 
