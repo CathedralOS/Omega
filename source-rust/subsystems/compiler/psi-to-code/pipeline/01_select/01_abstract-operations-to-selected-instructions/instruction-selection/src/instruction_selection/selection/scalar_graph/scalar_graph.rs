@@ -1553,7 +1553,17 @@ pub(crate) fn select_function(
         )?;
     }
     if input.allow_auto_vectorize && input.allow_opportunistic_vector_registers {
-        vectorize_selected_loops(&mut selected, input, constraints, environment)?;
+        vectorize_selected_loops_with_structural(
+            &mut selected,
+            input,
+            constraints,
+            environment,
+            if defer_contracts.structural {
+                source.structural.as_ref()
+            } else {
+                None
+            },
+        )?;
     }
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
@@ -1597,6 +1607,16 @@ pub(crate) fn vectorize_selected_loops(
     constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<(), SelectedInstructionError> {
+    vectorize_selected_loops_with_structural(selected, input, constraints, environment, None)
+}
+
+fn vectorize_selected_loops_with_structural(
+    selected: &mut SelectedFunction,
+    input: &crate::input::BoundExecutionPlan<'_>,
+    constraints: &SelectedConstraintKeys,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    deferred_structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+) -> Result<(), SelectedInstructionError> {
     if selected.blocks.len() < 2 {
         return Ok(());
     }
@@ -1610,7 +1630,16 @@ pub(crate) fn vectorize_selected_loops(
             input.x86_deployment_features,
         ),
     };
-    let result = if std::sync::Arc::strong_count(&selected.contracts) == 1 {
+    let result = if let Some(structural) = deferred_structural {
+        vectorize_scalar_loops(
+            selected,
+            Some(structural),
+            pass,
+            environment.target(),
+            constraints,
+            environment.constraints(),
+        )
+    } else if std::sync::Arc::strong_count(&selected.contracts) == 1 {
         let structural = std::sync::Arc::make_mut(&mut selected.contracts)
             .structural
             .take();

@@ -73,7 +73,7 @@ public machine cpu_supports(feature: Feature) -> bool8 { false }",
             &["--check", "build.omg"],
         );
         assert!(
-            !ok && report.contains("cannot prove requires clause"),
+            !ok && report.contains("cannot prove requires contract"),
             "{report}"
         );
     }
