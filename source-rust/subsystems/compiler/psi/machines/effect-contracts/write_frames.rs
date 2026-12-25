@@ -63,7 +63,7 @@ pub enum PortableWriteEntry {
     Structural {
         authored_parameter: u32,
         /// Each step is `(owner_type_identity, field_identity)`.
-        fields: Vec<(String, String)>,
+        fields: Vec<(std::sync::Arc<str>, std::sync::Arc<str>)>,
     },
     NativeAddress {
         authored_parameter: u32,

@@ -2,16 +2,17 @@
 
 use crate::{NominalDeclarationIdentity, TerminalIdentityIndex, TerminalModule};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FoldedConstantClosure {
-    pub target: Option<String>, // Must be `Some(non-empty)` iff `dependencies` is non-empty.
+    pub target: Option<Arc<str>>, // Must be `Some(non-empty)` iff `dependencies` is non-empty.
     pub dependencies: Vec<FoldedConstantDependency>, // Strictly ascending canonical order; no duplicates.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FoldedConstantDependency {
-    pub target: String,
+    pub target: Arc<str>,
     pub requirement: TerminalIdentityIndex,
     pub plan: [u8; 32], // Non-zero content digest of the normalized realization plan.
     pub candidate: Option<FoldedConstantCandidate>,
@@ -37,7 +38,7 @@ impl FoldedConstantClosure {
         for dependency in self
             .dependencies
             .iter()
-            .filter(|dependency| dependency.target == target)
+            .filter(|dependency| dependency.target.as_ref() == target)
         {
             if dependency.plan == [0; 32] {
                 return Err("folded constant dependency has incomplete realization identity");
@@ -174,7 +175,7 @@ mod tests {
         );
 
         let empty_target = FoldedConstantClosure {
-            target: Some(String::new()),
+            target: Some(Arc::from("")),
             dependencies: Vec::new(),
         };
         assert_eq!(

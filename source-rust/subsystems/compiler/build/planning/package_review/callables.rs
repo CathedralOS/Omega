@@ -2145,7 +2145,7 @@ fn mutation(
                     review_evidence::record::write_framed_identity(
                         &mut path,
                         "field",
-                        [owner_identity.as_str(), field_identity.as_str()],
+                        [owner_identity.as_ref(), field_identity.as_ref()],
                     )
                     .map_err(|_| unavailable("a write frame's field identity"))?;
                 }

@@ -210,9 +210,9 @@ impl<'artifact> ScalarEntryPrerequisites<'artifact> {
             if needs_value {
                 return Ok(Some(match row {
                     ConditionId::Range(position) => format!("range condition {position}"),
-                    ConditionId::Predicate(position) => {
-                        self.conditions.predicates()[position].description.clone()
-                    }
+                    ConditionId::Predicate(position) => self.conditions.predicates()[position]
+                        .description
+                        .to_string(),
                 }));
             }
         }

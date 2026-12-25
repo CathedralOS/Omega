@@ -97,7 +97,7 @@ fn field_names(
                     fields,
                 } => (
                     *authored_parameter,
-                    fields.iter().map(|(_, field)| field.clone()).collect(),
+                    fields.iter().map(|(_, field)| field.to_string()).collect(),
                 ),
                 terminal_psi::PortableWriteEntry::NativeAddress { authored_parameter } => {
                     (*authored_parameter, vec!["<native-address>".to_owned()])

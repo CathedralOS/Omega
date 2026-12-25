@@ -447,7 +447,10 @@ pub fn portable_write_path(
             .text(member.identity)
             .filter(|text| !text.is_empty())
             .ok_or("a write frame's field identity is missing")?;
-        portable_fields.push((owner_identity.to_owned(), field_identity.to_owned()));
+        portable_fields.push((
+            std::sync::Arc::from(owner_identity),
+            std::sync::Arc::from(field_identity),
+        ));
         if step + 1 < fields.len() {
             tip = member.field_type.as_structural().or(member.inline_carrier);
         }

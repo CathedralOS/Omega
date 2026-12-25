@@ -560,7 +560,7 @@ pub fn matching_folded_constant_dependencies<'plan>(
     let Some(required_target) = &closure.target else {
         return Ok(Vec::new());
     };
-    if required_target != target {
+    if required_target.as_ref() != target {
         return Err(format!(
             "folded constant target closure is `{required_target}`, not `{target}`"
         ));
@@ -568,7 +568,7 @@ pub fn matching_folded_constant_dependencies<'plan>(
     if !closure
         .dependencies
         .iter()
-        .any(|dependency| dependency.target == target)
+        .any(|dependency| dependency.target.as_ref() == target)
     {
         return Ok(Vec::new());
     }
@@ -606,7 +606,7 @@ pub fn matching_folded_constant_dependencies<'plan>(
     for dependency in closure
         .dependencies
         .iter()
-        .filter(|dependency| dependency.target == target)
+        .filter(|dependency| dependency.target.as_ref() == target)
     {
         let requirement = module
             .identities
