@@ -1254,7 +1254,7 @@ machine index_entry(
                                             mutable seen: u64 = 0;
                                             let idx_status: u8 = match calls.length == 0u64 {
                                                 true -> |idx|::init_lazy_machine_index(semantic, machines, found.index, vm),
-                                                false -> |idx|::index_all_machines(semantic, machines, calls, @mutable seen, vm, 0u64)
+                                                false -> |idx|::init_lazy_machine_index_with_calls(semantic, machines, found.index, calls, @mutable seen, vm)
                                             };
                                             transition idx_status == INIT_OK {
                                                 false -> idx_status,

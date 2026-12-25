@@ -101,6 +101,7 @@ public data PathKey [copy] {
 }
 
 public data ArrayShape [copy] {
+    type_id: u64;
     element: u64;
     extent: u64;
 }
@@ -228,6 +229,7 @@ public data MachineParamSig [copy] {
     status: u8;
     scalar_count: u8;
     struct_count: u8;
+    sc0_is_u64: bool8;
     entry_block_slot: u32;
     sc0_id: u64;
     sc0_ty: |places|::ScalarTypeWire;
@@ -381,6 +383,8 @@ public const FAST_OP_CMP_BRANCH: u8 = 20u8;
 public const FAST_OP_INC_JUMP: u8 = 21u8;
 public const FAST_OP_BIN_U64_IMM_BIN: u8 = 22u8;
 public const FAST_OP_BIN_U64_STORE: u8 = 23u8;
+public const FAST_OP_ARRAY_PAIR_CMP_BRANCH: u8 = 24u8;
+public const FAST_OP_LIT_DIRECT_CALL: u8 = 25u8;
 
 public data FastOp [copy] {
     kind: u8;
@@ -507,6 +511,9 @@ public data OwnedProviderSlot [copy] {
 
 public data FieldMeta [copy] {
     owner_type: u64;
+    field_id: u64;
+    case_id: u64;
+    identity: u32;
     zero: |vals|::ScalarVal;
     shared_byte_type: u64;
     target_type: u64;
@@ -637,6 +644,56 @@ public machine opt_truncate<T [copy]>(
     transition @mutable slot.inner {
         OptionalBufferInner::Empty -> {},
         OptionalBufferInner::Live { buffer } -> |dyn|::truncate::<T>(@mutable buffer, new_len)
+    }
+}
+
+public machine opt_ensure_len_with_cap<T [copy]>(
+    slot: @mutable OptionalBuffer<T>,
+    min_length: u64,
+    initial_capacity: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition opt_is_live::<T>(@($slot)) {
+        true -> {
+            transition @mutable slot.inner {
+                OptionalBufferInner::Live { buffer } -> |dyn|::ensure_len_zeroed_in_place::<T>(@mutable buffer, min_length),
+                OptionalBufferInner::Empty -> false
+            }
+        },
+        false -> {
+            transition min_length == 0u64 {
+                true -> true,
+                false -> {
+                    let alloc_cap: u64 = match initial_capacity > min_length {
+                        true -> initial_capacity,
+                        false -> min_length
+                    };
+                    transition |dyn|::allocate::<T>(alloc_cap) {
+                        |dyn|::CreateOutcome::Failed -> false,
+                        |dyn|::CreateOutcome::Ok { buffer } -> {
+                            mutable live: |dyn|::DynamicBuffer<T> = move buffer;
+                            transition |dyn|::ensure_len_zeroed_in_place::<T>(@mutable live, min_length) {
+                                false -> {
+                                    |dyn|::release::<T>(move live);
+                                    false
+                                },
+                                true -> {
+                                    let old: OptionalBuffer<T> = swap_opt::<T>(
+                                        slot,
+                                        OptionalBuffer::<T> {
+                                            empty: [],
+                                            inner: OptionalBufferInner::<T>::Live { buffer: move live }
+                                        }
+                                    );
+                                    opt_release::<T>(move old);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -771,7 +828,6 @@ public machine opt_push_in_place<T [copy]>(
 }
 
 data EagerHeadBuffers [linear] {
-    field_ids: |dyn|::DynamicBuffer<u64>;
     frames: |dyn|::DynamicBuffer<CallFrame>;
 }
 
@@ -784,28 +840,16 @@ machine release_eager_head_buffers(
     part: EagerHeadBuffers
 )
     reaches |vmem|::OsPageMemory {
-    let { field_ids, frames } = move part;
+    let { frames } = move part;
     |dyn|::release::<CallFrame>(move frames);
-    |dyn|::release::<u64>(move field_ids);
 }
 
 machine allocate_eager_head_buffers(
 ) -> EagerHeadBuffersOutcome
     reaches |vmem|::OsPageMemory {
-    transition |dyn|::allocate::<u64>(0u64) {
+    transition |dyn|::allocate::<CallFrame>(0u64) {
         |dyn|::CreateOutcome::Failed -> EagerHeadBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as field_ids } -> {
-            transition |dyn|::allocate::<CallFrame>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move field_ids);
-                    EagerHeadBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as frames } ->
-                    EagerHeadBuffersOutcome::Ok {
-                        part: EagerHeadBuffers { field_ids: move field_ids, frames: move frames }
-                    }
-            }
-        }
+        |dyn|::CreateOutcome::Ok { buffer as frames } -> EagerHeadBuffersOutcome::Ok { part: EagerHeadBuffers { frames: move frames } }
     }
 }
 
@@ -919,9 +963,6 @@ public data InterpreterState [linear] {
     struct_row_slots: OptionalBuffer<u32>;
     struct_row_indexed_count: u64;
     field_meta: OptionalBuffer<FieldMeta>;
-    field_case_ids: OptionalBuffer<u64>;
-    field_ids: |dyn|::DynamicBuffer<u64>;
-    field_identities: OptionalBuffer<u32>;
     fields_resolved: bool8;
     field_map_count: u64;
     field_id_slots: OptionalBuffer<u32>;
@@ -931,7 +972,6 @@ public data InterpreterState [linear] {
     field_target_indexed_count: u64;
     field_target_index_dirty: bool8;
 
-    array_type_ids: OptionalBuffer<u64>;
     array_shapes: OptionalBuffer<ArrayShape>;
     array_map_count: u64;
     array_slots: OptionalBuffer<u32>;
@@ -1026,7 +1066,7 @@ public machine create_interpreter_state(
                     CreateStateOutcome::Failed
                 },
                 CellArenaBuffersOutcome::Ok { part as cell_arena_buffers } -> {
-                    let { field_ids, frames } = move eager_head;
+                    let { frames } = move eager_head;
                     let { cells, byte_fields, byte_arena } = move cell_arena_buffers;
                     CreateStateOutcome::Ok {
                         vm: InterpreterState {
@@ -1114,15 +1154,11 @@ public machine create_interpreter_state(
                             literal_entries: opt_empty::<LiteralPlaceEntry>(),
                             zero_shapes: opt_empty::<ZeroShape>(),
                             struct_row_slots: opt_empty::<u32>(),
-                            array_type_ids: opt_empty::<u64>(),
                             array_shapes: opt_empty::<ArrayShape>(),
                             array_slots: opt_empty::<u32>(),
                             field_id_slots: opt_empty::<u32>(),
                             field_target_slots: opt_empty::<u32>(),
                             field_meta: opt_empty::<FieldMeta>(),
-                            field_case_ids: opt_empty::<u64>(),
-                            field_ids: move field_ids,
-                            field_identities: opt_empty::<u32>(),
                             frames: move frames,
                             scalars: opt_empty::<ScalarSlot>(),
                             top_frame_dir: opt_empty::<FrameDirPair>(),
@@ -1236,15 +1272,11 @@ public machine release_interpreter_state(
         literal_entries,
         zero_shapes,
         struct_row_slots,
-        array_type_ids,
         array_shapes,
         array_slots,
         field_id_slots,
         field_target_slots,
         field_meta,
-        field_case_ids,
-        field_ids,
-        field_identities,
         frames,
         scalars,
         top_frame_dir,
@@ -1292,15 +1324,11 @@ public machine release_interpreter_state(
     opt_release::<FrameDirPair>(move top_frame_dir);
     opt_release::<ScalarSlot>(move scalars);
     |dyn|::release::<CallFrame>(move frames);
-    opt_release::<u32>(move field_identities);
-    |dyn|::release::<u64>(move field_ids);
-    opt_release::<u64>(move field_case_ids);
     opt_release::<FieldMeta>(move field_meta);
     opt_release::<u32>(move field_target_slots);
     opt_release::<u32>(move field_id_slots);
     opt_release::<u32>(move array_slots);
     opt_release::<ArrayShape>(move array_shapes);
-    opt_release::<u64>(move array_type_ids);
     opt_release::<u32>(move struct_row_slots);
     opt_release::<ZeroShape>(move zero_shapes);
     opt_release::<LiteralPlaceEntry>(move literal_entries);
@@ -1558,21 +1586,22 @@ public machine reset_run_buffers(
     vm.byte_field_mutation_epoch = 0u64;
     opt_clear::<ZeroShape>(@mutable vm.zero_shapes);
     opt_clear::<u32>(@mutable vm.struct_row_slots);
-    opt_clear::<u64>(@mutable vm.array_type_ids);
     opt_clear::<ArrayShape>(@mutable vm.array_shapes);
     opt_clear::<u32>(@mutable vm.array_slots);
     opt_clear::<u32>(@mutable vm.field_id_slots);
     opt_clear::<u32>(@mutable vm.field_target_slots);
     opt_clear::<FieldMeta>(@mutable vm.field_meta);
-    opt_clear::<u64>(@mutable vm.field_case_ids);
-    |dyn|::clear::<u64>(@mutable vm.field_ids);
-    opt_clear::<u32>(@mutable vm.field_identities);
     |dyn|::clear::<CallFrame>(@mutable vm.frames);
     opt_clear::<ScalarSlot>(@mutable vm.scalars);
-    opt_clear::<FrameDirPair>(@mutable vm.top_frame_dir);
+    match vm.next_frame_dir_epoch >= 4294901760u32 {
+        true -> {
+            opt_clear::<FrameDirPair>(@mutable vm.top_frame_dir);
+            vm.next_frame_dir_epoch = 0u32;
+        },
+        false -> {}
+    };
     opt_clear::<PlaceSlot>(@mutable vm.places);
     opt_clear::<PlaceQualificationSpans>(@mutable vm.place_quals);
-    vm.next_frame_dir_epoch = 0u32;
     |dyn|::clear::<LeafCell>(@mutable vm.cells);
     opt_clear::<u32>(@mutable vm.cell_slots);
     opt_clear::<RootAllSpans>(@mutable vm.root_bounds);
@@ -2140,7 +2169,7 @@ machine record_frame_dir_entry(
             };
             let ensured: bool8 = match needed <= cur_len {
                 true -> true,
-                false -> opt_ensure_len_zeroed_in_place::<FrameDirPair>(dir, grow_to)
+                false -> opt_ensure_len_with_cap::<FrameDirPair>(dir, grow_to, 1024u64)
             };
             transition ensured {
                 true -> set_frame_dir_entry_opt(dir, item_id, epoch, slot, is_place),
@@ -5498,7 +5527,7 @@ machine representation_path(
         _ -> {
             let path: PathKey = path_append(base, SEG_KIND_INDEX, position / cells);
             let shape: ArrayShape = match element == 0u64 {
-                true -> ArrayShape { element: 0u64, extent: 0u64 },
+                true -> ArrayShape { type_id: 0u64, element: 0u64, extent: 0u64 },
                 false -> lookup_array_shape(vm, element)
             };
             transition {
@@ -5641,17 +5670,15 @@ machine record_leaf_at(
 ) -> LayoutLeaf
     terminates by remaining {
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
-    let identities: @[u32] = opt_as_slice::<u32>(@vm.field_identities);
     transition {
-        remaining == 0u64 || index >= vm.field_map_count || index >= meta.length || index >= identities.length || record.len as u64 >= MAX_PATH_DEPTH ->
-            no_leaf(),
+        remaining == 0u64 || index >= vm.field_map_count || index >= meta.length || record.len as u64 >= MAX_PATH_DEPTH -> no_leaf(),
         _ -> {
             let width: u64 = meta[index].width;
             transition {
                 width == 0u64 -> no_leaf(),
                 offset >= width -> record_leaf_at(vm, record, index + 1u64, offset - width, remaining - 1u64),
                 _ -> {
-                    let path: PathKey = path_append(record, SEG_KIND_FIELD, identities[index] as u64);
+                    let path: PathKey = path_append(record, SEG_KIND_FIELD, meta[index].identity as u64);
                     let child: ScalarViewLayout = meta[index].layout;
                     transition {
                         child.record_bytes != 0u64 -> {
@@ -5812,14 +5839,14 @@ machine hash_field_target(
 }
 
 machine field_id_slot_insert_if_new_loop(
-    field_ids: @[u64],
+    meta: @[FieldMeta],
     slots: @mutable [u32],
     entry_index: u64,
     field_id: u64,
     slot_pos: u64,
     step: u64
 )
-    requires entry_index <= MAX_U32_ENTRY_INDEX && entry_index <= field_ids.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
+    requires entry_index <= MAX_U32_ENTRY_INDEX && entry_index <= meta.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
     terminates by slots.length - step {
     match step == slots.length {
         true -> {},
@@ -5831,12 +5858,12 @@ machine field_id_slot_insert_if_new_loop(
                 },
                 true -> {
                     let stored: u64 = encoded - 1u64;
-                    match stored < entry_index && field_ids[stored] == field_id {
+                    match stored < entry_index && meta[stored].field_id == field_id {
                         true -> {},
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
                             transition next_pos < slots.length {
-                                true -> field_id_slot_insert_if_new_loop(field_ids, slots, entry_index, field_id, next_pos, step + 1u64),
+                                true -> field_id_slot_insert_if_new_loop(meta, slots, entry_index, field_id, next_pos, step + 1u64),
                                 false -> {}
                             }
                         }
@@ -5848,22 +5875,49 @@ machine field_id_slot_insert_if_new_loop(
 }
 
 machine field_id_slots_fill_loop(
-    field_ids: @[u64],
+    meta: @[FieldMeta],
     slots: @mutable [u32],
     index: u64,
     count: u64
 )
-    requires index <= count && count <= field_ids.length
+    requires index <= count && count <= meta.length
     terminates by count - index {
     match index == count {
         true -> {},
         false -> {
-            let fid: u64 = field_ids[index];
+            let fid: u64 = meta[index].field_id;
             match index <= MAX_U32_ENTRY_INDEX && slots.length > 0u64 && is_power_of_two(slots.length) {
-                true -> field_id_slot_insert_if_new_loop(field_ids, slots, index, fid, hash_u64_masked(fid, slots.length - 1u64), 0u64),
+                true -> field_id_slot_insert_if_new_loop(meta, slots, index, fid, hash_u64_masked(fid, slots.length - 1u64), 0u64),
                 false -> {}
             };
-            field_id_slots_fill_loop(field_ids, slots, index + 1u64, count)
+            field_id_slots_fill_loop(meta, slots, index + 1u64, count)
+        }
+    }
+}
+
+machine fill_field_id_slots_opt(
+    meta_opt: @OptionalBuffer<FieldMeta>,
+    slots_opt: @mutable OptionalBuffer<u32>,
+    count: u64
+) -> bool8
+    reaches none {
+    transition @meta_opt.inner {
+        OptionalBufferInner::Empty -> false,
+        OptionalBufferInner::Live { buffer as mb } -> {
+            let meta: @[FieldMeta] = |dyn|::as_slice::<FieldMeta>(mb);
+            transition @mutable slots_opt.inner {
+                OptionalBufferInner::Empty -> false,
+                OptionalBufferInner::Live { buffer } -> {
+                    let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
+                    transition count <= meta.length {
+                        false -> false,
+                        true -> {
+                            field_id_slots_fill_loop(meta, slots, 0u64, count);
+                            true
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -5878,36 +5932,22 @@ machine rebuild_field_id_slots(
             vm.field_id_indexed_count = 0u64;
             vm.field_id_index_dirty = true;
         },
-        true -> {
-            let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
-            transition @mutable vm.field_id_slots.inner {
-                OptionalBufferInner::Empty -> {
+        true ->
+            match fill_field_id_slots_opt(@vm.field_meta, @mutable vm.field_id_slots, count) {
+                true -> {
+                    vm.field_id_indexed_count = count;
+                    vm.field_id_index_dirty = false;
+                },
+                false -> {
                     vm.field_id_indexed_count = 0u64;
                     vm.field_id_index_dirty = true;
-                },
-                OptionalBufferInner::Live { buffer } -> {
-                    let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
-                    transition count <= field_ids.length {
-                        false -> {
-                            vm.field_id_indexed_count = 0u64;
-                            vm.field_id_index_dirty = true;
-                        },
-                        true -> {
-                            field_id_slots_fill_loop(field_ids, slots, 0u64, count);
-                            vm.field_id_indexed_count = count;
-                            vm.field_id_index_dirty = false;
-                        }
-                    }
                 }
             }
-        }
     }
 }
 
 machine field_target_slot_insert_if_new_loop(
     meta: @[FieldMeta],
-    case_ids: @[u64],
-    identities: @[u32],
     slots: @mutable [u32],
     entry_index: u64,
     owner_type_id: u64,
@@ -5916,13 +5956,7 @@ machine field_target_slot_insert_if_new_loop(
     slot_pos: u64,
     step: u64
 )
-    requires entry_index <= MAX_U32_ENTRY_INDEX
-        && entry_index <= meta.length
-        && entry_index <= case_ids.length
-        && entry_index <= identities.length
-        && slots.length > 0u64
-        && slot_pos < slots.length
-        && step <= slots.length
+    requires entry_index <= MAX_U32_ENTRY_INDEX && entry_index <= meta.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
     terminates by slots.length - step {
     match step == slots.length {
         true -> {},
@@ -5934,24 +5968,12 @@ machine field_target_slot_insert_if_new_loop(
                 },
                 true -> {
                     let stored: u64 = encoded - 1u64;
-                    match stored < entry_index && meta[stored].owner_type == owner_type_id && case_ids[stored] == case_id && identities[stored] == identity {
+                    match stored < entry_index && meta[stored].owner_type == owner_type_id && meta[stored].case_id == case_id && meta[stored].identity == identity {
                         true -> {},
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
                             transition next_pos < slots.length {
-                                true ->
-                                    field_target_slot_insert_if_new_loop(
-                                        meta,
-                                        case_ids,
-                                        identities,
-                                        slots,
-                                        entry_index,
-                                        owner_type_id,
-                                        case_id,
-                                        identity,
-                                        next_pos,
-                                        step + 1u64
-                                    ),
+                                true -> field_target_slot_insert_if_new_loop(meta, slots, entry_index, owner_type_id, case_id, identity, next_pos, step + 1u64),
                                 false -> {}
                             }
                         }
@@ -5964,26 +5986,22 @@ machine field_target_slot_insert_if_new_loop(
 
 machine field_target_slots_fill_loop(
     meta: @[FieldMeta],
-    case_ids: @[u64],
-    identities: @[u32],
     slots: @mutable [u32],
     index: u64,
     count: u64
 )
-    requires index <= count && count <= meta.length && count <= case_ids.length && count <= identities.length
+    requires index <= count && count <= meta.length
     terminates by count - index {
     match index == count {
         true -> {},
         false -> {
             let owner: u64 = meta[index].owner_type;
-            let case_id: u64 = case_ids[index];
-            let ident: u32 = identities[index];
+            let case_id: u64 = meta[index].case_id;
+            let ident: u32 = meta[index].identity;
             match index <= MAX_U32_ENTRY_INDEX && slots.length > 0u64 && is_power_of_two(slots.length) {
                 true ->
                     field_target_slot_insert_if_new_loop(
                         meta,
-                        case_ids,
-                        identities,
                         slots,
                         index,
                         owner,
@@ -5994,7 +6012,34 @@ machine field_target_slots_fill_loop(
                     ),
                 false -> {}
             };
-            field_target_slots_fill_loop(meta, case_ids, identities, slots, index + 1u64, count)
+            field_target_slots_fill_loop(meta, slots, index + 1u64, count)
+        }
+    }
+}
+
+machine fill_field_target_slots_opt(
+    meta_opt: @OptionalBuffer<FieldMeta>,
+    slots_opt: @mutable OptionalBuffer<u32>,
+    count: u64
+) -> bool8
+    reaches none {
+    transition @meta_opt.inner {
+        OptionalBufferInner::Empty -> false,
+        OptionalBufferInner::Live { buffer as mb } -> {
+            let meta: @[FieldMeta] = |dyn|::as_slice::<FieldMeta>(mb);
+            transition @mutable slots_opt.inner {
+                OptionalBufferInner::Empty -> false,
+                OptionalBufferInner::Live { buffer } -> {
+                    let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
+                    transition count <= meta.length {
+                        false -> false,
+                        true -> {
+                            field_target_slots_fill_loop(meta, slots, 0u64, count);
+                            true
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -6015,66 +6060,50 @@ public machine rebuild_field_target_slots(
                     vm.field_target_indexed_count = 0u64;
                     vm.field_target_index_dirty = true;
                 },
-                true -> {
-                    transition @vm.field_identities.inner {
-                        OptionalBufferInner::Empty -> {
+                true ->
+                    match fill_field_target_slots_opt(@vm.field_meta, @mutable vm.field_target_slots, count) {
+                        true -> {
+                            vm.field_target_indexed_count = count;
+                            vm.field_target_index_dirty = false;
+                        },
+                        false -> {
                             vm.field_target_indexed_count = 0u64;
                             vm.field_target_index_dirty = true;
-                        },
-                        OptionalBufferInner::Live { buffer as ib } -> {
-                            let identities: @[u32] = |dyn|::as_slice::<u32>(ib);
-                            let ok_fill: bool8 = fill_field_target_slots_opt(
-                                @vm.field_case_ids,
-                                @vm.field_meta,
-                                identities,
-                                @mutable vm.field_target_slots,
-                                count
-                            );
-                            match ok_fill {
-                                true -> {
-                                    vm.field_target_indexed_count = count;
-                                    vm.field_target_index_dirty = false;
-                                },
-                                false -> {
-                                    vm.field_target_indexed_count = 0u64;
-                                    vm.field_target_index_dirty = true;
-                                }
-                            }
                         }
                     }
-                }
             }
         }
     }
 }
 
-machine fill_field_target_slots_opt(
-    case_ids_opt: @OptionalBuffer<u64>,
+machine insert_field_id_slot_opt(
     meta_opt: @OptionalBuffer<FieldMeta>,
-    identities: @[u32],
     slots_opt: @mutable OptionalBuffer<u32>,
-    count: u64
+    entry_index: u64,
+    field_id: u64
 ) -> bool8
-    reaches none {
-    transition @case_ids_opt.inner {
+    reaches none
+    requires entry_index <= MAX_U32_ENTRY_INDEX {
+    transition @meta_opt.inner {
         OptionalBufferInner::Empty -> false,
-        OptionalBufferInner::Live { buffer as cb } -> {
-            let case_ids: @[u64] = |dyn|::as_slice::<u64>(cb);
-            transition @meta_opt.inner {
+        OptionalBufferInner::Live { buffer as mb } -> {
+            let meta_ro: @[FieldMeta] = |dyn|::as_slice::<FieldMeta>(mb);
+            transition @mutable slots_opt.inner {
                 OptionalBufferInner::Empty -> false,
-                OptionalBufferInner::Live { buffer as mb } -> {
-                    let meta: @[FieldMeta] = |dyn|::as_slice::<FieldMeta>(mb);
-                    transition @mutable slots_opt.inner {
-                        OptionalBufferInner::Empty -> false,
-                        OptionalBufferInner::Live { buffer } -> {
-                            let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
-                            transition count <= meta.length && count <= case_ids.length && count <= identities.length {
-                                false -> false,
-                                true -> {
-                                    field_target_slots_fill_loop(meta, case_ids, identities, slots, 0u64, count);
-                                    true
-                                }
-                            }
+                OptionalBufferInner::Live { buffer } -> {
+                    let slots_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
+                    transition entry_index <= meta_ro.length && slots_mut.length > 0u64 && is_power_of_two(slots_mut.length) {
+                        false -> false,
+                        true -> {
+                            field_id_slot_insert_if_new_loop(
+                                meta_ro,
+                                slots_mut,
+                                entry_index,
+                                field_id,
+                                hash_u64_masked(field_id, slots_mut.length - 1u64),
+                                0u64
+                            );
+                            true
                         }
                     }
                 }
@@ -6093,16 +6122,41 @@ public machine try_insert_field_id_slot(
     requires entry_index <= MAX_U32_ENTRY_INDEX {
     transition !vm.field_id_index_dirty && vm.field_id_indexed_count == entry_index && hash_slots_ready(@vm.field_id_slots, next_count) {
         false -> false,
-        true -> {
-            let ids_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
-            transition @mutable vm.field_id_slots.inner {
+        true -> insert_field_id_slot_opt(@vm.field_meta, @mutable vm.field_id_slots, entry_index, field_id)
+    }
+}
+
+machine insert_field_target_slot_opt(
+    meta_opt: @OptionalBuffer<FieldMeta>,
+    slots_opt: @mutable OptionalBuffer<u32>,
+    entry_index: u64,
+    owner_type_id: u64,
+    identity: u32
+) -> bool8
+    reaches none
+    requires entry_index <= MAX_U32_ENTRY_INDEX {
+    transition @meta_opt.inner {
+        OptionalBufferInner::Empty -> false,
+        OptionalBufferInner::Live { buffer as mb } -> {
+            let meta_ro: @[FieldMeta] = |dyn|::as_slice::<FieldMeta>(mb);
+            transition @mutable slots_opt.inner {
                 OptionalBufferInner::Empty -> false,
                 OptionalBufferInner::Live { buffer } -> {
                     let slots_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
-                    transition entry_index <= ids_ro.length && slots_mut.length > 0u64 && is_power_of_two(slots_mut.length) {
+                    transition entry_index < meta_ro.length && slots_mut.length > 0u64 && is_power_of_two(slots_mut.length) {
                         false -> false,
                         true -> {
-                            field_id_slot_insert_if_new_loop(ids_ro, slots_mut, entry_index, field_id, hash_u64_masked(field_id, slots_mut.length - 1u64), 0u64);
+                            let case_id: u64 = meta_ro[entry_index].case_id;
+                            field_target_slot_insert_if_new_loop(
+                                meta_ro,
+                                slots_mut,
+                                entry_index,
+                                owner_type_id,
+                                case_id,
+                                identity,
+                                hash_field_target(owner_type_id, case_id, identity, slots_mut.length - 1u64),
+                                0u64
+                            );
                             true
                         }
                     }
@@ -6123,74 +6177,7 @@ machine try_insert_field_target_slot(
     requires entry_index <= MAX_U32_ENTRY_INDEX {
     transition !vm.field_target_index_dirty && vm.field_target_indexed_count == entry_index && hash_slots_ready(@vm.field_target_slots, next_count) {
         false -> false,
-        true -> {
-            transition @vm.field_identities.inner {
-                OptionalBufferInner::Empty -> false,
-                OptionalBufferInner::Live { buffer as ib } -> {
-                    let idents_ro: @[u32] = |dyn|::as_slice::<u32>(ib);
-                    insert_field_target_slot_opt(
-                        @vm.field_case_ids,
-                        @vm.field_meta,
-                        idents_ro,
-                        @mutable vm.field_target_slots,
-                        entry_index,
-                        owner_type_id,
-                        identity
-                    )
-                }
-            }
-        }
-    }
-}
-
-machine insert_field_target_slot_opt(
-    case_ids_opt: @OptionalBuffer<u64>,
-    meta_opt: @OptionalBuffer<FieldMeta>,
-    idents_ro: @[u32],
-    slots_opt: @mutable OptionalBuffer<u32>,
-    entry_index: u64,
-    owner_type_id: u64,
-    identity: u32
-) -> bool8
-    reaches none
-    requires entry_index <= MAX_U32_ENTRY_INDEX {
-    transition @case_ids_opt.inner {
-        OptionalBufferInner::Empty -> false,
-        OptionalBufferInner::Live { buffer as cb } -> {
-            let cases_ro: @[u64] = |dyn|::as_slice::<u64>(cb);
-            transition @meta_opt.inner {
-                OptionalBufferInner::Empty -> false,
-                OptionalBufferInner::Live { buffer as mb } -> {
-                    let meta_ro: @[FieldMeta] = |dyn|::as_slice::<FieldMeta>(mb);
-                    transition @mutable slots_opt.inner {
-                        OptionalBufferInner::Empty -> false,
-                        OptionalBufferInner::Live { buffer } -> {
-                            let slots_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
-                            transition entry_index < cases_ro.length && entry_index <= meta_ro.length && entry_index <= idents_ro.length && slots_mut.length > 0u64
-                                    && is_power_of_two(slots_mut.length) {
-                                false -> false,
-                                true -> {
-                                    let case_id: u64 = cases_ro[entry_index];
-                                    field_target_slot_insert_if_new_loop(
-                                        meta_ro,
-                                        cases_ro,
-                                        idents_ro,
-                                        slots_mut,
-                                        entry_index,
-                                        owner_type_id,
-                                        case_id,
-                                        identity,
-                                        hash_field_target(owner_type_id, case_id, identity, slots_mut.length - 1u64),
-                                        0u64
-                                    );
-                                    true
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        true -> insert_field_target_slot_opt(@vm.field_meta, @mutable vm.field_target_slots, entry_index, owner_type_id, identity)
     }
 }
 
@@ -6201,14 +6188,7 @@ public machine ensure_field_map_capacity(
     reaches |vmem|::OsPageMemory {
     transition needed <= MAX_U32_ENTRY_INDEX {
         false -> false,
-        true ->
-            opt_ensure_len_zeroed_in_place::<FieldMeta>(@mutable vm.field_meta, needed) && opt_ensure_len_zeroed_in_place::<u64>(
-                @mutable vm.field_case_ids,
-                needed
-            ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_ids, needed) && opt_ensure_len_zeroed_in_place::<u32>(
-                @mutable vm.field_identities,
-                needed
-            )
+        true -> opt_ensure_len_with_cap::<FieldMeta>(@mutable vm.field_meta, needed, 256u64)
     }
 }
 
@@ -6225,16 +6205,14 @@ public machine append_field_map_bulk(
 ) -> bool8
     reaches none {
     let cnt: u64 = vm.field_map_count;
-    let ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_ids);
-    transition cnt < MAX_U32_ENTRY_INDEX && cnt < ids_mut.length && opt_set_at::<u32>(@mutable vm.field_identities, cnt, identity) && opt_set_at::<u64>(
-            @mutable vm.field_case_ids,
-            cnt,
-            case_id
-        ) && opt_set_at::<FieldMeta>(
+    transition cnt < MAX_U32_ENTRY_INDEX && opt_set_at::<FieldMeta>(
             @mutable vm.field_meta,
             cnt,
             FieldMeta {
                 owner_type: owner_type_id,
+                field_id: field_id,
+                case_id: case_id,
+                identity: identity,
                 zero: zero,
                 shared_byte_type: shared_byte_type,
                 target_type: target_type,
@@ -6244,7 +6222,6 @@ public machine append_field_map_bulk(
         ) {
         false -> false,
         true -> {
-            ids_mut[cnt] = field_id;
             vm.field_map_count = cnt + 1u64;
             vm.field_id_index_dirty = true;
             vm.field_target_index_dirty = true;
@@ -6281,21 +6258,17 @@ public machine register_field_map(
         false -> false,
         true -> {
             let next_count: u64 = count + 1u64;
-            transition opt_ensure_len_zeroed_in_place::<FieldMeta>(@mutable vm.field_meta, next_count) && opt_ensure_len_zeroed_in_place::<u64>(
-                    @mutable vm.field_case_ids,
-                    next_count
-                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_ids, next_count) && opt_ensure_len_zeroed_in_place::<u32>(
-                    @mutable vm.field_identities,
-                    next_count
-                ) {
+            transition opt_ensure_len_with_cap::<FieldMeta>(@mutable vm.field_meta, next_count, 256u64) {
                 false -> false,
                 true -> {
-                    let ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_ids);
-                    transition count < ids_mut.length && opt_set_at::<u32>(@mutable vm.field_identities, count, identity) && opt_set_at::<FieldMeta>(
+                    transition opt_set_at::<FieldMeta>(
                             @mutable vm.field_meta,
                             count,
                             FieldMeta {
                                 owner_type: owner_type_id,
+                                field_id: field_id,
+                                case_id: 0u64,
+                                identity: identity,
                                 zero: |vals|::zero_val(),
                                 shared_byte_type: 0u64,
                                 target_type: target_type,
@@ -6305,7 +6278,6 @@ public machine register_field_map(
                         ) {
                         false -> false,
                         true -> {
-                            ids_mut[count] = field_id;
                             vm.field_map_count = next_count;
                             match next_count > SMALL_INDEX_THRESHOLD {
                                 true -> {
@@ -6334,15 +6306,14 @@ public machine register_field_map(
 }
 
 machine field_id_probe_loop(
-    field_ids: @[u64],
-    identities: @[u32],
+    meta: @[FieldMeta],
     slots: @[u32],
     field_id: u64,
     count: u64,
     slot_pos: u64,
     step: u64
 ) -> u64
-    requires count <= field_ids.length && count <= identities.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
+    requires count <= meta.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
     terminates by slots.length - step {
     match step == slots.length {
         true -> field_id,
@@ -6352,12 +6323,12 @@ machine field_id_probe_loop(
                 false -> field_id,
                 true -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && field_ids[candidate] == field_id {
-                        true -> identities[candidate] as u64,
+                    match candidate < count && meta[candidate].field_id == field_id {
+                        true -> meta[candidate].identity as u64,
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
                             transition next_pos < slots.length {
-                                true -> field_id_probe_loop(field_ids, identities, slots, field_id, count, next_pos, step + 1u64),
+                                true -> field_id_probe_loop(meta, slots, field_id, count, next_pos, step + 1u64),
                                 false -> field_id
                             }
                         }
@@ -6369,20 +6340,19 @@ machine field_id_probe_loop(
 }
 
 machine resolve_field_identity_loop(
-    field_ids: @[u64],
-    identities: @[u32],
+    meta: @[FieldMeta],
     field_id: u64,
     index: u64,
     count: u64
 ) -> u64
-    requires index <= count && count <= field_ids.length && count <= identities.length
+    requires index <= count && count <= meta.length
     terminates by count - index {
     transition index >= count {
         true -> field_id,
         false ->
-            match field_ids[index] == field_id {
-                true -> identities[index] as u64,
-                false -> resolve_field_identity_loop(field_ids, identities, field_id, index + 1u64, count)
+            match meta[index].field_id == field_id {
+                true -> meta[index].identity as u64,
+                false -> resolve_field_identity_loop(meta, field_id, index + 1u64, count)
             }
     }
 }
@@ -6392,24 +6362,21 @@ public machine resolve_field_identity(
     field_id: u64
 ) -> u64 {
     let count: u64 = vm.field_map_count;
-    let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
-    let identities: @[u32] = opt_as_slice::<u32>(@vm.field_identities);
+    let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
     let slots: @[u32] = opt_as_slice::<u32>(@vm.field_id_slots);
-    transition count <= field_ids.length && count <= identities.length {
+    transition count <= meta.length {
         false -> field_id,
         true ->
             match count > SMALL_INDEX_THRESHOLD && !vm.field_id_index_dirty && vm.field_id_indexed_count == count && slots.length >= MIN_HASH_SLOTS
                     && is_power_of_two(slots.length) {
-                true -> field_id_probe_loop(field_ids, identities, slots, field_id, count, hash_u64_masked(field_id, slots.length - 1u64), 0u64),
-                false -> resolve_field_identity_loop(field_ids, identities, field_id, 0u64, count)
+                true -> field_id_probe_loop(meta, slots, field_id, count, hash_u64_masked(field_id, slots.length - 1u64), 0u64),
+                false -> resolve_field_identity_loop(meta, field_id, 0u64, count)
             }
     }
 }
 
 machine field_target_probe_loop(
     meta: @[FieldMeta],
-    case_ids: @[u64],
-    identities: @[u32],
     slots: @[u32],
     owner_type_id: u64,
     case_id: u64,
@@ -6418,12 +6385,7 @@ machine field_target_probe_loop(
     slot_pos: u64,
     step: u64
 ) -> u64
-    requires count <= meta.length
-        && count <= case_ids.length
-        && count <= identities.length
-        && slots.length > 0u64
-        && slot_pos < slots.length
-        && step <= slots.length
+    requires count <= meta.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
     terminates by slots.length - step {
     match step == slots.length {
         true -> 0u64,
@@ -6433,13 +6395,12 @@ machine field_target_probe_loop(
                 false -> 0u64,
                 true -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && meta[candidate].owner_type == owner_type_id && case_ids[candidate] == case_id && identities[candidate] == identity {
+                    match candidate < count && meta[candidate].owner_type == owner_type_id && meta[candidate].case_id == case_id && meta[candidate].identity == identity {
                         true -> meta[candidate].target_type,
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
                             transition next_pos < slots.length {
-                                true ->
-                                    field_target_probe_loop(meta, case_ids, identities, slots, owner_type_id, case_id, identity, count, next_pos, step + 1u64),
+                                true -> field_target_probe_loop(meta, slots, owner_type_id, case_id, identity, count, next_pos, step + 1u64),
                                 false -> 0u64
                             }
                         }
@@ -6452,22 +6413,20 @@ machine field_target_probe_loop(
 
 machine lookup_field_target_loop(
     meta: @[FieldMeta],
-    case_ids: @[u64],
-    identities: @[u32],
     owner_type_id: u64,
     case_id: u64,
     identity: u32,
     index: u64,
     count: u64
 ) -> u64
-    requires index <= count && count <= meta.length && count <= case_ids.length && count <= identities.length
+    requires index <= count && count <= meta.length
     terminates by count - index {
     transition index >= count {
         true -> 0u64,
         false ->
-            match meta[index].owner_type == owner_type_id && case_ids[index] == case_id && identities[index] == identity {
+            match meta[index].owner_type == owner_type_id && meta[index].case_id == case_id && meta[index].identity == identity {
                 true -> meta[index].target_type,
-                false -> lookup_field_target_loop(meta, case_ids, identities, owner_type_id, case_id, identity, index + 1u64, count)
+                false -> lookup_field_target_loop(meta, owner_type_id, case_id, identity, index + 1u64, count)
             }
     }
 }
@@ -6521,22 +6480,18 @@ machine field_target(
 ) -> u64 {
     let count: u64 = vm.field_map_count;
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
-    let case_ids: @[u64] = opt_as_slice::<u64>(@vm.field_case_ids);
-    let identities: @[u32] = opt_as_slice::<u32>(@vm.field_identities);
     let slots: @[u32] = opt_as_slice::<u32>(@vm.field_target_slots);
-    transition count <= meta.length && count <= case_ids.length && count <= identities.length {
+    transition count <= meta.length {
         false -> 0u64,
         true ->
             match require_unique {
-                true -> unique_target(meta, case_ids, identities, owner_type_id, case_id, identity, count, 0),
+                true -> unique_target(meta, owner_type_id, case_id, identity, count, 0),
                 false ->
                     match count > SMALL_INDEX_THRESHOLD && !vm.field_target_index_dirty && vm.field_target_indexed_count == count && slots.length >= MIN_HASH_SLOTS
                             && is_power_of_two(slots.length) {
                         true ->
                             field_target_probe_loop(
                                 meta,
-                                case_ids,
-                                identities,
                                 slots,
                                 owner_type_id,
                                 case_id,
@@ -6548,7 +6503,7 @@ machine field_target(
                         false -> {
                             let range: FieldRange = field_scan_range(vm, owner_type_id);
                             transition range.end <= count {
-                                true -> lookup_field_target_loop(meta, case_ids, identities, owner_type_id, case_id, identity, range.start, range.end),
+                                true -> lookup_field_target_loop(meta, owner_type_id, case_id, identity, range.start, range.end),
                                 false -> 0u64
                             }
                         }
@@ -6559,34 +6514,32 @@ machine field_target(
 
 machine unique_target(
     meta: @[FieldMeta],
-    case_ids: @[u64],
-    identities: @[u32],
     owner_type_id: u64,
     case_id: u64,
     identity: u32,
     remaining: u64,
     selected: u64
 ) -> u64
-    requires remaining <= meta.length && remaining <= case_ids.length && remaining <= identities.length
+    requires remaining <= meta.length
     terminates by remaining {
     transition {
         remaining == 0 -> selected,
-        meta[remaining - 1].owner_type != owner_type_id || case_ids[remaining - 1] != case_id || identities[remaining - 1] != identity ->
-            unique_target(meta, case_ids, identities, owner_type_id, case_id, identity, remaining - 1, selected),
+        meta[remaining - 1].owner_type != owner_type_id || meta[remaining - 1].case_id != case_id || meta[remaining - 1].identity != identity ->
+            unique_target(meta, owner_type_id, case_id, identity, remaining - 1, selected),
         selected != 0 || meta[remaining - 1].target_type == 0 -> 0,
-        _ -> unique_target(meta, case_ids, identities, owner_type_id, case_id, identity, remaining - 1, meta[remaining - 1].target_type)
+        _ -> unique_target(meta, owner_type_id, case_id, identity, remaining - 1, meta[remaining - 1].target_type)
     }
 }
 
 machine array_slot_insert_if_new_loop(
-    type_ids: @[u64],
+    shapes: @[ArrayShape],
     slots: @mutable [u32],
     entry_index: u64,
     type_id: u64,
     slot_pos: u64,
     step: u64
 )
-    requires entry_index <= MAX_U32_ENTRY_INDEX && entry_index <= type_ids.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
+    requires entry_index <= MAX_U32_ENTRY_INDEX && entry_index <= shapes.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
     terminates by slots.length - step {
     match step == slots.length {
         true -> {},
@@ -6598,12 +6551,12 @@ machine array_slot_insert_if_new_loop(
                 },
                 true -> {
                     let stored: u64 = encoded - 1u64;
-                    match stored < entry_index && type_ids[stored] == type_id {
+                    match stored < entry_index && shapes[stored].type_id == type_id {
                         true -> {},
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
                             transition next_pos < slots.length {
-                                true -> array_slot_insert_if_new_loop(type_ids, slots, entry_index, type_id, next_pos, step + 1u64),
+                                true -> array_slot_insert_if_new_loop(shapes, slots, entry_index, type_id, next_pos, step + 1u64),
                                 false -> {}
                             }
                         }
@@ -6615,22 +6568,49 @@ machine array_slot_insert_if_new_loop(
 }
 
 machine array_slots_fill_loop(
-    type_ids: @[u64],
+    shapes: @[ArrayShape],
     slots: @mutable [u32],
     index: u64,
     count: u64
 )
-    requires index <= count && count <= type_ids.length
+    requires index <= count && count <= shapes.length
     terminates by count - index {
     match index == count {
         true -> {},
         false -> {
-            let tid: u64 = type_ids[index];
+            let tid: u64 = shapes[index].type_id;
             match index <= MAX_U32_ENTRY_INDEX && slots.length > 0u64 && is_power_of_two(slots.length) {
-                true -> array_slot_insert_if_new_loop(type_ids, slots, index, tid, hash_u64_masked(tid, slots.length - 1u64), 0u64),
+                true -> array_slot_insert_if_new_loop(shapes, slots, index, tid, hash_u64_masked(tid, slots.length - 1u64), 0u64),
                 false -> {}
             };
-            array_slots_fill_loop(type_ids, slots, index + 1u64, count)
+            array_slots_fill_loop(shapes, slots, index + 1u64, count)
+        }
+    }
+}
+
+machine fill_array_slots_opt(
+    shapes_opt: @OptionalBuffer<ArrayShape>,
+    slots_opt: @mutable OptionalBuffer<u32>,
+    count: u64
+) -> bool8
+    reaches none {
+    transition @shapes_opt.inner {
+        OptionalBufferInner::Empty -> false,
+        OptionalBufferInner::Live { buffer as sb } -> {
+            let shapes: @[ArrayShape] = |dyn|::as_slice::<ArrayShape>(sb);
+            transition @mutable slots_opt.inner {
+                OptionalBufferInner::Empty -> false,
+                OptionalBufferInner::Live { buffer } -> {
+                    let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
+                    transition count <= shapes.length {
+                        false -> false,
+                        true -> {
+                            array_slots_fill_loop(shapes, slots, 0u64, count);
+                            true
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -6645,32 +6625,41 @@ machine rebuild_array_slots(
             vm.array_indexed_count = 0u64;
             vm.array_index_dirty = true;
         },
-        true -> {
-            transition @vm.array_type_ids.inner {
-                OptionalBufferInner::Empty -> {
+        true ->
+            match fill_array_slots_opt(@vm.array_shapes, @mutable vm.array_slots, count) {
+                true -> {
+                    vm.array_indexed_count = count;
+                    vm.array_index_dirty = false;
+                },
+                false -> {
                     vm.array_indexed_count = 0u64;
                     vm.array_index_dirty = true;
-                },
-                OptionalBufferInner::Live { buffer as ab } -> {
-                    let type_ids: @[u64] = |dyn|::as_slice::<u64>(ab);
-                    transition @mutable vm.array_slots.inner {
-                        OptionalBufferInner::Empty -> {
-                            vm.array_indexed_count = 0u64;
-                            vm.array_index_dirty = true;
-                        },
-                        OptionalBufferInner::Live { buffer } -> {
-                            let slots: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
-                            transition count <= type_ids.length {
-                                false -> {
-                                    vm.array_indexed_count = 0u64;
-                                    vm.array_index_dirty = true;
-                                },
-                                true -> {
-                                    array_slots_fill_loop(type_ids, slots, 0u64, count);
-                                    vm.array_indexed_count = count;
-                                    vm.array_index_dirty = false;
-                                }
-                            }
+                }
+            }
+    }
+}
+
+machine insert_array_slot_opt(
+    shapes_opt: @OptionalBuffer<ArrayShape>,
+    slots_opt: @mutable OptionalBuffer<u32>,
+    entry_index: u64,
+    type_id: u64
+) -> bool8
+    reaches none
+    requires entry_index <= MAX_U32_ENTRY_INDEX {
+    transition @shapes_opt.inner {
+        OptionalBufferInner::Empty -> false,
+        OptionalBufferInner::Live { buffer as sb } -> {
+            let shapes_ro: @[ArrayShape] = |dyn|::as_slice::<ArrayShape>(sb);
+            transition @mutable slots_opt.inner {
+                OptionalBufferInner::Empty -> false,
+                OptionalBufferInner::Live { buffer } -> {
+                    let slots_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
+                    transition entry_index <= shapes_ro.length && slots_mut.length > 0u64 && is_power_of_two(slots_mut.length) {
+                        false -> false,
+                        true -> {
+                            array_slot_insert_if_new_loop(shapes_ro, slots_mut, entry_index, type_id, hash_u64_masked(type_id, slots_mut.length - 1u64), 0u64);
+                            true
                         }
                     }
                 }
@@ -6689,34 +6678,7 @@ public machine try_insert_array_slot(
     requires entry_index <= MAX_U32_ENTRY_INDEX {
     transition !vm.array_index_dirty && vm.array_indexed_count == entry_index && hash_slots_ready(@vm.array_slots, next_count) {
         false -> false,
-        true -> {
-            transition @vm.array_type_ids.inner {
-                OptionalBufferInner::Empty -> false,
-                OptionalBufferInner::Live { buffer as ab } -> {
-                    let type_ids_ro: @[u64] = |dyn|::as_slice::<u64>(ab);
-                    transition @mutable vm.array_slots.inner {
-                        OptionalBufferInner::Empty -> false,
-                        OptionalBufferInner::Live { buffer } -> {
-                            let slots_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable buffer);
-                            transition entry_index <= type_ids_ro.length && slots_mut.length > 0u64 && is_power_of_two(slots_mut.length) {
-                                false -> false,
-                                true -> {
-                                    array_slot_insert_if_new_loop(
-                                        type_ids_ro,
-                                        slots_mut,
-                                        entry_index,
-                                        type_id,
-                                        hash_u64_masked(type_id, slots_mut.length - 1u64),
-                                        0u64
-                                    );
-                                    true
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        true -> insert_array_slot_opt(@vm.array_shapes, @mutable vm.array_slots, entry_index, type_id)
     }
 }
 
@@ -6732,17 +6694,10 @@ public machine register_array_shape(
         false -> false,
         true -> {
             let next_count: u64 = count + 1u64;
-            transition opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.array_type_ids, next_count) && opt_ensure_len_zeroed_in_place::<ArrayShape>(
-                    @mutable vm.array_shapes,
-                    next_count
-                ) {
+            transition opt_ensure_len_with_cap::<ArrayShape>(@mutable vm.array_shapes, next_count, 64u64) {
                 false -> false,
                 true -> {
-                    transition opt_set_at::<u64>(@mutable vm.array_type_ids, count, type_id) && opt_set_at::<ArrayShape>(
-                            @mutable vm.array_shapes,
-                            count,
-                            ArrayShape { element: element, extent: extent }
-                        ) {
+                    transition opt_set_at::<ArrayShape>(@mutable vm.array_shapes, count, ArrayShape { type_id: type_id, element: element, extent: extent }) {
                         false -> false,
                         true -> {
                             vm.array_map_count = next_count;
@@ -6767,7 +6722,6 @@ public machine register_array_shape(
 }
 
 machine array_probe_loop(
-    type_ids: @[u64],
     shapes: @[ArrayShape],
     slots: @[u32],
     type_id: u64,
@@ -6775,23 +6729,23 @@ machine array_probe_loop(
     slot_pos: u64,
     step: u64
 ) -> ArrayShape
-    requires count <= type_ids.length && count <= shapes.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
+    requires count <= shapes.length && slots.length > 0u64 && slot_pos < slots.length && step <= slots.length
     terminates by slots.length - step {
     match step == slots.length {
-        true -> ArrayShape { element: 0u64, extent: 0u64 },
+        true -> ArrayShape { type_id: 0u64, element: 0u64, extent: 0u64 },
         false -> {
             let encoded: u64 = slots[slot_pos] as u64;
             match encoded > 0u64 {
-                false -> ArrayShape { element: 0u64, extent: 0u64 },
+                false -> ArrayShape { type_id: 0u64, element: 0u64, extent: 0u64 },
                 true -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && type_ids[candidate] == type_id {
+                    match candidate < count && shapes[candidate].type_id == type_id {
                         true -> shapes[candidate],
                         false -> {
                             let next_pos: u64 = (slot_pos + 1u64) & (slots.length - 1u64);
                             transition next_pos < slots.length {
-                                true -> array_probe_loop(type_ids, shapes, slots, type_id, count, next_pos, step + 1u64),
-                                false -> ArrayShape { element: 0u64, extent: 0u64 }
+                                true -> array_probe_loop(shapes, slots, type_id, count, next_pos, step + 1u64),
+                                false -> ArrayShape { type_id: 0u64, element: 0u64, extent: 0u64 }
                             }
                         }
                     }
@@ -6802,20 +6756,19 @@ machine array_probe_loop(
 }
 
 machine lookup_array_shape_loop(
-    type_ids: @[u64],
     shapes: @[ArrayShape],
     type_id: u64,
     index: u64,
     count: u64
 ) -> ArrayShape
-    requires index <= count && count <= type_ids.length && count <= shapes.length
+    requires index <= count && count <= shapes.length
     terminates by count - index {
     transition index >= count {
-        true -> ArrayShape { element: 0u64, extent: 0u64 },
+        true -> ArrayShape { type_id: 0u64, element: 0u64, extent: 0u64 },
         false ->
-            match type_ids[index] == type_id {
+            match shapes[index].type_id == type_id {
                 true -> shapes[index],
-                false -> lookup_array_shape_loop(type_ids, shapes, type_id, index + 1u64, count)
+                false -> lookup_array_shape_loop(shapes, type_id, index + 1u64, count)
             }
     }
 }
@@ -6825,19 +6778,18 @@ public machine lookup_array_shape(
     type_id: u64
 ) -> ArrayShape {
     let count: u64 = vm.array_map_count;
-    let type_ids: @[u64] = opt_as_slice::<u64>(@vm.array_type_ids);
     let shapes: @[ArrayShape] = opt_as_slice::<ArrayShape>(@vm.array_shapes);
     let slots: @[u32] = opt_as_slice::<u32>(@vm.array_slots);
-    transition count <= type_ids.length && count <= shapes.length {
-        false -> ArrayShape { element: 0u64, extent: 0u64 },
+    transition count <= shapes.length {
+        false -> ArrayShape { type_id: 0u64, element: 0u64, extent: 0u64 },
         true ->
-            match type_id > 0u64 && type_id <= count && type_ids[type_id - 1u64] == type_id {
+            match type_id > 0u64 && type_id <= count && shapes[type_id - 1u64].type_id == type_id {
                 true -> shapes[type_id - 1u64],
                 false ->
                     match count > SMALL_INDEX_THRESHOLD && !vm.array_index_dirty && vm.array_indexed_count == count && slots.length >= MIN_HASH_SLOTS
                             && is_power_of_two(slots.length) {
-                        true -> array_probe_loop(type_ids, shapes, slots, type_id, count, hash_u64_masked(type_id, slots.length - 1u64), 0u64),
-                        false -> lookup_array_shape_loop(type_ids, shapes, type_id, 0u64, count)
+                        true -> array_probe_loop(shapes, slots, type_id, count, hash_u64_masked(type_id, slots.length - 1u64), 0u64),
+                        false -> lookup_array_shape_loop(shapes, type_id, 0u64, count)
                     }
             }
     }
@@ -7013,15 +6965,11 @@ public machine staged_field_index(
 ) -> u64 {
     let tmp_places: @[PlaceBinding] = opt_as_slice::<PlaceBinding>(@vm.tmp_places);
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
-    let case_ids: @[u64] = opt_as_slice::<u64>(@vm.field_case_ids);
-    let field_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
-    let identities: @[u32] = opt_as_slice::<u32>(@vm.field_identities);
     let not_found: u64 = MAX_U64;
     transition {
         vm.frame_depth != 0 || zeroed.length > tmp_places.length || position >= zeroed.length || position >= tmp_places.length -> not_found,
         !zeroed[position] || field_id == 0 || (parent.len as u64) >= MAX_PATH_DEPTH -> not_found,
-        vm.field_map_count > meta.length || vm.field_map_count > case_ids.length || vm.field_map_count > field_ids.length || vm.field_map_count > identities.length ->
-            not_found,
+        vm.field_map_count > meta.length -> not_found,
         _ -> {
             let home: PlaceBinding = tmp_places[position];
             transition {
@@ -7032,10 +6980,10 @@ public machine staged_field_index(
                     transition range.end <= vm.field_map_count {
                         false -> not_found,
                         true -> {
-                            let index: u64 = member(meta, case_ids, field_ids, owner, field_id, range.start, range.end);
+                            let index: u64 = member(meta, owner, field_id, range.start, range.end);
                             transition {
                                 owner == 0 || index >= vm.field_map_count -> not_found,
-                                identities[index] == 0u32 -> not_found,
+                                meta[index].identity == 0u32 -> not_found,
                                 _ -> index
                             }
                         }
@@ -7080,19 +7028,17 @@ public machine staged_field_index(
 
     machine member(
         meta: @[FieldMeta],
-        case_ids: @[u64],
-        field_ids: @[u64],
         owner: u64,
         field_id: u64,
         index: u64,
         end: u64
     ) -> u64
-        requires index <= end && end <= meta.length && end <= case_ids.length && end <= field_ids.length
+        requires index <= end && end <= meta.length
         terminates by end - index {
         transition {
             index >= end -> MAX_U64,
-            meta[index].owner_type == owner && case_ids[index] == 0u64 && field_ids[index] == field_id -> index,
-            _ -> member(meta, case_ids, field_ids, owner, field_id, index + 1u64, end)
+            meta[index].owner_type == owner && meta[index].case_id == 0u64 && meta[index].field_id == field_id -> index,
+            _ -> member(meta, owner, field_id, index + 1u64, end)
         }
     }
 }
@@ -7109,13 +7055,12 @@ public machine apply_zero_initialized_override(
     let index: u64 = staged_field_index(vm, zeroed, position, input.parent, input.field_id);
     let tmp_places: @[PlaceBinding] = opt_as_slice::<PlaceBinding>(@vm.tmp_places);
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
-    let identities: @[u32] = opt_as_slice::<u32>(@vm.field_identities);
     transition {
-        index >= vm.field_map_count || index >= meta.length || index >= identities.length || position >= tmp_places.length -> false,
+        index >= vm.field_map_count || index >= meta.length || position >= tmp_places.length -> false,
         !fits_zero(meta[index].zero, input.value) -> false,
         _ -> {
             let root: u64 = tmp_places[position].root_id;
-            let path: PathKey = path_append(input.parent, SEG_KIND_FIELD, identities[index] as u64);
+            let path: PathKey = path_append(input.parent, SEG_KIND_FIELD, meta[index].identity as u64);
             cell_set(vm, root, path, input.value)
         }
     }
@@ -7472,14 +7417,13 @@ machine project_field(
 ) -> Projection
     terminates by remaining {
     let meta: @[FieldMeta] = opt_as_slice::<FieldMeta>(@vm.field_meta);
-    let identities: @[u32] = opt_as_slice::<u32>(@vm.field_identities);
     transition {
-        index >= meta.length || index >= identities.length || index >= vm.field_map_count || remaining == 0u64 -> no_projection(),
+        index >= meta.length || index >= vm.field_map_count || remaining == 0u64 -> no_projection(),
         _ -> {
             let width: u64 = meta[index].width;
             transition {
                 width == 0u64 || width > remaining || offset > |bs_store|::U64_MAX_VALUE - width -> no_projection(),
-                identities[index] as u64 == identity -> Projection { layout: meta[index].layout, offset: offset, size: width },
+                meta[index].identity as u64 == identity -> Projection { layout: meta[index].layout, offset: offset, size: width },
                 _ -> project_field(vm, identity, index + 1u64, offset + width, remaining - width)
             }
         }
@@ -9035,7 +8979,7 @@ public machine set_literal_machine_span(
             let needed: u64 = machine_idx + 1u64;
             let ensured: bool8 = match needed <= opt_len::<MachineBlockSpan>(@vm.machine_blocks) {
                 true -> true,
-                false -> opt_ensure_len_zeroed_in_place::<MachineBlockSpan>(@mutable vm.machine_blocks, needed)
+                false -> opt_ensure_len_with_cap::<MachineBlockSpan>(@mutable vm.machine_blocks, needed, 64u64)
             };
             transition ensured {
                 false -> false,
@@ -9131,7 +9075,7 @@ public machine frame_copy_place_slot_fast(
                         true -> dst_place_id + 256u64,
                         false -> FRAME_DIR_MAX_ID
                     };
-                    opt_ensure_len_zeroed_in_place::<FrameDirPair>(@mutable vm.top_frame_dir, grow_dir)
+                    opt_ensure_len_with_cap::<FrameDirPair>(@mutable vm.top_frame_dir, grow_dir, 1024u64)
                 }
             };
             transition ensured_dir && end < MAX_U32_ENTRY_INDEX && count < MAX_U64 {
@@ -9742,7 +9686,7 @@ public machine append_literal_entry_checked(
                     };
                     let ensured: bool8 = match next_count <= cur_len {
                         true -> true,
-                        false -> opt_ensure_len_zeroed_in_place::<LiteralPlaceEntry>(@mutable vm.literal_entries, grow_to)
+                        false -> opt_ensure_len_with_cap::<LiteralPlaceEntry>(@mutable vm.literal_entries, grow_to, 128u64)
                     };
                     transition ensured {
                         false -> false,

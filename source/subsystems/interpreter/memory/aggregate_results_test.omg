@@ -392,36 +392,50 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     // unindexed or non-sequential types fall back to [0..field_map_count].
     bufs.vm.field_map_count = 4u64;
     |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::FieldMeta>(@mutable bufs.vm.field_meta, 4u64));
-    |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_case_ids, 4u64));
-    |fixtures|::require_ok(|storage|::opt_ensure_len_zeroed_in_place::<u32>(@mutable bufs.vm.field_identities, 4u64));
     |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
         @mutable bufs.vm.field_meta,
         0u64,
-        |storage|::FieldMeta { owner_type: 1u64, target_type: 101u64, .. }
+        |storage|::FieldMeta {
+            owner_type: 1u64,
+            case_id: 0u64,
+            identity: 10u32,
+            target_type: 101u64,
+            ..
+        }
     ));
     |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
         @mutable bufs.vm.field_meta,
         1u64,
-        |storage|::FieldMeta { owner_type: 2u64, target_type: 202u64, .. }
+        |storage|::FieldMeta {
+            owner_type: 2u64,
+            case_id: 0u64,
+            identity: 20u32,
+            target_type: 202u64,
+            ..
+        }
     ));
     |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
         @mutable bufs.vm.field_meta,
         2u64,
-        |storage|::FieldMeta { owner_type: 2u64, target_type: 203u64, .. }
+        |storage|::FieldMeta {
+            owner_type: 2u64,
+            case_id: 0u64,
+            identity: 21u32,
+            target_type: 203u64,
+            ..
+        }
     ));
     |fixtures|::require_ok(|storage|::opt_set_at::<|storage|::FieldMeta>(
         @mutable bufs.vm.field_meta,
         3u64,
-        |storage|::FieldMeta { owner_type: 11u64, target_type: 303u64, .. }
+        |storage|::FieldMeta {
+            owner_type: 11u64,
+            case_id: 0u64,
+            identity: 30u32,
+            target_type: 303u64,
+            ..
+        }
     ));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u64>(@mutable bufs.vm.field_case_ids, 0u64, 0u64));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u64>(@mutable bufs.vm.field_case_ids, 1u64, 0u64));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u64>(@mutable bufs.vm.field_case_ids, 2u64, 0u64));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u64>(@mutable bufs.vm.field_case_ids, 3u64, 0u64));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 0u64, 10u32));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 1u64, 20u32));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 2u64, 21u32));
-    |fixtures|::require_ok(|storage|::opt_set_at::<u32>(@mutable bufs.vm.field_identities, 3u64, 30u32));
 
     bufs.vm.structural_type_count = 2u64;
     |fixtures|::set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 1u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
