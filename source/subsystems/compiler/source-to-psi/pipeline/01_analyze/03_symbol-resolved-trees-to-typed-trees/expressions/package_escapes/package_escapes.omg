@@ -97,11 +97,22 @@ machine shift_bindings_right_loop(
 )
     requires insert_index <= cursor_index, cursor_index < bindings.length
     terminates by cursor_index - insert_index {
-    transition cursor_index > insert_index {
-        false -> {},
+    transition cursor_index >= 4u64 && insert_index <= cursor_index - 4u64 {
         true -> {
             bindings[cursor_index] = bindings[cursor_index - 1u64];
-            shift_bindings_right_loop(bindings, cursor_index - 1u64, insert_index)
+            bindings[cursor_index - 1u64] = bindings[cursor_index - 2u64];
+            bindings[cursor_index - 2u64] = bindings[cursor_index - 3u64];
+            bindings[cursor_index - 3u64] = bindings[cursor_index - 4u64];
+            shift_bindings_right_loop(bindings, cursor_index - 4u64, insert_index)
+        },
+        false -> {
+            transition cursor_index > insert_index {
+                false -> {},
+                true -> {
+                    bindings[cursor_index] = bindings[cursor_index - 1u64];
+                    shift_bindings_right_loop(bindings, cursor_index - 1u64, insert_index)
+                }
+            }
         }
     }
 }
@@ -172,12 +183,27 @@ machine invalidate_bindings_loop(
 )
     requires binding_index <= binding_count, binding_count <= bindings.length
     terminates by binding_count - binding_index {
-    transition binding_index < binding_count {
-        false -> {},
+    transition binding_count >= 4u64 && binding_index <= binding_count - 4u64 {
         true -> {
-            let row: WitnessBinding = bindings[binding_index];
-            bindings[binding_index] = WitnessBinding { symbol: row.symbol, stale: true };
-            invalidate_bindings_loop(bindings, binding_index + 1u64, binding_count)
+            let row0: WitnessBinding = bindings[binding_index];
+            let row1: WitnessBinding = bindings[binding_index + 1u64];
+            let row2: WitnessBinding = bindings[binding_index + 2u64];
+            let row3: WitnessBinding = bindings[binding_index + 3u64];
+            bindings[binding_index] = WitnessBinding { symbol: row0.symbol, stale: true };
+            bindings[binding_index + 1u64] = WitnessBinding { symbol: row1.symbol, stale: true };
+            bindings[binding_index + 2u64] = WitnessBinding { symbol: row2.symbol, stale: true };
+            bindings[binding_index + 3u64] = WitnessBinding { symbol: row3.symbol, stale: true };
+            invalidate_bindings_loop(bindings, binding_index + 4u64, binding_count)
+        },
+        false -> {
+            transition binding_index < binding_count {
+                false -> {},
+                true -> {
+                    let row: WitnessBinding = bindings[binding_index];
+                    bindings[binding_index] = WitnessBinding { symbol: row.symbol, stale: true };
+                    invalidate_bindings_loop(bindings, binding_index + 1u64, binding_count)
+                }
+            }
         }
     }
 }

@@ -257,13 +257,35 @@ machine slices_equal_loop(
 ) -> bool8
     requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
     terminates by (argument_storages.length - argument_index) {
-    transition argument_index < argument_storages.length {
-        false -> true,
+    let src: u64 = pool_start + argument_index;
+    transition argument_storages.length >= 4u64 && argument_index <= argument_storages.length - 4u64 && storage_pool.length >= 4u64 && src <= storage_pool.length - 4u64 {
         true ->
-            match storage_pool[pool_start + argument_index] == argument_storages[argument_index] {
+            match equal_four(storage_pool, src, argument_storages, argument_index) {
                 false -> false,
-                true -> slices_equal_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
+                true -> slices_equal_loop(storage_pool, pool_start, argument_storages, argument_index + 4u64)
+            },
+        false -> {
+            transition argument_index < argument_storages.length {
+                false -> true,
+                true ->
+                    match storage_pool[src] == argument_storages[argument_index] {
+                        false -> false,
+                        true -> slices_equal_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
+                    }
             }
+        }
+    }
+
+    machine equal_four(
+        left_buf: @[u8],
+        left_at: u64,
+        right_buf: @[u8],
+        right_at: u64
+    ) -> bool8
+        requires left_buf.length >= 4u64 && left_at <= left_buf.length - 4u64
+        requires right_buf.length >= 4u64 && right_at <= right_buf.length - 4u64 {
+        left_buf[left_at] == right_buf[right_at] && left_buf[left_at + 1u64] == right_buf[right_at + 1u64] && left_buf[left_at + 2u64] == right_buf[right_at + 2u64]
+            && left_buf[left_at + 3u64] == right_buf[right_at + 3u64]
     }
 }
 
@@ -361,12 +383,35 @@ machine copy_arguments_to_pool_loop(
     requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
     ensures result <= storage_pool.length
     terminates by (argument_storages.length - argument_index) {
-    transition argument_index < argument_storages.length {
-        false -> (pool_start + argument_storages.length),
+    let dst: u64 = pool_start + argument_index;
+    transition argument_storages.length >= 4u64 && argument_index <= argument_storages.length - 4u64 && storage_pool.length >= 4u64 && dst <= storage_pool.length - 4u64 {
         true -> {
-            storage_pool[pool_start + argument_index] = argument_storages[argument_index];
-            copy_arguments_to_pool_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
+            copy_four(storage_pool, dst, argument_storages, argument_index);
+            copy_arguments_to_pool_loop(storage_pool, pool_start, argument_storages, argument_index + 4u64)
+        },
+        false -> {
+            transition argument_index < argument_storages.length {
+                false -> (pool_start + argument_storages.length),
+                true -> {
+                    storage_pool[dst] = argument_storages[argument_index];
+                    copy_arguments_to_pool_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
+                }
+            }
         }
+    }
+
+    machine copy_four(
+        dst_buf: @mutable [u8],
+        dst_at: u64,
+        src_buf: @[u8],
+        src_at: u64
+    )
+        requires dst_buf.length >= 4u64 && dst_at <= dst_buf.length - 4u64
+        requires src_buf.length >= 4u64 && src_at <= src_buf.length - 4u64 {
+        dst_buf[dst_at] = src_buf[src_at];
+        dst_buf[dst_at + 1u64] = src_buf[src_at + 1u64];
+        dst_buf[dst_at + 2u64] = src_buf[src_at + 2u64];
+        dst_buf[dst_at + 3u64] = src_buf[src_at + 3u64];
     }
 }
 
