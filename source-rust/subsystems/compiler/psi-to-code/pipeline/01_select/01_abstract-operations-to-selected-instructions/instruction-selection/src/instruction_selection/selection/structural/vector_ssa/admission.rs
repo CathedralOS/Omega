@@ -852,6 +852,12 @@ pub(super) fn successor_admits_vector_place(
     true
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct BlockVectorFeatures {
+    pub(super) chunk: X86FeatureSet,
+    pub(super) proved: X86FeatureSet,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn instruction_admits_vector_place(
     source: &NativeFunction<'_>,
@@ -859,7 +865,7 @@ pub(super) fn instruction_admits_vector_place(
     inst: &LegalizedScalarInstruction,
     place: PlaceId,
     spec: VectorSsaSpec,
-    block_features: X86FeatureSet,
+    block_features: BlockVectorFeatures,
     constraints: &SelectedConstraintKeys,
     place_aliasing: &PlaceAliasingFacts,
     has_view_length: &impl Fn(PlaceId) -> bool,
@@ -921,58 +927,86 @@ pub(super) fn instruction_admits_vector_place(
             if result.place == place {
                 return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
             }
-            if fields.len() == 1 && shape.byte_size == spec.total_bytes {
-                let Some(record_fields) =
-                    crate::instruction_selection::selection::record_input::fields(source, inst)
-                else {
-                    return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
-                };
-                let [(offset, field_shape, _)] = record_fields.as_slice() else {
-                    return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
-                };
-                if *offset != 0 || field_shape.byte_size != spec.total_bytes {
-                    return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+            if let Some((res_spec, res_kind)) = lookup(result.place) {
+                if fields.len() == 1 && shape.byte_size == spec.total_bytes {
+                    let Some(record_fields) =
+                        crate::instruction_selection::selection::record_input::fields(source, inst)
+                    else {
+                        return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+                    };
+                    let [(offset, field_shape, _)] = record_fields.as_slice() else {
+                        return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+                    };
+                    if *offset != 0 || field_shape.byte_size != spec.total_bytes {
+                        return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+                    }
+                    return check(
+                        res_spec == spec
+                            && matches!(
+                                &fields[0].value,
+                                RecordFieldValue::Structural(arg)
+                                    if arg.place == place
+                                        && arg.access == StructuralAccess::Owned
+                                        && arg.path.is_empty()
+                            ),
+                        VectorMemoryReason::UnsupportedConsumerInstruction,
+                    );
                 }
-                return check(
-                    lookup(result.place).is_some_and(|(res_spec, _)| res_spec == spec)
-                        && matches!(
-                            &fields[0].value,
-                            RecordFieldValue::Structural(arg)
-                                if arg.place == place
-                                    && arg.access == StructuralAccess::Owned
-                                    && arg.path.is_empty()
-                        ),
-                    VectorMemoryReason::UnsupportedConsumerInstruction,
-                );
-            }
-            if let Some((
-                res_spec,
-                CandidateKind::MultiFieldVectorRecord {
+                if let CandidateKind::MultiFieldVectorRecord {
                     field_count,
                     field_sources,
                     ..
-                },
-            )) = lookup(result.place)
-            {
-                let count = usize::from(field_count);
-                return check(
-                    spec.total_bytes == res_spec.chunk_bytes
-                        && spec.chunk_bytes == res_spec.chunk_bytes
-                        && shape.byte_size == res_spec.total_bytes
-                        && fields.len() == count
-                        && field_sources[..count].contains(&place)
-                        && fields.iter().all(|field_init| {
-                            matches!(
-                                &field_init.value,
-                                RecordFieldValue::Structural(field_argument)
-                                    if field_argument.access == StructuralAccess::Owned
-                                        && field_argument.path.is_empty()
-                            )
-                        }),
-                    VectorMemoryReason::IncompatibleSourceSpec,
-                );
+                } = res_kind
+                {
+                    let count = usize::from(field_count);
+                    return check(
+                        spec.total_bytes == res_spec.chunk_bytes
+                            && spec.chunk_bytes == res_spec.chunk_bytes
+                            && shape.byte_size == res_spec.total_bytes
+                            && fields.len() == count
+                            && field_sources[..count].contains(&place)
+                            && fields.iter().all(|field_init| {
+                                matches!(
+                                    &field_init.value,
+                                    RecordFieldValue::Structural(field_argument)
+                                        if field_argument.access == StructuralAccess::Owned
+                                            && field_argument.path.is_empty()
+                                )
+                            }),
+                        VectorMemoryReason::IncompatibleSourceSpec,
+                    );
+                }
+                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
             }
-            Err(VectorMemoryReason::UnsupportedConsumerInstruction)
+            // Memory-backed record (`result.place` is not promoted to vector SSA):
+            // `record::establish` stores each owned, unprojected vector field directly
+            // via `leaf_copy::copy_operand` -> `emit_store_from_packed_vectors`.
+            let Some(record_fields) =
+                crate::instruction_selection::selection::record_input::fields(source, inst)
+            else {
+                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+            };
+            if record_fields.len() != fields.len() {
+                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+            }
+            let mut saw_place = false;
+            for (field_init, &(_, field_shape, _)) in fields.iter().zip(record_fields.iter()) {
+                if let RecordFieldValue::Structural(arg) = &field_init.value
+                    && arg.place == place
+                {
+                    if arg.access != StructuralAccess::Owned
+                        || !arg.path.is_empty()
+                        || field_shape.byte_size != spec.total_bytes
+                    {
+                        return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+                    }
+                    saw_place = true;
+                }
+            }
+            check(
+                saw_place,
+                VectorMemoryReason::UnsupportedConsumerInstruction,
+            )
         }
 
         LegalizedScalarInstructionKind::StructuralLeafCopy {
@@ -1385,7 +1419,7 @@ pub(super) fn packed_op_admits_vector_input(
     arg: &terminal_psi::StructuralArgument,
     place: PlaceId,
     spec: VectorSsaSpec,
-    block_features: X86FeatureSet,
+    block_features: BlockVectorFeatures,
     constraints: &SelectedConstraintKeys,
 ) -> bool {
     if arg.place != place || arg.access != StructuralAccess::SharedBorrow {
@@ -1398,7 +1432,7 @@ pub(super) fn packed_op_admits_vector_input(
         // 64B ZMM ops expect 64B chunks; AVX2 ops expect 32B chunks except
         // 16B-input widen/concat/f16 ops (16B chunks), MovemaskU8x32 (32B when
         // `packed_movemask_u8x32_reg` is present, else 16B), and memory-only ops.
-        let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features);
+        let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
@@ -1449,7 +1483,7 @@ pub(super) fn packed_op_admits_vector_input(
         if !argument_projects_vector_whole_zero(source, arg, spec.total_bytes) {
             return false;
         }
-        let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features);
+        let uses_zmm = packed_op_uses_zmm(&inst.kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
@@ -1481,6 +1515,7 @@ pub(super) fn packed_op_admits_vector_input(
             16,
             constraints,
             target_env,
+            block_features.proved,
         )
 }
 

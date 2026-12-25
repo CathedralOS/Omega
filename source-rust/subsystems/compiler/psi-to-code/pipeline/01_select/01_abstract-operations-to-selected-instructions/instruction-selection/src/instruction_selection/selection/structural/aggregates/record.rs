@@ -510,6 +510,17 @@ pub(crate) fn structural_operand_writes_whole_shape(
     if !argument.path.is_empty() {
         return false;
     }
+    if builder
+        .transport
+        .vector_ssa
+        .spec(argument.place)
+        .is_some_and(|spec| {
+            spec.total_bytes == field_shape.byte_size
+                && builder.transport.has_packed_vector(argument.place)
+        })
+    {
+        return true;
+    }
     // Keep common small fragment counts (<= 8) on the stack to avoid a heap allocation per field check.
     let mut stack = [(0u32, 0u32); 8];
     let mut stack_len = 0usize;

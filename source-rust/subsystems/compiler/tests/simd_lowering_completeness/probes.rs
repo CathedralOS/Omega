@@ -54,7 +54,10 @@ pub fn inventory(root: &Path) -> Vec<Probe> {
                 .0;
             let width = match module {
                 "simd" => shape(name).unwrap_or_else(|| panic!("unknown SIMD constructor: {name}")),
-                "mask" => shape(name.rsplit('_').next().unwrap()).unwrap(),
+                "mask" => name
+                    .rsplit('_')
+                    .find_map(shape)
+                    .unwrap_or_else(|| panic!("unknown mask SIMD shape: {name}")),
                 "aes" | "sha256" | "transpose" => 128,
                 "bit_manipulation" | "crc32c" => 0,
                 _ => shape(module).unwrap_or_else(|| panic!("unknown SIMD shape: {module}")),
@@ -79,7 +82,7 @@ pub fn inventory(root: &Path) -> Vec<Probe> {
 
 fn scalar(element: &str) -> String {
     match element {
-        "bool" => "true".into(),
+        "bool" | "bool8" => "true".into(),
         "f32" | "f64" => format!("1.0{element}"),
         _ => format!("0{element}"),
     }
