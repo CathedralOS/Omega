@@ -963,6 +963,59 @@ fn bit_operations_execute_clz_ctz_and_bswap() {
             .bit_op(BitOp::SwapBytes, u24_ty, out, input)
             .is_err()
     );
+
+    // 128-bit u128 LeadingZeros, TrailingZeros, CountOnes, and SwapBytes on Alpha VM.
+    let u128_ty = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let v_in = ValueId::new(10).unwrap();
+    let v_out = ValueId::new(11).unwrap();
+    let run_u128_narrow = |op: BitOp, val: u128| -> u64 {
+        let mut sel = selector();
+        sel.wide_values = vec![(v_in, 0)];
+        sel.wide_constant(v_in, semantic_vocabulary::IntegerValue::Unsigned(val))
+            .unwrap();
+        sel.bit_op(op, u128_ty, v_out, v_in).unwrap();
+        eval_selected_with_locals(&sel.code, &[], v_out, 2).unwrap()
+    };
+    assert_eq!(run_u128_narrow(BitOp::LeadingZeros, 0), 128);
+    assert_eq!(run_u128_narrow(BitOp::LeadingZeros, 1), 127);
+    assert_eq!(run_u128_narrow(BitOp::LeadingZeros, 1u128 << 64), 63);
+    assert_eq!(run_u128_narrow(BitOp::LeadingZeros, 1u128 << 127), 0);
+    assert_eq!(run_u128_narrow(BitOp::TrailingZeros, 0), 128);
+    assert_eq!(run_u128_narrow(BitOp::TrailingZeros, 1), 0);
+    assert_eq!(run_u128_narrow(BitOp::TrailingZeros, 1u128 << 64), 64);
+    assert_eq!(run_u128_narrow(BitOp::TrailingZeros, 1u128 << 127), 127);
+    assert_eq!(run_u128_narrow(BitOp::CountOnes, 0), 0);
+    assert_eq!(run_u128_narrow(BitOp::CountOnes, u128::MAX), 128);
+    assert_eq!(
+        run_u128_narrow(
+            BitOp::CountOnes,
+            0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128
+        ),
+        64
+    );
+
+    let mut sel = selector();
+    sel.wide_values = vec![(v_in, 0), (v_out, 2)];
+    let sample = 0x0102_0304_0506_0708_1112_1314_1516_1718u128;
+    sel.wide_constant(v_in, semantic_vocabulary::IntegerValue::Unsigned(sample))
+        .unwrap();
+    sel.bit_op(BitOp::SwapBytes, u128_ty, v_out, v_in).unwrap();
+    let out_lo = ValueId::new(900).unwrap();
+    let out_hi = ValueId::new(901).unwrap();
+    let mut lo_code = sel.code.clone();
+    lo_code.extend([
+        Instruction::LocalAddress(2),
+        Instruction::Load(Value(out_lo), SCRATCH),
+    ]);
+    let mut hi_code = sel.code;
+    hi_code.extend([
+        Instruction::LocalAddress(2),
+        Instruction::Add(SCRATCH, STRIDE),
+        Instruction::Load(Value(out_hi), SCRATCH),
+    ]);
+    let lo = eval_selected_with_locals(&lo_code, &[], out_lo, 4).unwrap();
+    let hi = eval_selected_with_locals(&hi_code, &[], out_hi, 4).unwrap();
+    assert_eq!(u128::from(lo) | (u128::from(hi) << 64), sample.swap_bytes());
 }
 
 #[test]
