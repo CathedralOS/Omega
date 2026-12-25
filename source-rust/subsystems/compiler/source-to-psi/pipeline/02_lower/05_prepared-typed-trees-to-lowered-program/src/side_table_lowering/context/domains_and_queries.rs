@@ -1906,20 +1906,22 @@ impl<'a> SideTableContext<'a> {
         let ExpressionNode::Call(call) = self.syntax.expressions.expression(expression) else {
             return None;
         };
-        if call.target_is_static || call.receiver.is_valid() {
+        if call.is_runtime_invoke || call.receiver.is_valid() {
             return None;
         }
         let Item::Conformance(definition) = self.syntax.items.item(owner) else {
             return None;
         };
-        let name = if !call.target.as_str(self.syntax).is_empty() {
-            call.target.as_str(self.syntax)
-        } else if call.callee.is_valid()
+        let name = if call.callee.is_valid()
             && let ExpressionNode::Name { members, .. } =
                 self.syntax.expressions.expression(call.callee)
-            && let [single] = self.syntax.expressions.identifier_path_members(*members)
         {
-            single.as_str(self.syntax)
+            match self.syntax.expressions.identifier_path_members(*members) {
+                [single] => single.as_str(self.syntax),
+                _ => return None,
+            }
+        } else if !call.target.as_str(self.syntax).is_empty() {
+            call.target.as_str(self.syntax)
         } else {
             return None;
         };
