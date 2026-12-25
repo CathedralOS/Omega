@@ -1695,14 +1695,14 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
-        let result = self.check_signature_call(
+        let result = self.check_signature_call_with_destination(
             handle,
             signature_type,
             generic_owner,
             None,
             argument_handles,
             &mut bindings,
-            span,
+            (destination, span),
         );
         // Value arguments can infer parameters used inside a callback binder.
         // Compare both signatures only after those substitutions are known.
@@ -1723,6 +1723,27 @@ impl<'input> SideTableTyper<'input> {
         argument_handles: &[ExpressionHandle],
         bindings: &mut Vec<(u32, TypeId)>,
         span: SourceSpan,
+    ) -> Option<TypeId> {
+        self.check_signature_call_with_destination(
+            handle,
+            signature_type,
+            generic_owner,
+            receiver,
+            argument_handles,
+            bindings,
+            (Destination::Value, span),
+        )
+    }
+
+    fn check_signature_call_with_destination(
+        &mut self,
+        handle: ExpressionHandle,
+        signature_type: TypeId,
+        generic_owner: Option<u32>,
+        receiver: Option<(ExpressionHandle, TypeId)>,
+        argument_handles: &[ExpressionHandle],
+        bindings: &mut Vec<(u32, TypeId)>,
+        (call_destination, span): (Destination, SourceSpan),
     ) -> Option<TypeId> {
         // Unwrap callable type aliases (e.g. `data StepFn<S> = machine(...)`)
         // when calling a field/value of that alias type like `(s.step)(s.state)`.
@@ -1833,15 +1854,32 @@ impl<'input> SideTableTyper<'input> {
 
             if has_generic_params {
                 // Inference can defer most arguments, but record literals need
-                // their owner and comparisons need an already known Boolean width.
+                // their owner and comparisons/booleans need an already known Boolean width.
                 let context = substituted_formal.filter(|&formal| {
                     let argument = self.ast.expressions.expression(argument_handle);
                     (matches!(argument, ExpressionNode::StructLiteral(_))
                         && self.typed.type_pool.kind(formal) == Some(TypeKind::GenericInstance))
-                        || (matches!(argument, ExpressionNode::Binary(_))
-                            && self.is_boolean_carrier(formal))
+                        || (matches!(
+                            argument,
+                            ExpressionNode::Binary(_) | ExpressionNode::Boolean(_)
+                        ) && self.is_boolean_carrier(formal))
                 });
-                if let Some(actual_ty) = self.type_expression(argument_handle, context) {
+                // When a generic call returns the exact generic parameter bound by
+                // this argument (e.g. `identity<T>(x: T) -> T`), propagate the call's
+                // expected result domain so overloaded arguments disambiguate without
+                // guessing open binders that do not appear in the return type.
+                let raw_return = TypeId::new(signature_row.data_third);
+                let arg_destination = if raw_formal == raw_return
+                    && raw_return.is_some_and(|ret| self.is_generic_parameter_type(ret))
+                    && self.expected_result_domain(call_destination).is_some()
+                {
+                    call_destination
+                } else {
+                    Destination::Value
+                };
+                if let Some(actual_ty) =
+                    self.type_expression_in_context(argument_handle, context, arg_destination)
+                {
                     if let (Some(owner), Some(formal_ty)) = (generic_owner, raw_formal) {
                         infer_generic_bindings(
                             &mut self.typed.type_pool,
