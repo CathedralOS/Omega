@@ -18,7 +18,7 @@ fn projection(root: PlaceId, version: ContentPlaceVersion, field: &str) -> Conte
         subject: ContentStructuralPlace {
             version,
             root,
-            segments: vec![ContentPlaceSegment::Field(field.to_owned())],
+            segments: vec![ContentPlaceSegment::Field(field.into())],
         },
     }
 }
@@ -51,7 +51,7 @@ fn structural_place_context_rejects_unknown_roots_and_entry_results() {
     let result = PlaceId::new(2).expect("result");
     let algebra = ContentAlgebra {
         kind: ContentAlgebraKind::IntervalSet,
-        parameter: "Address".to_owned(),
+        parameter: "Address".into(),
     };
     let proposition = |term: ContentTerm| {
         Proposition::ContentConservation(ContentConservation::new(

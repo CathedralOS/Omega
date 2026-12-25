@@ -64,7 +64,7 @@ pub fn aggregate_proof_matches(
                     elements,
                 },
             ) if *length as usize == elements.len()
-                && module.identities.text(ty.identity) == Some(type_identity.as_str()) =>
+                && module.identities.text(ty.identity) == Some(type_identity.as_ref()) =>
             {
                 let Some(child) = module.structural_type(*element) else {
                     return false;
@@ -80,13 +80,13 @@ pub fn aggregate_proof_matches(
                     fields: supplied,
                 },
             ) if fields.len() == supplied.len()
-                && module.identities.text(ty.identity) == Some(type_identity.as_str()) =>
+                && module.identities.text(ty.identity) == Some(type_identity.as_ref()) =>
             {
                 for (field, value) in fields.iter().zip(supplied) {
                     if crate::scalar_qualifications::field_qualifications(module, field.id)
                         != semantic_vocabulary::ScalarQualificationSetId::ZERO
                         || module.identities.text(field.identity)
-                            != Some(value.field_identity.as_str())
+                            != Some(value.field_identity.as_ref())
                     {
                         return false;
                     }

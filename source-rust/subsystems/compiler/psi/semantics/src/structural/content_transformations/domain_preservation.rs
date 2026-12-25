@@ -351,7 +351,7 @@ fn storage_path<'a>(
 
 fn visit_scalar_fields(
     scalar: &ContentProjectionScalar,
-    field: &mut impl FnMut(&[String]) -> Option<()>,
+    field: &mut impl FnMut(&[std::sync::Arc<str>]) -> Option<()>,
     depth: usize,
 ) -> Option<()> {
     if depth > 256 {
@@ -360,7 +360,7 @@ fn visit_scalar_fields(
     match scalar {
         ContentProjectionScalar::Natural(value) => (!value.is_empty()
             && value.bytes().all(|byte| byte.is_ascii_digit())
-            && (value == "0" || !value.starts_with('0')))
+            && (value.as_ref() == "0" || !value.starts_with('0')))
         .then_some(()),
         ContentProjectionScalar::Successor(value) => visit_scalar_fields(value, field, depth + 1),
         ContentProjectionScalar::Add(left, right)
@@ -375,11 +375,11 @@ fn visit_scalar_fields(
 }
 
 /// Resolve a content expression's field names against its exact structural carrier.
-pub fn content_scalar_path<'a>(
+pub fn content_scalar_path<'a, S: AsRef<str>>(
     types: impl crate::StructuralDeclarations<'a>,
     identities: &TerminalIdentityTable,
     carrier: StructuralTypeId,
-    path: &[String],
+    path: &[S],
 ) -> Option<(Vec<Segment>, ScalarType)> {
     let mut current = carrier;
     let mut canonical = Vec::with_capacity(path.len());
@@ -387,7 +387,7 @@ pub fn content_scalar_path<'a>(
         let declaration = types.unique(current)?;
         let is_leaf = index + 1 == path.len();
         let field = exactly_one(declaration.shape.direct_fields()?.iter(), |field| {
-            identities.text(field.identity) == Some(identity.as_str())
+            identities.text(field.identity) == Some(identity.as_ref())
                 && (!field.relevance.is_erased()
                     || (is_leaf
                         && matches!(
@@ -462,7 +462,7 @@ fn visit_content_dependencies<'a>(
 
 fn visit_projection_fields(
     expression: &ContentProjectionExpression,
-    mut field: impl FnMut(&[String]) -> Option<()>,
+    mut field: impl FnMut(&[std::sync::Arc<str>]) -> Option<()>,
 ) -> Option<()> {
     match expression {
         ContentProjectionExpression::Quantity(scalar) => visit_scalar_fields(scalar, &mut field, 0),

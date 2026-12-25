@@ -73,8 +73,6 @@
 3 source-rust/subsystems/compiler/build/publication/output.rs
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/build/settings/optimizations/rollback/request.rs
-9 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/proof_terms.rs
-6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 5 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/boundary_application.rs
 6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/boundary_application/callback_catalog.rs
 6 source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/host_operations.rs
@@ -163,7 +161,6 @@
 4 source-rust/subsystems/compiler/psi/proofs/proof_application_scope.rs
 2 source-rust/subsystems/compiler/psi/scalars/folded_constants.rs
 1 source-rust/subsystems/compiler/psi/scalars/scalar_conditions.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/mismatch.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs

@@ -399,18 +399,24 @@ impl<'bytes> Reader<'bytes> {
         }
     }
 
-    pub fn string(&mut self, label: &'static str) -> Result<String, CodecError> {
+    pub fn str_slice(&mut self, label: &'static str) -> Result<&'bytes str, CodecError> {
         let len = usize::try_from(self.count()?).map_err(|_| CodecError::StringTooLong(label))?;
         if len == 0 {
-            return Ok(String::new());
+            return Ok("");
         }
         if len > MAX_CONTENT_IDENTITY_BYTES {
             return Err(CodecError::StringTooLong(label));
         }
         let bytes = self.take(len)?;
-        std::str::from_utf8(bytes)
-            .map(str::to_owned)
-            .map_err(|_| CodecError::InvalidUtf8(label))
+        std::str::from_utf8(bytes).map_err(|_| CodecError::InvalidUtf8(label))
+    }
+
+    pub fn string(&mut self, label: &'static str) -> Result<String, CodecError> {
+        self.str_slice(label).map(str::to_owned)
+    }
+
+    pub fn arc_str(&mut self, label: &'static str) -> Result<std::sync::Arc<str>, CodecError> {
+        self.str_slice(label).map(std::sync::Arc::from)
     }
 
     pub fn strings(&mut self, label: &'static str) -> Result<Vec<String>, CodecError> {
@@ -424,6 +430,24 @@ impl<'bytes> Reader<'bytes> {
             .map_err(|_| CodecError::CollectionTooLong(label))?;
         for _ in 0..count {
             values.push(self.string(label)?);
+        }
+        Ok(values)
+    }
+
+    pub fn arc_strings(
+        &mut self,
+        label: &'static str,
+    ) -> Result<Vec<std::sync::Arc<str>>, CodecError> {
+        let count = bounded_count(self, 4)?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(count)
+            .map_err(|_| CodecError::CollectionTooLong(label))?;
+        for _ in 0..count {
+            values.push(self.arc_str(label)?);
         }
         Ok(values)
     }

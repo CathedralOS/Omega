@@ -845,7 +845,7 @@ pub(crate) mod proof_term_wire {
     ) -> Result<ProofTerm, CodecError> {
         Ok(match reader.u8()? {
             PROOF_TERM_MATHEMATICAL => {
-                let type_identity = reader.string("proof term type identity")?;
+                let type_identity = reader.arc_str("proof term type identity")?;
                 let proof_evidence = decode_bytes(reader)?;
                 super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
                     &proof_evidence,
@@ -857,7 +857,7 @@ pub(crate) mod proof_term_wire {
             }
             tag @ (PROOF_TERM_MATHEMATICAL_APPLICATION
             | PROOF_TERM_MIXED_MATHEMATICAL_APPLICATION) => {
-                let type_identity = reader.string("proof term type identity")?;
+                let type_identity = reader.arc_str("proof term type identity")?;
                 let proof_evidence = decode_bytes(reader)?;
                 super::mathematical_proof_evidence_wire::decode_mathematical_proof_evidence(
                     &proof_evidence,
@@ -877,7 +877,7 @@ pub(crate) mod proof_term_wire {
                             has_scalar = true;
                             MathematicalArgument::Scalar {
                                 type_identity: reader
-                                    .string("mathematical scalar source carrier")?,
+                                    .arc_str("mathematical scalar source carrier")?,
                                 term: ScalarTermField::read(reader)?,
                             }
                         }
@@ -897,7 +897,7 @@ pub(crate) mod proof_term_wire {
                 }
             }
             PROOF_TERM_CONSTRUCTION => {
-                let type_identity = reader.string("proof term type identity")?;
+                let type_identity = reader.arc_str("proof term type identity")?;
                 let case_identity = Optional::<Text>::read(reader)?;
                 let identities = List::<Text>::read(reader)?;
                 let terms = children.take(reader, identities.len())?;
@@ -916,7 +916,7 @@ pub(crate) mod proof_term_wire {
                 }
             }
             PROOF_TERM_ARRAY => {
-                let type_identity = reader.string("proof term type identity")?;
+                let type_identity = reader.arc_str("proof term type identity")?;
                 let count = bounded_count(reader, 4)?;
                 ProofTerm::Array {
                     type_identity,
@@ -931,7 +931,7 @@ pub(crate) mod proof_term_wire {
             },
             PROOF_TERM_SCALAR => ProofTerm::Scalar(ScalarTermField::read(reader)?),
             PROOF_TERM_PROJECTION => ProofTerm::Projection {
-                type_identity: reader.string("proof term type identity")?,
+                type_identity: reader.arc_str("proof term type identity")?,
                 formal_position: reader.u32()?,
                 fields: List::<Text>::read(reader)?,
             },
@@ -1070,7 +1070,7 @@ pub(crate) mod proof_term_wire {
             changed.pop();
             assert!(decode_proof_terms(&mut Reader::new(&changed)).is_err());
             let empty = ProofTerm::Mathematical {
-                type_identity: String::new(),
+                type_identity: "".into(),
                 proof_evidence: encode_mathematical_proof_evidence(
                     &arena,
                     &MathematicalProofEvidence {

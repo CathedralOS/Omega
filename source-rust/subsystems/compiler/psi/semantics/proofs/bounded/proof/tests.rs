@@ -1292,12 +1292,12 @@ fn canonical_content_equalities_compose_through_either_orientation() {
         subject: ContentStructuralPlace {
             version: ContentPlaceVersion::Current,
             root,
-            segments: vec![ContentPlaceSegment::Field(field.to_owned())],
+            segments: vec![ContentPlaceSegment::Field(field.into())],
         },
     };
     let algebra = ContentAlgebra {
         kind: ContentAlgebraKind::Quantity,
-        parameter: "Byte".to_owned(),
+        parameter: "Byte".into(),
     };
     let a = term("a");
     let b = term("b");

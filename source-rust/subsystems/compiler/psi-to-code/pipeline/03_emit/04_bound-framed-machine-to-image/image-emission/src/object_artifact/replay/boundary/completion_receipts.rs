@@ -290,7 +290,7 @@ fn claim_source_is_canonical(
                             (
                                 StructuralPathSegment::Field(entry),
                                 ContentPlaceSegment::Field(content),
-                            ) => identities.text(*entry) == Some(content.as_str()),
+                            ) => identities.text(*entry) == Some(content.as_ref()),
                             (
                                 StructuralPathSegment::FixedIndex(entry),
                                 ContentPlaceSegment::FixedIndex(content),

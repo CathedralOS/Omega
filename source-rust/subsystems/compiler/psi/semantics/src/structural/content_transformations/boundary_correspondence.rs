@@ -496,7 +496,7 @@ fn collect_owned_addresses(
                 identities
                     .text(field.identity)
                     .ok_or("backing field has no declared identity")?
-                    .to_owned(),
+                    .into(),
             ));
             match &field.field_type {
                 StructuralFieldType::Structural(child) => collect_owned_addresses(
@@ -614,7 +614,7 @@ fn collect_owned_addresses(
                     identities
                         .text(case.identity)
                         .ok_or("backing case has no declared identity")?
-                        .to_owned(),
+                        .into(),
                 ));
                 fields(
                     types,

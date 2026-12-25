@@ -195,7 +195,7 @@ impl Field<std::sync::Arc<str>> for Text {
         writer.string("wire text", value)
     }
     fn read(reader: &mut Reader<'_>) -> Result<std::sync::Arc<str>, CodecError> {
-        reader.string("wire text").map(std::sync::Arc::from)
+        reader.arc_str("wire text")
     }
 }
 
@@ -304,11 +304,7 @@ impl Field<Vec<std::sync::Arc<str>>> for Strings {
         writer.strings("wire texts", value)
     }
     fn read(reader: &mut Reader<'_>) -> Result<Vec<std::sync::Arc<str>>, CodecError> {
-        Ok(reader
-            .strings("wire texts")?
-            .into_iter()
-            .map(std::sync::Arc::from)
-            .collect())
+        reader.arc_strings("wire texts")
     }
 }
 
