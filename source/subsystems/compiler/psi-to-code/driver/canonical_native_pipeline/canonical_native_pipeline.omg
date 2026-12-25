@@ -603,23 +603,6 @@ public data BatchProgramBuffersOutcome {
     case Ok(bufs: BatchProgramBuffers);
 }
 
-machine bt_alloc_zeroed<T [copy]>(
-    len: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(len) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, len) {
-                |dyn|::GrowOutcome::Failed { buffer as back } -> {
-                    |dyn|::release::<T>(move back);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 public machine bt_release(
     bufs: BatchProgramBuffers
 )
@@ -647,7 +630,7 @@ public machine bt_release(
 public machine bt_alloc(
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_BATCH_FUNCTIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_BATCH_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             BatchProgramBuffersOutcome::Failed
         },
@@ -659,7 +642,7 @@ machine bt_alloc_1(
     bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             BatchProgramBuffersOutcome::Failed
@@ -673,7 +656,7 @@ machine bt_alloc_2(
     bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -689,7 +672,7 @@ machine bt_alloc_3(
     bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_BATCH_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_BATCH_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -707,7 +690,7 @@ machine bt_alloc_4(
     bt_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<u32>(|abstract_ir|::MAX_BATCH_ARGUMENTS) {
+    match |dyn|::allocate_zeroed::<u32>(|abstract_ir|::MAX_BATCH_ARGUMENTS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -728,7 +711,7 @@ machine bt_alloc_5(
     bt_arguments: |dyn|::DynamicBuffer<u32>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_BATCH_BINDINGS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_BATCH_BINDINGS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -751,7 +734,7 @@ machine bt_alloc_6(
     bt_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_BATCH_FACTS) {
+    match |dyn|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_BATCH_FACTS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -776,7 +759,7 @@ machine bt_alloc_7(
     bt_facts: |dyn|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<u8>(65536u64) {
+    match |dyn|::allocate_zeroed::<u8>(65536u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -819,23 +802,6 @@ data AbstractProgramBuffersOutcome {
     case Ok(bufs: AbstractProgramBuffers);
 }
 
-machine ab_alloc_zeroed<T [copy]>(
-    len: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(len) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, len) {
-                |dyn|::GrowOutcome::Failed { buffer as back } -> {
-                    |dyn|::release::<T>(move back);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 machine ab_release(
     bufs: AbstractProgramBuffers
 )
@@ -863,7 +829,7 @@ machine ab_release(
 machine ab_alloc(
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             AbstractProgramBuffersOutcome::Failed
         },
@@ -875,7 +841,7 @@ machine ab_alloc_1(
     ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
             AbstractProgramBuffersOutcome::Failed
@@ -889,7 +855,7 @@ machine ab_alloc_2(
     ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
@@ -905,7 +871,7 @@ machine ab_alloc_3(
     ab_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
@@ -923,7 +889,7 @@ machine ab_alloc_4(
     ab_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<u32>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<u32>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
@@ -944,7 +910,7 @@ machine ab_alloc_5(
     ab_arguments: |dyn|::DynamicBuffer<u32>
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
@@ -967,7 +933,7 @@ machine ab_alloc_6(
     ab_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_ABSTRACT_FACTS) {
+    match |dyn|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_ABSTRACT_FACTS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
@@ -992,7 +958,7 @@ machine ab_alloc_7(
     ab_facts: |dyn|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ab_alloc_zeroed::<u8>(65536u64) {
+    match |dyn|::allocate_zeroed::<u8>(65536u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
@@ -1733,23 +1699,6 @@ machine release_canonical_emit_buffers(
     |dyn|::release::<u8>(move bufs.container_scratch);
 }
 
-machine cnp_alloc_zeroed<T [copy]>(
-    cap: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(cap) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, cap) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release::<T>(move kept);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 data CanonicalEmitAllocOutcome {
     case Ok(buffers: CanonicalEmitBuffers);
     case Failed;
@@ -1761,23 +1710,23 @@ machine alloc_canonical_emit_buffers(
     let fn_cap: u64 = |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY;
     let cp_cap: u64 = |stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY;
     let txt_cap: u64 = |stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY;
-    match cnp_alloc_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
+    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> CanonicalEmitAllocOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as fns } ->
-            match cnp_alloc_zeroed::<|thk|::SlotCallSite>(cp_cap) {
+            match |dyn|::allocate_zeroed::<|thk|::SlotCallSite>(cp_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move fns);
                     CanonicalEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as sc } ->
-                    match cnp_alloc_zeroed::<|physical|::PhysicalStackCall>(cp_cap) {
+                    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackCall>(cp_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move sc);
                             |dyn|::release(move fns);
                             CanonicalEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as calls } ->
-                            match cnp_alloc_zeroed::<|demand|::VisitNode>(fn_cap) {
+                            match |dyn|::allocate_zeroed::<|demand|::VisitNode>(fn_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move calls);
                                     |dyn|::release(move sc);
@@ -1785,7 +1734,7 @@ machine alloc_canonical_emit_buffers(
                                     CanonicalEmitAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as nodes } ->
-                                    match cnp_alloc_zeroed::<|demand|::DfsFrame>(fn_cap) {
+                                    match |dyn|::allocate_zeroed::<|demand|::DfsFrame>(fn_cap) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move nodes);
                                             |dyn|::release(move calls);
@@ -1817,7 +1766,7 @@ machine alloc_canonical_emit_buffers_tail_s1(
     reaches |vm|::OsPageMemory {
     let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
     let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    match cnp_alloc_zeroed::<u64>(blk_cap) {
+    match |dyn|::allocate_zeroed::<u64>(blk_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move call_patch_offsets);
             |dyn|::release(move function_offsets);
@@ -1832,7 +1781,7 @@ machine alloc_canonical_emit_buffers_tail_s1(
             CanonicalEmitAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as block_ids } ->
-            match cnp_alloc_zeroed::<u64>(blk_cap) {
+            match |dyn|::allocate_zeroed::<u64>(blk_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move block_ids);
                     |dyn|::release(move call_patch_offsets);
@@ -1848,7 +1797,7 @@ machine alloc_canonical_emit_buffers_tail_s1(
                     CanonicalEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as block_offsets } ->
-                    match cnp_alloc_zeroed::<u64>(br_cap) {
+                    match |dyn|::allocate_zeroed::<u64>(br_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move block_offsets);
                             |dyn|::release(move block_ids);
@@ -1865,7 +1814,7 @@ machine alloc_canonical_emit_buffers_tail_s1(
                             CanonicalEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as patch_text_offsets } ->
-                            match cnp_alloc_zeroed::<u64>(br_cap) {
+                            match |dyn|::allocate_zeroed::<u64>(br_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move patch_text_offsets);
                                     |dyn|::release(move block_offsets);
@@ -1926,7 +1875,7 @@ machine alloc_canonical_emit_buffers_tail_s2(
     let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
     let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
     let cnt_cap: u64 = |stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY;
-    match cnp_alloc_zeroed::<u8>(br_cap) {
+    match |dyn|::allocate_zeroed::<u8>(br_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move patch_target_blocks);
             |dyn|::release(move patch_text_offsets);
@@ -1945,7 +1894,7 @@ machine alloc_canonical_emit_buffers_tail_s2(
             CanonicalEmitAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as patch_kinds } ->
-            match cnp_alloc_zeroed::<u8>(br_cap) {
+            match |dyn|::allocate_zeroed::<u8>(br_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move patch_kinds);
                     |dyn|::release(move patch_target_blocks);
@@ -1965,7 +1914,7 @@ machine alloc_canonical_emit_buffers_tail_s2(
                     CanonicalEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as patch_cond_codes } ->
-                    match cnp_alloc_zeroed::<u8>(blk_cap) {
+                    match |dyn|::allocate_zeroed::<u8>(blk_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move patch_cond_codes);
                             |dyn|::release(move patch_kinds);
@@ -1986,7 +1935,7 @@ machine alloc_canonical_emit_buffers_tail_s2(
                             CanonicalEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as flags_dead_after_cache } ->
-                            match cnp_alloc_zeroed::<u8>(sig_cap) {
+                            match |dyn|::allocate_zeroed::<u8>(sig_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move flags_dead_after_cache);
                                     |dyn|::release(move patch_cond_codes);
@@ -2008,7 +1957,7 @@ machine alloc_canonical_emit_buffers_tail_s2(
                                     CanonicalEmitAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as signature_scratch } ->
-                                    match cnp_alloc_zeroed::<u8>(cnt_cap) {
+                                    match |dyn|::allocate_zeroed::<u8>(cnt_cap) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move signature_scratch);
                                             |dyn|::release(move flags_dead_after_cache);
@@ -2072,7 +2021,7 @@ machine alloc_canonical_emit_buffers_tail(
     st: |dyn|::DynamicBuffer<|demand|::DfsFrame>
 ) -> CanonicalEmitAllocOutcome
     reaches |vm|::OsPageMemory {
-    match cnp_alloc_zeroed::<u64>(fn_cap) {
+    match |dyn|::allocate_zeroed::<u64>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move st);
             |dyn|::release(move nodes);
@@ -2082,7 +2031,7 @@ machine alloc_canonical_emit_buffers_tail(
             CanonicalEmitAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as path } ->
-            match cnp_alloc_zeroed::<u64>(fn_cap) {
+            match |dyn|::allocate_zeroed::<u64>(fn_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move path);
                     |dyn|::release(move st);
@@ -2093,7 +2042,7 @@ machine alloc_canonical_emit_buffers_tail(
                     CanonicalEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as contrib } ->
-                    match cnp_alloc_zeroed::<u8>(txt_cap) {
+                    match |dyn|::allocate_zeroed::<u8>(txt_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move contrib);
                             |dyn|::release(move path);
@@ -2105,7 +2054,7 @@ machine alloc_canonical_emit_buffers_tail(
                             CanonicalEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as text_bytes } ->
-                            match cnp_alloc_zeroed::<u32>(fn_cap) {
+                            match |dyn|::allocate_zeroed::<u32>(fn_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move text_bytes);
                                     |dyn|::release(move contrib);
@@ -2118,7 +2067,7 @@ machine alloc_canonical_emit_buffers_tail(
                                     CanonicalEmitAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as function_offsets } ->
-                                    match cnp_alloc_zeroed::<u32>(cp_cap) {
+                                    match |dyn|::allocate_zeroed::<u32>(cp_cap) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move function_offsets);
                                             |dyn|::release(move text_bytes);

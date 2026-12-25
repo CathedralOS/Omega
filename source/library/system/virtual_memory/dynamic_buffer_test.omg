@@ -476,6 +476,40 @@ machine test_in_place_helpers()
     |db|::release::<u8>(move byte_buf);
 }
 
+machine test_allocate_zeroed()
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    let empty_buf: |db|::DynamicBuffer<u64> = match |db|::allocate_zeroed::<u64>(0u64) {
+        |db|::CreateOutcome::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    require(|db|::len::<u64>(@empty_buf) == 0u64);
+    require(|db|::capacity::<u64>(@empty_buf) >= 1u64);
+    |db|::release::<u64>(move empty_buf);
+
+    let sized_buf: |db|::DynamicBuffer<u64> = match |db|::allocate_zeroed::<u64>(700u64) {
+        |db|::CreateOutcome::Ok { buffer } -> move buffer,
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    require(|db|::len::<u64>(@sized_buf) == 700u64);
+    require(|db|::capacity::<u64>(@sized_buf) >= 700u64);
+    let view: @[u64] = |db|::as_slice::<u64>(@sized_buf);
+    match view.length == 700u64 {
+        false -> {
+            |db|::release::<u64>(move sized_buf);
+            crash Trap;
+        },
+        true -> {
+            require(view[0] == 0u64 && view[699] == 0u64);
+        }
+    };
+    |db|::release::<u64>(move sized_buf);
+}
+
 public machine run_dynamic_buffer_tests()
     satisfies DynamicBufferTests::run
     crashes? Trap
@@ -484,4 +518,5 @@ public machine run_dynamic_buffer_tests()
     test_u8_word_copy_growth();
     test_struct_growth();
     test_in_place_helpers();
+    test_allocate_zeroed();
 }

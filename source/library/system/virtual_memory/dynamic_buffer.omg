@@ -296,6 +296,38 @@ public machine allocate<T [copy]>(
     }
 }
 
+// Allocates a growable buffer backed by demand-zeroed OS pages and exposes
+// `initial_length` zeroed elements immediately without a second resize pass.
+public machine allocate_zeroed<T [copy]>(
+    initial_length: u64
+) -> CreateOutcome<T>
+    reaches |vm|::OsPageMemory {
+    let stride: u64 = size_of::<T>();
+    let target_capacity: u64 = compute_initial_capacity(initial_length, stride);
+    transition target_capacity == 0u64 || initial_length > target_capacity {
+        true -> CreateOutcome::<T>::Failed,
+        false -> {
+            transition |pages|::allocate_zeroed::<T>(target_capacity) {
+                |pages|::ZeroedAllocation::Failed -> CreateOutcome::<T>::Failed,
+                |pages|::ZeroedAllocation::Ready { storage } ->
+                    match initial_length <= storage.count {
+                        false -> {
+                            |pages|::release_plain::<T>(move storage);
+                            CreateOutcome::<T>::Failed
+                        },
+                        true -> CreateOutcome::<T>::Ok {
+                                buffer: DynamicBuffer::<T> {
+                                    run: move storage,
+                                    length: initial_length,
+                                    high_water: initial_length
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 // Ensures capacity for at least `required_capacity` elements, growing
 // geometrically (at least 2x current capacity, page-filled). On overflow or
 // allocation failure, returns the original buffer intact with zero leak.
