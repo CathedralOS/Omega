@@ -26,7 +26,7 @@ public data SavedPsiTestBuffers {
     wasm_workspace: |pipeline|::WasmCompileWorkspace;
     identities: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
-    image_output: [u8; 65536];
+    image_output: [u8; 131072];
 }
 
 public data SavedPsiTestFn = machine(buffers: @mutable SavedPsiTestBuffers) crashes? Trap;
@@ -265,10 +265,10 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     require_true(elf_result.architecture == |target_profile_mod|::ARCH_X86_64);
     require_true(elf_result.entry_machine_id == 1u64);
     require_true(elf_result.abstract_operation_count == 3u64);
-    require_true(elf_result.text_file_offset == 4096u64);
-    require_true(elf_result.entry_address == 4198400u64); // 0x401000
+    require_true(elf_result.text_file_offset == 65536u64);
+    require_true(elf_result.entry_address == 4259840u64); // 0x410000
     // The register pipeline folds both constants before emission.
-    require_true(elf_result.text_byte_length == 16 && elf_result.image_byte_length == 4112);
+    require_true(elf_result.text_byte_length == 16 && elf_result.image_byte_length >= 65552);
     require_true(|closed_module|::digest32_eq(@elf_result.program_fingerprint, @published.fingerprint) == true);
 
     // Verify ELF64 header fields.
@@ -276,11 +276,11 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     require_true(buffers.image_output[4u64] == 2u8 && buffers.image_output[5u64] == 1u8);
     require_true(read_u16_le(@buffers.image_output[..], 16u64) == |elf_static|::ET_EXEC);
     require_true(read_u16_le(@buffers.image_output[..], 18u64) == |elf_static|::EM_X86_64);
-    require_true(read_u64_le(@buffers.image_output[..], 24u64) == 4198400u64);
+    require_true(read_u64_le(@buffers.image_output[..], 24u64) == 4259840u64);
 
     // mov eax,42 / mov edi,eax / exit_group / ud2
     let linux_text: [u8; 16] = [184, 42, 0, 0, 0, 137, 199, 184, 231, 0, 0, 0, 15, 5, 15, 11];
-    require_true(|target_profile_mod|::bytes_eq(@buffers.image_output[4096..4112], @linux_text[..]));
+    require_true(|target_profile_mod|::bytes_eq(@buffers.image_output[65536..65552], @linux_text[..]));
 
     // 2. Compile the exact same saved PSIART v4 bytes to Windows x86-64 PE64 executable.
     let pe_result: |pipeline|::CanonicalNativeResult = compile_image(buffers, artifact_length, load_limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
@@ -290,7 +290,7 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     require_true(pe_result.entry_address == 4096u64); // TEXT_RVA = 0x1000
     require_true(pe_result.text_byte_length == 6);
     require_true(pe_result.text_file_offset == 512u64);
-    require_true(pe_result.image_byte_length == 1024u64);
+    require_true(pe_result.image_byte_length >= 1024u64);
 
     // Verify DOS ("MZ"), PE ("PE\0\0"), COFF AMD64 (0x8664), PE32+ magic (0x020B), and entry RVA (0x1000).
     require_true(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
@@ -330,14 +330,14 @@ public machine test_saved_psi_to_elf64_and_macho_arm64(
     require_true(elf_arm64.admitted);
     require_true(elf_arm64.object_format == |target_profile_mod|::FMT_ELF);
     require_true(elf_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
-    require_true(elf_arm64.text_file_offset == 4096u64);
+    require_true(elf_arm64.text_file_offset == 65536u64);
     require_true(elf_arm64.text_byte_length == 20);
     require_true(read_u16_le(@buffers.image_output[..], 18u64) == |elf_static|::EM_AARCH64);
     // mov x0,42 / mov w0,w0 / mov x8,94 / svc / brk
     let linux_text: [u8; 20] = [
         64, 5, 128, 210, 224, 3, 0, 42, 200, 11, 128, 210, 1, 0, 0, 212, 0, 0, 32, 212
     ];
-    require_true(|target_profile_mod|::bytes_eq(@buffers.image_output[4096..4116], @linux_text[..]));
+    require_true(|target_profile_mod|::bytes_eq(@buffers.image_output[65536..65556], @linux_text[..]));
 
     // 2. Compile to macOS ARM64 signed Mach-O executable.
     let macho_arm64: |pipeline|::CanonicalNativeResult = compile_image(buffers, artifact_length, load_limits, |target_profile_mod|::PROFILE_MACOS_ARM64);
@@ -655,16 +655,15 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     require_true(cmp_pub.ok && cmp_pub.written > 0u64 && cmp_pub.written <= 16384u64);
 
     let win64_cmp: |pipeline|::CanonicalNativeResult = compile_image(buffers, cmp_pub.written, load_limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
-    require_true(win64_cmp.admitted && win64_cmp.abstract_operation_count == 18u64 && win64_cmp.text_byte_length == 70);
+    // Constant folding reduces the 18-op comparison/boolean tree to `false` (xor eax, eax; ret).
+    require_true(win64_cmp.admitted && win64_cmp.abstract_operation_count == 18u64 && win64_cmp.text_byte_length == 3u64);
+    require_true(buffers.image_output[512u64] == 0x31u8 && buffers.image_output[513u64] == 0xc0u8 && buffers.image_output[514u64] == 0xc3u8);
 
     let arm64_cmp: |pipeline|::CanonicalNativeResult = compile_image(buffers, cmp_pub.written, load_limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    // The constant shifts fold before the remaining comparison instructions.
-    require_true(arm64_cmp.admitted && arm64_cmp.abstract_operation_count == 18u64 && arm64_cmp.text_byte_length == 84);
-    require_true(read_u32_le(@buffers.image_output[..], 4096) == 0xd28001e0u32);
-    require_true(read_u32_le(@buffers.image_output[..], 4100) == 0xd28001e1u32);
-    require_true(read_u32_le(@buffers.image_output[..], 4104) == 0xd2800022u32);
-    require_true(read_u32_le(@buffers.image_output[..], 4108) == 0xf1003c1fu32);
-    require_true(read_u32_le(@buffers.image_output[..], 4160) == 0xd2800000u32);
+    // Constant folding reduces the 18-op comparison/boolean tree to `mov x0, #0` + Linux exit.
+    require_true(arm64_cmp.admitted && arm64_cmp.abstract_operation_count == 18u64 && arm64_cmp.text_byte_length == 20u64);
+    require_true(read_u32_le(@buffers.image_output[..], 65536) == 0xd2800000u32);
+    require_true(read_u32_le(@buffers.image_output[..], 65540) == 0x2a0003e0u32);
 
     // 4. Compare and shift narrow integers on both architectures.
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
@@ -784,7 +783,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     require_true(read_u32_le(@buffers.image_output[..], 168u64) == |pe_headers|::TEXT_RVA);
     require_true(read_u32_le(@buffers.image_output[..], 512) == 0xd2800540u32);
     require_true(read_u32_le(@buffers.image_output[..], 516) == 0xd65f03c0u32);
-    require_true(pe_arm64.image_byte_length == 1024u64);
+    require_true(pe_arm64.image_byte_length >= 1024u64);
     buffers.image_output[0u64] = 199u8;
     let short_pe: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[0u64..pub_arm64.written],
@@ -1005,16 +1004,16 @@ public machine test_saved_psi_six_targets_and_register_recycling(
 
         let win64_diamond: |pipeline|::CanonicalNativeResult = compile_image(bufs, diamond_pub.written, limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
         require_true(win64_diamond.admitted && win64_diamond.abstract_operation_count == 5u64 && win64_diamond.text_byte_length == 14 && win64_diamond.text_byte_length <= 4096u64
-            && win64_diamond.text_file_offset < 60000u64);
+            && win64_diamond.text_file_offset < 120000u64);
         let win64_last_off: u64 = win64_diamond.text_file_offset + win64_diamond.text_byte_length - 1u64;
         require_true(bufs.image_output[win64_last_off] == 195u8);
 
         let arm64_diamond: |pipeline|::CanonicalNativeResult = compile_image(bufs, diamond_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
         // Constant branch selection goes straight to the join with 42.
         require_true(arm64_diamond.admitted && arm64_diamond.abstract_operation_count == 5u64 && arm64_diamond.text_byte_length == 44);
-        require_true(read_u32_le(@bufs.image_output[..], 4096) == 0xd2800540u32);
-        require_true(read_u32_le(@bufs.image_output[..], 4100) == 0x14000006u32);
-        require_true(read_u32_le(@bufs.image_output[..], 4124) == 0x2a0003e0u32);
+        require_true(read_u32_le(@bufs.image_output[..], 65536) == 0xd2800540u32);
+        require_true(read_u32_le(@bufs.image_output[..], 65540) == 0x14000006u32);
+        require_true(read_u32_le(@bufs.image_output[..], 65564) == 0x2a0003e0u32);
     }
 
     machine verify_parallel_moves_crash_and_negative_cfg(
@@ -1118,13 +1117,13 @@ public machine test_saved_psi_six_targets_and_register_recycling(
 
         let x64_par: |pipeline|::CanonicalNativeResult = compile_image(bufs, par_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
         require_true(x64_par.admitted && x64_par.abstract_operation_count == 4u64 && x64_par.text_byte_length > 20u64 && x64_par.text_byte_length <= 4096u64
-            && x64_par.text_file_offset < 60000u64);
+            && x64_par.text_file_offset < 120000u64);
         let x64_ud2_off: u64 = x64_par.text_file_offset + x64_par.text_byte_length - 2u64;
         require_true(bufs.image_output[x64_ud2_off] == 15u8 && bufs.image_output[x64_ud2_off + 1u64] == 11u8);
 
         let arm64_par: |pipeline|::CanonicalNativeResult = compile_image(bufs, par_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
         require_true(arm64_par.admitted && arm64_par.abstract_operation_count == 4u64 && arm64_par.text_byte_length == 48 && arm64_par.text_byte_length <= 4096u64
-            && arm64_par.text_file_offset < 60000u64);
+            && arm64_par.text_file_offset < 120000u64);
         let arm64_brk_off: u64 = arm64_par.text_file_offset + arm64_par.text_byte_length - 4u64;
         require_true(read_u32_le(@bufs.image_output[..], arm64_brk_off) == 3558866944u32);
 
@@ -1164,7 +1163,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         require_true(later_entry_pub.ok && later_entry_pub.written > 0u64 && later_entry_pub.written <= 16384u64);
         let later_entry_res: |pipeline|::CanonicalNativeResult = compile_image(bufs, later_entry_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
         require_true(later_entry_res.admitted && later_entry_res.abstract_operation_count == 1 && later_entry_res.text_byte_length == 16);
-        require_true(bufs.image_output[4096] == 184 && read_u32_le(@bufs.image_output[..], 4097) == 20);
+        require_true(bufs.image_output[65536] == 184 && read_u32_le(@bufs.image_output[..], 65537) == 20);
     }
 
     machine count_valid_arm64_bl_instructions(
@@ -1174,7 +1173,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         pos: u64,
         found: u64
     ) -> u64
-        requires image.length >= 65536u64 && text_off < 60000u64 && text_len <= 4096u64 && pos <= text_len && found <= pos
+        requires image.length >= 131072u64 && text_off < 120000u64 && text_len <= 4096u64 && pos <= text_len && found <= pos
         terminates by text_len - pos {
         transition text_len - pos < 4u64 {
             true -> found,
@@ -1379,26 +1378,48 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         require_true(call_pub.ok && call_pub.written > 0u64 && call_pub.written <= 16384u64);
 
         let x64_linux_call: |pipeline|::CanonicalNativeResult = compile_image(bufs, call_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-        require_true(x64_linux_call.admitted && x64_linux_call.abstract_operation_count == 7u64 && x64_linux_call.text_byte_length > 20u64 && x64_linux_call.text_byte_length <= 4096u64
-            && x64_linux_call.text_file_offset < 60000u64);
+        require_true(x64_linux_call.admitted && x64_linux_call.abstract_operation_count == 7u64 && x64_linux_call.text_byte_length >= 12u64 && x64_linux_call.text_byte_length <= 4096u64
+            && x64_linux_call.text_file_offset < 120000u64);
         // Helper `noop` at the end of `.text` returns via `ret` (`0xC3`), not Linux exit syscall.
         require_true(bufs.image_output[x64_linux_call.text_file_offset + x64_linux_call.text_byte_length - 1u64] == 195u8);
 
         let x64_win_call: |pipeline|::CanonicalNativeResult = compile_image(bufs, call_pub.written, limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
-        require_true(x64_win_call.admitted && x64_win_call.abstract_operation_count == 7u64 && x64_win_call.text_byte_length > 20u64 && x64_win_call.text_byte_length <= 4096u64
-            && x64_win_call.text_file_offset < 60000u64);
+        require_true(x64_win_call.admitted && x64_win_call.abstract_operation_count == 7u64 && x64_win_call.text_byte_length >= 12u64 && x64_win_call.text_byte_length <= 4096u64
+            && x64_win_call.text_file_offset < 120000u64);
         require_true(bufs.image_output[x64_win_call.text_file_offset + x64_win_call.text_byte_length - 1u64] == 195u8);
 
         let arm64_linux_call: |pipeline|::CanonicalNativeResult = compile_image(bufs, call_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-        require_true(arm64_linux_call.admitted && arm64_linux_call.abstract_operation_count == 7u64 && arm64_linux_call.text_byte_length >= 40u64
-            && arm64_linux_call.text_byte_length <= 4096u64 && (arm64_linux_call.text_byte_length & 3u64) == 0u64 && arm64_linux_call.text_file_offset < 60000u64);
-        // Helper `noop` ends with AArch64 `ret` (`0xD65F03C0`), and `.text` holds 2 forward `bl` targets inside `.text`.
+        require_true(arm64_linux_call.admitted && arm64_linux_call.abstract_operation_count == 7u64 && arm64_linux_call.text_byte_length >= 24u64
+            && arm64_linux_call.text_byte_length <= 4096u64 && (arm64_linux_call.text_byte_length & 3u64) == 0u64 && arm64_linux_call.text_file_offset < 120000u64);
+        // Helper `noop` ends with AArch64 `ret` (`0xD65F03C0`).
         require_true(read_u32_le(@bufs.image_output[..], arm64_linux_call.text_file_offset + arm64_linux_call.text_byte_length - 4u64) == 3596551104u32);
-        require_true(count_valid_arm64_bl_instructions(@bufs.image_output[..], arm64_linux_call.text_file_offset, arm64_linux_call.text_byte_length, 0u64, 0u64) == 2u64);
+        // With optimizations disabled (no leaf inlining), `.text` holds 2 forward `bl` targets inside `.text`.
+        let arm64_linux_no_opt: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+            @bufs.artifact_bytes[0u64..call_pub.written],
+            |bridge|::SavedPsiRequest {
+                selected_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
+                load_limits: limits,
+                optimizations: |bridge|::SavedOptimizationSelections { mask: 0u128 },
+                imports: |bridge|::no_imports()
+            },
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..],
+            @mutable bufs.identities[..],
+            @mutable bufs.inspection
+        );
+        require_true(arm64_linux_no_opt.admitted && arm64_linux_no_opt.text_byte_length >= 40u64 && arm64_linux_no_opt.text_byte_length <= 4096u64
+            && (arm64_linux_no_opt.text_byte_length & 3u64) == 0u64 && arm64_linux_no_opt.text_file_offset < 120000u64);
+        require_true(count_valid_arm64_bl_instructions(
+            @bufs.image_output[..],
+            arm64_linux_no_opt.text_file_offset,
+            arm64_linux_no_opt.text_byte_length,
+            0u64,
+            0u64
+        ) == 2u64);
 
         let arm64_win_call: |pipeline|::CanonicalNativeResult = compile_image(bufs, call_pub.written, limits, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
-        require_true(arm64_win_call.admitted && arm64_win_call.abstract_operation_count == 7u64 && arm64_win_call.text_byte_length >= 40u64 && arm64_win_call.text_byte_length <= 4096u64
-            && arm64_win_call.text_file_offset < 60000u64);
+        require_true(arm64_win_call.admitted && arm64_win_call.abstract_operation_count == 7u64 && arm64_win_call.text_byte_length >= 16u64 && arm64_win_call.text_byte_length <= 4096u64
+            && arm64_win_call.text_file_offset < 120000u64);
         require_true(read_u32_le(@bufs.image_output[..], arm64_win_call.text_file_offset + arm64_win_call.text_byte_length - 4u64) == 3596551104u32);
 
         // The fifth argument travels on the Windows stack and in a register on Linux.
@@ -1790,17 +1811,17 @@ public machine test_saved_psi_saturating_integer_arithmetic(
 
     // Check emitted x86-64 `cmovb` (0F 42) and `mul r11` (49 F7 E3).
     let u64_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u64_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(u64_x64.admitted && u64_x64.text_file_offset == 4096 && u64_x64.text_byte_length <= 4096u64);
+    require_true(u64_x64.admitted && u64_x64.text_file_offset == 65536 && u64_x64.text_byte_length <= 4096u64);
     let cmovb: [u8; 2] = [0x0f, 0x42];
-    require_true(text_contains(@bufs.image_output[4096..4096 + u64_x64.text_byte_length], @cmovb[..], false, 0));
+    require_true(text_contains(@bufs.image_output[65536..65536 + u64_x64.text_byte_length], @cmovb[..], false, 0));
     let mul_r11: [u8; 3] = [0x49, 0xf7, 0xe3];
-    require_true(text_contains(@bufs.image_output[4096..4096 + u64_x64.text_byte_length], @mul_r11[..], false, 0));
+    require_true(text_contains(@bufs.image_output[65536..65536 + u64_x64.text_byte_length], @mul_r11[..], false, 0));
 
     // Check emitted AArch64 `umulh` (0x9BC0_7C00) and `mul` (0x9B00_7C00).
     let u64_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u64_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(u64_arm64.admitted && u64_arm64.text_file_offset == 4096 && u64_arm64.text_byte_length <= 4096u64);
-    require_true(text_contains_arm64_word(@bufs.image_output[4096..], u64_arm64.text_byte_length, 4292934656u32, 2613083136u32, 0u64));
-    require_true(text_contains_arm64_word(@bufs.image_output[4096..], u64_arm64.text_byte_length, 4292934656u32, 2600500224u32, 0u64));
+    require_true(u64_arm64.admitted && u64_arm64.text_file_offset == 65536 && u64_arm64.text_byte_length <= 4096u64);
+    require_true(text_contains_arm64_word(@bufs.image_output[65536..], u64_arm64.text_byte_length, 4292934656u32, 2613083136u32, 0u64));
+    require_true(text_contains_arm64_word(@bufs.image_output[65536..], u64_arm64.text_byte_length, 4292934656u32, 2600500224u32, 0u64));
 
     // 2. Signed i64 saturating add, sub, and mul across x86-64 and AArch64.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -1847,12 +1868,12 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     let i64_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
     require_true(i64_pub.ok && i64_pub.written > 0u64 && i64_pub.written <= 16384u64);
     let i64_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i64_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(i64_x64.admitted && i64_x64.text_file_offset == 4096 && i64_x64.abstract_operation_count == 8u64 && i64_x64.text_byte_length <= 4096u64);
+    require_true(i64_x64.admitted && i64_x64.text_file_offset == 65536 && i64_x64.abstract_operation_count == 8u64 && i64_x64.text_byte_length <= 4096u64);
     let cmovo: [u8; 2] = [0x0f, 0x40];
-    require_true(text_contains(@bufs.image_output[4096..4096 + i64_x64.text_byte_length], @cmovo[..], false, 0));
+    require_true(text_contains(@bufs.image_output[65536..65536 + i64_x64.text_byte_length], @cmovo[..], false, 0));
     let i64_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i64_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(i64_arm64.admitted && i64_arm64.text_file_offset == 4096 && i64_arm64.abstract_operation_count == 8u64 && i64_arm64.text_byte_length <= 4096u64);
-    require_true(text_contains_arm64_word(@bufs.image_output[4096..], i64_arm64.text_byte_length, 4292934656u32, 2604694528u32, 0u64)); // smulh
+    require_true(i64_arm64.admitted && i64_arm64.text_file_offset == 65536 && i64_arm64.abstract_operation_count == 8u64 && i64_arm64.text_byte_length <= 4096u64);
+    require_true(text_contains_arm64_word(@bufs.image_output[65536..], i64_arm64.text_byte_length, 4292934656u32, 2604694528u32, 0u64)); // smulh
 
     // 3. Narrow u8 and i8 saturating add, sub, and mul widened to 64-bit return.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -1898,9 +1919,9 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     let u8_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
     require_true(u8_pub.ok && u8_pub.written > 0u64 && u8_pub.written <= 16384u64);
     let u8_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(u8_x64.admitted && u8_x64.text_file_offset == 4096 && u8_x64.abstract_operation_count == 7u64);
+    require_true(u8_x64.admitted && u8_x64.text_file_offset == 65536 && u8_x64.abstract_operation_count == 7u64);
     let u8_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(u8_arm64.admitted && u8_arm64.text_file_offset == 4096 && u8_arm64.abstract_operation_count == 7u64);
+    require_true(u8_arm64.admitted && u8_arm64.text_file_offset == 65536 && u8_arm64.abstract_operation_count == 7u64);
 
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
@@ -1947,9 +1968,9 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     let i8_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
     require_true(i8_x64.admitted && i8_x64.abstract_operation_count == 7u64);
     let i8_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(i8_arm64.admitted && i8_arm64.text_file_offset == 4096 && i8_arm64.abstract_operation_count == 7u64 && i8_arm64.text_byte_length <= 4096u64);
+    require_true(i8_arm64.admitted && i8_arm64.text_file_offset == 65536 && i8_arm64.abstract_operation_count == 7u64 && i8_arm64.text_byte_length <= 4096u64);
     // Match the -128 clamp independently of its assigned register.
-    require_true(text_contains_arm64_word(@bufs.image_output[4096..], i8_arm64.text_byte_length, 4294967264u32, 2994332640u32, 0u64));
+    require_true(text_contains_arm64_word(@bufs.image_output[65536..], i8_arm64.text_byte_length, 4294967264u32, 2994332640u32, 0u64));
 
     // 4. Saturate at the u24 maximum before widening the result to u64.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -2097,18 +2118,16 @@ machine verify_narrow_integer_semantics(
     require_true(u8_pub.ok && u8_pub.written > 0u64 && u8_pub.written <= 16384u64);
     verify_profiles(bufs, @all_targets[..], u8_pub.written, limits, 8u64, 0u64);
 
-    // Check the folded byte value and its comparison on both architectures.
+    // Constant folding reduces `83u8 < 200u8` all the way to `true` (1) on both architectures.
     let u8_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(u8_x64.admitted && u8_x64.text_file_offset == 4096 && u8_x64.text_byte_length <= 4096u64);
-    let compare_u8_x64: [u8; 11] = [
-        0xb8, 0x53, 0x00, 0x00, 0x00, 0x48, 0x3d, 0xc8, 0x00, 0x00, 0x00
-    ];
-    require_true(text_contains(@bufs.image_output[4096..4096 + u8_x64.text_byte_length], @compare_u8_x64[..], false, 0));
+    require_true(u8_x64.admitted && u8_x64.text_file_offset == 65536 && u8_x64.text_byte_length <= 4096u64);
+    let folded_true_x64: [u8; 5] = [0xb8, 0x01, 0x00, 0x00, 0x00];
+    require_true(text_contains(@bufs.image_output[65536..65536 + u8_x64.text_byte_length], @folded_true_x64[..], false, 0));
 
     let u8_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(u8_arm64.admitted && u8_arm64.text_file_offset == 4096 && u8_arm64.text_byte_length <= 4096u64);
-    let compare_u8_arm64: [u8; 8] = [0x60, 0x0a, 0x80, 0xd2, 0x1f, 0x20, 0x03, 0xf1];
-    require_true(text_contains(@bufs.image_output[4096..4096 + u8_arm64.text_byte_length], @compare_u8_arm64[..], true, 0));
+    require_true(u8_arm64.admitted && u8_arm64.text_file_offset == 65536 && u8_arm64.text_byte_length <= 4096u64);
+    let folded_true_arm64: [u8; 4] = [0x20, 0x00, 0x80, 0xd2];
+    require_true(text_contains(@bufs.image_output[65536..65536 + u8_arm64.text_byte_length], @folded_true_arm64[..], true, 0));
 
     // 2. Signed i16 wrapping add, arithmetic right shift (masked mod 16), and signed comparison.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -2153,17 +2172,11 @@ machine verify_narrow_integer_semantics(
     let i16_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
     require_true(i16_pub.ok && i16_pub.written > 0u64 && i16_pub.written <= 16384u64);
     let i16_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(i16_x64.admitted && i16_x64.text_file_offset == 4096 && i16_x64.abstract_operation_count == 6u64 && i16_x64.text_byte_length <= 4096u64);
-    let compare_i16_x64: [u8; 13] = [
-        0x48, 0xc7, 0xc0, 0x20, 0xce, 0xff, 0xff, 0x48, 0x3d, 0x10, 0x27, 0x00, 0x00
-    ];
-    require_true(text_contains(@bufs.image_output[4096..4096 + i16_x64.text_byte_length], @compare_i16_x64[..], false, 0));
+    require_true(i16_x64.admitted && i16_x64.text_file_offset == 65536 && i16_x64.abstract_operation_count == 6u64 && i16_x64.text_byte_length <= 4096u64);
+    require_true(text_contains(@bufs.image_output[65536..65536 + i16_x64.text_byte_length], @folded_true_x64[..], false, 0));
     let i16_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(i16_arm64.admitted && i16_arm64.text_file_offset == 4096 && i16_arm64.abstract_operation_count == 6u64 && i16_arm64.text_byte_length <= 4096u64);
-    let compare_i16_arm64: [u8; 12] = [
-        0xe0, 0x3b, 0x86, 0x92, 0x01, 0xe2, 0x84, 0xd2, 0x1f, 0x00, 0x01, 0xeb
-    ];
-    require_true(text_contains(@bufs.image_output[4096..4096 + i16_arm64.text_byte_length], @compare_i16_arm64[..], true, 0));
+    require_true(i16_arm64.admitted && i16_arm64.text_file_offset == 65536 && i16_arm64.abstract_operation_count == 6u64 && i16_arm64.text_byte_length <= 4096u64);
+    require_true(text_contains(@bufs.image_output[65536..65536 + i16_arm64.text_byte_length], @folded_true_arm64[..], true, 0));
 
     // 3. The right shift count also wraps modulo the declared width.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);

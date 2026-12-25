@@ -1,4 +1,5 @@
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use saved_psi_to_native_test.omg as saved_psi_tests;
 use synchronization_test.omg as sync_tests;
 
@@ -10,7 +11,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../canonical_native_pipeline" }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_reach[..]);
+    let canonical_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../canonical_native_pipeline" });
+    _ = |dependency|::add(builder, canonical_dep, @vm_reach[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" })
