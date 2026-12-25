@@ -121,8 +121,19 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         tests_disabled: true
     };
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::MissingBinding);
-    |binding|::prepare(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
-    |fixture|::check(|adapter|::response(@mutable storage.session.host, @mutable storage.session_buffers.activation, "", @storage.vm) in |requests|::Response::Unit);
+    |binding|::prepare(
+        @mutable storage.session.host,
+        @mutable storage.session_buffers.activation,
+        @mutable storage.session_buffers.host_deps,
+        @mutable storage.vm
+    );
+    |fixture|::check(|adapter|::response(
+        @mutable storage.session.host,
+        @mutable storage.session_buffers.activation,
+        @mutable storage.session_buffers.host_deps,
+        "",
+        @storage.vm
+    ) in |requests|::Response::Unit);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
     |fixture|::check(|adapter|::complete(@mutable storage.session.host, @mutable storage.session_buffers.activation, returned).event in |engine|::RunEvent::CompleteUnit);
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
@@ -161,8 +172,19 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     |binding|::pair(@mutable storage.companion.roots);
     |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
-    |binding|::prepare(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
-    |fixture|::check(|adapter|::response(@mutable storage.session.host, @mutable storage.session_buffers.activation, "", @storage.vm) in |requests|::Response::Unit);
+    |binding|::prepare(
+        @mutable storage.session.host,
+        @mutable storage.session_buffers.activation,
+        @mutable storage.session_buffers.host_deps,
+        @mutable storage.vm
+    );
+    |fixture|::check(|adapter|::response(
+        @mutable storage.session.host,
+        @mutable storage.session_buffers.activation,
+        @mutable storage.session_buffers.host_deps,
+        "",
+        @storage.vm
+    ) in |requests|::Response::Unit);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
     |fixture|::check(|adapter|::complete(@mutable storage.session.host, @mutable storage.session_buffers.activation, returned).event in |engine|::RunEvent::CompleteUnit);
     let package_result: |receiver|::Invocation = |receiver|::Invocation::Completed {
@@ -310,8 +332,19 @@ machine provider_activation(
     let owner: |tickets|::Owner = storage.session.host.roots.owner;
     let original: |tickets|::Receiver = storage.session.host.roots.original;
     |fixture|::check(|selections|::install(@mutable storage.session.host.roots, @mutable storage.session_buffers.activation, 0, @row));
-    |binding|::prepare(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
-    |fixture|::check(|adapter|::response(@mutable storage.session.host, @mutable storage.session_buffers.activation, "", @storage.vm) in |requests|::Response::Unit);
+    |binding|::prepare(
+        @mutable storage.session.host,
+        @mutable storage.session_buffers.activation,
+        @mutable storage.session_buffers.host_deps,
+        @mutable storage.vm
+    );
+    |fixture|::check(|adapter|::response(
+        @mutable storage.session.host,
+        @mutable storage.session_buffers.activation,
+        @mutable storage.session_buffers.host_deps,
+        "",
+        @storage.vm
+    ) in |requests|::Response::Unit);
     |provider_fixture|::choose(
         @mutable storage.session.host.roots,
         @mutable storage.session_buffers.activation,

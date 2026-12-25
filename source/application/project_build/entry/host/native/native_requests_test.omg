@@ -521,11 +521,13 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     machine answer(
         buffers: @mutable |fixtures|::Buffers,
         field_value: @Fixture
-    ) -> |requests|::Response {
+    ) -> |requests|::Response
+        reaches |os_vm|::OsPageMemory {
         |selected|::response(
             @buffers.companion,
             @mutable buffers.session.host,
             @mutable buffers.session_buffers.activation,
+            @mutable buffers.session_buffers.host_deps,
             "",
             @field_value.semantic[..],
             @field_value.identities[..],

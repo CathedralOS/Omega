@@ -338,11 +338,13 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
 
     machine reply(
         buffers: @mutable |fixtures|::Buffers
-    ) -> |requests|::Response {
+    ) -> |requests|::Response
+        reaches |os_vm|::OsPageMemory {
         |selected|::response(
             @buffers.companion,
             @mutable buffers.session.host,
             @mutable buffers.session_buffers.activation,
+            @mutable buffers.session_buffers.host_deps,
             "",
             "",
             @buffers.identities[..0],
@@ -356,6 +358,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         buffers: @mutable |fixtures|::Buffers,
         expected: u64
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap {
         match reply(buffers) {
             |requests|::Response::Unsigned { serial, value } -> |fixtures|::check(serial == buffers.vm.waiting.serial && value == expected),
@@ -426,6 +429,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @buffers.companion,
         @mutable buffers.session.host,
         @mutable buffers.session_buffers.activation,
+        @mutable buffers.session_buffers.host_deps,
         "",
         "",
         @buffers.identities[..],
@@ -875,13 +879,18 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
             ..
         }
     );
-    let req1: |requests|::Reply = |dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm);
+    let req1: |requests|::Reply = |dependencies|::filesystem_require(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_deps,
+        semantic,
+        @buffers.vm
+    );
     |fixtures|::check(req1.identity != 0u64 && buffers.session.host.artifact_count == 1u64);
 
     // Duplicate name refused.
     buffers.vm.waiting.serial = 2;
     buffers.vm.waiting.call.serial = 2;
-    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, semantic, @buffers.vm).identity == 0u64);
     |fixtures|::check(buffers.session.host.artifact_count == 1u64);
 
     // Empty name refused.
@@ -895,7 +904,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         },
         false -> {}
     };
-    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, semantic, @buffers.vm).identity == 0u64);
 
     // Bind obligation #1 and a fake zero BuildPath.
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 21, req1.identity));
@@ -925,7 +934,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         ..
     };
     // Negative twin: forged zero BuildPath marker refused.
-    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm).identity == 0u64);
     |fixtures|::check(buffers.session.host.artifacts[0].state == |checked|::ARTIFACT_STATE_REQUIRED);
 
     // Pending artifact fails artifact_only completion check.
@@ -934,14 +943,14 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
     // Positive twin: issued non-zero BuildPath marker completes obligation #1.
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 22, 18446744073709551000u64));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 2, |storage|::frame_get_place(@buffers.vm, 12).binding);
-    let rc1: |requests|::Reply = |dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm);
+    let rc1: |requests|::Reply = |dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm);
     |fixtures|::check(rc1.identity != 0u64 && buffers.session.host.artifacts[0].state == |checked|::ARTIFACT_STATE_COMPLETED);
     |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..1], 1u64) == |checked|::ARTIFACT_OK);
 
     // Negative twin: double-complete and failing a completed obligation are refused.
     buffers.vm.waiting.serial = 5;
     buffers.vm.waiting.call.serial = 5;
-    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm).identity == 0u64);
     buffers.vm.waiting.serial = 6;
     buffers.vm.waiting.call = |requests|::Pending {
         available: true,
@@ -964,7 +973,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
             ..
         }
     );
-    |fixtures|::check(!|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(!|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.session_buffers.host_deps, @buffers.vm));
 
     // Require "fail.bin", fail it (idempotent), verify sticky against complete.
     buffers.vm.waiting.serial = 7;
@@ -991,7 +1000,12 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
             ..
         }
     );
-    let req2: |requests|::Reply = |dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm);
+    let req2: |requests|::Reply = |dependencies|::filesystem_require(
+        @mutable buffers.session.host,
+        @mutable buffers.session_buffers.host_deps,
+        semantic,
+        @buffers.vm
+    );
     |fixtures|::check(req2.identity != 0u64 && buffers.session.host.artifact_count == 2u64);
     |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 13, 21, req2.identity));
     |fixtures|::set_tmp_place(@mutable buffers.vm, 1, |storage|::frame_get_place(@buffers.vm, 13).binding);
@@ -1006,12 +1020,12 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         result_tag: |tags|::CALL_RESULT_UNIT,
         ..
     };
-    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.session_buffers.host_deps, @buffers.vm));
     |fixtures|::check(buffers.session.host.artifacts[1].state == |checked|::ARTIFACT_STATE_FAILED);
     // Idempotent fail.
     buffers.vm.waiting.serial = 9;
     buffers.vm.waiting.call.serial = 9;
-    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.session_buffers.host_deps, @buffers.vm));
     // Sticky against complete.
     |fixtures|::set_tmp_place(@mutable buffers.vm, 2, |storage|::frame_get_place(@buffers.vm, 12).binding);
     buffers.vm.waiting.serial = 10;
@@ -1027,7 +1041,7 @@ public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_complet
         result_type: 23,
         ..
     };
-    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @mutable buffers.session_buffers.host_deps, @buffers.vm).identity == 0u64);
     |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..2], 2u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
 }
 

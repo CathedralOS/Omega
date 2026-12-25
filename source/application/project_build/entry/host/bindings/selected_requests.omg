@@ -5,6 +5,7 @@ use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_evaluation_host_results}/dependency_buffers.omg as dep_buffers;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -221,6 +222,7 @@ machine response(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -229,13 +231,14 @@ machine response(
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
     reaches |os_vm|::OsPageMemory {
-    response_checked(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, false, vm)
+    response_checked(companion, host, buffers, dep_bufs, artifact, semantic, identities, types, providers_sorted, false, vm)
 }
 
 machine response_checked(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -256,7 +259,7 @@ machine response_checked(
             host.last_serial = call.serial;
             |group_response|::respond(@mutable host.roots, buffers, host.registrations.owner.activation_id, vm)
         },
-        _ -> response_after_groups(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm, count, selections)
+        _ -> response_after_groups(companion, host, buffers, dep_bufs, artifact, semantic, identities, types, providers_sorted, vm, count, selections)
     }
 }
 
@@ -264,6 +267,7 @@ machine response_after_groups(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -287,7 +291,7 @@ machine response_after_groups(
     };
     transition {
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count ->
-            structural_at(@companion.calls[..count], call_index, host, buffers, artifact, semantic, vm),
+            structural_at(@companion.calls[..count], call_index, host, buffers, dep_bufs, artifact, semantic, vm),
         !(setting in |group_response|::Setting::Other) -> {
             host.last_serial = call.serial;
             match |group_response|::configure(@mutable host.roots, buffers, host.registrations.owner.activation_id, setting, semantic, types, vm) {
@@ -296,8 +300,8 @@ machine response_after_groups(
             }
         },
         call.result_tag == |tags|::CALL_RESULT_UNIT ->
-            response_unit(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm, count, selections, call_index),
-        _ -> |dependencies|::response(host, buffers, artifact, vm)
+            response_unit(companion, host, buffers, dep_bufs, artifact, semantic, identities, types, providers_sorted, vm, count, selections, call_index),
+        _ -> |dependencies|::response(host, buffers, dep_bufs, artifact, vm)
     }
 }
 
@@ -305,6 +309,7 @@ machine response_unit(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -319,14 +324,28 @@ machine response_unit(
     reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     let unit_status: UnitOutcome = match host.site_count != count && call_index < count {
-        true -> unit_request_row(companion.calls[call_index], host, vm),
+        true -> unit_request_row(companion.calls[call_index], host, dep_bufs, vm),
         false -> UnitOutcome::Other
     };
     transition unit_status {
         UnitOutcome::Accepted -> |requests|::Response::Unit { serial: call.serial },
         UnitOutcome::Refused -> |binding_response|::refuse(),
         UnitOutcome::Other ->
-            response_unit_binding(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm, count, selections, call_index)
+            response_unit_binding(
+                companion,
+                host,
+                buffers,
+                dep_bufs,
+                artifact,
+                semantic,
+                identities,
+                types,
+                providers_sorted,
+                vm,
+                count,
+                selections,
+                call_index
+            )
     }
 }
 
@@ -334,6 +353,7 @@ machine response_unit_binding(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -359,7 +379,7 @@ machine response_unit_binding(
         true -> {
             let invocation: u64 = host.registrations.owner.activation_id;
             transition |native|::commit(@mutable host.native_bindings, @mutable host.roots, buffers, invocation, semantic, identities, types, vm) {
-                |native|::Outcome::Other -> commit_provider(@companion.providers.rows[..selections], providers_sorted, host, buffers, artifact, vm),
+                |native|::Outcome::Other -> commit_provider(@companion.providers.rows[..selections], providers_sorted, host, buffers, dep_bufs, artifact, vm),
                 |native|::Outcome::Refused -> |binding_response|::refuse(),
                 |native|::Outcome::Committed -> {
                     host.last_serial = call.serial;
@@ -369,8 +389,8 @@ machine response_unit_binding(
         },
         false ->
             match selections > 0 {
-                true -> commit_provider(@companion.providers.rows[..selections], providers_sorted, host, buffers, artifact, vm),
-                false -> |dependencies|::response(host, buffers, artifact, vm)
+                true -> commit_provider(@companion.providers.rows[..selections], providers_sorted, host, buffers, dep_bufs, artifact, vm),
+                false -> |dependencies|::response(host, buffers, dep_bufs, artifact, vm)
             }
     }
 }
@@ -384,6 +404,7 @@ data UnitOutcome [copy] {
 machine unit_request_row(
     row: |source|::Call,
     host: @mutable |dependencies|::Host,
+    dep_bufs: @|dep_buffers|::DependencyHostBuffers,
     vm: @|storage|::InterpreterState
 ) -> UnitOutcome {
     let call: |requests|::Pending = vm.waiting.call;
@@ -405,7 +426,7 @@ machine unit_request_row(
         },
         row.request in |source|::Request::FilesystemFail -> {
             host.last_serial = call.serial;
-            match |dependencies|::filesystem_fail(host, vm) {
+            match |dependencies|::filesystem_fail(host, dep_bufs, vm) {
                 true -> UnitOutcome::Accepted,
                 false -> UnitOutcome::Refused
             }
@@ -419,6 +440,7 @@ machine structural_at(
     index: u64,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     semantic: @[u8],
     vm: @|storage|::InterpreterState
@@ -438,12 +460,14 @@ machine structural_at(
                 row.request in |source|::Request::FilesystemRequire -> {
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque {
-                        reply: |dependencies|::filesystem_require(host, semantic, vm)
+                        reply: |dependencies|::filesystem_require(host, dep_bufs, semantic, vm)
                     }
                 },
                 row.request in |source|::Request::FilesystemComplete -> {
                     host.last_serial = call.serial;
-                    |requests|::Response::Opaque { reply: |dependencies|::filesystem_complete(host, vm) }
+                    |requests|::Response::Opaque {
+                        reply: |dependencies|::filesystem_complete(host, dep_bufs, vm)
+                    }
                 },
                 (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService) || (row.request in |source|::Request::ExtendReach) -> {
                     host.last_serial = call.serial;
@@ -454,7 +478,7 @@ machine structural_at(
                     };
                     |requests|::Response::Opaque { reply: reply }
                 },
-                _ -> |dependencies|::response(host, buffers, artifact, vm)
+                _ -> |dependencies|::response(host, buffers, dep_bufs, artifact, vm)
             }
         }
     }
@@ -495,13 +519,14 @@ machine commit_provider_at(
     index: u64,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
     reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     transition {
-        index >= rows.length -> |dependencies|::response(host, buffers, artifact, vm),
+        index >= rows.length -> |dependencies|::response(host, buffers, dep_bufs, artifact, vm),
         call.receiver_root != host.roots.original.root || call.result_scalar != 0 -> |binding_response|::refuse(),
         _ -> {
             host.last_serial = call.serial;
@@ -528,6 +553,7 @@ machine commit_provider(
     providers_sorted: bool8,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     vm: @|storage|::InterpreterState
 ) -> |requests|::Response
@@ -535,9 +561,9 @@ machine commit_provider(
     transition providers_sorted {
         true -> {
             let index: u64 = find_provider_sorted(rows, vm.waiting.call.site, 0, rows.length);
-            commit_provider_at(rows, index, host, buffers, artifact, vm)
+            commit_provider_at(rows, index, host, buffers, dep_bufs, artifact, vm)
         },
-        false -> commit(rows, host, buffers, artifact, vm, 0)
+        false -> commit(rows, host, buffers, dep_bufs, artifact, vm, 0)
     }
 }
 
@@ -545,6 +571,7 @@ machine commit(
     rows: @[|providers|::Binding],
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     vm: @|storage|::InterpreterState,
     index: u64
@@ -554,9 +581,9 @@ machine commit(
     terminates by rows.length - index {
     let call: |requests|::Pending = vm.waiting.call;
     transition {
-        index == rows.length -> |dependencies|::response(host, buffers, artifact, vm),
+        index == rows.length -> |dependencies|::response(host, buffers, dep_bufs, artifact, vm),
         rows[index].select.machine_id != call.site.machine_id || rows[index].select.operation_id != call.site.operation_id ->
-            commit(rows, host, buffers, artifact, vm, index + 1),
+            commit(rows, host, buffers, dep_bufs, artifact, vm, index + 1),
         call.receiver_root != host.roots.original.root || call.result_scalar != 0 -> |binding_response|::refuse(),
         _ -> {
             host.last_serial = call.serial;
@@ -623,6 +650,7 @@ machine drive_verified(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     binding: @[u8; 32],
     providers_sorted: bool8,
     groups_sorted: bool8,
@@ -650,13 +678,15 @@ machine drive_verified(
                 false -> {
                     let reply: |requests|::Response = match vm.waiting.call.aggregate {
                         true -> |binding_response|::refuse(),
-                        false -> response_checked(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, groups_sorted, vm)
+                        false ->
+                            response_checked(companion, host, buffers, dep_bufs, artifact, semantic, identities, types, providers_sorted, groups_sorted, vm)
                     };
                     let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, binding, reply, tables, catalog_bufs, vm);
                     drive_verified(
                         companion,
                         host,
                         buffers,
+                        dep_bufs,
                         binding,
                         providers_sorted,
                         groups_sorted,
@@ -680,6 +710,7 @@ public machine drive_session(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     providers_sorted: bool8,
     groups_sorted: bool8,
     request_binding_ready: @mutable bool8,
@@ -707,7 +738,20 @@ public machine drive_session(
                         true -> {
                             let reply: |requests|::Response = match vm.waiting.call.aggregate {
                                 true -> |binding_response|::refuse(),
-                                false -> response_checked(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, groups_sorted, vm)
+                                false ->
+                                    response_checked(
+                                        companion,
+                                        host,
+                                        buffers,
+                                        dep_bufs,
+                                        artifact,
+                                        semantic,
+                                        identities,
+                                        types,
+                                        providers_sorted,
+                                        groups_sorted,
+                                        vm
+                                    )
                             };
                             let next: |engine|::RecordStart = |engine|::resume_verified_response(
                                 artifact,
@@ -722,6 +766,7 @@ public machine drive_session(
                                 companion,
                                 host,
                                 buffers,
+                                dep_bufs,
                                 @saved_binding,
                                 providers_sorted,
                                 groups_sorted,
@@ -759,6 +804,7 @@ public machine drive_session(
                                                 companion,
                                                 host,
                                                 buffers,
+                                                dep_bufs,
                                                 artifact,
                                                 semantic,
                                                 identities,
@@ -781,6 +827,7 @@ public machine drive_session(
                                         companion,
                                         host,
                                         buffers,
+                                        dep_bufs,
                                         @binding,
                                         providers_sorted,
                                         groups_sorted,
@@ -807,6 +854,7 @@ public machine drive(
     companion: @|source|::Companions,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
+    dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
     artifact: @[u8],
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -825,6 +873,7 @@ public machine drive(
         companion,
         host,
         buffers,
+        dep_bufs,
         false,
         false,
         @mutable binding_ready,

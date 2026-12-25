@@ -204,7 +204,7 @@ machine retain_requests_scoped(
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
         count > host.dependencies.length -> ADMISSION_DEPENDENCY_COUNT,
-        !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, host.programs.length, host.remaps.length, 0) ->
+        !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, |requests|::MAX_DELEGATED_PROGRAMS, |requests|::MAX_DELEGATED_REMAPS, 0) ->
             ADMISSION_NON_ORDINARY_DEPENDENCY,
         _ -> ADMISSION_NONE
     };

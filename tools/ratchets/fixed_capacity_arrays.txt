@@ -2,7 +2,7 @@
 2 source/application/project_build/entry/activation/returned_native.omg
 1 source/application/project_build/entry/activation/returned_providers.omg
 2 source/application/project_build/entry/host/dependencies/dependency_ceilings.omg
-7 source/application/project_build/entry/host/dependencies/dependency_requests.omg
+2 source/application/project_build/entry/host/dependencies/dependency_requests.omg
 5 source/application/project_build/entry/host/dependencies/package_closure.omg
 1 source/application/project_build/entry/host/dependencies/staged_children.omg
 1 source/application/project_build/entry/host/native/native_imports.omg

@@ -22,6 +22,7 @@ use activation/returned_providers.omg;
 use host/native/native_sites.omg as native;
 use activation/returned_native.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_evaluation_host_results}/dependency_buffers.omg as dep_buffers;
 
 public data Session {
     last_activation: u64;
@@ -69,6 +70,7 @@ public data SessionBuffers [linear] {
     activation: |tickets|::ActivationBuffers;
     groups_streams: |group_streams|::Expectations;
     catalog_bufs: |storage|::CatalogBuffers;
+    host_deps: |dep_buffers|::DependencyHostBuffers;
 }
 
 public data SessionBuffersOutcome {
@@ -76,34 +78,65 @@ public data SessionBuffersOutcome {
     case Failed;
 }
 
+machine allocate_host_deps_for(
+    activation: |tickets|::ActivationBuffers,
+    groups_streams: |group_streams|::Expectations,
+    catalog_bufs: |storage|::CatalogBuffers
+) -> SessionBuffersOutcome
+    reaches |os_vm|::OsPageMemory {
+    transition |dep_buffers|::allocate() {
+        |dep_buffers|::DependencyHostBuffersOutcome::Failed -> {
+            |tickets|::release_activation_buffers(move activation);
+            |group_streams|::release(move groups_streams);
+            |storage|::release_catalog_buffers(move catalog_bufs);
+            SessionBuffersOutcome::Failed
+        },
+        |dep_buffers|::DependencyHostBuffersOutcome::Ok { buffers as host_deps } ->
+            SessionBuffersOutcome::Ok {
+                buffers: SessionBuffers {
+                    activation: move activation,
+                    groups_streams: move groups_streams,
+                    catalog_bufs: move catalog_bufs,
+                    host_deps: move host_deps
+                }
+            }
+    }
+}
+
+machine allocate_catalog_for(
+    activation: |tickets|::ActivationBuffers,
+    groups_streams: |group_streams|::Expectations
+) -> SessionBuffersOutcome
+    reaches |os_vm|::OsPageMemory {
+    transition |storage|::create_catalog_buffers() {
+        |storage|::CatalogBuffersOutcome::Failed -> {
+            |tickets|::release_activation_buffers(move activation);
+            |group_streams|::release(move groups_streams);
+            SessionBuffersOutcome::Failed
+        },
+        |storage|::CatalogBuffersOutcome::Ok { buffers as catalog_bufs } -> allocate_host_deps_for(move activation, move groups_streams, move catalog_bufs)
+    }
+}
+
+machine allocate_groups_for(
+    activation: |tickets|::ActivationBuffers
+) -> SessionBuffersOutcome
+    reaches |os_vm|::OsPageMemory {
+    transition |group_streams|::allocate(16u64, 64u64) {
+        |group_streams|::ExpectationsOutcome::Failed -> {
+            |tickets|::release_activation_buffers(move activation);
+            SessionBuffersOutcome::Failed
+        },
+        |group_streams|::ExpectationsOutcome::Ok { expectations } -> allocate_catalog_for(move activation, move expectations)
+    }
+}
+
 public machine allocate_session_buffers(
 ) -> SessionBuffersOutcome
     reaches |os_vm|::OsPageMemory {
     transition |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> SessionBuffersOutcome::Failed,
-        |tickets|::ActivationBuffersOutcome::Ok { buffers as activation } ->
-            match |group_streams|::allocate(16u64, 64u64) {
-                |group_streams|::ExpectationsOutcome::Failed -> {
-                    |tickets|::release_activation_buffers(move activation);
-                    SessionBuffersOutcome::Failed
-                },
-                |group_streams|::ExpectationsOutcome::Ok { expectations } ->
-                    match |storage|::create_catalog_buffers() {
-                        |storage|::CatalogBuffersOutcome::Failed -> {
-                            |tickets|::release_activation_buffers(move activation);
-                            |group_streams|::release(move expectations);
-                            SessionBuffersOutcome::Failed
-                        },
-                        |storage|::CatalogBuffersOutcome::Ok { buffers as catalog_bufs } ->
-                            SessionBuffersOutcome::Ok {
-                                buffers: SessionBuffers {
-                                    activation: move activation,
-                                    groups_streams: move expectations,
-                                    catalog_bufs: move catalog_bufs
-                                }
-                            }
-                    }
-            }
+        |tickets|::ActivationBuffersOutcome::Ok { buffers as activation } -> allocate_groups_for(move activation)
     }
 }
 
@@ -111,10 +144,11 @@ public machine release_session_buffers(
     buffers: SessionBuffers
 )
     reaches |os_vm|::OsPageMemory {
-    let { activation, groups_streams, catalog_bufs } = move buffers;
+    let { activation, groups_streams, catalog_bufs, host_deps } = move buffers;
     |tickets|::release_activation_buffers(move activation);
     |group_streams|::release(move groups_streams);
     |storage|::release_catalog_buffers(move catalog_bufs);
+    |dep_buffers|::release(move host_deps);
 }
 
 public machine clear(
@@ -131,6 +165,7 @@ public machine clear(
     |returned_groups|::clear(@mutable session.groups, @mutable buffers.groups_streams);
     |returned_providers|::clear(@mutable session.providers);
     |native|::clear(@mutable session.host.native_bindings);
+    |dep_buffers|::clear(@mutable buffers.host_deps);
     |returned_native|::clear(@mutable session.native);
     session.query_serial = 0;
     session.query_variant = 0;
@@ -239,7 +274,7 @@ public machine install_reason(
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> 9u8,
         !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> 10u8,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
-        rows.native_preparations != rows.native_commits || rows.native_commits > session.host.native_bindings.selections.length -> 12u8,
+        rows.native_preparations != rows.native_commits || rows.native_commits > |tickets|::MAX_BINDING_PAIRS -> 12u8,
         rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> 13u8,
         rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections ->
             17u8,
