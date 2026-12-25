@@ -229,7 +229,7 @@ crashes? Trap {
     require_ok(bufs.abstract_program.admitted);
     require_ok(declared(bufs.abstract_program.entry).application == 501u64);
     require_ok(declared(bufs.abstract_program.entry).declaration_hash == 222u64);
-    require_ok(|abstract_ir|::abstract_program_total_operations(@bufs.abstract_program) == 2u64);
+    require_ok(|abstract_ir|::abstract_program_total_operations(@bufs.abstract_program, @bufs.ab_blocks[..]) == 2u64);
     require_ok(bufs.ab_functions[0].signature.scalar_params.count == 1u32);
     let param0_start: u64 = bufs.ab_functions[0].signature.scalar_params.start as u64;
     require_ok(param0_start < bufs.ab_types.length && bufs.ab_types[param0_start] == |abstract_ir|::SCALAR_TYPE_U64);
@@ -285,17 +285,17 @@ crashes? Trap {
     )
         reaches |vm|::OsPageMemory
 crashes? Trap {
-        state.input_program.functions[0].result_scalar_type = ty;
-        state.input_program.operations[0].result_scalar_type = ty;
-        state.input_program.operations[0].operation_kind = kind;
-        state.input_program.operations[0].immediate_magnitude = bits;
-        let status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@state.input_program, @mutable state.abstract_program);
+        state.ad_fns[0].result_scalar_type = ty;
+        state.ad_ops[0].result_scalar_type = ty;
+        state.ad_ops[0].operation_kind = kind;
+        state.ad_ops[0].immediate_magnitude = bits;
+        let status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@state.input_program, @state.ad_types[..], @state.ad_bindings[..], @state.ad_args[..], @state.ad_ev_idx[..], @state.ad_ev_rows[..], @state.ad_fns[..], @state.ad_blks[..], @state.ad_ops[..], @mutable state.abstract_program, @mutable state.ab_functions[..], @mutable state.ab_blocks[..], @mutable state.ab_terminators[..], @mutable state.ab_operations[..], @mutable state.ab_arguments[..], @mutable state.ab_bindings[..], @mutable state.ab_facts[..], @mutable state.ab_types[..]);
         require_ok(state.abstract_program.admitted == expected);
         match expected {
             true -> {
                 require_ok(status == |abstract_ir|::ADMIT_OK);
-                require_ok(state.abstract_program.operations[0].operation_kind == kind && state.abstract_program.operations[0].result_scalar_type == ty
-                    && state.abstract_program.operations[0].immediate_magnitude == bits);
+                require_ok(state.ab_operations[0].operation_kind == kind && state.ab_operations[0].result_scalar_type == ty
+                    && state.ab_operations[0].immediate_magnitude == bits);
             },
             false -> require_ok(status == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE && state.abstract_program.refusal_site == 0)
         }
@@ -476,19 +476,19 @@ crashes? Trap {
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.facts.count == 1 && |proof|::bytes32_eq(bufs.abstract_program.facts.rows[0].identity, fact.identity));
+    require_ok(bufs.abstract_program.facts.count == 1 && |proof|::bytes32_eq(bufs.ab_facts[0].identity, fact.identity));
     mutable bad_ev: |abstract_ir|::IntegerEvidence = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
     bad_ev.proof_bundle_fp[31] = 100;
-    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, 1u64, bad_ev));
+    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], 1u64, bad_ev));
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     require_ok(!bufs.abstract_program.admitted && bufs.abstract_program.facts.count == 0);
     bad_ev.proof_bundle_fp[31] = 99;
-    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, 1u64, bad_ev));
+    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], 1u64, bad_ev));
     bufs.ad_ops[1].psi_operation = 3;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     bufs.ad_ops[1].psi_operation = 2;
     bufs.ad_ops[0] = bufs.ad_ops[1];
-    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, 0u64, bad_ev));
+    require_ok(|abstract_ir|::set_integer_evidence(@mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], 0u64, bad_ev));
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
     seed_valid_input(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_EXACT;
@@ -902,12 +902,12 @@ crashes? Trap {
     bufs.ad_blks[0].false_target_block = 1025;
     bufs.ad_blks[0].scalar_edges.taken.count = 1;
     bufs.ad_blks[0].scalar_edges.other = |abstract_ir|::ScalarEdge { start: 1, count: 1 };
-    bufs.input_program.bindings.rows[0] = |abstract_ir|::ScalarBinding {
+    bufs.ad_bindings[0] = |abstract_ir|::ScalarBinding {
         argument: 2,
         parameter: 3,
         scalar_type: |abstract_ir|::SCALAR_TYPE_U64
     };
-    bufs.input_program.bindings.rows[1] = |abstract_ir|::ScalarBinding {
+    bufs.ad_bindings[1] = |abstract_ir|::ScalarBinding {
         argument: 3,
         parameter: 1,
         scalar_type: |abstract_ir|::SCALAR_TYPE_U64
@@ -920,7 +920,7 @@ crashes? Trap {
     require_ok((bufs.ab_blocks[1].row.block_id as u64) == 2);
     require_ok(bufs.ab_terminators[0].true_target_block == 2);
     require_ok(bufs.ab_terminators[0].false_target_block == 1);
-    require_ok(bufs.abstract_program.bindings.count == 2 && bufs.abstract_program.bindings.rows[1].parameter == 1);
+    require_ok(bufs.abstract_program.bindings.count == 2 && bufs.ab_bindings[1].parameter == 1);
     require_ok(bufs.ab_terminators[0].scalar_edges.other.start == 1);
     bufs.ad_blks[0].scalar_edges.other.start = 0;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
@@ -1169,8 +1169,8 @@ crashes? Trap {
     bufs.input_program.bindings.count = 3;
     require_ok(admit_parameters(5, 6, 7, bufs) == |abstract_ir|::ADMIT_OK);
     require_ok(admit_parameters(7, 5, 6, bufs) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.bindings.count == 3 && bufs.abstract_program.bindings.rows[0].parameter == 7 && bufs.abstract_program.bindings.rows[1].parameter == 5
-        && bufs.abstract_program.bindings.rows[2].parameter == 6);
+    require_ok(bufs.abstract_program.bindings.count == 3 && bufs.ab_bindings[0].parameter == 7 && bufs.ab_bindings[1].parameter == 5
+        && bufs.ab_bindings[2].parameter == 6);
     require_ok(admit_parameters(5, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     require_ok(admit_parameters(6, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     require_ok(admit_parameters(0, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
@@ -1194,9 +1194,9 @@ crashes? Trap {
         third: u32,
         bufs: @mutable AdmitTestBufs
     ) -> u32 {
-        bufs.input_program.bindings.rows[0] = binding(first);
-        bufs.input_program.bindings.rows[1] = binding(second);
-        bufs.input_program.bindings.rows[2] = binding(third);
+        bufs.ad_bindings[0] = binding(first);
+        bufs.ad_bindings[1] = binding(second);
+        bufs.ad_bindings[2] = binding(third);
         |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..])
     }
 }

@@ -186,7 +186,7 @@ crashes? Trap {
     require_ok(bufs.bf_terminators[0].condition_preg == bufs.bf_instructions[1].destination_preg);
     require_ok(bufs.bf_functions[0].has_calls);
     require_ok(bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_CALLER_STACK_SLOT);
-    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 
     // 2. Microsoft x64: params in rcx(1), rdx(2); shadow space >= 32 bytes for calls.
     let win_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
@@ -196,7 +196,7 @@ crashes? Trap {
     require_ok(bufs.bf_instructions[0].source_left_preg == 1u8); // rcx
     require_ok(bufs.bf_instructions[0].source_right_preg == 2u8); // rdx
     require_ok(bufs.bf_functions[0].frame_size_bytes >= 32u64);
-    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 }
 
 public machine test_frame_homes_keep_their_full_extents(
@@ -223,7 +223,7 @@ crashes? Trap {
     let valid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_AAPCS64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
     require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bf_instructions[1].memory_offset == bufs.bf_instructions[0].memory_offset +| 8200);
-    require_ok(bufs.bf_functions[0].frame_size_bytes >= 8216 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+    require_ok(bufs.bf_functions[0].frame_size_bytes >= 8216 && |bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
     bufs.si_instructions[1].local_storage_bytes = 24576;
     let overflow: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_AAPCS64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
     require_ok(overflow != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
@@ -314,7 +314,7 @@ crashes? Trap {
     require_ok(bufs.bf_functions[0].has_calls);
     require_ok(bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_SAVED_LINK_SLOT);
     require_ok(bufs.bf_functions[0].frame_size_bytes >= 16u64);
-    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound));
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
 }
 
 public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
@@ -670,7 +670,7 @@ crashes? Trap {
     bufs.selected.instruction_count = 18u64;
     bufs.selected.vreg_count = 18u64;
     bufs.si_terminators[0].condition_vreg = 18u64;
-    fill_calls(@mutable bufs.selected, 0u64);
+    fill_calls(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
     require_ok(bufs.bound.spilled_vreg_count == 0u64 && bufs.bound.callee_saved_count == 1u64);
@@ -680,28 +680,29 @@ crashes? Trap {
 
     machine fill_calls(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
+        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         start: u64
     )
-        requires start <= 18u64
+        requires start <= 18u64 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 18u64 - start {
         transition start <= 15u64 {
             false -> {},
             true -> {
-                program.instructions[start] = |selected_ir|::SelectedInstructionEntry {
+                si_instructions[start] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     immediate_value: start + 1u64,
                     destination_vreg: (start + 1u64) as u16,
                     ..
                 };
-                program.instructions[start + 1u64] = |selected_ir|::SelectedInstructionEntry {
+                si_instructions[start + 1u64] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     call_target_id: 2u64,
                     destination_vreg: (start + 2u64) as u16,
                     ..
                 };
-                program.instructions[start + 2u64] = |selected_ir|::SelectedInstructionEntry {
+                si_instructions[start + 2u64] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_ADD_RR,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     source_left_vreg: (start + 1u64) as u16,
@@ -709,7 +710,7 @@ crashes? Trap {
                     destination_vreg: (start + 3u64) as u16,
                     ..
                 };
-                fill_calls(program, start + 3u64)
+                fill_calls(program, si_instructions, start + 3u64)
             }
         }
     }
@@ -729,7 +730,7 @@ crashes? Trap {
     bufs.si_instructions[127].destination_vreg = 130u16;
     bufs.si_instructions[127].source_left_vreg = 129u16;
     bufs.si_arg_vregs[0] = 129u64;
-    fill(@mutable bufs.selected, 0u64);
+    fill(@mutable bufs.selected, @mutable bufs.si_instructions[..], 0u64);
     bufs.si_terminators[0].condition_vreg = 129u64;
     let through: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
     require_ok(through == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].callee_saved_count == 1u64);
@@ -740,20 +741,21 @@ crashes? Trap {
 
     machine fill(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
+        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 127u64
+        requires index <= 127u64 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 127u64 - index {
         transition index < 127u64 {
             false -> {},
             true -> {
-                program.instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     destination_vreg: (index + 3u64) as u16,
                     ..
                 };
-                fill(program, index + 1u64)
+                fill(program, si_instructions, index + 1u64)
             }
         }
     }
@@ -778,7 +780,7 @@ crashes? Trap {
         destination_vreg: 9u16,
         ..
     };
-    accumulate(@mutable bufs.selected, 1u64);
+    accumulate(@mutable bufs.selected, @mutable bufs.si_instructions[..], 1u64);
     bufs.si_terminators[0].condition_vreg = 17u64;
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_AAPCS64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bf_functions[0].parameter_move_mask == 255);
@@ -800,14 +802,15 @@ crashes? Trap {
 
     machine accumulate(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
+        si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
         index: u64
     )
-        requires index <= 9u64
+        requires index <= 9u64 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 9u64 - index {
         transition index < 9u64 {
             false -> {},
             true -> {
-                program.instructions[index] = |selected_ir|::SelectedInstructionEntry {
+                si_instructions[index] = |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_ADD_RR,
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                     source_left_vreg: (index + 8u64) as u16,
@@ -815,7 +818,7 @@ crashes? Trap {
                     destination_vreg: (index + 9u64) as u16,
                     ..
                 };
-                accumulate(program, index + 1u64)
+                accumulate(program, si_instructions, index + 1u64)
             }
         }
     }
@@ -883,7 +886,7 @@ crashes? Trap {
     bufs.si_instructions[0].writes_flags = true;
     bufs.selected.trapping_count = 0u64;
     bufs.si_instructions[0].trapping_index = |selected_ir|::record_trapping(
-        @mutable bufs.selected,
+        @mutable bufs.selected, @mutable bufs.si_trapping[..],
         |selected_ir|::TrappingInteger {
             psi_operation: 1,
             form: |arithmetic|::TrappingForm {
@@ -906,7 +909,7 @@ crashes? Trap {
     let home: u8 = bufs.bf_instructions[1].source_right_preg;
     require_ok(bufs.bf_parameter_moves[1].source == 2 && bufs.bf_parameter_moves[1].destination == home);
     require_ok(home != 0 && home != 2 && home != 11 && bufs.bf_instructions[0].source_right_preg == home);
-    require_ok(bufs.bf_instructions[0].destination_preg != home && |bound_ir|::trapping_of(@bufs.bound.trapping, @bufs.bf_instructions[0]).form.operation == |arithmetic|::TRAP_OP_DIVIDE);
+    require_ok(bufs.bf_instructions[0].destination_preg != home && |bound_ir|::trapping_of(@bufs.bound.trapping, @bufs.bf_trapping[..], @bufs.bf_instructions[0]).form.operation == |arithmetic|::TRAP_OP_DIVIDE);
     // A saturating u64 product owns the same RAX:RDX pair as division.
     bufs.si_instructions[0].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
     bufs.si_instructions[0].trapping_index = 0u16;
@@ -989,7 +992,7 @@ crashes? Trap {
         bufs.si_instructions[0].writes_flags = true;
         bufs.selected.trapping_count = 0u64;
         bufs.si_instructions[0].trapping_index = |selected_ir|::record_trapping(
-            @mutable bufs.selected,
+            @mutable bufs.selected, @mutable bufs.si_trapping[..],
             |selected_ir|::TrappingInteger {
                 psi_operation: 17,
                 form: |arithmetic|::TrappingForm {
@@ -1002,7 +1005,7 @@ crashes? Trap {
         let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], abi, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
         require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
         let shift: |bound_ir|::BoundInstructionEntry = bufs.bf_instructions[0];
-        let shift_trap: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(@bufs.bound.trapping, shift);
+        let shift_trap: |bound_ir|::TrappingInteger = |bound_ir|::trapping_of(@bufs.bound.trapping, @bufs.bf_trapping[..], shift);
         require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && shift_trap.psi_operation == 17);
         require_ok(shift_trap.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT);
         require_ok(shift_trap.form.carrier == |arithmetic|::SAT_I16 && shift_trap.operand_carrier == |arithmetic|::SAT_U8);
@@ -1033,7 +1036,7 @@ crashes? Trap {
         ..
     };
     bufs.selected.arguments.count = 18;
-    forward(@mutable bufs.selected, 0);
+    forward(@mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
     bufs.si_terminators[0].condition_vreg = 18;
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_DARWIN_AAPCS64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bf_instructions[0].outgoing_bytes == 16);
@@ -1047,9 +1050,12 @@ crashes? Trap {
 
     machine forward(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
+        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16],
         index: u64
     )
-        requires index <= 17
+        requires index <= 17 && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 17 - index {
         transition index < 17 {
             false -> {},
@@ -1059,10 +1065,10 @@ crashes? Trap {
                     index == 16 -> 16,
                     _ -> 64
                 };
-                program.functions[0].parameter_carriers[index].bits = bits;
-                program.arguments.parameter_bits[index + 1] = bits;
-                program.arguments.vregs[index + 1] = index + 1;
-                forward(program, index + 1)
+                si_functions[0].parameter_carriers[index].bits = bits;
+                si_arg_param_bits[index + 1] = bits;
+                si_arg_vregs[index + 1] = index + 1;
+                forward(program, si_functions, si_arg_vregs, si_arg_param_bits, index + 1)
             }
         }
     }
@@ -1088,7 +1094,7 @@ crashes? Trap {
         ..
     };
     bufs.selected.arguments.count = 11;
-    forward(@mutable bufs.selected, 0);
+    forward(@mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], 0);
     bufs.si_terminators[0].condition_vreg = 11;
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_ALPHA, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bf_instructions[0].outgoing_bytes == 16);
@@ -1103,17 +1109,20 @@ crashes? Trap {
 
     machine forward(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
+        si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16],
         index: u64
     )
-        requires index <= 10
+        requires index <= 10 && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by 10 - index {
         transition index < 10 {
             false -> {},
             true -> {
-                program.functions[0].parameter_carriers[index].bits = 64;
-                program.arguments.parameter_bits[index + 1] = 64;
-                program.arguments.vregs[index + 1] = index + 1;
-                forward(program, index + 1)
+                si_functions[0].parameter_carriers[index].bits = 64;
+                si_arg_param_bits[index + 1] = 64;
+                si_arg_vregs[index + 1] = index + 1;
+                forward(program, si_functions, si_arg_vregs, si_arg_param_bits, index + 1)
             }
         }
     }
@@ -1360,16 +1369,18 @@ crashes? Trap {
 
 machine same_bound_instructions(
     actual: @|bound_ir|::BoundFramedMachineProgram,
+    actual_insts: @[|bound_ir|::BoundInstructionEntry],
     expected: @|bound_ir|::BoundFramedMachineProgram,
+    expected_insts: @[|bound_ir|::BoundInstructionEntry],
     index: u64
 ) -> bool8
-    requires index <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires index <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && actual_insts.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && expected_insts.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by |bound_ir|::MAX_BOUND_INSTRUCTIONS - index {
     transition index < expected.instruction_count && index < |bound_ir|::MAX_BOUND_INSTRUCTIONS {
         false -> actual.instruction_count == expected.instruction_count,
         true -> {
-            let left: |bound_ir|::BoundInstructionEntry = actual.instructions[index];
-            let right: |bound_ir|::BoundInstructionEntry = expected.instructions[index];
+            let left: |bound_ir|::BoundInstructionEntry = actual_insts[index];
+            let right: |bound_ir|::BoundInstructionEntry = expected_insts[index];
             let homes: bool8 = left.destination_preg == right.destination_preg && left.source_left_preg == right.source_left_preg && left.source_right_preg == right.source_right_preg
                 && left.destination_spill_slot == right.destination_spill_slot && left.source_left_spill_slot == right.source_left_spill_slot
                 && left.source_right_spill_slot == right.source_right_spill_slot && left.high_result.present == right.high_result.present && left.high_result.preg == right.high_result.preg
@@ -1385,7 +1396,7 @@ machine same_bound_instructions(
                 && left.writes_flags == right.writes_flags;
             transition homes && forms && values && calls {
                 false -> false,
-                true -> same_bound_instructions(actual, expected, index + 1)
+                true -> same_bound_instructions(actual, actual_insts, expected, expected_insts, index + 1)
             }
         }
     }
@@ -1435,30 +1446,37 @@ public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
 crashes? Trap {
     mutable state: |allocator|::VregAllocationState;
     mutable reused: |bound_ir|::BoundFramedMachineProgram;
-    dirty_bound_instruction(@mutable reused.instructions[0]);
-    dirty_bound_instruction(@mutable reused.instructions[1]);
+    mutable reused_bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    mutable reused_bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
+    mutable reused_bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable reused_bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    mutable reused_bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable reused_bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
+    mutable reused_bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    dirty_bound_instruction(@mutable reused_bf_instructions[0]);
+    dirty_bound_instruction(@mutable reused_bf_instructions[1]);
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_AAPCS64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]) == |bound_ir|::ALLOC_OK);
-    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
-    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable reused_bf_functions[..], @mutable reused_bf_parameter_moves[..], @mutable reused_bf_blocks[..], @mutable reused_bf_instructions[..], @mutable reused_bf_terminators[..], @mutable reused_bf_trapping[..], @mutable reused_bf_arg_rows[..], @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
 
     // Registers 3 and 4 had homes in the completed batch, but not in this one.
     bufs.selected.instruction_count = 1;
     bufs.si_blocks[0].instructions_len = 1;
     bufs.si_instructions[0].destination_vreg = 5u16;
-    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable reused_bf_functions[..], @mutable reused_bf_parameter_moves[..], @mutable reused_bf_blocks[..], @mutable reused_bf_instructions[..], @mutable reused_bf_terminators[..], @mutable reused_bf_trapping[..], @mutable reused_bf_arg_rows[..], @mutable state) == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
     require_ok(!reused.admitted);
 
     // Too many arguments invalidate the register list itself. The next batch
     // still starts clean, on another target with a different register pool.
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
     bufs.si_instructions[1].arguments.count = (|bound_ir|::MAX_PARAMETERS + 1) as u16;
-    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable state) != |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable reused_bf_functions[..], @mutable reused_bf_parameter_moves[..], @mutable reused_bf_blocks[..], @mutable reused_bf_instructions[..], @mutable reused_bf_terminators[..], @mutable reused_bf_trapping[..], @mutable reused_bf_arg_rows[..], @mutable state) != |bound_ir|::ALLOC_OK);
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]) == |bound_ir|::ALLOC_OK);
-    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
-    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
-    require_ok(reused.terminators[0].condition_preg == bufs.bf_terminators[0].condition_preg && reused.functions[0].callee_saved_mask == bufs.bf_functions[0].callee_saved_mask);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable reused_bf_functions[..], @mutable reused_bf_parameter_moves[..], @mutable reused_bf_blocks[..], @mutable reused_bf_instructions[..], @mutable reused_bf_terminators[..], @mutable reused_bf_trapping[..], @mutable reused_bf_arg_rows[..], @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
+    require_ok(reused_bf_terminators[0].condition_preg == bufs.bf_terminators[0].condition_preg && reused_bf_functions[0].callee_saved_mask == bufs.bf_functions[0].callee_saved_mask);
 }
 
 // Each sum reads the newest value and the one `window` back, so exactly that
@@ -1539,16 +1557,23 @@ public machine test_reused_state_drops_conflicts_past_the_first_word(
 crashes? Trap {
     mutable state: |allocator|::VregAllocationState;
     mutable reused: |bound_ir|::BoundFramedMachineProgram;
+    mutable reused_bf_functions: [|bound_ir|::BoundFunctionEntry; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    mutable reused_bf_parameter_moves: [|bound_ir|::ParameterMove; |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS];
+    mutable reused_bf_blocks: [|bound_ir|::BoundBlockEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable reused_bf_instructions: [|bound_ir|::BoundInstructionEntry; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
+    mutable reused_bf_terminators: [|bound_ir|::BoundTerminatorEntry; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable reused_bf_trapping: [|bound_ir|::TrappingInteger; |bound_ir|::MAX_BOUND_TRAPPING];
+    mutable reused_bf_arg_rows: [|bound_ir|::CallArgument; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
     build_rolling_sums(9, 200, @mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
-    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable reused_bf_functions[..], @mutable reused_bf_parameter_moves[..], @mutable reused_bf_blocks[..], @mutable reused_bf_instructions[..], @mutable reused_bf_terminators[..], @mutable reused_bf_trapping[..], @mutable reused_bf_arg_rows[..], @mutable state) == |bound_ir|::ALLOC_OK);
     build_rolling_sums(3, 150, @mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
-    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable reused_bf_functions[..], @mutable reused_bf_parameter_moves[..], @mutable reused_bf_blocks[..], @mutable reused_bf_instructions[..], @mutable reused_bf_terminators[..], @mutable reused_bf_trapping[..], @mutable reused_bf_arg_rows[..], @mutable state) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]) == |bound_ir|::ALLOC_OK);
-    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
-    require_ok(reused.spilled_vreg_count == 0 && reused.functions[0].callee_saved_mask == bufs.bf_functions[0].callee_saved_mask);
+    require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
+    require_ok(reused.spilled_vreg_count == 0 && reused_bf_functions[0].callee_saved_mask == bufs.bf_functions[0].callee_saved_mask);
     // A longer function makes words active that the previous one skipped.
     build_rolling_sums(4, 260, @mutable bufs.selected, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
-    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable reused_bf_functions[..], @mutable reused_bf_parameter_moves[..], @mutable reused_bf_blocks[..], @mutable reused_bf_instructions[..], @mutable reused_bf_terminators[..], @mutable reused_bf_trapping[..], @mutable reused_bf_arg_rows[..], @mutable state) == |bound_ir|::ALLOC_OK);
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, @bufs.si_functions[..], @bufs.si_blocks[..], @bufs.si_instructions[..], @bufs.si_terminators[..], @bufs.si_trapping[..], @bufs.si_arg_vregs[..], @bufs.si_arg_param_bits[..], |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound, @mutable bufs.bf_functions[..], @mutable bufs.bf_parameter_moves[..], @mutable bufs.bf_blocks[..], @mutable bufs.bf_instructions[..], @mutable bufs.bf_terminators[..], @mutable bufs.bf_trapping[..], @mutable bufs.bf_arg_rows[..]) == |bound_ir|::ALLOC_OK);
-    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
+    require_ok(same_bound_instructions(@reused, @reused_bf_instructions[..], @bufs.bound, @bufs.bf_instructions[..], 0));
 }

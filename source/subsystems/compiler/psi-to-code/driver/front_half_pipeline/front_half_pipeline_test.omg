@@ -583,15 +583,18 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
 }
 
 machine check_call_arguments(
-    program: @|selected_ir|::SelectedInstructionProgram
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_arg_vregs: @[u64]
 )
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     crashes? Trap {
-    let direct: |selected_ir|::SelectedInstructionEntry = program.instructions[1];
-    let external: |selected_ir|::SelectedInstructionEntry = program.instructions[2];
+    let direct: |selected_ir|::SelectedInstructionEntry = si_instructions[1];
+    let external: |selected_ir|::SelectedInstructionEntry = si_instructions[2];
     require_ok(direct.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && direct.call_target_id == 10 && direct.arguments.start == 0 && direct.arguments.count == 2);
-    require_ok(program.arguments.vregs[0] == 0 && program.arguments.vregs[1] == 1);
+    require_ok(si_arg_vregs[0] == 0 && si_arg_vregs[1] == 1);
     require_ok(external.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL && external.call_target_id == 20 && external.arguments.start == 2 && external.arguments.count == 2);
-    require_ok(program.arguments.count == 4 && program.arguments.vregs[2] == 4 && program.arguments.vregs[3] == 2);
+    require_ok(program.arguments.count == 4 && si_arg_vregs[2] == 4 && si_arg_vregs[3] == 2);
 }
 
 public machine test_positive_control_branch_fusion_calls_and_storage_for_both_targets(
@@ -607,7 +610,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     require_ok(x64_res.slp_lane_matches == 1u64);
     require_ok(x64_res.published_flag_units >= 1u64);
     require_ok(bufs.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
-    check_call_arguments(@bufs.selected_program);
+    check_call_arguments(@bufs.selected_program, @bufs.si_instructions[..], @bufs.si_arg_vregs[..]);
 
     seed_control_call_and_storage_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
     let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
@@ -615,7 +618,7 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     require_ok(arm_res.branch_fusions == 1u64);
     require_ok(arm_res.address_mode_folds == 2u64);
     require_ok(arm_res.slp_lane_matches == 1u64);
-    check_call_arguments(@bufs.selected_program);
+    check_call_arguments(@bufs.selected_program, @bufs.si_instructions[..], @bufs.si_arg_vregs[..]);
 }
 
 public machine test_negative_invalid_calling_policy_missing_entry_and_target_mismatch(
@@ -737,11 +740,11 @@ public machine test_admission_finds_entry_after_first_128_functions(
     bufs.input_program.block_count = 129;
     bufs.input_program.entry_machine_id = 129;
     seed_functions(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], 0);
-    let status: u32 = |driver|::admit(@bufs.input_program, @mutable bufs.abstract_program);
+    let status: u32 = |driver|::admit(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]);
     require_ok(status == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
     require_ok(bufs.abstract_program.function_count == 129 && bufs.ab_functions[128].row.machine_id == 129);
     bufs.input_program.entry_machine_id = 130;
-    let missing: u32 = |driver|::admit(@bufs.input_program, @mutable bufs.abstract_program);
+    let missing: u32 = |driver|::admit(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]);
     require_ok(missing == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY && !bufs.abstract_program.admitted);
 
     machine seed_functions(
@@ -772,7 +775,7 @@ public machine test_admission_finds_entry_after_first_128_functions(
                     terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
                     ..
                 };
-                seed_functions(input, index + 1)
+                seed_functions(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, index + 1)
             },
             false -> {}
         }
