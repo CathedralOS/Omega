@@ -152,42 +152,39 @@ public machine bit_and(
     left: @|simd|::Lanes<u64, 4>,
     right: @|simd|::Lanes<u64, 4>
 ) -> |simd|::Lanes<u64, 4> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] & right.values[0],
-            left.values[1] & right.values[1],
-            left.values[2] & right.values[2],
-            left.values[3] & right.values[3]
-        ]
-    }
+    let l0: |simd|::Lanes<u64, 2> = low(left);
+    let r0: |simd|::Lanes<u64, 2> = low(right);
+    let l1: |simd|::Lanes<u64, 2> = high(left);
+    let r1: |simd|::Lanes<u64, 2> = high(right);
+    let o0: |simd|::Lanes<u64, 2> = |u64x2|::bit_and(@l0, @r0);
+    let o1: |simd|::Lanes<u64, 2> = |u64x2|::bit_and(@l1, @r1);
+    from_halves(@o0, @o1)
 }
 
 public machine bit_or(
     left: @|simd|::Lanes<u64, 4>,
     right: @|simd|::Lanes<u64, 4>
 ) -> |simd|::Lanes<u64, 4> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] | right.values[0],
-            left.values[1] | right.values[1],
-            left.values[2] | right.values[2],
-            left.values[3] | right.values[3]
-        ]
-    }
+    let l0: |simd|::Lanes<u64, 2> = low(left);
+    let r0: |simd|::Lanes<u64, 2> = low(right);
+    let l1: |simd|::Lanes<u64, 2> = high(left);
+    let r1: |simd|::Lanes<u64, 2> = high(right);
+    let o0: |simd|::Lanes<u64, 2> = |u64x2|::bit_or(@l0, @r0);
+    let o1: |simd|::Lanes<u64, 2> = |u64x2|::bit_or(@l1, @r1);
+    from_halves(@o0, @o1)
 }
 
 public machine bit_xor(
     left: @|simd|::Lanes<u64, 4>,
     right: @|simd|::Lanes<u64, 4>
 ) -> |simd|::Lanes<u64, 4> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] ^ right.values[0],
-            left.values[1] ^ right.values[1],
-            left.values[2] ^ right.values[2],
-            left.values[3] ^ right.values[3]
-        ]
-    }
+    let l0: |simd|::Lanes<u64, 2> = low(left);
+    let r0: |simd|::Lanes<u64, 2> = low(right);
+    let l1: |simd|::Lanes<u64, 2> = high(left);
+    let r1: |simd|::Lanes<u64, 2> = high(right);
+    let o0: |simd|::Lanes<u64, 2> = |u64x2|::bit_xor(@l0, @r0);
+    let o1: |simd|::Lanes<u64, 2> = |u64x2|::bit_xor(@l1, @r1);
+    from_halves(@o0, @o1)
 }
 
 public machine bit_not(

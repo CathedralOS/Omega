@@ -856,37 +856,80 @@ machine bit_to_u64_lane(
     }
 }
 
-machine select_one_u64(
-    mask: u64,
-    target: u64,
-    field_value: u64
-) -> u64 {
-    transition (mask >> 63u64) != 0u64 {
-        true -> (target),
-        false -> (field_value)
-    }
+asm machine vcast_mask_u64x2_to_u8x16(
+    destination: @write [u8; 16],
+    source: @Mask<u64, 2>
+) {
+    vcast_u64x2_to_u8x16 $destination, source.lanes;
+    ret;
 }
 
-machine select_one_i64(
-    mask: u64,
-    target: i64,
-    field_value: i64
-) -> i64 {
-    transition (mask >> 63u64) != 0u64 {
-        true -> (target),
-        false -> (field_value)
-    }
+asm machine vcast_lanes_u64x2_to_u8x16(
+    destination: @write [u8; 16],
+    source: @|simd|::Lanes<u64, 2>
+) {
+    vcast_u64x2_to_u8x16 $destination, source.values;
+    ret;
 }
 
-machine select_one_f64(
-    mask: u64,
-    target: f64,
-    field_value: f64
-) -> f64 {
-    transition (mask >> 63u64) != 0u64 {
-        true -> (target),
-        false -> (field_value)
-    }
+asm machine vcast_u8x16_to_u64x2_array(
+    destination: @write [u64; 2],
+    source: @[u8; 16]
+) {
+    vcast_u8x16_to_u64x2 $destination, source;
+    ret;
+}
+
+asm machine mask_u64x2_vpand_u8x16(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpand_u8x16 $destination, left, right;
+    ret;
+}
+
+asm machine mask_u64x2_vpandn_u8x16(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpandn_u8x16 $destination, left, right;
+    ret;
+}
+
+asm machine mask_u64x2_vpor(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpor $destination, left, right;
+    ret;
+}
+
+asm machine mask_u64x2_vpxor(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpxor $destination, left, right;
+    ret;
+}
+
+asm machine select_f64x2_vstore_le(
+    destination: @write [u8; 16],
+    source: @|simd|::Lanes<f64, 2>
+) {
+    vstore_le_f64x2 $destination, source.values;
+    ret;
+}
+
+asm machine select_f64x2_vload_le(
+    destination: @write [f64; 2],
+    source: @[u8; 16]
+) {
+    vload_le_f64x2 $destination, source;
+    ret;
 }
 
 public machine splat_u64x2(
@@ -908,38 +951,60 @@ public machine and_u64x2(
     left: @Mask<u64, 2>,
     right: @Mask<u64, 2>
 ) -> Mask<u64, 2> {
-    Mask {
-        lanes: [left.lanes[0] & right.lanes[0], left.lanes[1] & right.lanes[1]]
-    }
+    mutable lhs: [u8; 16];
+    mutable rhs: [u8; 16];
+    mutable combined: [u8; 16];
+    mutable out: [u64; 2];
+    vcast_mask_u64x2_to_u8x16(@write lhs, left);
+    vcast_mask_u64x2_to_u8x16(@write rhs, right);
+    mask_u64x2_vpand_u8x16(@write combined, @lhs, @rhs);
+    vcast_u8x16_to_u64x2_array(@write out, @combined);
+    Mask { lanes: out }
 }
 
 public machine or_u64x2(
     left: @Mask<u64, 2>,
     right: @Mask<u64, 2>
 ) -> Mask<u64, 2> {
-    Mask {
-        lanes: [left.lanes[0] | right.lanes[0], left.lanes[1] | right.lanes[1]]
-    }
+    mutable lhs: [u8; 16];
+    mutable rhs: [u8; 16];
+    mutable combined: [u8; 16];
+    mutable out: [u64; 2];
+    vcast_mask_u64x2_to_u8x16(@write lhs, left);
+    vcast_mask_u64x2_to_u8x16(@write rhs, right);
+    mask_u64x2_vpor(@write combined, @lhs, @rhs);
+    vcast_u8x16_to_u64x2_array(@write out, @combined);
+    Mask { lanes: out }
 }
 
 public machine xor_u64x2(
     left: @Mask<u64, 2>,
     right: @Mask<u64, 2>
 ) -> Mask<u64, 2> {
-    Mask {
-        lanes: [left.lanes[0] ^ right.lanes[0], left.lanes[1] ^ right.lanes[1]]
-    }
+    mutable lhs: [u8; 16];
+    mutable rhs: [u8; 16];
+    mutable combined: [u8; 16];
+    mutable out: [u64; 2];
+    vcast_mask_u64x2_to_u8x16(@write lhs, left);
+    vcast_mask_u64x2_to_u8x16(@write rhs, right);
+    mask_u64x2_vpxor(@write combined, @lhs, @rhs);
+    vcast_u8x16_to_u64x2_array(@write out, @combined);
+    Mask { lanes: out }
 }
 
 public machine not_u64x2(
     mask: @Mask<u64, 2>
 ) -> Mask<u64, 2> {
-    Mask {
-        lanes: [
-            mask.lanes[0] ^ 18446744073709551615u64,
-            mask.lanes[1] ^ 18446744073709551615u64
-        ]
-    }
+    let ones: [u8; 16] = [
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+    ];
+    mutable raw: [u8; 16];
+    mutable inverted: [u8; 16];
+    mutable out: [u64; 2];
+    vcast_mask_u64x2_to_u8x16(@write raw, mask);
+    mask_u64x2_vpxor(@write inverted, @raw, @ones);
+    vcast_u8x16_to_u64x2_array(@write out, @inverted);
+    Mask { lanes: out }
 }
 
 public machine to_bitmask_u64x2(
@@ -991,12 +1056,21 @@ public machine select_u64x2(
     when_true: @|simd|::Lanes<u64, 2>,
     when_false: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            select_one_u64(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_u64(mask.lanes[1], when_true.values[1], when_false.values[1])
-        ]
-    }
+    mutable mask_bytes: [u8; 16];
+    mutable true_bytes: [u8; 16];
+    mutable false_bytes: [u8; 16];
+    mutable t_part: [u8; 16];
+    mutable f_part: [u8; 16];
+    mutable combined: [u8; 16];
+    mutable out: [u64; 2];
+    vcast_mask_u64x2_to_u8x16(@write mask_bytes, mask);
+    vcast_lanes_u64x2_to_u8x16(@write true_bytes, when_true);
+    vcast_lanes_u64x2_to_u8x16(@write false_bytes, when_false);
+    mask_u64x2_vpand_u8x16(@write t_part, @mask_bytes, @true_bytes);
+    mask_u64x2_vpandn_u8x16(@write f_part, @mask_bytes, @false_bytes);
+    mask_u64x2_vpor(@write combined, @t_part, @f_part);
+    vcast_u8x16_to_u64x2_array(@write out, @combined);
+    |simd|::Lanes { values: out }
 }
 
 public machine select_i64x2(
@@ -1004,12 +1078,13 @@ public machine select_i64x2(
     when_true: @|simd|::Lanes<i64, 2>,
     when_false: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    |simd|::Lanes {
-        values: [
-            select_one_i64(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_i64(mask.lanes[1], when_true.values[1], when_false.values[1])
-        ]
-    }
+    let t_raw: @[u64; 2] = @when_true.values as @[u64; 2];
+    let f_raw: @[u64; 2] = @when_false.values as @[u64; 2];
+    let t_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: $t_raw };
+    let f_lanes: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: $f_raw };
+    let selected: |simd|::Lanes<u64, 2> = select_u64x2(mask, @t_lanes, @f_lanes);
+    let out_raw: @[i64; 2] = @selected.values as @[i64; 2];
+    |simd|::Lanes { values: $out_raw }
 }
 
 public machine select_f64x2(
@@ -1017,12 +1092,21 @@ public machine select_f64x2(
     when_true: @|simd|::Lanes<f64, 2>,
     when_false: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [
-            select_one_f64(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_f64(mask.lanes[1], when_true.values[1], when_false.values[1])
-        ]
-    }
+    mutable mask_bytes: [u8; 16];
+    mutable true_bytes: [u8; 16];
+    mutable false_bytes: [u8; 16];
+    mutable t_part: [u8; 16];
+    mutable f_part: [u8; 16];
+    mutable combined: [u8; 16];
+    mutable out: [f64; 2];
+    vcast_mask_u64x2_to_u8x16(@write mask_bytes, mask);
+    select_f64x2_vstore_le(@write true_bytes, when_true);
+    select_f64x2_vstore_le(@write false_bytes, when_false);
+    mask_u64x2_vpand_u8x16(@write t_part, @mask_bytes, @true_bytes);
+    mask_u64x2_vpandn_u8x16(@write f_part, @mask_bytes, @false_bytes);
+    mask_u64x2_vpor(@write combined, @t_part, @f_part);
+    select_f64x2_vload_le(@write out, @combined);
+    |simd|::Lanes { values: out }
 }
 
 // --- 256-bit and 512-bit Masks (composed over hardware-backed 128-bit lanes) ---
@@ -2416,42 +2500,39 @@ public machine and_u64x4(
     left: @Mask<u64, 4>,
     right: @Mask<u64, 4>
 ) -> Mask<u64, 4> {
-    Mask {
-        lanes: [
-            left.lanes[0] & right.lanes[0],
-            left.lanes[1] & right.lanes[1],
-            left.lanes[2] & right.lanes[2],
-            left.lanes[3] & right.lanes[3]
-        ]
-    }
+    let l0: Mask<u64, 2> = lo_u64x4(left);
+    let r0: Mask<u64, 2> = lo_u64x4(right);
+    let l1: Mask<u64, 2> = hi_u64x4(left);
+    let r1: Mask<u64, 2> = hi_u64x4(right);
+    let o0: Mask<u64, 2> = and_u64x2(@l0, @r0);
+    let o1: Mask<u64, 2> = and_u64x2(@l1, @r1);
+    join_u64x4(@o0, @o1)
 }
 
 public machine or_u64x4(
     left: @Mask<u64, 4>,
     right: @Mask<u64, 4>
 ) -> Mask<u64, 4> {
-    Mask {
-        lanes: [
-            left.lanes[0] | right.lanes[0],
-            left.lanes[1] | right.lanes[1],
-            left.lanes[2] | right.lanes[2],
-            left.lanes[3] | right.lanes[3]
-        ]
-    }
+    let l0: Mask<u64, 2> = lo_u64x4(left);
+    let r0: Mask<u64, 2> = lo_u64x4(right);
+    let l1: Mask<u64, 2> = hi_u64x4(left);
+    let r1: Mask<u64, 2> = hi_u64x4(right);
+    let o0: Mask<u64, 2> = or_u64x2(@l0, @r0);
+    let o1: Mask<u64, 2> = or_u64x2(@l1, @r1);
+    join_u64x4(@o0, @o1)
 }
 
 public machine xor_u64x4(
     left: @Mask<u64, 4>,
     right: @Mask<u64, 4>
 ) -> Mask<u64, 4> {
-    Mask {
-        lanes: [
-            left.lanes[0] ^ right.lanes[0],
-            left.lanes[1] ^ right.lanes[1],
-            left.lanes[2] ^ right.lanes[2],
-            left.lanes[3] ^ right.lanes[3]
-        ]
-    }
+    let l0: Mask<u64, 2> = lo_u64x4(left);
+    let r0: Mask<u64, 2> = lo_u64x4(right);
+    let l1: Mask<u64, 2> = hi_u64x4(left);
+    let r1: Mask<u64, 2> = hi_u64x4(right);
+    let o0: Mask<u64, 2> = xor_u64x2(@l0, @r0);
+    let o1: Mask<u64, 2> = xor_u64x2(@l1, @r1);
+    join_u64x4(@o0, @o1)
 }
 
 public machine not_u64x4(
@@ -2505,13 +2586,16 @@ public machine select_u64x4(
     when_true: @|simd|::Lanes<u64, 4>,
     when_false: @|simd|::Lanes<u64, 4>
 ) -> |simd|::Lanes<u64, 4> {
+    let m0: Mask<u64, 2> = lo_u64x4(mask);
+    let m1: Mask<u64, 2> = hi_u64x4(mask);
+    let t0: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [when_true.values[0], when_true.values[1]] };
+    let t1: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [when_true.values[2], when_true.values[3]] };
+    let f0: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [when_false.values[0], when_false.values[1]] };
+    let f1: |simd|::Lanes<u64, 2> = |simd|::Lanes { values: [when_false.values[2], when_false.values[3]] };
+    let o0: |simd|::Lanes<u64, 2> = select_u64x2(@m0, @t0, @f0);
+    let o1: |simd|::Lanes<u64, 2> = select_u64x2(@m1, @t1, @f1);
     |simd|::Lanes {
-        values: [
-            select_one_u64(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_u64(mask.lanes[1], when_true.values[1], when_false.values[1]),
-            select_one_u64(mask.lanes[2], when_true.values[2], when_false.values[2]),
-            select_one_u64(mask.lanes[3], when_true.values[3], when_false.values[3])
-        ]
+        values: [o0.values[0], o0.values[1], o1.values[0], o1.values[1]]
     }
 }
 
@@ -2520,13 +2604,16 @@ public machine select_f64x4(
     when_true: @|simd|::Lanes<f64, 4>,
     when_false: @|simd|::Lanes<f64, 4>
 ) -> |simd|::Lanes<f64, 4> {
+    let m0: Mask<u64, 2> = lo_u64x4(mask);
+    let m1: Mask<u64, 2> = hi_u64x4(mask);
+    let t0: |simd|::Lanes<f64, 2> = |simd|::Lanes { values: [when_true.values[0], when_true.values[1]] };
+    let t1: |simd|::Lanes<f64, 2> = |simd|::Lanes { values: [when_true.values[2], when_true.values[3]] };
+    let f0: |simd|::Lanes<f64, 2> = |simd|::Lanes { values: [when_false.values[0], when_false.values[1]] };
+    let f1: |simd|::Lanes<f64, 2> = |simd|::Lanes { values: [when_false.values[2], when_false.values[3]] };
+    let o0: |simd|::Lanes<f64, 2> = select_f64x2(@m0, @t0, @f0);
+    let o1: |simd|::Lanes<f64, 2> = select_f64x2(@m1, @t1, @f1);
     |simd|::Lanes {
-        values: [
-            select_one_f64(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_f64(mask.lanes[1], when_true.values[1], when_false.values[1]),
-            select_one_f64(mask.lanes[2], when_true.values[2], when_false.values[2]),
-            select_one_f64(mask.lanes[3], when_true.values[3], when_false.values[3])
-        ]
+        values: [o0.values[0], o0.values[1], o1.values[0], o1.values[1]]
     }
 }
 

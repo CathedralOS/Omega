@@ -1,10 +1,10 @@
 use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/hardware/aarch64.omg as arm;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use simd/mask.omg;
 use simd/simd.omg;
+use simd/u8x16.omg;
 
 // Portable 2-lane unsigned 64-bit SIMD operations.
 
@@ -72,17 +72,31 @@ public machine splat(
     |simd|::Lanes { values: [value, value] }
 }
 
+asm machine vcast_u64x2_to_u8x16(
+    destination: @write [u8; 16],
+    source: @|simd|::Lanes<u64, 2>
+) {
+    vcast_u64x2_to_u8x16 $destination, source.values;
+    ret;
+}
+
+asm machine vcast_u8x16_to_u64x2(
+    destination: @write [u64; 2],
+    source: @|simd|::Lanes<u8, 16>
+) {
+    vcast_u8x16_to_u64x2 $destination, source.values;
+    ret;
+}
+
 public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<u64, 2>
     requires source.length >= 16u64 && offset <= source.length - 16u64 {
-    |simd|::Lanes {
-        values: [
-            |bytes|::load_u64_le(source, offset),
-            |bytes|::load_u64_le(source, offset + 8u64)
-        ]
-    }
+    let raw: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, offset);
+    mutable values: [u64; 2];
+    vcast_u8x16_to_u64x2(@write values, @raw);
+    |simd|::Lanes { values: values }
 }
 
 public machine store_le_bytes(
@@ -91,35 +105,16 @@ public machine store_le_bytes(
     value: @|simd|::Lanes<u64, 2>
 )
     requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
-    |bytes|::store_u64_le(destination, offset, value.values[0]);
-    |bytes|::store_u64_le(destination, offset + 8u64, value.values[1]);
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(value);
+    |u8x16|::store_slice(destination, offset, @raw);
 }
 
 public machine to_le_bytes(
     input: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u8, 16> {
-    let left: u64 = input.values[0];
-    let right: u64 = input.values[1];
-    |simd|::Lanes {
-        values: [
-            (left & 255u64) as u8,
-            ((left >> 8u64) & 255u64) as u8,
-            ((left >> 16u64) & 255u64) as u8,
-            ((left >> 24u64) & 255u64) as u8,
-            ((left >> 32u64) & 255u64) as u8,
-            ((left >> 40u64) & 255u64) as u8,
-            ((left >> 48u64) & 255u64) as u8,
-            (left >> 56u64) as u8,
-            (right & 255u64) as u8,
-            ((right >> 8u64) & 255u64) as u8,
-            ((right >> 16u64) & 255u64) as u8,
-            ((right >> 24u64) & 255u64) as u8,
-            ((right >> 32u64) & 255u64) as u8,
-            ((right >> 40u64) & 255u64) as u8,
-            ((right >> 48u64) & 255u64) as u8,
-            (right >> 56u64) as u8
-        ]
-    }
+    mutable values: [u8; 16];
+    vcast_u64x2_to_u8x16(@write values, input);
+    |simd|::Lanes { values: values }
 }
 
 public machine swap_bytes(
@@ -221,47 +216,46 @@ public machine bit_and(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] & right.values[0],
-            left.values[1] & right.values[1]
-        ]
-    }
+    let lhs: |simd|::Lanes<u8, 16> = to_le_bytes(left);
+    let rhs: |simd|::Lanes<u8, 16> = to_le_bytes(right);
+    let combined: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@lhs, @rhs);
+    mutable values: [u64; 2];
+    vcast_u8x16_to_u64x2(@write values, @combined);
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_or(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] | right.values[0],
-            left.values[1] | right.values[1]
-        ]
-    }
+    let lhs: |simd|::Lanes<u8, 16> = to_le_bytes(left);
+    let rhs: |simd|::Lanes<u8, 16> = to_le_bytes(right);
+    let combined: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@lhs, @rhs);
+    mutable values: [u64; 2];
+    vcast_u8x16_to_u64x2(@write values, @combined);
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_xor(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            left.values[0] ^ right.values[0],
-            left.values[1] ^ right.values[1]
-        ]
-    }
+    let lhs: |simd|::Lanes<u8, 16> = to_le_bytes(left);
+    let rhs: |simd|::Lanes<u8, 16> = to_le_bytes(right);
+    let combined: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@lhs, @rhs);
+    mutable values: [u64; 2];
+    vcast_u8x16_to_u64x2(@write values, @combined);
+    |simd|::Lanes { values: values }
 }
 
 public machine bit_not(
     input: @|simd|::Lanes<u64, 2>
 ) -> |simd|::Lanes<u64, 2> {
-    |simd|::Lanes {
-        values: [
-            input.values[0] ^ 18446744073709551615u64,
-            input.values[1] ^ 18446744073709551615u64
-        ]
-    }
+    let raw: |simd|::Lanes<u8, 16> = to_le_bytes(input);
+    let inverted: |simd|::Lanes<u8, 16> = |u8x16|::bit_not(@raw);
+    mutable values: [u64; 2];
+    vcast_u8x16_to_u64x2(@write values, @inverted);
+    |simd|::Lanes { values: values }
 }
 
 public machine cmp_eq(
@@ -475,7 +469,10 @@ public machine clmul(
     let right_bytes: |simd|::Lanes<u8, 16> = to_le_bytes(@right_lanes);
     mutable product: [u8; 16];
     vclmul_step(@write product, @left_bytes, @right_bytes);
-    from_le_bytes(@product[..], 0u64)
+    let product_bytes: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: product };
+    mutable values: [u64; 2];
+    vcast_u8x16_to_u64x2(@write values, @product_bytes);
+    |simd|::Lanes { values: values }
 }
 
 asm machine vclmul_step(
