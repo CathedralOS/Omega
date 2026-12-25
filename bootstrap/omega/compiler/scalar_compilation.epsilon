@@ -11314,8 +11314,50 @@ machine OmegaScalarCompiler::emit_record_literal(@mutable self, expression: i32)
     }
     machine field(row: OmegaStructLiteralSyntax, offset: i32) {
         transition offset < row.field_count {
-            true -> value(row, offset, row.first_field + offset)
+            true -> try_field_run(row, offset)
             _ -> self.emit_cell_address(0, self.cell_address(294912 + expression))
+        }
+    }
+    machine try_field_run(row: OmegaStructLiteralSyntax, offset: i32) {
+        let slot: i32 = row.first_field + offset;
+        let def: i32 = self.struct_field_slots[slot];
+        let size: i32 = self.field_extents[def];
+        let dst_off: i32 = self.cell_address(294912 + expression) + self.field_offsets[def];
+        let src_off: i32 = self.direct_word_source_offset(
+            self.parser.struct_literal_fields[slot].value, self.field_types[def], size);
+        transition (offset + 1 < row.field_count) && (src_off >= 0) && ((dst_off % 8) == 0) {
+            true -> scan_field_run(row, offset, offset + 1, src_off, dst_off, size)
+            _ -> value(row, offset, slot)
+        }
+    }
+    machine scan_field_run(row: OmegaStructLiteralSyntax, start: i32, cursor: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition cursor < row.field_count {
+            true -> scan_field_next(row, start, cursor, src_off, dst_off, bytes)
+            _ -> finish_field_run(row, start, cursor, src_off, dst_off, bytes)
+        }
+    }
+    machine scan_field_next(row: OmegaStructLiteralSyntax, start: i32, cursor: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        let slot: i32 = row.first_field + cursor;
+        let def: i32 = self.struct_field_slots[slot];
+        let size: i32 = self.field_extents[def];
+        transition (self.cell_address(294912 + expression) + self.field_offsets[def] == dst_off + bytes) &&
+            (self.direct_word_source_offset(self.parser.struct_literal_fields[slot].value, self.field_types[def], size) == src_off + bytes) {
+            true -> scan_field_run(row, start, cursor + 1, src_off, dst_off, bytes + size)
+            _ -> finish_field_run(row, start, cursor, src_off, dst_off, bytes)
+        }
+    }
+    machine finish_field_run(row: OmegaStructLiteralSyntax, start: i32, end: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition end - start >= 2 {
+            true -> emit_field_run(row, end, src_off, dst_off, bytes)
+            _ -> value(row, start, row.first_field + start)
+        }
+    }
+    machine emit_field_run(row: OmegaStructLiteralSyntax, end: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition (self.emit_cell_address(0, src_off) == 1) &&
+            (self.emit_cell_address(1, dst_off) == 1) &&
+            (self.emit_copy_words(bytes) == 1) {
+            true -> field(row, end)
+            _ -> 0
         }
     }
     machine value(row: OmegaStructLiteralSyntax, offset: i32, slot: i32) {

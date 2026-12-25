@@ -281,8 +281,48 @@ machine OmegaScalarCompiler::can_elide_self_transfer(
     }
 }
 
+// Return the current-frame byte address of `expression` when it is an aligned
+// direct-frame source whose exact in-memory representation has `expected_type`
+// and `expected_size` bytes (a positive multiple of 8), or -1 otherwise.
+machine OmegaScalarCompiler::direct_word_source_offset(
+    @mutable self, expression: i32, expected_type: i32, expected_size: i32
+) -> i32 {
+    transition (expected_size >= 8) && ((expected_size % 8) == 0) {
+        true -> check_kind()
+        _ -> -1
+    }
+    machine check_kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> check_place()
+            OmegaCheckedValueKind::ForwardedReference -> check_ref()
+            _ -> -1
+        }
+    }
+    machine check_place() {
+        transition (self.place_is_direct(expression) == 1) &&
+            (self.place_types[expression] == expected_type) &&
+            (self.place_extent[expression] == expected_size) {
+            true -> aligned(self.direct_place_offset(expression))
+            _ -> -1
+        }
+    }
+    machine check_ref() {
+        transition expected_size == 8 {
+            true -> aligned(self.cell_address(self.value_payloads[expression]))
+            _ -> -1
+        }
+    }
+    machine aligned(offset: i32) {
+        transition (offset >= 0) && ((offset % 8) == 0) {
+            true -> offset
+            _ -> -1
+        }
+    }
+}
+
 // Stage call-free arguments straight into `base` (r198 for dynamic outgoing
-// frames, or r199 for disjoint sibling-state transfers) without snapshots.
+// frames, or r199 for disjoint sibling-state transfers) without snapshots,
+// coalescing runs of contiguous word-aligned frame copies into copy_words.
 machine OmegaScalarCompiler::emit_direct_invocation(
     @mutable self, first_argument: i32, count: i32, target: i32, label: i32, kind: OmegaInvocationKind, base: i32
 ) -> i32 {
@@ -298,8 +338,59 @@ machine OmegaScalarCompiler::emit_direct_invocation(
     }
     machine step(offset: i32, stride: i32) {
         transition offset < count {
-            true -> store_arg(offset, stride, first_argument + offset)
+            true -> try_run(offset, stride)
             _ -> ready(stride)
+        }
+    }
+    machine try_run(offset: i32, stride: i32) {
+        let slot: i32 = first_argument + offset;
+        let param: i32 = self.state_first_parameter(target) + offset;
+        let size: i32 = self.cell_sizes[param];
+        let dst_off: i32 = self.cell_address(param);
+        transition (omega_slice_element(self.parameter_types[param]) != omega_copy_element()) &&
+            (self.cell_types[278528 + slot] == self.cell_types[param]) &&
+            ((dst_off % 8) == 0) {
+            true -> check_run_start(offset, stride, dst_off, size,
+                self.direct_word_source_offset(self.parser.call_arguments[slot], self.cell_types[param], size))
+            _ -> store_arg(offset, stride, slot)
+        }
+    }
+    machine check_run_start(offset: i32, stride: i32, dst_off: i32, size: i32, src_off: i32) {
+        transition (src_off >= 0) && (offset + 1 < count) {
+            true -> scan_run(offset, offset + 1, stride, src_off, dst_off, size)
+            _ -> store_arg(offset, stride, first_argument + offset)
+        }
+    }
+    machine scan_run(start: i32, cursor: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition cursor < count {
+            true -> scan_next(start, cursor, stride, src_off, dst_off, bytes)
+            _ -> finish_run(start, cursor, stride, src_off, dst_off, bytes)
+        }
+    }
+    machine scan_next(start: i32, cursor: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        let slot: i32 = first_argument + cursor;
+        let param: i32 = self.state_first_parameter(target) + cursor;
+        let size: i32 = self.cell_sizes[param];
+        transition (omega_slice_element(self.parameter_types[param]) != omega_copy_element()) &&
+            (self.cell_types[278528 + slot] == self.cell_types[param]) &&
+            (self.cell_address(param) == dst_off + bytes) &&
+            (self.direct_word_source_offset(self.parser.call_arguments[slot], self.cell_types[param], size) == src_off + bytes) {
+            true -> scan_run(start, cursor + 1, stride, src_off, dst_off, bytes + size)
+            _ -> finish_run(start, cursor, stride, src_off, dst_off, bytes)
+        }
+    }
+    machine finish_run(start: i32, end: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition end - start >= 2 {
+            true -> emit_run(end, stride, src_off, dst_off, bytes)
+            _ -> store_arg(start, stride, first_argument + start)
+        }
+    }
+    machine emit_run(end: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition (self.emit_cell_address(0, src_off) == 1) &&
+            (self.emit_frame_address(1, dst_off, base) == 1) &&
+            (self.emit_copy_words(bytes) == 1) {
+            true -> step(end, stride)
+            _ -> 0
         }
     }
     machine store_arg(offset: i32, stride: i32, slot: i32) {
@@ -482,7 +573,51 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
     target: i32, label: i32, kind: OmegaInvocationKind, staged: i32) -> i32 {
     transition true { true -> evaluate(0) }
     machine evaluate(offset: i32) {
-        transition offset < count { true -> argument(offset) _ -> destination() }
+        transition offset < count { true -> try_eval_run(offset) _ -> destination() }
+    }
+    machine try_eval_run(offset: i32) {
+        transition offset + 1 < staged {
+            true -> check_eval_start(offset, 278528 + first_argument + offset)
+            _ -> argument(offset)
+        }
+    }
+    machine check_eval_start(offset: i32, snap: i32) {
+        let size: i32 = self.cell_sizes[snap];
+        let dst_off: i32 = self.cell_address(snap);
+        let src_off: i32 = self.direct_word_source_offset(
+            self.parser.call_arguments[first_argument + offset], self.cell_types[snap], size);
+        transition (src_off >= 0) && ((dst_off % 8) == 0) {
+            true -> scan_eval(offset, offset + 1, src_off, dst_off, size)
+            _ -> argument(offset)
+        }
+    }
+    machine scan_eval(start: i32, cursor: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition cursor < staged {
+            true -> scan_eval_next(start, cursor, src_off, dst_off, bytes, 278528 + first_argument + cursor)
+            _ -> finish_eval(start, cursor, src_off, dst_off, bytes)
+        }
+    }
+    machine scan_eval_next(start: i32, cursor: i32, src_off: i32, dst_off: i32, bytes: i32, snap: i32) {
+        let size: i32 = self.cell_sizes[snap];
+        transition (self.cell_address(snap) == dst_off + bytes) &&
+            (self.direct_word_source_offset(self.parser.call_arguments[first_argument + cursor], self.cell_types[snap], size) == src_off + bytes) {
+            true -> scan_eval(start, cursor + 1, src_off, dst_off, bytes + size)
+            _ -> finish_eval(start, cursor, src_off, dst_off, bytes)
+        }
+    }
+    machine finish_eval(start: i32, end: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition end - start >= 2 {
+            true -> emit_eval_run(end, src_off, dst_off, bytes)
+            _ -> argument(start)
+        }
+    }
+    machine emit_eval_run(end: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition (self.emit_cell_address(0, src_off) == 1) &&
+            (self.emit_cell_address(1, dst_off) == 1) &&
+            (self.emit_copy_words(bytes) == 1) {
+            true -> evaluate(end)
+            _ -> 0
+        }
     }
     machine argument(offset: i32) {
         let slot: i32 = first_argument + offset;
@@ -521,8 +656,56 @@ machine OmegaScalarCompiler::emit_staged_invocation(@mutable self, first_argumen
     // Only self transfers can run inside these bodies and preserve r197.
     machine transfer(offset: i32, base: i32, stride: i32) {
         transition offset < staged {
-            true -> parameter(offset, base, stride, 278528 + first_argument + offset)
+            true -> try_transfer_run(offset, base, stride)
             _ -> ready(base, stride)
+        }
+    }
+    machine try_transfer_run(offset: i32, base: i32, stride: i32) {
+        let snap: i32 = 278528 + first_argument + offset;
+        let param: i32 = self.state_first_parameter(target) + offset;
+        let size: i32 = self.cell_sizes[param];
+        let src_off: i32 = self.cell_address(snap);
+        let dst_off: i32 = self.cell_address(param);
+        transition (offset + 1 < staged) &&
+            (omega_slice_element(self.parameter_types[param]) != omega_copy_element()) &&
+            (self.cell_types[snap] == self.cell_types[param]) &&
+            (self.cell_sizes[snap] == size) && (size >= 8) && ((size % 8) == 0) &&
+            ((src_off % 8) == 0) && ((dst_off % 8) == 0) {
+            true -> scan_transfer(offset, offset + 1, base, stride, src_off, dst_off, size)
+            _ -> parameter(offset, base, stride, snap)
+        }
+    }
+    machine scan_transfer(start: i32, cursor: i32, base: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition cursor < staged {
+            true -> scan_transfer_next(start, cursor, base, stride, src_off, dst_off, bytes)
+            _ -> finish_transfer(start, cursor, base, stride, src_off, dst_off, bytes)
+        }
+    }
+    machine scan_transfer_next(start: i32, cursor: i32, base: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        let snap: i32 = 278528 + first_argument + cursor;
+        let param: i32 = self.state_first_parameter(target) + cursor;
+        let size: i32 = self.cell_sizes[param];
+        transition (omega_slice_element(self.parameter_types[param]) != omega_copy_element()) &&
+            (self.cell_types[snap] == self.cell_types[param]) &&
+            (self.cell_sizes[snap] == size) && (size >= 8) && ((size % 8) == 0) &&
+            (self.cell_address(snap) == src_off + bytes) &&
+            (self.cell_address(param) == dst_off + bytes) {
+            true -> scan_transfer(start, cursor + 1, base, stride, src_off, dst_off, bytes + size)
+            _ -> finish_transfer(start, cursor, base, stride, src_off, dst_off, bytes)
+        }
+    }
+    machine finish_transfer(start: i32, end: i32, base: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition end - start >= 2 {
+            true -> emit_transfer_run(end, base, stride, src_off, dst_off, bytes)
+            _ -> parameter(start, base, stride, 278528 + first_argument + start)
+        }
+    }
+    machine emit_transfer_run(end: i32, base: i32, stride: i32, src_off: i32, dst_off: i32, bytes: i32) {
+        transition (self.emit_cell_address(0, src_off) == 1) &&
+            (self.emit_frame_address(1, dst_off, base) == 1) &&
+            (self.emit_copy_words(bytes) == 1) {
+            true -> transfer(end, base, stride)
+            _ -> 0
         }
     }
     machine parameter(offset: i32, base: i32, stride: i32, snapshot: i32) {
