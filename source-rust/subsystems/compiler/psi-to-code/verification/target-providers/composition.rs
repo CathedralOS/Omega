@@ -721,7 +721,7 @@ pub fn validate_selected_service_schemas(
                 .provider_selections
                 .iter()
                 .enumerate()
-                .map(|(index, choice)| ((choice.target.as_str(), choice.provider_package), index))
+                .map(|(index, choice)| ((choice.target.as_ref(), choice.provider_package), index))
                 .collect();
             if index.len() > 1 && !index.is_sorted() {
                 index.sort_unstable();
@@ -782,7 +782,7 @@ pub fn validate_selected_service_schemas(
             }
         } else {
             for (pos, choice) in module.interfaces.provider_selections.iter().enumerate() {
-                if choice.target == plan.target
+                if choice.target.as_ref() == plan.target.as_str()
                     && choice.provider_package == plan.provider_type_package_identity
                 {
                     check_choice(pos)?;

@@ -99,7 +99,7 @@ fn external_provider_satisfaction_rejects_missing_coordinates_and_duplicate_edge
                 let duplicate = candidate.clone();
                 module.interfaces.external_providers.push(duplicate);
             }
-            4 => candidate.target = Some(String::new()),
+            4 => candidate.target = Some("".into()),
             _ => unreachable!(),
         }
         let bytes = encode_raw(&module).unwrap();

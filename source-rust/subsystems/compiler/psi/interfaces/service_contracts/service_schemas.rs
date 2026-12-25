@@ -107,7 +107,7 @@ impl TerminalServiceSchema {
 /// digest recipe; it is descriptive and grants no package permission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalProgramEntryContract {
-    pub target: String,
+    pub target: std::sync::Arc<str>,
     pub entry: semantic_vocabulary::MachineId,
     pub schema_declaration: TerminalIdentityIndex,
     pub schema_application: TerminalIdentityIndex,
@@ -245,7 +245,7 @@ impl TerminalProviderExport {
 /// Its nominal owner and its semantic implementation identity stay distinct.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalProviderSelection {
-    pub target: String,
+    pub target: std::sync::Arc<str>,
     pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     pub schema_declaration: TerminalIdentityIndex,
     pub schema_application: TerminalIdentityIndex,
@@ -607,7 +607,7 @@ impl crate::TerminalModule {
             .interfaces
             .program_entry_contracts
             .iter()
-            .filter(|row| row.target == target);
+            .filter(|row| row.target.as_ref() == target);
         let (Some(row), None) = (rows.next(), rows.next()) else {
             return Err(format!(
                 "target `{target}` has no unique checked entry contract"
@@ -634,7 +634,7 @@ impl crate::TerminalModule {
         schema_application: TerminalIdentityIndex,
     ) -> Result<&TerminalProviderSelection, String> {
         let mut rows = self.interfaces.provider_selections.iter().filter(|row| {
-            row.target == target
+            row.target.as_ref() == target
                 && row.schema_declaration == schema_declaration
                 && row.schema_application == schema_application
         });

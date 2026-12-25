@@ -496,7 +496,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
     let [entry] = module.interfaces.program_entry_contracts.as_slice() else {
         panic!("the selected Linux entry must be the only published physical entry");
     };
-    assert_eq!(entry.target, "linux_x86_64");
+    assert_eq!(entry.target.as_ref(), "linux_x86_64");
     // The declaration roster covers all targets. The package provider uses the default
     // calling convention and only the selected syscall contributes a foreign ABI.
     let package =

@@ -250,7 +250,7 @@ pub fn matches_external_selection(
         && candidate
             .target
             .as_ref()
-            .is_none_or(|target| *target == plan.target)
+            .is_none_or(|target| target.as_ref() == plan.target.as_str())
         && match &candidate.provider {
             Some(provider) => {
                 provider.package == plan.provider_type_package_identity

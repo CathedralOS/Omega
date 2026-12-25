@@ -600,8 +600,8 @@ pub fn validate_closed_reach_applications(module: &TerminalModule) -> Result<(),
                     if binding.selected_contract_commitment == [0; 32]
                         || binding
                             .nominal_requirement
-                            .as_ref()
-                            .is_some_and(String::is_empty)
+                            .as_deref()
+                            .is_some_and(str::is_empty)
                     {
                         return Err("closed reach machine binder lost its public contract");
                     }

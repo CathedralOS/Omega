@@ -220,7 +220,7 @@ impl IssuedProviderDemand<()> {
                 .interfaces
                 .provider_selections
                 .iter()
-                .filter(|choice| choice.target == name)
+                .filter(|choice| choice.target.as_ref() == name)
             {
                 let chosen = &module
                     .service_schema(choice.schema_declaration, choice.schema_application)

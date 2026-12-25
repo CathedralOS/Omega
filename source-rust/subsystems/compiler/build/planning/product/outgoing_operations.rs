@@ -321,7 +321,7 @@ pub(super) fn query_checked_entry(
             .interfaces
             .provider_selections
             .iter()
-            .any(|selection| selection.target == target_name)
+            .any(|selection| selection.target.as_ref() == target_name)
     {
         let mut candidates_by_provider: Vec<(_, usize)> = module
             .interfaces
@@ -336,7 +336,7 @@ pub(super) fn query_checked_entry(
             candidates_by_provider.sort_by_key(|&(provider_identity, _)| provider_identity);
         }
         for selection in &module.interfaces.provider_selections {
-            if selection.target != target_name {
+            if selection.target.as_ref() != target_name {
                 continue;
             }
             let Some(provider_identity) = module.identities.text(selection.provider_identity)

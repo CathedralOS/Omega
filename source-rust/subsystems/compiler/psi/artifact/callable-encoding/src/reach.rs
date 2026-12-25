@@ -318,7 +318,7 @@ pub fn decode_telescope(reader: &mut Reader<'_>) -> Result<Vec<ClosedReachParame
     decode_counted(reader, |reader| {
         Ok(match reader.u8()? {
             0 => ClosedReachParameter::Type {
-                argument: reader.string("reach const argument")?,
+                argument: reader.arc_str("reach const argument")?,
             },
             1 => ClosedReachParameter::Const {
                 argument: application_identity::const_value::CanonicalConstValue::from_atom(
@@ -329,11 +329,11 @@ pub fn decode_telescope(reader: &mut Reader<'_>) -> Result<Vec<ClosedReachParame
                 ))?,
             },
             2 => ClosedReachParameter::Proposition {
-                argument: reader.string("reach requirement")?,
+                argument: reader.arc_str("reach requirement")?,
             },
             tag @ (3 | 4) => {
                 let nominal_requirement = if reader.boolean()? {
-                    Some(reader.string("reach selected identity")?)
+                    Some(reader.arc_str("reach selected identity")?)
                 } else {
                     None
                 };

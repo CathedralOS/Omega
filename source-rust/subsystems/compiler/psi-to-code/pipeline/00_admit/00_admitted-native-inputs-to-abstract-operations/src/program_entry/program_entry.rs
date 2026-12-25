@@ -297,7 +297,8 @@ impl SelectedCompilerProgramEntry {
                     .provider_selections
                     .iter()
                     .filter(|choice| {
-                        choice.target == plans.storage_entry.target_slot().owner.target_name()
+                        choice.target.as_ref()
+                            == plans.storage_entry.target_slot().owner.target_name()
                             && module.identities.text(choice.provider_declaration) == Some(owner)
                             && module
                                 .service_schema(

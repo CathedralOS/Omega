@@ -104,7 +104,7 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
             .interfaces
             .provider_selections
             .iter()
-            .filter(|choice| choice.target == target)
+            .filter(|choice| choice.target.as_ref() == target)
             .map(|choice| choice.schema_application)
             .collect();
         target_applications.sort_unstable();

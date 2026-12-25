@@ -222,20 +222,20 @@ impl ClosedReachApplication {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClosedReachParameter {
     Type {
-        argument: String,
+        argument: std::sync::Arc<str>,
     },
     Const {
         argument: application_identity::const_value::CanonicalConstValue,
     },
     Proposition {
-        argument: String,
+        argument: std::sync::Arc<str>,
     },
     Machine(ClosedReachMachineBinding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedReachMachineBinding {
-    pub nominal_requirement: Option<String>,
+    pub nominal_requirement: Option<std::sync::Arc<str>>,
     pub requirement_parameter_kinds: Vec<u8>,
     pub requirement_arguments: Vec<TerminalIdentityIndex>,
     /// Omission defers to the selected callable. An empty row is an explicit bound.

@@ -280,7 +280,7 @@ fn standalone_suppliers(
         .provider_selections
         .iter()
         .filter(|selection| {
-            selection.target == target_name
+            selection.target.as_ref() == target_name
                 && selection.composition_mode
                     == semantic_vocabulary::source_selections::CompositionMode::Independent
         })

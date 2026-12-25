@@ -1220,7 +1220,7 @@ pub fn attach_side_table_program_entry_contracts(
 
         elaboration.module.interfaces.program_entry_contracts.push(
             terminal_psi::TerminalProgramEntryContract {
-                target: entry.target_name.to_owned(),
+                target: entry.target_name.into(),
                 entry: entry.entry_machine.unwrap_or(entry_machine),
                 schema_declaration: declaration_id,
                 schema_application: application_id,

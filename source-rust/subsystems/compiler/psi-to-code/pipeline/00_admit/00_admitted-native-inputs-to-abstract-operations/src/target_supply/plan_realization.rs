@@ -325,7 +325,7 @@ fn checked_plan(
         row_numeric_realizations: row_realizations,
         provider_application,
         provider_type_package_identity: choice.provider_package,
-        target: choice.target.clone(),
+        target: choice.target.to_string(),
         schema: schema_value,
         identities,
         rows,
@@ -486,7 +486,7 @@ fn direct_leaves(
                     .provider_selections
                     .iter()
                     .filter(|choice| {
-                        choice.target == target
+                        choice.target.as_ref() == target
                             && choice.schema_application == application
                             && choice.provider_declaration == provider.declaration.identity()
                             && choice.provider_identity == provider.identity
