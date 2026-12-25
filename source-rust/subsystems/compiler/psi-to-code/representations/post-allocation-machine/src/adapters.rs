@@ -56,6 +56,7 @@ pub enum AdapterOperation {
     SaveFloatingControl {
         offset: u32,
         scratch: MachineRegister,
+        address_scratch: MachineRegister,
     },
     InstallCanonicalFloatingControl {
         offset: u32,
@@ -64,6 +65,7 @@ pub enum AdapterOperation {
     RestoreFloatingControl {
         offset: u32,
         scratch: MachineRegister,
+        address_scratch: MachineRegister,
     },
     X86PushPop {
         register: u8,
@@ -387,10 +389,19 @@ impl AdapterOperation {
                 }
             }
             Op::ClearDirection => effects.clobber(State::Flags),
-            Op::SaveFloatingControl { scratch, .. } => {
+            Op::SaveFloatingControl {
+                offset,
+                scratch,
+                address_scratch,
+            } => {
                 effects.stack(architecture, false);
                 if architecture == Architecture::Aarch64 {
                     effects.write(scratch);
+                    effects.read(scratch);
+                    if needs_address_register(architecture, offset, 8) {
+                        effects.write(address_scratch);
+                        effects.read(address_scratch);
+                    }
                 }
             }
             Op::InstallCanonicalFloatingControl { .. } => {
@@ -398,9 +409,17 @@ impl AdapterOperation {
                     effects.stack(architecture, false);
                 }
             }
-            Op::RestoreFloatingControl { scratch, .. } => {
+            Op::RestoreFloatingControl {
+                offset,
+                scratch,
+                address_scratch,
+            } => {
                 effects.stack(architecture, false);
                 if architecture == Architecture::Aarch64 {
+                    if needs_address_register(architecture, offset, 8) {
+                        effects.write(address_scratch);
+                        effects.read(address_scratch);
+                    }
                     effects.write(scratch);
                     effects.read(scratch);
                 }
