@@ -1208,7 +1208,14 @@ public machine admits(
             |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
                 embedded_sum_holds(program, facts, verdict, caller_machine_idx, call, factor, addend, scale, endpoint, branches, positive, negative),
             |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
-                (upper_prefix == 0 && lower.field == 0 && !lower.is_length && eg_unsigned_zero_holds(
+                (upper_prefix == 0 && lower.field == 0 && upper.field == 0 && !lower.is_length && !upper.is_length && (guard.carrier == |types|::TYPE_F32
+                    || guard.carrier == |types|::TYPE_F64) && eg_float_ordered_holds(
+                    program,
+                    verdict,
+                    guard.carrier,
+                    actual(program, call, lower),
+                    actual(program, call, upper)
+                )) || (upper_prefix == 0 && lower.field == 0 && !lower.is_length && eg_unsigned_zero_holds(
                     program,
                     facts,
                     verdict,
@@ -12360,26 +12367,43 @@ machine length_bound_extra_holds(
                         false -> eg_fixed_array_len_iv(program, facts, c_arg)
                     }
                 },
-                false -> eg_field_array_len_iv(program, facts, c_arg, collection.field)
+                false -> eg_field_array_len_iv(program, facts, workspace, c_arg, collection.field)
             };
-            let iv_ok: bool8 = !br_ok && !caller_ok && v_iv.known && c_iv.known && match strict {
+            let iv_ok: bool8 = !br_ok && !caller_ok && v_iv.known && c_iv.known && v_iv.minimum >= 0i128 && match strict {
                 true -> v_iv.maximum < c_iv.minimum,
                 false -> v_iv.maximum <= c_iv.minimum
             };
-            br_ok || caller_ok || iv_ok
+            let cast_br_ok: bool8 = !br_ok && !caller_ok && !iv_ok && value.field == 0u32 && collection.field == 0u32 && eg_length_branch_cast_holds(
+                program,
+                facts,
+                branches,
+                positive,
+                negative,
+                v_arg,
+                c_arg,
+                strict
+            );
+            br_ok || caller_ok || iv_ok || cast_br_ok
         }
     }
 
     machine eg_field_array_len_iv(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
         rec_arg: u32,
         field_1based: u32
     ) -> |checks|::Interval {
         let fval: u32 = eg_extract_field_val(program, rec_arg, field_1based);
-        match fval != 0u32 {
-            true -> eg_fixed_array_len_iv(program, facts, fval),
-            false -> |checks|::Interval { .. }
+        transition fval == 0u32 {
+            true -> |checks|::Interval { .. },
+            false -> {
+                let tracked: |checks|::Interval = |flow|::collection_length_at(workspace, (fval as u64) - 1u64);
+                match tracked.known {
+                    true -> tracked,
+                    false -> eg_fixed_array_len_iv(program, facts, fval)
+                }
+            }
         }
     }
 
@@ -14691,6 +14715,211 @@ machine eg_min_bp_sum_upper_holds(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Pass 8 (P8-1c): IEEE-754 non-NaN float ordered guard `lower <= upper`
+// using monotonic order keys (`known == true` guarantees non-NaN).
+machine eg_float_ordered_holds(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    lo_val: u32,
+    hi_val: u32
+) -> bool8 {
+    let lo_iv: |checks|::Interval = eg_float_interval(program, verdict, carrier, lo_val);
+    let hi_iv: |checks|::Interval = eg_float_interval(program, verdict, carrier, hi_val);
+    lo_val != 0u32 && hi_val != 0u32 && lo_iv.known && hi_iv.known && lo_iv.maximum <= hi_iv.minimum
+
+    machine eg_float_interval(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        carrier: u32,
+        val: u32
+    ) -> |checks|::Interval {
+        let slot: u64 = val as u64;
+        let from_verdict: |checks|::Interval = match slot > 0u64 && slot <= |checks|::MAX_CHECKED_VALUES {
+            true -> |checks|::value_range_at(verdict, slot - 1u64),
+            false -> |checks|::Interval { .. }
+        };
+        transition from_verdict.known {
+            true -> from_verdict,
+            false -> {
+                let init: u32 = |bounds|::unique_immutable_init(program, val);
+                let inst: |ir|::LoweredInst = instruction(program, init);
+                transition inst.op != |ir|::OP_CONST_FLOAT {
+                    true -> |checks|::Interval { .. },
+                    false ->
+                        match carrier == |types|::TYPE_F64 && inst.arg_a == 1u32 {
+                            true -> {
+                                let is_nan: bool8 = (inst.imm_u64 & 9218868437227405312u64) == 9218868437227405312u64 && (inst.imm_u64 & 4503599627370495u64) != 0u64;
+                                match is_nan {
+                                    true -> |checks|::Interval { .. },
+                                    false -> {
+                                        let mag: u64 = inst.imm_u64 & 9223372036854775807u64;
+                                        let key: i128 = match {
+                                            mag == 0u64 -> 0i128,
+                                            (inst.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (mag as i128),
+                                            _ -> mag as i128
+                                        };
+                                        |checks|::Interval { known: true, minimum: key, maximum: key }
+                                    }
+                                }
+                            },
+                            false ->
+                                match carrier == |types|::TYPE_F32 && inst.arg_a == 0u32 {
+                                    true -> {
+                                        let is_nan: bool8 = (inst.imm_u64 & 2139095040u64) == 2139095040u64 && (inst.imm_u64 & 8388607u64) != 0u64;
+                                        match is_nan {
+                                            true -> |checks|::Interval { .. },
+                                            false -> {
+                                                let mag: u64 = inst.imm_u64 & 2147483647u64;
+                                                let key: i128 = match {
+                                                    mag == 0u64 -> 0i128,
+                                                    (inst.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (mag as i128),
+                                                    _ -> mag as i128
+                                                };
+                                                |checks|::Interval { known: true, minimum: key, maximum: key }
+                                            }
+                                        }
+                                    },
+                                    false -> |checks|::Interval { .. }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Pass 8 (P8-6b): dominating branch proves `v_arg < col.length` (or `<=`)
+// after peeling domain-removal / integer casts on `v_arg` (e.g. `(pos as - Wrapping) < text.length`).
+machine eg_length_branch_cast_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    v_arg: u32,
+    c_arg: u32,
+    need_strict: bool8
+) -> bool8 {
+    let v_loc: u32 = |bounds|::stable_local(program, eg_peel_int_casts(program, v_arg, 4u8));
+    let c_loc: u32 = |bounds|::stable_collection_local(program, facts, c_arg);
+    scan_set(program, facts, branches, positive, true, v_arg, v_loc, c_arg, c_loc, need_strict, 0u64, positive.limit) || scan_set(
+        program,
+        facts,
+        branches,
+        negative,
+        false,
+        v_arg,
+        v_loc,
+        c_arg,
+        c_loc,
+        need_strict,
+        0u64,
+        negative.limit
+    )
+
+    machine eg_peel_int_casts(
+        program: @|ir|::LoweredProgram,
+        val: u32,
+        fuel: u8
+    ) -> u32
+        terminates by fuel {
+        transition fuel == 0u8 || val == 0u32 {
+            true -> val,
+            false -> {
+                let init: u32 = |bounds|::unique_immutable_init(program, val);
+                let row: |ir|::LoweredInst = instruction(program, init);
+                transition row.op == |ir|::OP_CAST && row.arg_a != 0u32 {
+                    true -> eg_peel_int_casts(program, row.arg_a, fuel - 1u8),
+                    false -> init
+                }
+            }
+        }
+    }
+
+    machine matches_val(
+        program: @|ir|::LoweredProgram,
+        expr_id: u32,
+        v_arg: u32,
+        v_loc: u32
+    ) -> bool8 {
+        let peeled: u32 = eg_peel_int_casts(program, expr_id, 4u8);
+        let arg_peeled: u32 = eg_peel_int_casts(program, v_arg, 4u8);
+        let eloc: u32 = |bounds|::stable_local(program, peeled);
+        peeled != 0u32 && (peeled == arg_peeled || (v_loc != 0u32 && eloc == v_loc))
+    }
+
+    machine matches_col_len(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        expr_id: u32,
+        c_arg: u32,
+        c_loc: u32
+    ) -> bool8 {
+        let peeled: u32 = eg_peel_int_casts(program, expr_id, 4u8);
+        let row: |ir|::LoweredInst = instruction(program, peeled);
+        transition row.op != |ir|::OP_COLLECTION_LENGTH {
+            true -> false,
+            false -> {
+                let cl: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
+                row.arg_a == c_arg || (c_loc != 0u32 && cl == c_loc)
+            }
+        }
+    }
+
+    machine scan_set(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        truth: bool8,
+        v_arg: u32,
+        v_loc: u32,
+        c_arg: u32,
+        c_loc: u32,
+        need_strict: bool8,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit
+        terminates by limit - slot {
+        transition slot == limit || slot >= branches.length {
+            true -> false,
+            false -> {
+                let hit: bool8 = match |bounds|::has_block(set, slot) {
+                    false -> false,
+                    true -> {
+                        let br: |bounds|::Branch = branches[slot];
+                        let lv: u32 = br.left_value;
+                        let rv: u32 = br.right_value;
+                        let fwd_strict: bool8 = (truth && br.op == |ir|::OP_LT) || (!truth && br.op == |ir|::OP_GE);
+                        let fwd_le: bool8 = fwd_strict || (truth && br.op == |ir|::OP_LE) || (!truth && br.op == |ir|::OP_GT);
+                        let rev_strict: bool8 = (truth && br.op == |ir|::OP_GT) || (!truth && br.op == |ir|::OP_LE);
+                        let rev_le: bool8 = rev_strict || (truth && br.op == |ir|::OP_GE) || (!truth && br.op == |ir|::OP_LT);
+                        let fwd_ok: bool8 = (
+                            match need_strict {
+                                true -> fwd_strict,
+                                false -> fwd_le
+                            }
+                        ) && matches_val(program, lv, v_arg, v_loc) && matches_col_len(program, facts, rv, c_arg, c_loc);
+                        let rev_ok: bool8 = (
+                            match need_strict {
+                                true -> rev_strict,
+                                false -> rev_le
+                            }
+                        ) && matches_val(program, rv, v_arg, v_loc) && matches_col_len(program, facts, lv, c_arg, c_loc);
+                        fwd_ok || rev_ok
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_set(program, facts, branches, set, truth, v_arg, v_loc, c_arg, c_loc, need_strict, slot + 1u64, limit)
                 }
             }
         }

@@ -1461,7 +1461,7 @@ machine compare(
         receiver == 0 && operator in |exprs|::BinaryOperator::Equal && bound.kind == |pside|::CONST_NONE && |pb_flt|::retain_result_param_equality(tables, resolved, typed, target, variable, constant, program) ->
             true,
         bound.kind != |pside|::CONST_UINT && bound.kind != |pside|::CONST_INT && !(bound.kind == |pside|::CONST_INTEGER128 && const_i128_fits(typed, constant, bound)) ->
-            |pb_flt|::compare_float(
+            retain_float_self_eq(tables, resolved, typed, prepared, target, receiver, operator, variable, constant, reversed, program) || |pb_flt|::compare_float(
                 source,
                 tables,
                 resolved,
@@ -1742,13 +1742,13 @@ machine compare_machine_field_target(
     );
     transition {
         shifted_field_ok || ne_zero_field_ok -> true,
-        !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member) && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const && ((tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) || (receiver == 0 && widened_var != unwrapped_var && widened_unsigned_member_fits(tables, typed, widened_var, nonneg_ep))) -> {
+        !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member) && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const && ((unwrapped_var < tables.expressions.nodes.length && (tables.expressions.nodes[unwrapped_var] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[unwrapped_var] in |exprs|::ExpressionNode::Indexed)) || (receiver == 0 && widened_var != unwrapped_var && widened_unsigned_member_fits(tables, typed, widened_var, nonneg_ep))) -> {
             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
             let field_expr: u64 = match {
                 receiver != 0 -> subject,
                 widened_var != unwrapped_var && widened_var < tables.expressions.nodes.length && tables.expressions.nodes[widened_var] in |exprs|::ExpressionNode::Member ->
                     widened_var,
-                _ -> variable
+                _ -> unwrapped_var
             };
             mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
                 is_length: receiver != 0,
@@ -2667,29 +2667,61 @@ machine const_i128_fits(
     value.kind == |pside|::CONST_INTEGER128 && (signed || value.i64_val >= 0i64)
 }
 
+machine unwrap_const_cast_slot(
+    tables: @|trees|::SyntaxTreeTables,
+    slot: u64
+) -> u64 {
+    let unwrapped: u64 = |pb_bool|::unwrap_domain_removal(tables, slot);
+    match unwrapped < tables.expressions.nodes.length {
+        false -> unwrapped,
+        true ->
+            match tables.expressions.nodes[unwrapped] {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
+                    match (cast_slot as u64) < tables.expressions.cast_expressions.length {
+                        false -> unwrapped,
+                        true -> {
+                            let inner: u64 = tables.expressions.cast_expressions[cast_slot as u64].value.arena_index as u64;
+                            match inner > 0u64 && inner <= unwrapped {
+                                true -> inner - 1u64,
+                                false -> unwrapped
+                            }
+                        }
+                    },
+                _ -> unwrapped
+            }
+    }
+}
+
 machine fold_const_sub_i128(
     tables: @|trees|::SyntaxTreeTables,
     prepared: @|pside|::PreparedSyntaxSideTable,
     slot: u64
 ) -> |pside|::ConstValue {
-    transition slot >= tables.expressions.nodes.length || slot >= prepared.expr_const.length {
+    let inner_slot: u64 = unwrap_const_cast_slot(tables, slot);
+    transition inner_slot >= tables.expressions.nodes.length || inner_slot >= prepared.expr_const.length {
         true -> |pside|::ConstValue { .. },
         false ->
-            match tables.expressions.nodes[slot] {
-                |exprs|::ExpressionNode::Binary { expression } ->
-                    fold_const_binary_i128(
-                        prepared,
-                        expression.negation,
-                        expression.operator,
-                        expression.left.arena_index as u64,
-                        expression.right.arena_index as u64
-                    ),
-                _ -> |pside|::ConstValue { .. }
+            match prepared.expr_const[inner_slot].kind != |pside|::CONST_NONE {
+                true -> prepared.expr_const[inner_slot],
+                false ->
+                    match tables.expressions.nodes[inner_slot] {
+                        |exprs|::ExpressionNode::Binary { expression } ->
+                            fold_const_binary_i128(
+                                tables,
+                                prepared,
+                                expression.negation,
+                                expression.operator,
+                                expression.left.arena_index as u64,
+                                expression.right.arena_index as u64
+                            ),
+                        _ -> |pside|::ConstValue { .. }
+                    }
             }
     }
 }
 
 machine fold_const_binary_i128(
+    tables: @|trees|::SyntaxTreeTables,
     prepared: @|pside|::PreparedSyntaxSideTable,
     negation: bool8,
     operator: |exprs|::BinaryOperator,
@@ -2703,8 +2735,16 @@ machine fold_const_binary_i128(
     transition !ok_op {
         true -> |pside|::ConstValue { .. },
         false -> {
-            let left_const: |pside|::ConstValue = prepared.expr_const[left_index - 1u64];
-            let right_const: |pside|::ConstValue = prepared.expr_const[right_index - 1u64];
+            let left_slot: u64 = unwrap_const_cast_slot(tables, left_index - 1u64);
+            let right_slot: u64 = unwrap_const_cast_slot(tables, right_index - 1u64);
+            let left_const: |pside|::ConstValue = match left_slot < prepared.expr_const.length {
+                true -> prepared.expr_const[left_slot],
+                false -> |pside|::ConstValue { .. }
+            };
+            let right_const: |pside|::ConstValue = match right_slot < prepared.expr_const.length {
+                true -> prepared.expr_const[right_slot],
+                false -> |pside|::ConstValue { .. }
+            };
             let left_is_int: bool8 = left_const.kind == |pside|::CONST_UINT || left_const.kind == |pside|::CONST_INT || left_const.kind == |pside|::CONST_INTEGER128;
             let right_is_int: bool8 = right_const.kind == |pside|::CONST_UINT || right_const.kind == |pside|::CONST_INT || right_const.kind == |pside|::CONST_INTEGER128;
             transition !left_is_int || !right_is_int {
@@ -2901,6 +2941,95 @@ machine try_unsigned_ne_zero_pfb(
                     }
                 }
             }
+        }
+    }
+}
+
+// IEEE-754 float self-equality `requires x == x` is equivalent to non-NaN,
+// i.e. `x in [-INF_KEY, +INF_KEY]` in monotonic float order keys.
+machine retain_float_self_eq(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    receiver: u64,
+    operator: |exprs|::BinaryOperator,
+    variable: u64,
+    constant: u64,
+    reversed: bool8,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let eq_op: bool8 = !reversed && receiver == 0u64 && (operator in |exprs|::BinaryOperator::Equal);
+    let in_bounds: bool8 = variable < resolved.expr_syms.length && constant < resolved.expr_syms.length && variable < typed.expr_types.length
+        && variable < tables.expressions.nodes.length && constant < tables.expressions.nodes.length;
+    transition !eq_op || !in_bounds {
+        true -> false,
+        false -> {
+            let sym: u32 = resolved.expr_syms[variable];
+            let same_name: bool8 = sym != 0u32 && sym == resolved.expr_syms[constant] && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name
+                && tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Name;
+            let ty: u32 = typed.expr_types[variable];
+            let is_f64: bool8 = ty == |tside|::TYPE_F64;
+            let is_f32: bool8 = ty == |tside|::TYPE_F32;
+            transition !same_name || (!is_f64 && !is_f32) {
+                true -> false,
+                false ->
+                    match target {
+                        Target::Machine { machine_index, postcondition } ->
+                            narrow_float_non_nan(resolved, typed, prepared, machine_index, postcondition, variable, is_f64, program),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine narrow_float_non_nan(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    postcondition: bool8,
+    variable: u64,
+    is_f64: bool8,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length {
+    transition postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length {
+        true -> false,
+        false -> {
+            let inf_key: i128 = match is_f64 {
+                true -> F64_INF_KEY,
+                false -> F32_INF_KEY
+            };
+            let row: |ir|::LoweredMachine = program.machines[machine_index];
+            let lo_ok: bool8 = |pb_flt|::narrow(
+                resolved,
+                typed,
+                prepared,
+                row,
+                machine_index,
+                false,
+                variable,
+                false,
+                false,
+                |pb_flt|::ParameterBound::Comparison { lower: true, upper: false, strict: false, endpoint: -inf_key },
+                program
+            );
+            lo_ok && |pb_flt|::narrow(
+                resolved,
+                typed,
+                prepared,
+                row,
+                machine_index,
+                false,
+                variable,
+                false,
+                false,
+                |pb_flt|::ParameterBound::Comparison { lower: false, upper: true, strict: false, endpoint: inf_key },
+                program
+            )
         }
     }
 }
