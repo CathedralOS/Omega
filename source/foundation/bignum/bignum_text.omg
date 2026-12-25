@@ -18,7 +18,7 @@ public data ExactFloatParseResult [copy] {
     value: |bn|::ExactFloat;
 }
 
-data DecimalParts [copy] {
+public data DecimalParts [copy] {
     ok: bool8;
     negative: bool8;
     whole_start: u64;
@@ -73,7 +73,7 @@ machine bytes_eq_slice(
     }
 }
 
-machine digit_in_radix(
+public machine digit_in_radix(
     byte: u8,
     base: u32
 ) -> u32 {
@@ -186,7 +186,7 @@ machine parse_decimal_range(
 }
 
 // Parse an exact signed decimal integer; returns `bi_overflow()` on invalid syntax or >1024-bit overflow.
-machine skip_decimal_zeros_in_range(
+public machine skip_decimal_zeros_in_range(
     text: @[u8],
     position: u64,
     end_pos: u64
@@ -476,7 +476,7 @@ machine write_byte(
     }
 }
 
-machine write_u32_unpadded(
+public machine write_u32_unpadded(
     value: u32,
     out: @mutable [u8],
     write_pos: u64
@@ -532,7 +532,7 @@ machine write_u32_unpadded(
     }
 }
 
-machine write_u32_pad9(
+public machine write_u32_pad9(
     value: u32,
     out: @mutable [u8],
     write_pos: u64
@@ -830,7 +830,7 @@ public machine bi_write_decimal(
     }
 }
 
-machine parse_decimal_parts(
+public machine parse_decimal_parts(
     text: @[u8]
 ) -> DecimalParts {
     let invalid: DecimalParts = DecimalParts {
@@ -1457,6 +1457,184 @@ public machine ef_from_decimal(
                 true -> ExactFloatParseResult { ok: true, value: |bn|::ef_finite(rational) },
                 _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
             }
+        }
+    }
+}
+
+public data ScientificExpResult [copy] {
+    has_value: bool8;
+    exponent: i128;
+}
+
+// Exact base-10 scientific exponent `k` with `10^k <= |value| < 10^(k + 1)`,
+// or `has_value == false` when the mantissa is zero (mirrors `DecimalParts::scientific_exponent`).
+public machine decimal_scientific_exponent(
+    text: @[u8],
+    parts: DecimalParts
+) -> ScientificExpResult
+    requires parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start
+    requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start {
+    let whole_end: u64 = parts.whole_start + parts.whole_len;
+    let whole_first_nz: u64 = skip_decimal_zeros_in_range(text, parts.whole_start, whole_end);
+    let whole_sig_len: u64 = whole_end - whole_first_nz;
+    let frac_end: u64 = parts.frac_start + parts.frac_len;
+    transition whole_sig_len > 0u64 {
+        true -> finish_exponent(parts, (whole_sig_len as i128) + (parts.frac_len as i128)),
+        _ -> {
+            let frac_first_nz: u64 = skip_decimal_zeros_in_range(text, parts.frac_start, frac_end);
+            let frac_sig_len: u64 = frac_end - frac_first_nz;
+            transition frac_sig_len == 0u64 {
+                true -> ScientificExpResult { has_value: false, exponent: 0i128 },
+                _ -> finish_exponent(parts, frac_sig_len as i128)
+            }
+        }
+    }
+
+    machine finish_exponent(
+        parts: DecimalParts,
+        sig_len: i128
+    ) -> ScientificExpResult
+        requires sig_len >= 1i128 {
+        let scale: i128 = match parts.fractional_scale {
+            true -> 0i128 - (parts.places as i128),
+            _ -> parts.places as i128
+        };
+        let sig_offset: i128 = sig_len - 1i128;
+        let max_i128: i128 = 170141183460469231731687303715884105727i128;
+        let min_i128: i128 = -170141183460469231731687303715884105728i128;
+        let exponent: i128 = match scale >= 0i128 && sig_offset >= 0i128 && scale <= max_i128 - sig_offset {
+            true -> scale + sig_offset,
+            _ ->
+                match scale < 0i128 && sig_offset >= 0i128 && scale >= min_i128 {
+                    true -> scale + sig_offset,
+                    _ -> max_i128
+                }
+        };
+        ScientificExpResult { has_value: true, exponent: exponent }
+    }
+}
+
+// Mirrors `ExactFloat::from_decimal_str_for_ieee_rounding` in `bignum.rs` without overflowing
+// the 16-limb (1024-bit) inline `BigInt` buffer:
+// - `overflow_sci_exp` in `1..=255` builds exact inline sentinel `±2^(4 * overflow_sci_exp)`.
+// - `overflow_sci_exp` in `256..=10000` clamps to inline `±(2^1024 - 1)`, which preserves
+//   all four IEEE-754 rounding modes (`RNE`, `RTZ`, `RTP`, `RTN`) for both binary32 and binary64.
+// - Outside `1..=10000`, returns `±Infinity` (exact match with Rust).
+// - `underflow_sci_exp` in `-255..=-1` builds exact inline sentinel `±2^(-4 * |underflow_sci_exp|)`.
+// - Below `-255`, returns signed zero inline because `2^-1076` exceeds 1024-bit inline storage;
+//   callers needing strict binary64 directed-underflow rounding should use `br_spill_from_decimal`
+//   with `br_spill_to_f64_bits`.
+public machine ef_from_decimal_for_ieee_rounding(
+    text: @[u8],
+    overflow_sci_exp: i128,
+    underflow_sci_exp: i128
+) -> ExactFloatParseResult {
+    let special_result: ExactFloatParseResult = special_float_spelling(text);
+    transition special_result.ok {
+        true -> special_result,
+        _ -> {
+            let parts: DecimalParts = parse_decimal_parts(text);
+            transition parts.ok && parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start && parts.frac_start <= text.length
+                    && parts.frac_len <= text.length - parts.frac_start {
+                false -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() },
+                true -> {
+                    let sci: ScientificExpResult = decimal_scientific_exponent(text, parts);
+                    transition {
+                        !sci.has_value -> ExactFloatParseResult {
+                                ok: true,
+                                value: |bn|::ef_finite(|bn|::br_signed_zero(parts.negative))
+                            },
+                        sci.exponent >= overflow_sci_exp -> overflow_sentinel(parts.negative, overflow_sci_exp),
+                        sci.exponent <= underflow_sci_exp -> underflow_sentinel(parts.negative, underflow_sci_exp),
+                        _ -> {
+                            let rational: |bn|::BigRational = br_from_decimal(text);
+                            match rational.valid != 0u8 {
+                                true -> ExactFloatParseResult { ok: true, value: |bn|::ef_finite(rational) },
+                                _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine max_inline_bigint(
+        negative: bool8
+    ) -> |bn|::BigInt {
+        |bn|::BigInt {
+            limbs: [
+                18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64,
+                18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64,
+                18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64, 18446744073709551615u64,
+                18446744073709551615u64
+            ],
+            len: 16u16,
+            neg: match negative {
+                true -> 1u8,
+                _ -> 0u8
+            },
+            overflow: 0u8,
+            _pad: 0u32
+        }
+    }
+
+    machine overflow_sentinel(
+        negative: bool8,
+        overflow_sci_exp: i128
+    ) -> ExactFloatParseResult {
+        transition {
+            overflow_sci_exp >= 1i128 && overflow_sci_exp <= 255i128 -> {
+                let shift: u64 = (overflow_sci_exp as u64) * 4u64;
+                let magnitude: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), shift);
+                let numerator: |bn|::BigInt = match negative {
+                    true -> |bn|::bi_negate(magnitude),
+                    _ -> magnitude
+                };
+                ExactFloatParseResult {
+                    ok: true,
+                    value: |bn|::ef_finite(|bn|::BigRational { num: numerator, den: |bn|::bi_one(), neg_zero: 0u8, valid: 1u8, _pad: 0u16 })
+                }
+            },
+            overflow_sci_exp > 255i128 && overflow_sci_exp <= 10000i128 ->
+                ExactFloatParseResult {
+                    ok: true,
+                    value: |bn|::ef_finite(|bn|::BigRational { num: max_inline_bigint(negative), den: |bn|::bi_one(), neg_zero: 0u8, valid: 1u8, _pad: 0u16 })
+                },
+            _ -> ExactFloatParseResult { ok: true, value: |bn|::ef_inf(negative) }
+        }
+    }
+
+    machine underflow_sentinel(
+        negative: bool8,
+        underflow_sci_exp: i128
+    ) -> ExactFloatParseResult {
+        transition underflow_sci_exp >= -255i128 && underflow_sci_exp <= -1i128 {
+            true -> {
+                let abs_exp: u64 = (0i128 - underflow_sci_exp) as u64;
+                transition abs_exp <= 255u64 {
+                    true -> {
+                        let shift: u64 = abs_exp * 4u64;
+                        let numerator: |bn|::BigInt = match negative {
+                            true -> |bn|::bi_from_i64(-1i64),
+                            _ -> |bn|::bi_one()
+                        };
+                        let denominator: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), shift);
+                        ExactFloatParseResult {
+                            ok: true,
+                            value: |bn|::ef_finite(|bn|::BigRational { num: numerator, den: denominator, neg_zero: 0u8, valid: 1u8, _pad: 0u16 })
+                        }
+                    },
+                    _ -> ExactFloatParseResult {
+                            ok: true,
+                            value: |bn|::ef_finite(|bn|::br_signed_zero(negative))
+                        }
+                }
+            },
+            _ -> ExactFloatParseResult {
+                    ok: true,
+                    value: |bn|::ef_finite(|bn|::br_signed_zero(negative))
+                }
         }
     }
 }

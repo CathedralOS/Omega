@@ -1509,6 +1509,62 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
     );
     require_true(wasm_res.status == |analysis|::ANALYZE_ERR_TARGET);
 
+    // Hosted iOS target is distinct from macOS and accepted by layout analysis.
+    require_true(|layout|::TARGET_IOS != |layout|::TARGET_MACOS);
+    require_true(|layout|::target_is_hosted_native(|layout|::TARGET_IOS));
+    require_true(!|layout|::target_is_hosted_native(|layout|::TARGET_WASM));
+    require_true(!|layout|::target_is_hosted_native(0u8));
+    require_true(!|layout|::target_is_hosted_native(6u8));
+    let ios_res: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
+        |layout|::TARGET_IOS,
+        s_target,
+        |model|::config_default(),
+        false,
+        0u64,
+        false,
+        0u64,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @c_nodes[..],
+        @empty_c_refs[..],
+        @empty_seeds[..],
+        0u64,
+        4u64,
+        @pool[..],
+        pool_used,
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..],
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        @mutable ord_work[..],
+        @mutable dp_scratch[..],
+        @mutable findings_out[..],
+        @mutable pad_fields_out[..],
+        @mutable pad_orders_out[..],
+        @empty_sparse_out[..]
+    );
+    require_true(ios_res.status == |analysis|::ANALYZE_OK && ios_res.report.finding_count == 0u32);
+    let ios_built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        |layout|::TARGET_IOS,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..]
+    );
+    require_true(ios_built.status == |layout|::LAYOUT_OK);
+    let unknown_built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        6u8,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..]
+    );
+    require_true(unknown_built.status == |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET);
+
     // 4. Transitive constraint propagation: seed(10) Reference -> (11) FixedArray -> (12) PackedRecord (decl_id 5); (13) unconstrained (decl_id 6).
     let prop_nodes: [|constraints|::ConstraintNode; 4] = [
         |constraints|::ConstraintNode {

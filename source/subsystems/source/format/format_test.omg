@@ -496,3 +496,32 @@ public machine fmt_formats_invoke_runtime_machine_calls(
     let invoke_expected: @[u8] = "machine run(\n    cb: Fn,\n    ops: @Ops,\n    r: u32\n) -> u32 {\n    let a: u32 = invoke cb(r);\n    let b: u32 = invoke ops.value(r);\n    let c: u32 = invoke (open_reader(r))(0u32);\n    let d: u32 = suspends? invoke cb(a);\n    b\n}\n";
     require_true(check_format_exact(bufs, invoke_input, invoke_expected));
 }
+
+public machine fmt_invoke_unary_minus_and_comma_separated_attributes(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    // Positive: unary minus after `invoke` stays attached; comma-separated attributes keep a space before `[`.
+    let positive_input: @[u8] = "data Handle[linear,erased]{raw:u64;}\ndata Token [copy, relevant] { id: u64; }\ndata Full[copy,linear,erased,relevant]{value:u64;}\nmachine call(cb: Fn, value: i32) -> i32 {\n    let neg: i32 = invoke -cb(value);\n    let diff: i32 = foo -cb(value);\n    neg + diff\n}\n";
+    let positive_expected: @[u8] = "data Handle [linear, erased] {\n    raw: u64;\n}\ndata Token [copy, relevant] {\n    id: u64;\n}\ndata Full [copy, linear, erased, relevant] {\n    value: u64;\n}\n\nmachine call(\n    cb: Fn,\n    value: i32\n) -> i32 {\n    let neg: i32 = invoke -cb(value);\n    let diff: i32 = foo - cb(value);\n    neg + diff\n}\n";
+    require_true(check_format_exact(bufs, positive_input, positive_expected));
+
+    // Negative: unknown attribute, trailing comma, and empty brackets stay glued as indexing brackets.
+    let negative_input: @[u8] = "machine index_cases(table: @Table) -> u64 {\n    let a: u64 = table[copy, other];\n    let c: u64 = table[];\n    let d: u64 = table[0];\n    a + c + d\n}\n";
+    let negative_expected: @[u8] = "machine index_cases(\n    table: @Table\n) -> u64 {\n    let a: u64 = table[copy, other];\n    let c: u64 = table[];\n    let d: u64 = table[0];\n    a + c + d\n}\n";
+    require_true(check_format_exact(bufs, negative_input, negative_expected));
+
+    // Trailing comma before `]` fails attribute matching on pass 1 (stays glued even as trailing comma strips).
+    let trailing_input: @[u8] = "machine trailing(table: @Table) -> u64 { table[copy,] }\n";
+    let trailing_expected: @[u8] = "machine trailing(\n    table: @Table\n) -> u64 {\n    table[copy]\n}\n";
+    let trailing_res: |fmt|::FormatResult = |fmt|::format_text(trailing_input, @mutable bufs.ws, @mutable bufs.out1[..]);
+    require_true(trailing_res.ok && trailing_res.out_len == trailing_expected.length && |st|::spans_eq(
+        @bufs.out1[..],
+        0,
+        trailing_res.out_len,
+        trailing_expected,
+        0,
+        trailing_expected.length
+    ));
+}

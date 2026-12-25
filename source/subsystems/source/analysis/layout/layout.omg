@@ -11,6 +11,7 @@ public const TARGET_LINUX: u8 = 1u8;
 public const TARGET_MACOS: u8 = 2u8;
 public const TARGET_WINDOWS: u8 = 3u8;
 public const TARGET_WASM: u8 = 4u8;
+public const TARGET_IOS: u8 = 5u8;
 
 public const LAYOUT_OK: u8 = 0u8;
 public const LAYOUT_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
@@ -71,7 +72,7 @@ public data PaddingCollectOutcome [copy] {
 public machine target_is_hosted_native(
     target_family: u8
 ) -> bool8 {
-    target_family == TARGET_LINUX || target_family == TARGET_MACOS || target_family == TARGET_WINDOWS
+    target_family == TARGET_LINUX || target_family == TARGET_MACOS || target_family == TARGET_IOS || target_family == TARGET_WINDOWS
 }
 
 // Measurements append to a shared placement table. Commit the new end only
