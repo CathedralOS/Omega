@@ -79,49 +79,115 @@ public machine test_builder_budget_acceptance_filter_and_sort()
     };
 
     // 1. Acceptance-only filtering keeps only initial=true or DomainIssuance, sorts out-of-order rows, and charges exact budgets.
-    mutable builder: |pre|::RowBuilder;
-    assert_true(|pre|::builder_init(limits, 3u64, true, @mutable builder) == |pre|::ERR_OK);
+    mutable rows: [|pre|::ProjectedRow; 3];
+    mutable builder: |pre|::RowSliceBuilder;
+    assert_true(|pre|::row_slice_builder_init(limits, 3u64, true, rows.length, @mutable builder) == |pre|::ERR_OK);
     // Skipped non-acceptance row does not advance row_count or charge bytes.
-    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_PUBLIC_TRAIT, false, false, 10u64, 16u64, 64u64, 64u64, 32u64, 32u64, 5u64) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(
+        @mutable builder,
+        @mutable rows[..],
+        |pre|::KIND_PUBLIC_TRAIT,
+        false,
+        false,
+        10u64,
+        16u64,
+        64u64,
+        64u64,
+        32u64,
+        32u64,
+        5u64
+    ) == |pre|::ERR_OK);
     assert_true(builder.row_count == 0u64 && builder.owned_bytes == 192u64);
 
     // Retained rows pushed out of order: DomainIssuance (27), TerminalPermission (11, key 5), TerminalPermission (11, key 2).
-    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_DOMAIN_ISSUANCE, false, false, 1u64, 8u64, 40u64, 40u64, 20u64, 20u64, 3u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_TERMINAL_PERMISSION, true, false, 5u64, 8u64, 40u64, 40u64, 20u64, 20u64, 4u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable builder, |pre|::KIND_TERMINAL_PERMISSION, true, false, 2u64, 8u64, 40u64, 40u64, 20u64, 20u64, 2u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_finish(@mutable builder) == |pre|::ERR_OK);
-    assert_true(builder.rows[0u64].kind == |pre|::KIND_TERMINAL_PERMISSION && builder.rows[0u64].key_id == 2u64 && builder.rows[0u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
-    assert_true(builder.rows[1u64].kind == |pre|::KIND_TERMINAL_PERMISSION && builder.rows[1u64].key_id == 5u64 && builder.rows[1u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
-    assert_true(builder.rows[2u64].kind == |pre|::KIND_DOMAIN_ISSUANCE && builder.rows[2u64].key_id == 1u64 && builder.rows[2u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(|pre|::row_slice_builder_push(
+        @mutable builder,
+        @mutable rows[..],
+        |pre|::KIND_DOMAIN_ISSUANCE,
+        false,
+        false,
+        1u64,
+        8u64,
+        40u64,
+        40u64,
+        20u64,
+        20u64,
+        3u64
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(
+        @mutable builder,
+        @mutable rows[..],
+        |pre|::KIND_TERMINAL_PERMISSION,
+        true,
+        false,
+        5u64,
+        8u64,
+        40u64,
+        40u64,
+        20u64,
+        20u64,
+        4u64
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(
+        @mutable builder,
+        @mutable rows[..],
+        |pre|::KIND_TERMINAL_PERMISSION,
+        true,
+        false,
+        2u64,
+        8u64,
+        40u64,
+        40u64,
+        20u64,
+        20u64,
+        2u64
+    ) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_finish(@mutable builder, @mutable rows[..]) == |pre|::ERR_OK);
+    assert_true(rows[0u64].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[0u64].key_id == 2u64 && rows[0u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(rows[1u64].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[1u64].key_id == 5u64 && rows[1u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
+    assert_true(rows[2u64].kind == |pre|::KIND_DOMAIN_ISSUANCE && rows[2u64].key_id == 1u64 && rows[2u64].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION);
     assert_true(builder.sequence_elements == 9u64 && builder.owned_bytes == 192u64 + 204u64);
 
     // 2. Duplicate semantic coordinates fail closed on finish().
-    mutable dup: |pre|::RowBuilder;
-    assert_true(|pre|::builder_init(limits, 2u64, false, @mutable dup) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable dup, |pre|::KIND_CALLABLE, true, false, 7u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable dup, |pre|::KIND_CALLABLE, true, false, 7u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_finish(@mutable dup) == |pre|::ERR_DUPLICATE_COORDINATE);
+    mutable dup: |pre|::RowSliceBuilder;
+    assert_true(|pre|::row_slice_builder_init(limits, 2u64, false, rows.length, @mutable dup) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(@mutable dup, @mutable rows[..], |pre|::KIND_CALLABLE, true, false, 7u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(@mutable dup, @mutable rows[..], |pre|::KIND_CALLABLE, true, false, 7u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_finish(@mutable dup, @mutable rows[..]) == |pre|::ERR_DUPLICATE_COORDINATE);
 
     // 3. Measure/emit size mismatch fails closed.
-    mutable bad: |pre|::RowBuilder;
-    assert_true(|pre|::builder_init(limits, 1u64, false, @mutable bad) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable bad, |pre|::KIND_HEADER, false, false, 0u64, 0u64, 32u64, 33u64, 16u64, 16u64, 1u64) == |pre|::ERR_SIZE_MISMATCH);
+    mutable bad: |pre|::RowSliceBuilder;
+    assert_true(|pre|::row_slice_builder_init(limits, 1u64, false, rows.length, @mutable bad) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(@mutable bad, @mutable rows[..], |pre|::KIND_HEADER, false, false, 0u64, 0u64, 32u64, 33u64, 16u64, 16u64, 1u64) == |pre|::ERR_SIZE_MISMATCH);
 
     // 4. Unknown row kind fails closed in retained_in_acceptance, builder_push (even when acceptance_only), and builder_finish.
     assert_true(!|pre|::retained_in_acceptance(29u8, true));
-    mutable acc_bad: |pre|::RowBuilder;
-    assert_true(|pre|::builder_init(limits, 1u64, true, @mutable acc_bad) == |pre|::ERR_OK);
-    assert_true(|pre|::builder_push(@mutable acc_bad, 29u8, false, false, 1u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_UNKNOWN_KIND);
-    assert_true(|pre|::builder_push(@mutable acc_bad, |pre|::KIND_DOMAIN_ISSUANCE, false, false, 1u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_OK);
-    acc_bad.rows[0u64].kind = 29u8;
-    assert_true(|pre|::builder_finish(@mutable acc_bad) == |pre|::ERR_UNKNOWN_KIND);
-    acc_bad.rows[0u64].kind = |pre|::KIND_DOMAIN_ISSUANCE;
-    acc_bad.rows[0u64].schema = 79u16;
-    assert_true(|pre|::builder_finish(@mutable acc_bad) == |pre|::ERR_INVALID_SCHEMA);
+    mutable acc_bad: |pre|::RowSliceBuilder;
+    assert_true(|pre|::row_slice_builder_init(limits, 1u64, true, rows.length, @mutable acc_bad) == |pre|::ERR_OK);
+    assert_true(|pre|::row_slice_builder_push(@mutable acc_bad, @mutable rows[..], 29u8, false, false, 1u64, 4u64, 10u64, 10u64, 10u64, 10u64, 1u64) == |pre|::ERR_UNKNOWN_KIND);
+    assert_true(|pre|::row_slice_builder_push(
+        @mutable acc_bad,
+        @mutable rows[..],
+        |pre|::KIND_DOMAIN_ISSUANCE,
+        false,
+        false,
+        1u64,
+        4u64,
+        10u64,
+        10u64,
+        10u64,
+        10u64,
+        1u64
+    ) == |pre|::ERR_OK);
+    rows[0u64].kind = 29u8;
+    assert_true(|pre|::row_slice_builder_finish(@mutable acc_bad, @mutable rows[..]) == |pre|::ERR_UNKNOWN_KIND);
+    rows[0u64].kind = |pre|::KIND_DOMAIN_ISSUANCE;
+    rows[0u64].schema = 79u16;
+    assert_true(|pre|::row_slice_builder_finish(@mutable acc_bad, @mutable rows[..]) == |pre|::ERR_INVALID_SCHEMA);
 
     // 5. Failed builder_init leaves clean empty defaults rather than invalid expected_count.
-    mutable init_fail: |pre|::RowBuilder;
-    assert_true(|pre|::builder_init(limits, 99u64, true, @mutable init_fail) == |pre|::ERR_ROW_COUNT_CEILING);
+    mutable init_fail: |pre|::RowSliceBuilder;
+    assert_true(|pre|::row_slice_builder_init(limits, 99u64, true, rows.length, @mutable init_fail) == |pre|::ERR_ROW_COUNT_CEILING);
     assert_true(init_fail.expected_count == 0u64 && init_fail.row_count == 0u64 && init_fail.owned_bytes == 0u64);
 }
 

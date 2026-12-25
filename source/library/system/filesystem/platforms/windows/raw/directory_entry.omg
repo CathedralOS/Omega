@@ -120,7 +120,7 @@ machine windows_directory_select(
         terminates? {
         transition position < ordinal {
             true -> blocks? next(handle, ordinal, output, position + 1),
-            false -> (windows_directory_encode_entry(output, length))
+            false -> (windows_directory_encode_entry::<4096>(@output.characters, length, output.attributes))
         }
     }
 }
@@ -207,97 +207,30 @@ machine windows_directory_entry_dot(
     }
 }
 
-machine windows_directory_encode_entry(
-    source: @|directory_io|::WindowsNativeDirectoryEntryInfo,
-    characters: u64
-) -> |win_fs|::WindowsDirectoryEntryResult {
-    transition characters > 0 && characters <= 255 {
-        true -> encode(source, characters),
-        false -> (|win_fs|::WindowsDirectoryEntryResult::Error { code: 31 })
-    }
-
-    machine encode(
-        source: @|directory_io|::WindowsNativeDirectoryEntryInfo,
-        characters: u64
-    ) -> |win_fs|::WindowsDirectoryEntryResult
-        requires characters > 0 && characters <= 255 {
-        mutable encoded: [u8; 765];
-        let native_count: i32 = |numeric|::narrow_u64_to_i32_exact(characters);
-        let written: i32 = |path_io|::WindowsFilesystemUtf8Io::utf8::<4096, 765>(65001, 128, @source.characters, native_count, @mutable encoded, 765, 0, 0);
-        transition written > 0 {
-            true -> extent(@encoded, written, source.attributes),
-            false -> (windows_directory_entry_error())
-        }
-    }
-
-    machine extent(
-        encoded: @[u8; 765],
-        written: i32,
-        attributes: u32
-    ) -> |win_fs|::WindowsDirectoryEntryResult
-        requires written > 0 {
-        let count: u64 = |numeric|::narrow_i32_to_u64_exact(written);
-        transition count <= 765 {
-            true -> (windows_directory_copy_entry(encoded, count, attributes)),
-            false -> (|win_fs|::WindowsDirectoryEntryResult::Error { code: 122 })
-        }
-    }
-}
-
-machine windows_directory_copy_entry(
-    source: @[u8; 765],
-    count: u64,
+machine windows_directory_encode_entry<const Units: u64>(
+    source: @[u16; Units],
+    characters: u64,
     attributes: u32
-) -> |win_fs|::WindowsDirectoryEntryResult
-    requires count <= 765 {
-    mutable selected: |win_fs|::WindowsDirectoryEntry;
-    selected.name_len = count;
-    selected.attributes = attributes;
-    windows_directory_copy_name(source, count, @mutable selected.name);
-    |win_fs|::WindowsDirectoryEntryResult::Entry { entry: selected }
-}
-
-machine windows_directory_copy_name(
-    source: @[u8; 765],
-    count: u64,
-    name: @mutable [u8; 765]
-)
-    requires count <= 765 {
-    transition {
-        _ -> copy(source, count, name, 0, count)
-    }
-
-    machine copy(
-        source: @[u8; 765],
-        count: u64,
-        name: @mutable [u8; 765],
-        position: u64,
-        remaining: u64
-    )
-        requires count <= 765 && position <= count && remaining == count - position
-        terminates by remaining {
-        transition position < count && remaining > 0 {
-            true -> store(source, count, name, position, remaining),
-            false -> complete()
+) -> |win_fs|::WindowsDirectoryEntryResult {
+    transition characters > 0 && characters <= 255 && characters <= Units {
+        false -> |win_fs|::WindowsDirectoryEntryResult::Error { code: 31 },
+        true -> {
+            mutable selected: |win_fs|::WindowsDirectoryEntry;
+            let native_count: i32 = |numeric|::narrow_u64_to_i32_exact(characters);
+            let written: i32 = |path_io|::WindowsFilesystemUtf8Io::utf8::<Units, 765>(65001, 128, source, native_count, @mutable selected.name, 765, 0, 0);
+            transition written > 0 && written <= 765 {
+                true -> {
+                    selected.attributes = attributes;
+                    selected.name_len = |numeric|::narrow_i32_to_u64_exact(written);
+                    |win_fs|::WindowsDirectoryEntryResult::Entry { entry: selected }
+                },
+                false ->
+                    match written > 765 {
+                        true -> |win_fs|::WindowsDirectoryEntryResult::Error { code: 122 },
+                        false -> windows_directory_entry_error()
+                    }
+            }
         }
-    }
-
-    machine store(
-        source: @[u8; 765],
-        count: u64,
-        name: @mutable [u8; 765],
-        position: u64,
-        remaining: u64
-    )
-        requires count <= 765 && position < count && remaining > 0 && remaining == count - position
-        terminates by remaining {
-        name[position] = source[position];
-        transition {
-            _ -> copy(source, count, name, position + 1, remaining - 1)
-        }
-    }
-
-    machine complete() {
     }
 }
 

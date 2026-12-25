@@ -62,11 +62,6 @@ public data LockRecoveryOutcome [copy] {
     total_decisions: u64;
 }
 
-data OccurrenceScanResult [copy] {
-    verdict: LockReaderVerdict;
-    identity_hash_count: u64;
-}
-
 machine is_reader_ok(
     verdict: LockReaderVerdict
 ) -> bool8 {
@@ -114,199 +109,213 @@ public machine parse_canonical_u64_index(
     }
 }
 
-// Scans a target's occurrences, reusing the computed package identity across consecutive
-// Product and Build occurrences of the same package index (matches `reader.rs`).
-machine scan_target_occurrences_loop(
-    occurrences: @[LockOccurrenceInput],
-    occurrence_start: u64,
-    occurrence_offset: u64,
-    occurrence_count: u64,
-    package_count: u64,
-    has_previous_package: bool8,
-    previous_package_index: u64,
-    hash_count: u64
-) -> OccurrenceScanResult
-    requires occurrence_start <= occurrences.length && occurrence_count <= occurrences.length - occurrence_start
-    requires occurrence_offset <= occurrence_count
-    requires hash_count <= MAX_SAFE_ACCUMULATED
-    terminates by occurrence_count - occurrence_offset {
-    transition occurrence_offset >= occurrence_count {
-        true -> OccurrenceScanResult {
-                verdict: LockReaderVerdict::Ok,
-                identity_hash_count: hash_count
-            },
-        false -> {
-            let occurrence: LockOccurrenceInput = occurrences[occurrence_start + occurrence_offset];
+// The text reader consumes one occurrence at a time. Slice callers feed
+// the same checks without allocating a second copy of the lockfile.
+public data OccurrenceScan [copy] {
+    count: u64;
+    previous_package: u64;
+    identity_hash_count: u64;
+    verdict: LockReaderVerdict;
+}
+
+public machine observe_occurrence(
+    scan: @mutable OccurrenceScan,
+    occurrence: LockOccurrenceInput,
+    package_count: u64
+) {
+    let fresh: bool8 = scan.count == 0 || scan.previous_package != occurrence.package_index;
+    match is_reader_ok(scan.verdict) {
+        false -> {},
+        true -> {
             match occurrence.package_index >= package_count {
-                true -> OccurrenceScanResult {
-                        verdict: LockReaderVerdict::OccurrenceCoverage,
-                        identity_hash_count: hash_count
-                    },
+                true -> {
+                    scan.verdict = LockReaderVerdict::OccurrenceCoverage;
+                },
                 false ->
                     match occurrence.purpose != LOCK_PURPOSE_PRODUCT && occurrence.purpose != LOCK_PURPOSE_BUILD {
-                        true -> OccurrenceScanResult {
-                                verdict: LockReaderVerdict::InvalidFraming,
-                                identity_hash_count: hash_count
-                            },
-                        false -> {
-                            let reused_identity: bool8 = has_previous_package && previous_package_index == occurrence.package_index;
-                            match !reused_identity && hash_count >= MAX_SAFE_ACCUMULATED {
-                                true -> OccurrenceScanResult {
-                                        verdict: LockReaderVerdict::CountLimitExceeded,
-                                        identity_hash_count: hash_count
-                                    },
+                        true -> {
+                            scan.verdict = LockReaderVerdict::InvalidFraming;
+                        },
+                        false ->
+                            match scan.count == 18446744073709551615u64 || (fresh && scan.identity_hash_count >= MAX_SAFE_ACCUMULATED) {
+                                true -> {
+                                    scan.verdict = LockReaderVerdict::CountLimitExceeded;
+                                },
                                 false -> {
-                                    let next_hash_count: u64 = match reused_identity {
-                                        true -> hash_count,
-                                        false -> hash_count + 1u64
-                                    };
-                                    scan_target_occurrences_loop(
-                                        occurrences,
-                                        occurrence_start,
-                                        occurrence_offset + 1u64,
-                                        occurrence_count,
-                                        package_count,
-                                        true,
-                                        occurrence.package_index,
-                                        next_hash_count
-                                    )
+                                    scan.count = scan.count + 1;
+                                    scan.previous_package = occurrence.package_index;
+                                    match fresh {
+                                        true -> {
+                                            scan.identity_hash_count = scan.identity_hash_count +| 1;
+                                        },
+                                        false -> {}
+                                    }
                                 }
                             }
-                        }
                     }
             }
         }
     }
 }
 
+machine scan_target_occurrences(
+    scan: @mutable OccurrenceScan,
+    occurrences: @[LockOccurrenceInput],
+    index: u64,
+    package_count: u64
+)
+    requires index <= occurrences.length
+    terminates by occurrences.length - index {
+    transition index < occurrences.length && is_reader_ok(scan.verdict) {
+        true -> {
+            observe_occurrence(scan, occurrences[index], package_count);
+            scan_target_occurrences(scan, occurrences, index + 1, package_count)
+        },
+        false -> {}
+    }
+}
+
+public data LockRecovery [copy] {
+    outcome: LockRecoveryOutcome;
+    first_source_graph_digest: u64;
+    per_target_requests: u64;
+    previous_target_profile: u64;
+}
+
 machine failed_recovery(
     verdict: LockReaderVerdict
 ) -> LockRecoveryOutcome {
-    LockRecoveryOutcome {
-        verdict: verdict,
-        targets_validated: 0u64,
-        identity_hash_count: 0u64,
-        total_packages: 0u64,
-        total_requests: 0u64,
-        total_decisions: 0u64
+    LockRecoveryOutcome { verdict: verdict, .. }
+}
+
+// Keep the first semantic error until framing has succeeded. The parser
+// must still reject trailing bytes and malformed sections in wire order.
+public machine observe_target(
+    state: @mutable LockRecovery,
+    section: LockTargetSectionInput,
+    scan: OccurrenceScan
+) {
+    let totals: LockRecoveryOutcome = state.outcome;
+    let have_first: bool8 = totals.targets_validated != 0;
+    let requests: u64 = match have_first {
+        true -> state.per_target_requests,
+        false -> section.dependency_request_count +| section.authored_request_count
+    };
+    let packages: u64 = totals.total_packages +| section.package_count;
+    let total_requests: u64 = totals.total_requests +| requests;
+    let decisions: u64 = totals.total_decisions +| section.decision_count;
+    let hashes: u64 = totals.identity_hash_count +| scan.identity_hash_count;
+    let verdict: LockReaderVerdict = check_section(state, section, scan);
+    let overflow: bool8 = packages > MAX_SAFE_ACCUMULATED || total_requests > MAX_SAFE_ACCUMULATED || decisions > MAX_SAFE_ACCUMULATED || hashes > MAX_SAFE_ACCUMULATED
+        || totals.targets_validated >= MAX_SAFE_ACCUMULATED;
+    match is_reader_ok(verdict) && overflow {
+        true -> {
+            state.outcome = failed_recovery(LockReaderVerdict::CountLimitExceeded);
+        },
+        false ->
+            match is_reader_ok(verdict) {
+                false -> {
+                    state.outcome = failed_recovery(verdict);
+                },
+                true -> {
+                    state.outcome = LockRecoveryOutcome {
+                        verdict: verdict,
+                        targets_validated: totals.targets_validated +| 1,
+                        identity_hash_count: hashes,
+                        total_packages: packages,
+                        total_requests: total_requests,
+                        total_decisions: decisions
+                    };
+                    state.first_source_graph_digest = section.source_graph_digest;
+                    state.per_target_requests = requests;
+                    state.previous_target_profile = section.target_profile_id;
+                }
+            }
+    }
+}
+
+machine check_section(
+    state: @LockRecovery,
+    section: LockTargetSectionInput,
+    scan: OccurrenceScan
+) -> LockReaderVerdict {
+    let have_first: bool8 = state.outcome.targets_validated != 0;
+    transition is_reader_ok(state.outcome.verdict) {
+        false -> state.outcome.verdict,
+        true ->
+            match have_first && state.previous_target_profile >= section.target_profile_id {
+                true -> LockReaderVerdict::TargetOrder,
+                false ->
+                    match section.source_profile_id != section.target_profile_id {
+                        true -> LockReaderVerdict::TargetMismatch,
+                        false ->
+                            match section.source_graph_digest == 0 || (have_first && state.first_source_graph_digest != section.source_graph_digest) {
+                                true -> LockReaderVerdict::SourceGraphMismatch,
+                                false -> check_counts(section, scan)
+                            }
+                    }
+            }
+    }
+}
+
+machine check_counts(
+    section: LockTargetSectionInput,
+    scan: OccurrenceScan
+) -> LockReaderVerdict {
+    transition section.package_count > MAX_SAFE_ACCUMULATED || section.dependency_request_count > MAX_SAFE_ACCUMULATED || section.authored_request_count > MAX_SAFE_ACCUMULATED
+            || section.decision_count > MAX_SAFE_ACCUMULATED || section.occurrence_count > section.package_count *| 2 {
+        true -> LockReaderVerdict::CountLimitExceeded,
+        false ->
+            match is_reader_ok(scan.verdict) && scan.count != section.occurrence_count {
+                true -> LockReaderVerdict::InvalidFraming,
+                false -> scan.verdict
+            }
+    }
+}
+
+public machine finish_recovery(
+    state: @LockRecovery,
+    limits: LockRecoveryLimits
+) -> LockRecoveryOutcome {
+    let totals: LockRecoveryOutcome = state.outcome;
+    transition !is_reader_ok(totals.verdict) {
+        true -> failed_recovery(totals.verdict),
+        false ->
+            match totals.targets_validated == 0 {
+                true -> failed_recovery(LockReaderVerdict::EmptyTargets),
+                false ->
+                    match totals.targets_validated > limits.maximum_targets || totals.total_packages > limits.maximum_packages || totals.total_requests > limits.maximum_dependency_requests
+                            || totals.total_decisions > limits.maximum_decisions {
+                        true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
+                        false -> totals
+                    }
+            }
     }
 }
 
 machine recover_targets_loop(
+    state: @mutable LockRecovery,
     targets: @[LockTargetSectionInput],
     target_index: u64,
-    target_count: u64,
-    occurrences: @[LockOccurrenceInput],
-    limits: LockRecoveryLimits,
-    has_first_target: bool8,
-    first_source_graph_digest: u64,
-    per_target_requests: u64,
-    previous_target_profile: u64,
-    validated_count: u64,
-    identity_hash_count: u64,
-    total_packages: u64,
-    total_requests: u64,
-    total_decisions: u64
-) -> LockRecoveryOutcome
-    requires target_count <= targets.length && target_index <= target_count
-    requires validated_count <= MAX_SAFE_ACCUMULATED
-    requires identity_hash_count <= MAX_SAFE_ACCUMULATED
-    requires total_packages <= MAX_SAFE_ACCUMULATED
-    requires total_requests <= MAX_SAFE_ACCUMULATED
-    requires total_decisions <= MAX_SAFE_ACCUMULATED
-    requires per_target_requests <= MAX_SAFE_ACCUMULATED
-    terminates by target_count - target_index {
-    transition target_index >= target_count {
-        true ->
-            match total_packages > limits.maximum_packages || total_requests > limits.maximum_dependency_requests || total_decisions > limits.maximum_decisions {
-                true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
-                false ->
-                    LockRecoveryOutcome {
-                        verdict: LockReaderVerdict::Ok,
-                        targets_validated: validated_count,
-                        identity_hash_count: identity_hash_count,
-                        total_packages: total_packages,
-                        total_requests: total_requests,
-                        total_decisions: total_decisions
-                    }
-            },
-        false -> {
+    occurrences: @[LockOccurrenceInput]
+)
+    requires target_index <= targets.length
+    terminates by targets.length - target_index {
+    transition target_index < targets.length && is_reader_ok(state.outcome.verdict) {
+        false -> {},
+        true -> {
             let section: LockTargetSectionInput = targets[target_index];
-            match has_first_target && previous_target_profile >= section.target_profile_id {
-                true -> failed_recovery(LockReaderVerdict::TargetOrder),
-                false ->
-                    match section.source_profile_id != section.target_profile_id {
-                        true -> failed_recovery(LockReaderVerdict::TargetMismatch),
-                        false ->
-                            match section.source_graph_digest == 0u64 || (has_first_target && section.source_graph_digest != first_source_graph_digest) {
-                                true -> failed_recovery(LockReaderVerdict::SourceGraphMismatch),
-                                false ->
-                                    match section.package_count > MAX_SAFE_ACCUMULATED || section.dependency_request_count > MAX_SAFE_ACCUMULATED
-                                            || section.authored_request_count > MAX_SAFE_ACCUMULATED || section.decision_count > MAX_SAFE_ACCUMULATED {
-                                        true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
-                                        false -> {
-                                            let max_occurrences: u64 = section.package_count * 2u64;
-                                            match section.occurrence_count > max_occurrences {
-                                                true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
-                                                false ->
-                                                    match section.occurrence_start <= occurrences.length && section.occurrence_count <= occurrences.length - section.occurrence_start {
-                                                        false -> failed_recovery(LockReaderVerdict::InvalidFraming),
-                                                        true -> {
-                                                            let scanned: OccurrenceScanResult = scan_target_occurrences_loop(
-                                                                occurrences,
-                                                                section.occurrence_start,
-                                                                0u64,
-                                                                section.occurrence_count,
-                                                                section.package_count,
-                                                                false,
-                                                                0u64,
-                                                                0u64
-                                                            );
-                                                            match !is_reader_ok(scanned.verdict) {
-                                                                true -> failed_recovery(scanned.verdict),
-                                                                false -> {
-                                                                    let section_requests: u64 = match has_first_target {
-                                                                        true -> per_target_requests,
-                                                                        false -> section.dependency_request_count + section.authored_request_count
-                                                                    };
-                                                                    match section_requests > MAX_SAFE_ACCUMULATED || total_packages > MAX_SAFE_ACCUMULATED - section.package_count
-                                                                            || total_requests > MAX_SAFE_ACCUMULATED - section_requests || total_decisions > MAX_SAFE_ACCUMULATED - section.decision_count
-                                                                            || scanned.identity_hash_count > MAX_SAFE_ACCUMULATED - identity_hash_count
-                                                                            || validated_count >= MAX_SAFE_ACCUMULATED {
-                                                                        true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
-                                                                        false -> {
-                                                                            let next_first_digest: u64 = match has_first_target {
-                                                                                true -> first_source_graph_digest,
-                                                                                false -> section.source_graph_digest
-                                                                            };
-                                                                            recover_targets_loop(
-                                                                                targets,
-                                                                                target_index + 1u64,
-                                                                                target_count,
-                                                                                occurrences,
-                                                                                limits,
-                                                                                true,
-                                                                                next_first_digest,
-                                                                                section_requests,
-                                                                                section.target_profile_id,
-                                                                                validated_count + 1u64,
-                                                                                identity_hash_count + scanned.identity_hash_count,
-                                                                                total_packages + section.package_count,
-                                                                                total_requests + section_requests,
-                                                                                total_decisions + section.decision_count
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-            }
+            mutable scan: OccurrenceScan;
+            let start: u64 = section.occurrence_start;
+            let count: u64 = section.occurrence_count;
+            match start <= occurrences.length && count <= occurrences.length - start {
+                false -> {
+                    scan.verdict = LockReaderVerdict::InvalidFraming;
+                },
+                true -> scan_target_occurrences(@mutable scan, @occurrences[start..start + count], 0, section.package_count)
+            };
+            observe_target(state, section, scan);
+            recover_targets_loop(state, targets, target_index + 1, occurrences)
         }
     }
 }
@@ -318,12 +327,12 @@ public machine recover_lock_targets_and_aggregate_limits(
     limits: LockRecoveryLimits
 ) -> LockRecoveryOutcome
     requires target_count <= targets.length {
-    match target_count == 0u64 {
-        true -> failed_recovery(LockReaderVerdict::EmptyTargets),
-        false ->
-            match target_count > limits.maximum_targets {
-                true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
-                false -> recover_targets_loop(targets, 0u64, target_count, occurrences, limits, false, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-            }
+    transition target_count > limits.maximum_targets {
+        true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
+        false -> {
+            mutable state: LockRecovery;
+            recover_targets_loop(@mutable state, @targets[..target_count], 0, occurrences);
+            finish_recovery(@state, limits)
+        }
     }
 }

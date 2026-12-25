@@ -39,6 +39,14 @@ public machine test_source_capture_request_and_selected_table()
     require_true(!|sel|::source_snapshot_path_is_canonical("a/Z:entry", false));
     let bad_utf8: [u8; 1] = [255u8];
     require_true(!|sel|::source_snapshot_path_is_canonical(@bad_utf8[..], false));
+    require_true(|sel|::snapshot_entry_name_is_canonical("main.omg"));
+    require_true(|sel|::snapshot_entry_name_is_canonical("é.omg"));
+    require_true(!|sel|::snapshot_entry_name_is_canonical("src/main.omg"));
+    require_true(!|sel|::snapshot_entry_name_is_canonical("src\\main.omg"));
+    require_true(!|sel|::snapshot_entry_name_is_canonical("a\0b"));
+    require_true(!|sel|::snapshot_entry_name_is_canonical(".."));
+    require_true(!|sel|::snapshot_entry_name_is_canonical("Z:entry"));
+    require_true(!|sel|::snapshot_entry_name_is_canonical(@bad_utf8[..]));
 
     // Pool: "src/main.omg"(0..12) + "other.omg"(12..21) + "src"(21..24) + "src/main.omg"(24..36)
     let pool: [u8; 36] = "src/main.omgother.omgsrcsrc/main.omg";

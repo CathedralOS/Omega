@@ -15,8 +15,6 @@ use records/occurrences.omg as occ;
 use records/review_set.omg as rs;
 use records/semantic_bindings.omg as sb;
 
-public const CAND_MAX_REQUIRED_DEPS: u64 = 4u64;
-public const CAND_MAX_SCOPE_PACKAGES: u64 = 8u64;
 public const CAND_NO_REVIEW_POS: u64 = 18446744073709551615u64;
 
 // Orchestration status codes (1:1 with `CompileResolvedPackageReviewCause`).
@@ -115,13 +113,13 @@ public data OccurrenceCompileObservation [copy] {
     reencoded_policy_bytes: u64;
     policy_commitment: [u8; 32];
     candidate_count: u64;
-    candidates: [|rs|::SemanticBindingReviewCandidate; 8];
+    candidate_start: u64;
     completion_receipts: u64;
     completion_units: u64;
     required_dep_count: u64;
-    required_deps: [RequiredDependencyRef; 4];
+    required_dep_start: u64;
     scope_package_count: u64;
-    scope_packages: [u32; 8];
+    scope_package_start: u64;
 }
 
 public data RetainedOccurrenceState [copy] {
@@ -778,7 +776,7 @@ machine init_review_pos_loop(
 machine verify_required_deps_loop(
     packages: @[CandidatePackageDescriptor],
     consumer_checked_target: u64,
-    dep_refs: @[RequiredDependencyRef; 4],
+    dep_refs: @[RequiredDependencyRef],
     dep_count: u64,
     review_pos_product: @[u64],
     review_pos_build: @[u64],
@@ -786,7 +784,7 @@ machine verify_required_deps_loop(
     retained_count: u64,
     dep_index: u64
 ) -> u8
-    requires dep_count <= CAND_MAX_REQUIRED_DEPS, dep_index <= dep_count, retained_count <= states.length
+    requires dep_count <= dep_refs.length, dep_index <= dep_count, retained_count <= states.length
     terminates by dep_count - dep_index
     reaches none {
     transition dep_index < dep_count {
@@ -877,7 +875,7 @@ machine build_review_record(
         },
         policy_commitment: obs.policy_commitment,
         candidate_count: obs.candidate_count,
-        candidates: obs.candidates
+        candidate_start: obs.candidate_start
     }
 }
 
@@ -969,6 +967,7 @@ machine verify_occurrence_compile_custody(
     custody_count: u64,
     package_id: u32,
     obs: @OccurrenceCompileObservation,
+    scope_packages: @[u32],
     needs_compile_checks: bool8
 ) -> |rs|::CustodyVerifyResult
     reaches none {
@@ -980,9 +979,9 @@ machine verify_occurrence_compile_custody(
                 source_package: 0u32,
                 phase: |rs|::PHASE_AFTER_COMPILATION
             },
-        obs.scope_package_count <= CAND_MAX_SCOPE_PACKAGES -> {
+        obs.scope_package_start <= scope_packages.length && obs.scope_package_count <= scope_packages.length - obs.scope_package_start -> {
             let scope_len: u64 = obs.scope_package_count;
-            let scope_slice: @[u32] = @obs.scope_packages[0u64..scope_len];
+            let scope_slice: @[u32] = @scope_packages[obs.scope_package_start..obs.scope_package_start + scope_len];
             |rs|::verify_selected_source_custody_slice(custody_entries, custody_count, package_id, scope_slice, |rs|::PHASE_AFTER_COMPILATION)
         },
         _ ->
@@ -1001,6 +1000,9 @@ machine verify_one_occurrence(
     custody_count: u64,
     occ_plan: AdmittedOccurrencePlan,
     obs: @OccurrenceCompileObservation,
+    dependencies: @[RequiredDependencyRef],
+    scope_packages: @[u32],
+    candidates: @[|rs|::SemanticBindingReviewCandidate],
     action: u8,
     review_pos_product: @[u64],
     review_pos_build: @[u64],
@@ -1016,7 +1018,7 @@ machine verify_one_occurrence(
                 offending_package_id: occ_plan.package_id,
                 detail_code: 3u8
             },
-        obs.required_dep_count > CAND_MAX_REQUIRED_DEPS ->
+        obs.candidate_start > candidates.length || obs.candidate_count > candidates.length - obs.candidate_start || obs.required_dep_start > dependencies.length || obs.required_dep_count > dependencies.length - obs.required_dep_start ->
             AdmitPassResult {
                 status: CAND_ERR_CAPACITY,
                 offending_package_id: occ_plan.package_id,
@@ -1026,7 +1028,7 @@ machine verify_one_occurrence(
             let dep_status: u8 = verify_required_deps_loop(
                 packages,
                 occ_plan.checked_target_id as u64,
-                @obs.required_deps,
+                @dependencies[obs.required_dep_start..obs.required_dep_start + obs.required_dep_count],
                 obs.required_dep_count,
                 review_pos_product,
                 review_pos_build,
@@ -1057,6 +1059,7 @@ machine verify_one_occurrence(
                         custody_count,
                         occ_plan.package_id,
                         obs,
+                        scope_packages,
                         needs_compile_checks
                     );
                     match {
@@ -1113,6 +1116,9 @@ machine run_pass_occurrences_loop(
     occurrences: @[AdmittedOccurrencePlan],
     occurrence_count: u64,
     observations: @[OccurrenceCompileObservation],
+    dependencies: @[RequiredDependencyRef],
+    scope_packages: @[u32],
+    candidates: @[|rs|::SemanticBindingReviewCandidate],
     has_prior: bool8,
     prior_states: @[RetainedOccurrenceState],
     prior_count: u64,
@@ -1178,6 +1184,9 @@ machine run_pass_occurrences_loop(
                 custody_count,
                 occ_plan,
                 @observations[occurrence_index],
+                dependencies,
+                scope_packages,
+                candidates,
                 action,
                 @review_pos_product[..],
                 @review_pos_build[..],
@@ -1235,6 +1244,9 @@ machine run_pass_occurrences_loop(
                                 occurrences,
                                 occurrence_count,
                                 observations,
+                                dependencies,
+                                scope_packages,
+                                candidates,
                                 has_prior,
                                 prior_states,
                                 prior_count,
@@ -1361,6 +1373,9 @@ public machine run_review_pass_slices(
     occurrences: @[AdmittedOccurrencePlan],
     occurrence_count: u64,
     observations: @[OccurrenceCompileObservation],
+    dependencies: @[RequiredDependencyRef],
+    scope_packages: @[u32],
+    candidates: @[|rs|::SemanticBindingReviewCandidate],
     has_prior: bool8,
     prior_states: @[RetainedOccurrenceState],
     prior_count: u64,
@@ -1404,6 +1419,9 @@ public machine run_review_pass_slices(
                 occurrences,
                 occurrence_count,
                 observations,
+                dependencies,
+                scope_packages,
+                candidates,
                 has_prior,
                 prior_states,
                 prior_count,
@@ -1533,6 +1551,9 @@ machine run_bound_review_pass_slices(
     has_execution_profile: bool8,
     execution_profile_id: u32,
     bound_observations: @[OccurrenceCompileObservation],
+    dependencies: @[RequiredDependencyRef],
+    scope_packages: @[u32],
+    candidates: @[|rs|::SemanticBindingReviewCandidate],
     bundled_slots: @[|brs|::RetainedReviewSlot],
     bundled_count: u64,
     plan_occurrences: @[AdmittedOccurrencePlan],
@@ -1597,6 +1618,9 @@ machine run_bound_review_pass_slices(
                         plan_occurrences,
                         occ_count,
                         bound_observations,
+                        dependencies,
+                        scope_packages,
+                        candidates,
                         true,
                         pass1_states_scratch,
                         prior_count,
@@ -1660,6 +1684,9 @@ public machine review_resolved_packages_two_pass_slices(
     execution_profile_id: u32,
     discovery_observations: @[OccurrenceCompileObservation],
     bound_observations: @[OccurrenceCompileObservation],
+    dependencies: @[RequiredDependencyRef],
+    scope_packages: @[u32],
+    candidates: @[|rs|::SemanticBindingReviewCandidate],
     bundled_slots: @[|brs|::RetainedReviewSlot],
     bundled_count: u64,
     masks: @mutable [u8],
@@ -1717,6 +1744,9 @@ public machine review_resolved_packages_two_pass_slices(
                         @plan_occurrences[..],
                         occ_count,
                         discovery_observations,
+                        dependencies,
+                        scope_packages,
+                        candidates,
                         false,
                         @pass2_states_scratch[..],
                         0u64,
@@ -1741,6 +1771,7 @@ public machine review_resolved_packages_two_pass_slices(
                             };
                             let discovered_result: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
                                 @pass1_reviews_scratch[..],
+                                candidates,
                                 $pass1_review_count_out,
                                 root_package_id,
                                 discovered_scratch
@@ -1779,6 +1810,9 @@ public machine review_resolved_packages_two_pass_slices(
                                                 has_execution_profile,
                                                 execution_profile_id,
                                                 bound_observations,
+                                                dependencies,
+                                                scope_packages,
+                                                candidates,
                                                 bundled_slots,
                                                 bundled_count,
                                                 @plan_occurrences[..],
@@ -1966,11 +2000,12 @@ public machine cand_semantic_bindings_by_consumer_into(
 
 public machine cand_candidate_semantic_binding_inputs_slice(
     reviews: @[|rs|::CompilerIssuedPackageReview],
+    candidates: @[|rs|::SemanticBindingReviewCandidate],
     review_count: u64,
     root_package_id: u32,
     out: @mutable [|sb|::ConsumerScopedSemanticBindingReviewInput]
 ) -> |sb|::CandidateInputsResult {
-    |sb|::candidate_semantic_binding_inputs_slice(reviews, review_count, root_package_id, out)
+    |sb|::candidate_semantic_binding_inputs_slice(reviews, candidates, review_count, root_package_id, out)
 }
 
 public machine cand_retained_review_build_sorted_slice(

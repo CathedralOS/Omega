@@ -37,7 +37,6 @@ use graph/projection.omg as prj;
 use graph/assembly.omg as asm;
 
 public const CMP_ERR_TARGET_MISMATCH: u8 = 30u8;
-public const MAX_COMPARE_PACKAGES: u64 = 64u64;
 
 public data CompareTargetHeader [copy] {
     has_accepted: bool8;
@@ -159,16 +158,18 @@ machine extract_package_digests(
 }
 
 machine path_steps_equal(
+    text_pool: @[u8],
     left_slice: @[|pth|::DependencyPathStep],
     bytes: @[|pth|::DependencyPathStep]
 ) -> bool8
     reaches none {
     match left_slice.length != bytes.length {
         true -> false,
-        false -> scan(left_slice, bytes, 0u64)
+        false -> scan(text_pool, left_slice, bytes, 0u64)
     }
 
     machine scan(
+        text_pool: @[u8],
         lhs: @[|pth|::DependencyPathStep],
         rhs: @[|pth|::DependencyPathStep],
         index: u64
@@ -181,11 +182,11 @@ machine path_steps_equal(
                 let s0: |pth|::DependencyPathStep = lhs[index];
                 let s1: |pth|::DependencyPathStep = rhs[index];
                 let same_step: bool8 = |rep|::digest32_cmp(@s0.requester_digest, @s1.requester_digest) == 0i8 && s0.purpose == s1.purpose && s0.dependency_index == s1.dependency_index
-                    && s0.alias_len == s1.alias_len && |mrg|::bytes_cmp_bounded(@s0.alias[..], s0.alias_len, @s1.alias[..], s1.alias_len) == 0i8
+                    && s0.alias_len == s1.alias_len && |mrg|::text_compare(text_pool, s0.alias_start, s0.alias_len, text_pool, s1.alias_start, s1.alias_len) == 0i8
                     && |rep|::digest32_cmp(@s0.target_digest, @s1.target_digest) == 0i8;
                 match !same_step {
                     true -> false,
-                    false -> scan(lhs, rhs, index + 1u64)
+                    false -> scan(text_pool, lhs, rhs, index + 1u64)
                 }
             },
             false -> true
@@ -213,6 +214,7 @@ machine any_row_audit_present(
 // Reconstructs baseline & candidate shortest dependency paths for one aligned package
 // using unbounded flat CSR parent slices and determines whether the canonical path changed.
 machine reconstruct_pair_paths(
+    text_pool: @[u8],
     has_old: bool8,
     old_idx: u64,
     has_new: bool8,
@@ -235,6 +237,7 @@ machine reconstruct_pair_paths(
     let base_res: |pth|::ReconstructPathResult = match has_old {
         true ->
             |pth|::reconstruct_path_csr(
+                text_pool,
                 old_digests.length,
                 old_root_idx,
                 old_parents,
@@ -268,6 +271,7 @@ machine reconstruct_pair_paths(
             let cand_res: |pth|::ReconstructPathResult = match has_new {
                 true ->
                     |pth|::reconstruct_path_csr(
+                        text_pool,
                         new_digests.length,
                         new_root_idx,
                         new_parents,
@@ -284,7 +288,7 @@ machine reconstruct_pair_paths(
                 true -> {
                     let next_cursor: u64 = after_base + cand_steps;
                     let assoc_changed: bool8 = match has_old && has_new {
-                        true -> !path_steps_equal(@path_steps_out[path_cursor..after_base], @path_steps_out[after_base..next_cursor]),
+                        true -> !path_steps_equal(text_pool, @path_steps_out[path_cursor..after_base], @path_steps_out[after_base..next_cursor]),
                         false -> true
                     };
                     PairPathsResult {
@@ -319,6 +323,7 @@ machine reconstruct_pair_paths(
 
 // Validates row slices and runs `merge::append_rows` for one purpose (Product or Build).
 machine merge_one_purpose(
+    text_pool: @[u8],
     old_rows: @[|mrg|::AcceptanceRowRecord],
     old_offset: u64,
     old_count: u64,
@@ -352,6 +357,7 @@ machine merge_one_purpose(
                     },
                 false -> {
                     let outcome: |mrg|::MergeRowsResult = |mrg|::append_rows(
+                        text_pool,
                         old_slice,
                         new_slice,
                         existing_package,
@@ -386,6 +392,7 @@ machine merge_one_purpose(
 }
 
 machine assemble_single_package(
+    text_pool: @[u8],
     has_accepted: bool8,
     pair: |asm|::AlignedPackagePair,
     old_pkgs: @[ComparePackageInput],
@@ -429,6 +436,7 @@ machine assemble_single_package(
                 false -> old_pkgs[pair.old_package_index].key_digest
             };
             let paths_res: PairPathsResult = reconstruct_pair_paths(
+                text_pool,
                 has_old,
                 pair.old_package_index,
                 has_new,
@@ -474,7 +482,8 @@ machine assemble_single_package(
                         true -> new_pkgs[pair.new_package_index].build_context,
                         false -> empty_ctx
                     };
-                    let occ_ctx_changed: bool8 = !|mrg|::checked_context_eq(@old_prod_ctx, @new_prod_ctx) || !|mrg|::checked_context_eq(
+                    let occ_ctx_changed: bool8 = !|mrg|::checked_context_eq(text_pool, @old_prod_ctx, @new_prod_ctx) || !|mrg|::checked_context_eq(
+                        text_pool,
                         @old_build_ctx,
                         @new_build_ctx
                     );
@@ -496,6 +505,7 @@ machine assemble_single_package(
                         false -> 0u64
                     };
                     let prod_out: PurposeMergeOut = merge_one_purpose(
+                        text_pool,
                         old_rows,
                         old_p_off,
                         old_p_cnt,
@@ -533,6 +543,7 @@ machine assemble_single_package(
                                 false -> 0u64
                             };
                             let build_out: PurposeMergeOut = merge_one_purpose(
+                                text_pool,
                                 old_rows,
                                 old_b_off,
                                 old_b_cnt,
@@ -607,6 +618,7 @@ machine assemble_single_package(
 }
 
 machine assemble_packages_loop(
+    text_pool: @[u8],
     has_accepted: bool8,
     aligned: @[|asm|::AlignedPackagePair],
     old_pkgs: @[ComparePackageInput],
@@ -644,6 +656,7 @@ machine assemble_packages_loop(
             },
         true -> {
             let step: AssembleLoopState = assemble_single_package(
+                text_pool,
                 has_accepted,
                 aligned[pkg_idx],
                 old_pkgs,
@@ -672,6 +685,7 @@ machine assemble_packages_loop(
                 true -> step,
                 false ->
                     assemble_packages_loop(
+                        text_pool,
                         has_accepted,
                         aligned,
                         old_pkgs,
@@ -702,13 +716,14 @@ machine assemble_packages_loop(
 }
 
 machine finish_packages_loop(
+    text_pool: @[u8],
     comparison_fp: @[u8; 32],
     enc: @mutable |dde|::DomainDigestEncoder,
     packages_out: @mutable [AssembledPackageChange],
     row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
     pkg_count: u64,
     pkg_idx: u64
-)
+) -> bool8
     requires pkg_count <= packages_out.length && pkg_idx <= pkg_count
     terminates by pkg_count - pkg_idx {
     transition pkg_idx < pkg_count {
@@ -723,25 +738,30 @@ machine finish_packages_loop(
                 pkg.summary.audit_recommended
             );
             packages_out[pkg_idx].fingerprint = pfp;
-            match pkg.row_change_offset <= row_changes_out.length && pkg.row_change_count <= row_changes_out.length - pkg.row_change_offset {
+            let stamped: bool8 = match pkg.row_change_offset <= row_changes_out.length && pkg.row_change_count <= row_changes_out.length - pkg.row_change_offset {
                 true ->
                     |fp|::stamp_row_change_fingerprints(
+                        text_pool,
                         enc,
                         @pfp,
                         @mutable row_changes_out[pkg.row_change_offset..pkg.row_change_offset + pkg.row_change_count],
                         pkg.row_change_count
                     ),
-                false -> {}
+                false -> false
             };
-            finish_packages_loop(comparison_fp, enc, packages_out, row_changes_out, pkg_count, pkg_idx + 1u64)
+            transition stamped {
+                true -> finish_packages_loop(text_pool, comparison_fp, enc, packages_out, row_changes_out, pkg_count, pkg_idx + 1u64),
+                false -> false
+            }
         },
-        false -> {}
+        false -> true
     }
 }
 
 // Mirrors `compare.rs::compare_package_policy_changes` end-to-end without fixed
 // 64-package or 64-dependency ceilings by using caller-supplied flat CSR scratch slices.
 public machine compare_package_policy_changes_unbounded(
+    text_pool: @[u8],
     header: @CompareTargetHeader,
     product_target_name: @[u8],
     accepted_source_bytes: @[u8],
@@ -782,6 +802,7 @@ public machine compare_package_policy_changes_unbounded(
         false -> {
             // 2. Candidate review coverage & custody validation.
             let proj: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
+                text_pool,
                 candidate_reviews,
                 candidate_custodies,
                 candidate_roster,
@@ -868,6 +889,7 @@ public machine compare_package_policy_changes_unbounded(
                                                                         candidate_source_bytes
                                                                     );
                                                                     let asm_state: AssembleLoopState = assemble_packages_loop(
+                                                                        text_pool,
                                                                         header.has_accepted,
                                                                         @aligned_scratch[0u64..aligned_count],
                                                                         old_pkg_slice,
@@ -898,7 +920,8 @@ public machine compare_package_policy_changes_unbounded(
                                                                             // 7. Finalize comparison fingerprint & stamp packages/rows.
                                                                             let comparison_fp: [u8; 32] = |dde|::dde_finish(@context_enc);
                                                                             mutable stamp_enc: |dde|::DomainDigestEncoder;
-                                                                            finish_packages_loop(
+                                                                            let stamped: bool8 = finish_packages_loop(
+                                                                                text_pool,
                                                                                 @comparison_fp,
                                                                                 @mutable stamp_enc,
                                                                                 packages_out,
@@ -906,21 +929,26 @@ public machine compare_package_policy_changes_unbounded(
                                                                                 aligned_count,
                                                                                 0u64
                                                                             );
-
                                                                             // 8. Detect source replacements under budget via unbounded u32 index scratch.
-                                                                            let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
-                                                                                header.has_accepted,
-                                                                                header.old_root_digest,
-                                                                                header.new_root_digest,
-                                                                                old_deps,
-                                                                                new_deps,
-                                                                                @comparison_fp,
-                                                                                @mutable budget,
-                                                                                @mutable stamp_enc,
-                                                                                old_dep_ord_scratch,
-                                                                                new_dep_ord_scratch,
-                                                                                replacements_out
-                                                                            );
+                                                                            let rep_res: |rep|::ReplacementsResult = match stamped {
+                                                                                false ->
+                                                                                    |rep|::ReplacementsResult { status: |lim|::CMP_ERR_INVALID_INPUT, count: 0 },
+                                                                                true ->
+                                                                                    |rep|::compare_replacements_unbounded(
+                                                                                        text_pool,
+                                                                                        header.has_accepted,
+                                                                                        header.old_root_digest,
+                                                                                        header.new_root_digest,
+                                                                                        old_deps,
+                                                                                        new_deps,
+                                                                                        @comparison_fp,
+                                                                                        @mutable budget,
+                                                                                        @mutable stamp_enc,
+                                                                                        old_dep_ord_scratch,
+                                                                                        new_dep_ord_scratch,
+                                                                                        replacements_out
+                                                                                    )
+                                                                            };
                                                                             match rep_res.status != |lim|::CMP_OK {
                                                                                 true -> error_result(rep_res.status, 0u64),
                                                                                 false -> {
@@ -1093,6 +1121,7 @@ public machine rc_build_bfs_paths_csr(
 }
 
 public machine rc_reconstruct_path_csr(
+    text_pool: @[u8],
     pkg_count: u64,
     root_idx: u64,
     parents: @[|pth|::ParentLink],
@@ -1102,10 +1131,11 @@ public machine rc_reconstruct_path_csr(
     budget: @mutable |lim|::Budget,
     destination: @mutable [|pth|::DependencyPathStep]
 ) -> |pth|::ReconstructPathResult {
-    |pth|::reconstruct_path_csr(pkg_count, root_idx, parents, pkg_digests, edges, target_idx, budget, destination)
+    |pth|::reconstruct_path_csr(text_pool, pkg_count, root_idx, parents, pkg_digests, edges, target_idx, budget, destination)
 }
 
 public machine rc_validate_candidate_reviews_unbounded(
+    text_pool: @[u8],
     reviews: @[|prj|::CandidateReviewHeader],
     custodies: @[|prj|::CustodyHeader],
     roster: @[|prj|::RosterOccurrence],
@@ -1114,10 +1144,11 @@ public machine rc_validate_candidate_reviews_unbounded(
     out_order: @mutable [u64],
     custody_order_scratch: @mutable [u64]
 ) -> |prj|::CandidateProjectionResult {
-    |prj|::validate_candidate_reviews_unbounded(reviews, custodies, roster, product_target, budget, out_order, custody_order_scratch)
+    |prj|::validate_candidate_reviews_unbounded(text_pool, reviews, custodies, roster, product_target, budget, out_order, custody_order_scratch)
 }
 
 public machine rc_compare_replacements_unbounded(
+    text_pool: @[u8],
     has_baseline: bool8,
     old_root: [u8; 32],
     new_root: [u8; 32],
@@ -1130,5 +1161,5 @@ public machine rc_compare_replacements_unbounded(
     new_ord: @mutable [u32],
     out: @mutable [|rep|::SourceReplacementRecord]
 ) -> |rep|::ReplacementsResult {
-    |rep|::compare_replacements_unbounded(has_baseline, old_root, new_root, old_deps, new_deps, comparison_fp, budget, enc, old_ord, new_ord, out)
+    |rep|::compare_replacements_unbounded(text_pool, has_baseline, old_root, new_root, old_deps, new_deps, comparison_fp, budget, enc, old_ord, new_ord, out)
 }

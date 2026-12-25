@@ -18,8 +18,6 @@ public const CUSTODY_ERR_SOURCE_SELECTION: u8 = 2u8;
 public const CUSTODY_ERR_MISSING_CUSTODY: u8 = 3u8;
 public const CUSTODY_ERR_CAPACITY: u8 = 4u8;
 
-public const MAX_CANDIDATES_PER_REVIEW: u64 = 8u64;
-
 public data PackageCheckedContext [copy] {
     purpose: u8;
     target_id: u32;
@@ -45,8 +43,9 @@ public data CompilerIssuedPackageReview [copy] {
     package_id: u32;
     context: PackageCheckedContext;
     policy_commitment: [u8; 32];
+    // Index the caller's candidate slice. Retain that slice with the review.
     candidate_count: u64;
-    candidates: [SemanticBindingReviewCandidate; 8];
+    candidate_start: u64;
 }
 
 public data OptReviewIndex [copy] {

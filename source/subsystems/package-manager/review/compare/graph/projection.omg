@@ -24,7 +24,7 @@ public data CandidateReviewHeader [copy] {
     resolution_digest: [u8; 32];
     context: |mrg|::CheckedContextSummary;
     policy_target_len: u64;
-    policy_target: [u8; 32];
+    policy_target_start: u64;
     build_machine_id_len: u64;
 }
 
@@ -421,13 +421,16 @@ machine roster_contains(
 }
 
 machine build_profile_eq(
+    text_pool: @[u8],
     left: @|mrg|::CheckedContextSummary,
     right: @|mrg|::CheckedContextSummary
 ) -> bool8 {
-    left.has_build_profile == right.has_build_profile && (!left.has_build_profile || |mrg|::bytes_cmp_bounded(
-        @left.build_profile[..],
+    left.has_build_profile == right.has_build_profile && (!left.has_build_profile || |mrg|::text_compare(
+        text_pool,
+        left.build_profile_start,
         left.build_profile_len,
-        @right.build_profile[..],
+        text_pool,
+        right.build_profile_start,
         right.build_profile_len
     ) == 0i8)
 }
@@ -438,6 +441,7 @@ machine build_profile_eq(
 // exact roster coverage, checks owner/target/execution-profile consistency, and verifies
 // every custody has matching immutable source resolutions with no missing or unexpected reviews.
 public machine validate_candidate_reviews_unbounded(
+    text_pool: @[u8],
     reviews: @[CandidateReviewHeader],
     custodies: @[CustodyHeader],
     roster: @[RosterOccurrence],
@@ -506,6 +510,7 @@ public machine validate_candidate_reviews_unbounded(
                                             };
                                             let roster_sorted: bool8 = roster.length <= 1u64 || is_roster_sorted(roster, 1u64);
                                             let check_res: CandidateProjectionResult = validate_each_review(
+                                                text_pool,
                                                 reviews,
                                                 out_order,
                                                 roster,
@@ -568,6 +573,7 @@ public machine validate_candidate_reviews_unbounded(
     }
 
     machine validate_each_review(
+        text_pool: @[u8],
         reviews: @[CandidateReviewHeader],
         order: @[u64],
         roster: @[RosterOccurrence],
@@ -610,24 +616,30 @@ public machine validate_candidate_reviews_unbounded(
                                             _ -> {
                                                 let target_ok: bool8 = match rev.context.purpose == |mrg|::PURPOSE_PRODUCT {
                                                     true ->
-                                                        |mrg|::bytes_cmp_bounded(
-                                                            @rev.context.target [..],
+                                                        |mrg|::text_compare(
+                                                            text_pool,
+                                                            rev.context.target_start,
                                                             rev.context.target_len,
                                                             product_target,
+                                                            0,
                                                             product_target.length
                                                         ) == 0i8,
                                                     _ ->
-                                                        first_ctx.has_build_profile && |mrg|::bytes_cmp_bounded(
-                                                            @rev.context.target [..],
+                                                        first_ctx.has_build_profile && |mrg|::text_compare(
+                                                            text_pool,
+                                                            rev.context.target_start,
                                                             rev.context.target_len,
-                                                            @first_ctx.build_profile[..],
+                                                            text_pool,
+                                                            first_ctx.build_profile_start,
                                                             first_ctx.build_profile_len
                                                         ) == 0i8
                                                 };
-                                                let policy_target_ok: bool8 = |mrg|::bytes_cmp_bounded(
-                                                    @rev.policy_target[..],
+                                                let policy_target_ok: bool8 = |mrg|::text_compare(
+                                                    text_pool,
+                                                    rev.policy_target_start,
                                                     rev.policy_target_len,
-                                                    @rev.context.target [..],
+                                                    text_pool,
+                                                    rev.context.target_start,
                                                     rev.context.target_len
                                                 ) == 0i8;
                                                 match !target_ok || !policy_target_ok {
@@ -637,7 +649,7 @@ public machine validate_candidate_reviews_unbounded(
                                                             offending_index: r_idx
                                                         },
                                                     _ ->
-                                                        match !build_profile_eq(@rev.context, first_ctx) {
+                                                        match !build_profile_eq(text_pool, @rev.context, first_ctx) {
                                                             true ->
                                                                 CandidateProjectionResult {
                                                                     status: PROJ_ERR_PROFILE_MISMATCH,
@@ -646,6 +658,7 @@ public machine validate_candidate_reviews_unbounded(
                                                                 },
                                                             _ ->
                                                                 validate_each_review(
+                                                                    text_pool,
                                                                     reviews,
                                                                     order,
                                                                     roster,

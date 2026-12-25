@@ -1,4 +1,5 @@
 use driver/planning/accepted_graph.omg;
+use {package_manager_review_inspect}/reports/package_report.omg;
 use driver/review/build_edit.omg as edit;
 use driver/transactions/proposal_recovery.omg as proposal_codec;
 use driver/transactions/publication_recovery.omg as recovery;
@@ -77,6 +78,59 @@ machine valid_single_target_lock_text(
 machine valid_two_target_lock_text(
 ) -> @[u8] {
     "omega_lock 4\ntargets 2\ntarget omega.target-profile.v1:linux_x86_64\nsource 84\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:linux_x86_64\nacceptance 43\nacceptance_schema 81\nrows 0\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\ntarget omega.target-profile.v1:windows_x86_64\nsource 86\nomega-source-closure 8\ntarget \"omega.target-profile.v1:windows_x86_64\"\npackages 1\nend\noccurrences 1\noccurrence 0 product none omega.target-profile.v1:windows_x86_64\nacceptance 43\nacceptance_schema 81\nrows 0\nend_acceptance\ncompilation 251\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:windows_x86_64\nexecution none\nbindings 0\nend_compilation\ndecisions 203\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 0\nend\nend_target\nend\n"
+}
+
+public machine test_lockfile_streams_more_than_128_occurrences()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap {
+    mutable text: [u8; 65536];
+    mutable output: |package_report|::BoundedOutput = |package_report|::bounded_output_new(text.length);
+    _ = |package_report|::bounded_push(
+        @mutable output,
+        @mutable text[..],
+        "omega_lock 4\ntargets 1\ntarget omega.target-profile.v1:linux_x86_64\nsource 86\nomega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\npackages 129\nend\noccurrences 129\n"
+    );
+    occurrences(@mutable output, @mutable text[..], 0);
+    _ = |package_report|::bounded_push(
+        @mutable output,
+        @mutable text[..],
+        "decisions 229\nomega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 2222222222222222222222222222222222222222222222222222222222222222\ndecisions 1\ndecision root-role accept\nend\nend_target\nend\n"
+    );
+    transition !output.failed && output.writer.len <= text.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
+                @text[..output.writer.len],
+                |pm_driver|::default_lockfile_limits()
+            );
+            require_condition(|pm_driver|::is_lockfile_valid(summary.status));
+            require_condition(summary.total_occurrences == 129 && summary.total_acceptance_rows == 129 && summary.identity_hash_count == 129);
+        }
+    }
+
+    machine occurrences(
+        output: @mutable |package_report|::BoundedOutput,
+        text: @mutable [u8],
+        index: u64
+    )
+        requires index <= 129
+        terminates by 129u64 - index {
+        transition index < 129 {
+            false -> {},
+            true -> {
+                _ = |package_report|::bounded_push(output, text, "occurrence ");
+                _ = |package_report|::bounded_push_u64(output, text, index);
+                _ = |package_report|::bounded_push(
+                    output,
+                    text,
+                    " product none omega.target-profile.v1:linux_x86_64\nacceptance 138\nacceptance_schema 81\nrows 1\nrow callable\nkey 0101010101010101010101010101010101010101010101010101010101010101\nmeaning 3\nok\nend_acceptance\ncompilation 249\ncompiler 0909090909090909090909090909090909090909090909090909090909090909\npackage 0707070707070707070707070707070707070707070707070707070707070707\npurpose product\ntarget omega.target-profile.v1:linux_x86_64\nexecution none\nbindings 0\nend_compilation\n"
+                );
+                occurrences(output, text, index + 1)
+            }
+        }
+    }
 }
 
 public machine test_valid_lockfile_v4_and_report()
@@ -673,6 +727,32 @@ machine filled_digest32(
     ]
 }
 
+machine upgrade_test_bytes(
+) -> [u8; 1028] {
+    mutable bytes: [u8; 1028];
+    fill(@mutable bytes, 0);
+    bytes[1024] = 99;
+    bytes[1025] = 111;
+    bytes[1026] = 114;
+    bytes[1027] = 101;
+    bytes
+
+    machine fill(
+        bytes: @mutable [u8; 1028],
+        index: u64
+    )
+        requires index <= 256
+        terminates by 256 - index {
+        transition index < 256 {
+            true -> {
+                bytes[index * 4] = index as u8;
+                fill(bytes, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine sample_acceptance_row(
     key_byte: u8,
     content_byte: u8,
@@ -681,11 +761,11 @@ machine sample_acceptance_row(
     mutable row: |compare_merge|::AcceptanceRowRecord = |compare_merge|::empty_row();
     row.kind_tag = 1u8;
     row.key_len = 4u64;
-    row.key_bytes[0u64] = key_byte;
+    row.key_start = (key_byte as u64) * 4;
     row.canonical_bytes_len = 4u64;
-    row.canonical_bytes[0u64] = content_byte;
+    row.canonical_bytes_start = (content_byte as u64) * 4;
     row.canonical_text_len = 4u64;
-    row.canonical_text[0u64] = content_byte;
+    row.canonical_text_start = (content_byte as u64) * 4;
     row.initial_requires_decision = true;
     row.update_requires_decision = requires_update_decision;
     row.audit_recommended_when_present = false;
@@ -700,7 +780,7 @@ machine sample_checked_context(
     context.present = true;
     context.purpose = |compare_merge|::PURPOSE_PRODUCT;
     context.target_len = 4u64;
-    context.target [0u64] = target_tag;
+    context.target_start = (target_tag as u64) * 4;
     context
 }
 
@@ -745,13 +825,9 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
     let dep_new_digest: [u8; 32] = filled_digest32(48u8);
     let baseline_digests: [[u8; 32]; 2] = [root_digest, dep_old_digest];
     let candidate_digests: [[u8; 32]; 2] = [root_digest, dep_new_digest];
-    mutable alias_bytes: [u8; 32];
-    alias_bytes[0u64] = 99u8;
-    alias_bytes[1u64] = 111u8;
-    alias_bytes[2u64] = 114u8;
-    alias_bytes[3u64] = 101u8;
-    let old_deps: [|compare_replacements|::DependencySelectionRecord; 1] = [|compare_replacements|::DependencySelectionRecord { requester_digest: root_digest, purpose: |compare_merge|::PURPOSE_PRODUCT, alias_len: 4u64, alias: alias_bytes, selected_digest: dep_old_digest }];
-    let new_deps: [|compare_replacements|::DependencySelectionRecord; 1] = [|compare_replacements|::DependencySelectionRecord { requester_digest: root_digest, purpose: |compare_merge|::PURPOSE_PRODUCT, alias_len: 4u64, alias: alias_bytes, selected_digest: dep_new_digest }];
+    let fixture: [u8; 1028] = upgrade_test_bytes();
+    let old_deps: [|compare_replacements|::DependencySelectionRecord; 1] = [|compare_replacements|::DependencySelectionRecord { requester_digest: root_digest, purpose: |compare_merge|::PURPOSE_PRODUCT, alias_len: 4u64, alias_start: 1024, selected_digest: dep_old_digest }];
+    let new_deps: [|compare_replacements|::DependencySelectionRecord; 1] = [|compare_replacements|::DependencySelectionRecord { requester_digest: root_digest, purpose: |compare_merge|::PURPOSE_PRODUCT, alias_len: 4u64, alias_start: 1024, selected_digest: dep_new_digest }];
     let baseline_rows: [|compare_merge|::AcceptanceRowRecord; 1] = [sample_acceptance_row(1u8, 10u8, true)];
     let candidate_rows: [|compare_merge|::AcceptanceRowRecord; 2] = [
         sample_acceptance_row(1u8, 10u8, true),
@@ -764,6 +840,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
     mutable replacement_scratch: [|compare_replacements|::SourceReplacementRecord; 8];
     mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 8];
     let review_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
+        @fixture[..],
         true,
         1u8,
         1u8,
@@ -800,6 +877,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
 
     // Negative twin: mismatched review target fails closed.
     let target_mismatch_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
+        @fixture[..],
         true,
         1u8,
         2u8,
@@ -828,6 +906,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
 
     // Negative twin: root role contract break (Package -> Application on same root digest).
     let role_break_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
+        @fixture[..],
         true,
         1u8,
         1u8,
@@ -3347,20 +3426,18 @@ machine fill_20_dep_replacements(
     transition dep_cursor < dep_count {
         false -> {},
         true -> {
-            mutable alias_bytes: [u8; 32];
-            alias_bytes[0u64] = (65u64 + dep_cursor) as u8;
             old_deps[dep_cursor] = |compare_replacements|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |compare_merge|::PURPOSE_PRODUCT,
                 alias_len: 1u64,
-                alias: alias_bytes,
+                alias_start: (65u64 + dep_cursor) * 4,
                 selected_digest: filled_digest32((10u64 + dep_cursor) as u8)
             };
             new_deps[dep_cursor] = |compare_replacements|::DependencySelectionRecord {
                 requester_digest: root_digest,
                 purpose: |compare_merge|::PURPOSE_PRODUCT,
                 alias_len: 1u64,
-                alias: alias_bytes,
+                alias_start: (65u64 + dep_cursor) * 4,
                 selected_digest: filled_digest32((100u64 + dep_cursor) as u8)
             };
             fill_20_dep_replacements(old_deps, new_deps, root_digest, dep_cursor + 1u64, dep_count)
@@ -3388,6 +3465,7 @@ machine fill_40_acceptance_rows(
 public machine test_upgrade_review_diff_unbounded_with_scratch()
     satisfies PackageManagerDriverTests::run
     crashes? Trap {
+    let fixture: [u8; 1028] = upgrade_test_bytes();
     // 40 package union (20 shared + 20 added > legacy 32), 20 replacements (> legacy 16), 40 changed rows (> legacy 32).
     let root_digest: [u8; 32] = filled_digest32(1u8);
     mutable baseline_digests: [[u8; 32]; 20];
@@ -3412,6 +3490,7 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
     mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 40];
 
     let wide_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_ep|::pm_evaluate_upgrade_review_diff_with_scratch(
+        @fixture[..],
         true,
         1u8,
         1u8,
@@ -3442,6 +3521,7 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
 
     // Undersized aligned_pairs_scratch fails closed with COMPARISON_STATUS_CAPACITY_EXCEEDED.
     let short_align: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_ep|::pm_evaluate_upgrade_review_diff_with_scratch(
+        @fixture[..],
         true,
         1u8,
         1u8,

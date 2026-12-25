@@ -59,24 +59,6 @@ public data LockedSourceAdmissionSummary [copy] {
     build_activation_status: u64;
 }
 
-machine find_byte_from_loop(
-    text: @[u8],
-    byte_index: u64,
-    needle: u8
-) -> u64
-    requires byte_index <= text.length
-    ensures result >= byte_index && result <= text.length
-    terminates by text.length - byte_index {
-    transition byte_index < text.length {
-        false -> text.length,
-        true ->
-            match text[byte_index] == needle {
-                true -> byte_index,
-                false -> find_byte_from_loop(text, byte_index + 1u64, needle)
-            }
-    }
-}
-
 machine map_git_identity_error(
     error_code: u64
 ) -> u8 {
@@ -214,7 +196,7 @@ public machine validate_git_revision_and_pin_policy_slice(
 public machine is_snapshot_entry_name(
     name: @[u8]
 ) -> bool8 {
-    is_canonical_snapshot_entry_path(name) && find_byte_from_loop(name, 0u64, 47u8) == name.length
+    |acq_selection|::snapshot_entry_name_is_canonical(name)
 }
 
 public machine is_canonical_snapshot_entry_path(

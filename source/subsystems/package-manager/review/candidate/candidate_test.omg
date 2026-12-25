@@ -10,6 +10,9 @@ use {wire}/hashes/digest_encoder.omg as de;
 public data ReviewCandidateBufs {
     custody_entries: [|rs|::SourceCustodyEntry; 8];
     reviews: [|rs|::CompilerIssuedPackageReview; 8];
+    candidates: [|rs|::SemanticBindingReviewCandidate; 4];
+    dependencies: [|cand|::RequiredDependencyRef; 3];
+    scope_packages: [u32; 4];
     groups: [|sb|::ConsumerBindingGroup; 8];
     inputs: [|sb|::ConsumerScopedSemanticBindingReviewInput; 16];
     derived: [|sb|::ConsumerScopedSemanticBindingReviewInput; 16];
@@ -388,8 +391,9 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
     // Review 2: Non-root Product — terminal-authority permissions MUST be cleared.
     bufs.reviews[0u64].package_id = 10u32;
     bufs.reviews[0u64].context = prod_ctx;
+    bufs.reviews[0u64].candidate_start = 0u64;
     bufs.reviews[0u64].candidate_count = 2u64;
-    bufs.reviews[0u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+    bufs.candidates[0] = |rs|::SemanticBindingReviewCandidate {
         binding: |rs|::SemanticBindingEntry {
             role: |rs|::ROLE_FILESYSTEM_HOST_SERVICE,
             provider_id: 50u32,
@@ -400,7 +404,7 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
         settled_permission_count: 3u32,
         settled_permission_hash: 999u64
     };
-    bufs.reviews[0u64].candidates[1u64] = |rs|::SemanticBindingReviewCandidate {
+    bufs.candidates[1] = |rs|::SemanticBindingReviewCandidate {
         binding: |rs|::SemanticBindingEntry {
             role: |rs|::ROLE_CONSOLE,
             provider_id: 51u32,
@@ -414,8 +418,9 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
 
     bufs.reviews[1u64].package_id = 10u32;
     bufs.reviews[1u64].context = build_ctx;
+    bufs.reviews[1u64].candidate_start = 2u64;
     bufs.reviews[1u64].candidate_count = 1u64;
-    bufs.reviews[1u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+    bufs.candidates[2] = |rs|::SemanticBindingReviewCandidate {
         binding: |rs|::SemanticBindingEntry {
             role: |rs|::ROLE_TIME_HOST_SERVICE,
             provider_id: 52u32,
@@ -429,8 +434,9 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
 
     bufs.reviews[2u64].package_id = 20u32;
     bufs.reviews[2u64].context = prod_ctx;
+    bufs.reviews[2u64].candidate_start = 3u64;
     bufs.reviews[2u64].candidate_count = 1u64;
-    bufs.reviews[2u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+    bufs.candidates[3] = |rs|::SemanticBindingReviewCandidate {
         binding: |rs|::SemanticBindingEntry {
             role: |rs|::ROLE_CONSOLE,
             provider_id: 53u32,
@@ -442,31 +448,84 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
         settled_permission_hash: 0u64
     };
 
-    let outcome: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], 3u64, 10u32, @mutable bufs.derived[..]);
+    let outcome: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
+        @bufs.reviews[..],
+        @bufs.candidates[..],
+        3u64,
+        10u32,
+        @mutable bufs.derived[..]
+    );
     assert_true(outcome.status == |sb|::BIND_OK && outcome.count == 4u64);
     assert_true(bufs.derived[0u64].binding.permission_count == 3u32 && bufs.derived[0u64].binding.permission_hash == 999u64);
     assert_true(bufs.derived[1u64].binding.permission_count == 2u32 && bufs.derived[1u64].binding.permission_hash == 222u64);
     assert_true(bufs.derived[2u64].binding.permission_count == 0u32 && bufs.derived[2u64].binding.permission_hash == 0u64);
     assert_true(bufs.derived[3u64].binding.permission_count == 0u32 && bufs.derived[3u64].binding.permission_hash == 0u64);
 
+    // Derivation visits every candidate in the supplied range. Role uniqueness
+    // is checked later, when inputs are grouped by consumer.
+    let expanded: [|rs|::SemanticBindingReviewCandidate; 9] = [
+        bufs.candidates[1],
+        bufs.candidates[1],
+        bufs.candidates[1],
+        bufs.candidates[1],
+        bufs.candidates[1],
+        bufs.candidates[1],
+        bufs.candidates[1],
+        bufs.candidates[1],
+        bufs.candidates[1]
+    ];
+    mutable derived: [|sb|::ConsumerScopedSemanticBindingReviewInput; 9];
+    let original: |rs|::CompilerIssuedPackageReview = bufs.reviews[0];
+    bufs.reviews[0].candidate_count = 9;
+    let complete: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], @expanded[..], 1, 10u32, @mutable derived[..]);
+    assert_true(complete.status == |sb|::BIND_OK && complete.count == 9);
+    bufs.reviews[0].candidate_start = 1;
+    let truncated: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], @expanded[..], 1, 10u32, @mutable derived[..]);
+    assert_true(truncated.status == |sb|::BIND_ERR_CAPACITY && truncated.count == 0);
+    bufs.reviews[0] = original;
+
     // Unsettled cohort permissions on Root Product must fail with BIND_ERR_INVALID_CANDIDATE.
-    bufs.reviews[0u64].candidates[0u64].has_settled_permissions = false;
-    let bad: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], 3u64, 10u32, @mutable bufs.derived[..]);
+    bufs.candidates[0].has_settled_permissions = false;
+    let bad: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
+        @bufs.reviews[..],
+        @bufs.candidates[..],
+        3u64,
+        10u32,
+        @mutable bufs.derived[..]
+    );
     assert_true(bad.status == |sb|::BIND_ERR_INVALID_CANDIDATE && bad.consumer == 10u32 && bad.role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE);
 
     // Unknown candidate role or review purpose fails closed with BIND_ERR_INVALID_CANDIDATE.
-    bufs.reviews[0u64].candidates[0u64].has_settled_permissions = true;
-    bufs.reviews[0u64].candidates[0u64].binding.role = 99u8;
-    let bad_cand_role: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], 3u64, 10u32, @mutable bufs.derived[..]);
+    bufs.candidates[0].has_settled_permissions = true;
+    bufs.candidates[0].binding.role = 99u8;
+    let bad_cand_role: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
+        @bufs.reviews[..],
+        @bufs.candidates[..],
+        3u64,
+        10u32,
+        @mutable bufs.derived[..]
+    );
     assert_true(bad_cand_role.status == |sb|::BIND_ERR_INVALID_CANDIDATE && bad_cand_role.role == 99u8);
-    bufs.reviews[0u64].candidates[0u64].binding.role = |rs|::ROLE_FILESYSTEM_HOST_SERVICE;
+    bufs.candidates[0].binding.role = |rs|::ROLE_FILESYSTEM_HOST_SERVICE;
     bufs.reviews[0u64].context.purpose = 99u8;
-    let bad_cand_purp: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], 3u64, 10u32, @mutable bufs.derived[..]);
+    let bad_cand_purp: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
+        @bufs.reviews[..],
+        @bufs.candidates[..],
+        3u64,
+        10u32,
+        @mutable bufs.derived[..]
+    );
     assert_true(bad_cand_purp.status == |sb|::BIND_ERR_INVALID_CANDIDATE);
     bufs.reviews[0u64].context = prod_ctx;
 
     // Exceeding review slice length fails closed with BIND_ERR_CAPACITY.
-    let ov_rev: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(@bufs.reviews[..], 9u64, 10u32, @mutable bufs.derived[..]);
+    let ov_rev: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs_slice(
+        @bufs.reviews[..],
+        @bufs.candidates[..],
+        9u64,
+        10u32,
+        @mutable bufs.derived[..]
+    );
     assert_true(ov_rev.status == |sb|::BIND_ERR_CAPACITY);
 }
 
@@ -1117,33 +1176,42 @@ machine init_valid_obs(
     obs.completion_units = 5u64;
     obs.required_dep_count = 0u64;
     obs.scope_package_count = 1u64;
-    obs.scope_packages[0u64] = package_id;
 }
 
 machine init_test_obs_set(
     obs: @mutable [|cand|::OccurrenceCompileObservation; 4],
+    bufs: @mutable ReviewCandidateBufs,
     with_candidate: bool8
 ) {
     init_valid_obs(@mutable obs[0u64], 3u32, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 3001u64, 555u64, 100u64, 120u64, 0x31u8);
+    obs[0].scope_package_start = 0;
+    bufs.scope_packages[0] = obs[0].package_id;
     obs[0u64].bundled_eligible = true;
     init_valid_obs(@mutable obs[1u64], 3u32, |rs|::PURPOSE_BUILD, 20u32, 20u32, 3002u64, 555u64, 150u64, 170u64, 0x32u8);
+    obs[1].scope_package_start = 1;
+    bufs.scope_packages[1] = obs[1].package_id;
     obs[1u64].bundled_eligible = true;
     obs[1u64].has_bundled_store_key = true;
     init_valid_obs(@mutable obs[2u64], 2u32, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 2001u64, 555u64, 200u64, 220u64, 0x21u8);
+    obs[2].scope_package_start = 2;
+    bufs.scope_packages[2] = obs[2].package_id;
     obs[2u64].required_dep_count = 1u64;
-    obs[2u64].required_deps[0u64] = |cand|::RequiredDependencyRef {
+    bufs.dependencies[0] = |cand|::RequiredDependencyRef {
         package_position: 2u64,
         package_id: 3u32,
         purpose: |rs|::PURPOSE_PRODUCT
     };
     init_valid_obs(@mutable obs[3u64], 1u32, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 1001u64, 777u64, 300u64, 300u64, 0x11u8);
+    obs[3].scope_package_start = 3;
+    bufs.scope_packages[3] = obs[3].package_id;
+    obs[3u64].required_dep_start = 1;
     obs[3u64].required_dep_count = 2u64;
-    obs[3u64].required_deps[0u64] = |cand|::RequiredDependencyRef {
+    bufs.dependencies[1] = |cand|::RequiredDependencyRef {
         package_position: 1u64,
         package_id: 2u32,
         purpose: |rs|::PURPOSE_PRODUCT
     };
-    obs[3u64].required_deps[1u64] = |cand|::RequiredDependencyRef {
+    bufs.dependencies[2] = |cand|::RequiredDependencyRef {
         package_position: 2u64,
         package_id: 3u32,
         purpose: |rs|::PURPOSE_BUILD
@@ -1151,7 +1219,7 @@ machine init_test_obs_set(
     match with_candidate {
         true -> {
             obs[3u64].candidate_count = 1u64;
-            obs[3u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+            bufs.candidates[0] = |rs|::SemanticBindingReviewCandidate {
                 binding: |rs|::SemanticBindingEntry {
                     role: |rs|::ROLE_CONSOLE,
                     provider_id: 2u32,
@@ -1362,6 +1430,9 @@ machine run_two_pass_with_bufs(
         20u32,
         disc_obs,
         bound_obs,
+        @bufs.dependencies[..],
+        @bufs.scope_packages[..],
+        @bufs.candidates[..],
         @bufs.cache_slots[..],
         cache_count,
         @mutable bufs.masks[..],
@@ -1457,7 +1528,7 @@ public machine test_candidate_two_pass_orchestrator(
 
     // Build discovery observations (0 candidates -> Pass 1 short-circuits!).
     mutable disc_obs: [|cand|::OccurrenceCompileObservation; 4];
-    init_test_obs_set(@mutable disc_obs, false);
+    init_test_obs_set(@mutable disc_obs, bufs, false);
 
     // 3a. Closed session refused immediately.
     let closed_out: |cand|::TwoPassReviewOutcome = run_two_pass_with_bufs(
@@ -1500,7 +1571,7 @@ public machine test_candidate_two_pass_orchestrator(
 
     // 4. Two-pass discovery -> bound with all 3 reuse tiers!
     //    Attach a semantic binding candidate on root (dep_b provides Console to root).
-    init_test_obs_set(@mutable disc_obs, true);
+    init_test_obs_set(@mutable disc_obs, bufs, true);
     // Populate warm cache for dep_b(Build) so Pass 2 hits Tier 2 when inputs change slightly.
     let store_key_b: [u8; 32] = cand_make_digest32(0x32u8);
     let ins_cache: |brs|::RetainedInsertResult = |brs|::retained_review_insert_slice(
@@ -1517,7 +1588,7 @@ public machine test_candidate_two_pass_orchestrator(
     cache_count = ins_cache.count;
 
     mutable bound_obs: [|cand|::OccurrenceCompileObservation; 4];
-    init_test_obs_set(@mutable bound_obs, true);
+    init_test_obs_set(@mutable bound_obs, bufs, true);
     // occ 0 (dep_b Product): bundled_eligible & exact match -> Tier 1 CARRY_FORWARD
     // occ 1 (dep_b Build): bundled_eligible, different inputs_digest so misses Tier 1, hits Tier 2 BUNDLED_STORE_HIT
     bound_obs[1u64].inputs_digest = cand_make_digest32(0x99u8);
@@ -1663,10 +1734,17 @@ machine fill_unbounded_candidate_fixtures(
     scope: @mutable [u32],
     roster: @mutable [|sb|::OccurrenceRosterEntry],
     reviews: @mutable [|rs|::CompilerIssuedPackageReview],
+    candidates: @mutable [|rs|::SemanticBindingReviewCandidate],
     index: u64,
     count: u64
 )
-    requires count <= entries.length && count <= scope.length && count <= roster.length && count <= reviews.length && count <= 100u64 && index <= count
+    requires count <= candidates.length
+        && count <= entries.length
+        && count <= scope.length
+        && count <= roster.length
+        && count <= reviews.length
+        && count <= 100u64
+        && index <= count
     terminates by count - index {
     transition index < count {
         false -> {},
@@ -1691,9 +1769,10 @@ machine fill_unbounded_candidate_fixtures(
                 },
                 policy_commitment: cand_make_digest32((index + 1u64) as u8),
                 candidate_count: 1u64,
+                candidate_start: index,
                 ..
             };
-            rev.candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+            candidates[index] = |rs|::SemanticBindingReviewCandidate {
                 binding: |rs|::SemanticBindingEntry {
                     role: |rs|::ROLE_CONSOLE,
                     provider_id: 1u32,
@@ -1705,7 +1784,7 @@ machine fill_unbounded_candidate_fixtures(
                 settled_permission_hash: 0u64
             };
             reviews[index] = rev;
-            fill_unbounded_candidate_fixtures(entries, scope, roster, reviews, index + 1u64, count)
+            fill_unbounded_candidate_fixtures(entries, scope, roster, reviews, candidates, index + 1u64, count)
         }
     }
 }
@@ -1753,7 +1832,8 @@ public machine test_unbounded_candidate_custody_store_and_bindings_slices(
     mutable scope: [u32; 40];
     mutable roster: [|sb|::OccurrenceRosterEntry; 40];
     mutable reviews: [|rs|::CompilerIssuedPackageReview; 40];
-    fill_unbounded_candidate_fixtures(@mutable entries[..], @mutable scope[..], @mutable roster[..], @mutable reviews[..], 0u64, 40u64);
+    mutable candidates: [|rs|::SemanticBindingReviewCandidate; 40];
+    fill_unbounded_candidate_fixtures(@mutable entries[..], @mutable scope[..], @mutable roster[..], @mutable reviews[..], @mutable candidates[..], 0u64, 40u64);
 
     // Custody verification across 40 entries succeeds; corrupting entry 39 fails closed.
     let cust_ok: |rs|::CustodyVerifyResult = |cand|::cand_verify_selected_source_custody_slice(
@@ -1777,7 +1857,13 @@ public machine test_unbounded_candidate_custody_store_and_bindings_slices(
 
     // 2. 40 reviews -> 40 candidate inputs -> 40 consumer binding groups (sorted 1..40).
     mutable cand_inputs: [|sb|::ConsumerScopedSemanticBindingReviewInput; 40];
-    let in_ok: |sb|::CandidateInputsResult = |cand|::cand_candidate_semantic_binding_inputs_slice(@reviews[..], 40u64, 1u32, @mutable cand_inputs[..]);
+    let in_ok: |sb|::CandidateInputsResult = |cand|::cand_candidate_semantic_binding_inputs_slice(
+        @reviews[..],
+        @candidates[..],
+        40u64,
+        1u32,
+        @mutable cand_inputs[..]
+    );
     assert_true(in_ok.status == |sb|::BIND_OK && in_ok.count == 40u64);
     // Root package (1u32, at index 39) retains permission_count == 2; non-root (40u32, at index 0) is cleared to 0.
     assert_true(cand_inputs[39u64].binding.permission_count == 2u32);
@@ -1846,9 +1932,13 @@ machine fill_unbounded_candidate_fixture_40(
     custody_entries: @mutable [|rs|::SourceCustodyEntry],
     discovery_obs: @mutable [|cand|::OccurrenceCompileObservation],
     bound_obs: @mutable [|cand|::OccurrenceCompileObservation],
+    dependencies: @mutable [|cand|::RequiredDependencyRef],
+    scope_packages: @mutable [u32],
+    candidates: @mutable [|rs|::SemanticBindingReviewCandidate],
     bundled_slots: @mutable [|brs|::RetainedReviewSlot],
     package_index: u64
 )
+    requires dependencies.length >= 40 && scope_packages.length >= 40 && candidates.length >= 40
     requires packages.length >= 40u64 && edges.length >= 39u64 && dep_first_order.length >= 40u64
     requires custody_entries.length >= 40u64 && discovery_obs.length >= 40u64 && bound_obs.length >= 40u64 && bundled_slots.length >= 40u64
     requires package_index <= 40u64
@@ -1893,11 +1983,14 @@ machine fill_unbounded_candidate_fixture_40(
 
             mutable disc_entry: |cand|::OccurrenceCompileObservation;
             init_valid_obs(@mutable disc_entry, package_id, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 7000u64 + package_index, 555u64, 64u64, 64u64, tag_byte);
+            disc_entry.scope_package_start = package_index;
+            scope_packages[package_index] = package_id;
             // Every non-leaf package depends on the next package in the chain (already reviewed earlier in dep-first order).
             match package_index < 39u64 {
                 true -> {
                     disc_entry.required_dep_count = 1u64;
-                    disc_entry.required_deps[0u64] = |cand|::RequiredDependencyRef {
+                    disc_entry.required_dep_start = package_index;
+                    dependencies[package_index] = |cand|::RequiredDependencyRef {
                         package_position: package_index + 1u64,
                         package_id: 1000u32 + ((package_index + 1u64) as u32),
                         purpose: |rs|::PURPOSE_PRODUCT
@@ -1909,7 +2002,8 @@ machine fill_unbounded_candidate_fixture_40(
             match package_index < 20u64 {
                 true -> {
                     disc_entry.candidate_count = 1u64;
-                    disc_entry.candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+                    disc_entry.candidate_start = package_index;
+                    candidates[package_index] = |rs|::SemanticBindingReviewCandidate {
                         binding: |rs|::SemanticBindingEntry {
                             role: |rs|::ROLE_CONSOLE,
                             provider_id: 1039u32,
@@ -1941,6 +2035,9 @@ machine fill_unbounded_candidate_fixture_40(
                 custody_entries,
                 discovery_obs,
                 bound_obs,
+                dependencies,
+                scope_packages,
+                candidates,
                 bundled_slots,
                 package_index + 1u64
             )
@@ -1962,6 +2059,9 @@ public machine test_unbounded_candidate_two_pass_review_slices(
     mutable custody_entries: [|rs|::SourceCustodyEntry; 40];
     mutable discovery_obs: [|cand|::OccurrenceCompileObservation; 40];
     mutable bound_obs: [|cand|::OccurrenceCompileObservation; 40];
+    mutable dependencies: [|cand|::RequiredDependencyRef; 40];
+    mutable scope_packages: [u32; 40];
+    mutable candidates: [|rs|::SemanticBindingReviewCandidate; 40];
     mutable bundled_slots: [|brs|::RetainedReviewSlot; 40];
     fill_unbounded_candidate_fixture_40(
         @mutable packages[..],
@@ -1970,6 +2070,9 @@ public machine test_unbounded_candidate_two_pass_review_slices(
         @mutable custody_entries[..],
         @mutable discovery_obs[..],
         @mutable bound_obs[..],
+        @mutable dependencies[..],
+        @mutable scope_packages[..],
+        @mutable candidates[..],
         @mutable bundled_slots[..],
         0u64
     );
@@ -2007,6 +2110,9 @@ public machine test_unbounded_candidate_two_pass_review_slices(
         20u32,
         @discovery_obs[..],
         @bound_obs[..],
+        @dependencies[..],
+        @scope_packages[..],
+        @candidates[..],
         @bundled_slots[..],
         40u64,
         @mutable masks[..],
@@ -2090,6 +2196,9 @@ public machine test_unbounded_candidate_two_pass_review_slices(
         @plan_occurrences[..],
         plan_occurrence_count,
         @discovery_obs[..],
+        @dependencies[..],
+        @scope_packages[..],
+        @candidates[..],
         false,
         @pass1_states[..],
         0u64,
@@ -2114,6 +2223,9 @@ public machine test_unbounded_candidate_two_pass_review_slices(
         @plan_occurrences[..],
         plan_occurrence_count,
         @discovery_obs[..],
+        @dependencies[..],
+        @scope_packages[..],
+        @candidates[..],
         false,
         @pass1_states[..],
         0u64,

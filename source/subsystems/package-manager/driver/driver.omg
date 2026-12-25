@@ -45,8 +45,6 @@ public const DEFAULT_MAX_LOCKFILE_REQUESTS: u64 = 262144u64;
 public const DEFAULT_MAX_LOCKFILE_DECISIONS: u64 = 65536u64;
 public const DEFAULT_MAX_LOCKFILE_POLICY_ELEMENTS: u64 = 1048576u64;
 
-const MAX_TRACKED_TARGETS: u64 = 32u64;
-const MAX_TRACKED_OCCURRENCES: u64 = 128u64;
 const DIGEST_BYTE_LENGTH: u64 = 32u64;
 
 const TARGET_ID_UNKNOWN: u64 = 0u64;
@@ -201,18 +199,9 @@ data DecisionsSectionSummary [copy] {
     decision_count: u64;
 }
 
-data LockParseSliceState [copy] {
-    target_count: u64;
-    occurrence_count: u64;
-    total_acceptance_rows: u64;
-    target_profile_mask: u64;
-    budget: |lock_budget|::LockTextBudget;
-}
-
 data LockParseAccumulator [copy] {
-    targets: [|lock_reader|::LockTargetSectionInput; 32];
-    target_count: u64;
-    occurrences: [|lock_reader|::LockOccurrenceInput; 128];
+    recovery: |lock_reader|::LockRecovery;
+    current: |lock_reader|::OccurrenceScan;
     occurrence_count: u64;
     total_acceptance_rows: u64;
     target_profile_mask: u64;
@@ -1723,25 +1712,22 @@ machine record_occurrence(
     accumulator: @mutable LockParseAccumulator,
     package_index: u64,
     is_product: bool8,
+    package_count: u64,
     added_rows: u64
 ) -> LockfileStatus {
-    transition accumulator.occurrence_count >= MAX_TRACKED_OCCURRENCES {
-        true -> LockfileStatus::CountLimitExceeded,
-        false -> {
-            let purpose_tag: u8 = match is_product {
-                true -> |lock_reader|::LOCK_PURPOSE_PRODUCT,
-                false -> |lock_reader|::LOCK_PURPOSE_BUILD
-            };
-            accumulator.occurrences[accumulator.occurrence_count] = |lock_reader|::LockOccurrenceInput { package_index: package_index, purpose: purpose_tag };
-            accumulator.occurrence_count = accumulator.occurrence_count + 1u64;
-            let current_rows: u64 = accumulator.total_acceptance_rows;
-            match added_rows <= 1000000000u64 && current_rows <= 1000000000u64 - added_rows {
-                true -> {
-                    accumulator.total_acceptance_rows = current_rows + added_rows;
-                },
-                false -> {}
-            };
-            LockfileStatus::Valid
+    let purpose_tag: u8 = match is_product {
+        true -> |lock_reader|::LOCK_PURPOSE_PRODUCT,
+        false -> |lock_reader|::LOCK_PURPOSE_BUILD
+    };
+    let occurrence: |lock_reader|::LockOccurrenceInput = |lock_reader|::LockOccurrenceInput { package_index: package_index, purpose: purpose_tag };
+    |lock_reader|::observe_occurrence(@mutable accumulator.current, occurrence, package_count);
+    let rows: u64 = accumulator.total_acceptance_rows;
+    transition added_rows <= 18446744073709551615u64 - rows && accumulator.occurrence_count < 18446744073709551615u64 {
+        false -> LockfileStatus::CountLimitExceeded,
+        true -> {
+            accumulator.total_acceptance_rows = rows + added_rows;
+            accumulator.occurrence_count = accumulator.occurrence_count + 1;
+            map_reader_verdict(accumulator.current.verdict)
         }
     }
 }
@@ -1791,7 +1777,7 @@ machine parse_target_occurrences_loop(
                         );
                         match !is_lockfile_valid(compilation_status) {
                             true -> compilation_status,
-                            false -> record_occurrence(accumulator, row.package_index, row.is_product, acceptance.row_count)
+                            false -> record_occurrence(accumulator, row.package_index, row.is_product, package_count, acceptance.row_count)
                         }
                     }
                 }
@@ -1879,25 +1865,21 @@ machine record_target(
     occurrence_start: u64,
     occurrence_count: u64
 ) -> LockfileStatus {
-    transition accumulator.target_count >= MAX_TRACKED_TARGETS {
-        true -> LockfileStatus::CountLimitExceeded,
-        false -> {
-            accumulator.targets[accumulator.target_count] = |lock_reader|::LockTargetSectionInput {
-                target_profile_id: target_profile_id,
-                source_profile_id: source.target_profile_id,
-                source_graph_digest: source.graph_digest,
-                package_count: source.package_count,
-                dependency_request_count: source.edge_count,
-                authored_request_count: 0u64,
-                decision_count: decision_count,
-                occurrence_start: occurrence_start,
-                occurrence_count: occurrence_count
-            };
-            accumulator.target_count = accumulator.target_count + 1u64;
-            accumulator.target_profile_mask = accumulator.target_profile_mask | target_profile_bit(target_profile_id);
-            LockfileStatus::Valid
-        }
-    }
+    let section: |lock_reader|::LockTargetSectionInput = |lock_reader|::LockTargetSectionInput {
+        target_profile_id: target_profile_id,
+        source_profile_id: source.target_profile_id,
+        source_graph_digest: source.graph_digest,
+        package_count: source.package_count,
+        dependency_request_count: source.edge_count,
+        authored_request_count: 0u64,
+        decision_count: decision_count,
+        occurrence_start: occurrence_start,
+        occurrence_count: occurrence_count
+    };
+    |lock_reader|::observe_target(@mutable accumulator.recovery, section, accumulator.current);
+    accumulator.current = |lock_reader|::OccurrenceScan { .. };
+    accumulator.target_profile_mask = accumulator.target_profile_mask | target_profile_bit(target_profile_id);
+    LockfileStatus::Valid
 }
 
 machine parse_lock_targets_loop(
@@ -2039,17 +2021,12 @@ public machine inspect_lockfile_v4(
         limits: LockfileLimits
     ) -> LockfileInspectionSummary {
         mutable cursor: TextCursor = TextCursor { position: 13u64 };
-        let effective_max_targets: u64 = match limits.maximum_targets <= MAX_TRACKED_TARGETS {
-            true -> limits.maximum_targets,
-            false -> MAX_TRACKED_TARGETS
-        };
-        let targets_field: ParsedCountField = read_count_field(text, @mutable cursor, "targets", effective_max_targets);
+        let targets_field: ParsedCountField = read_count_field(text, @mutable cursor, "targets", limits.maximum_targets);
         transition {
             !is_lockfile_valid(targets_field.status) -> failed_lockfile_summary(targets_field.status),
             (targets_field.value == 0u64) -> failed_lockfile_summary(LockfileStatus::EmptyTargets),
             _ -> {
                 mutable accumulator: LockParseAccumulator;
-                accumulator.target_count = 0u64;
                 accumulator.occurrence_count = 0u64;
                 accumulator.total_acceptance_rows = 0u64;
                 accumulator.target_profile_mask = 0u64;
@@ -2064,7 +2041,7 @@ public machine inspect_lockfile_v4(
                 match !is_lockfile_valid(parse_status) {
                     true -> failed_lockfile_summary(parse_status),
                     false -> {
-                        let summary: LockfileInspectionSummary = validate_recovered_targets(@accumulator, limits, effective_max_targets);
+                        let summary: LockfileInspectionSummary = validate_recovered_targets(@accumulator, limits);
                         summary
                     }
                 }
@@ -2095,40 +2072,29 @@ public machine inspect_lockfile_v4(
 
     machine validate_recovered_targets(
         accumulator: @LockParseAccumulator,
-        limits: LockfileLimits,
-        effective_max_targets: u64
+        limits: LockfileLimits
     ) -> LockfileInspectionSummary {
-        transition accumulator.target_count <= MAX_TRACKED_TARGETS && accumulator.occurrence_count <= MAX_TRACKED_OCCURRENCES {
-            false -> failed_lockfile_summary(LockfileStatus::CountLimitExceeded),
-            true -> {
-                let recovery_limits: |lock_reader|::LockRecoveryLimits = |lock_reader|::LockRecoveryLimits {
-                    maximum_targets: effective_max_targets,
-                    maximum_packages: limits.maximum_packages,
-                    maximum_dependency_requests: limits.maximum_dependency_requests,
-                    maximum_decisions: limits.maximum_decisions
-                };
-                let recovered: |lock_reader|::LockRecoveryOutcome = |lock_reader|::recover_lock_targets_and_aggregate_limits(
-                    @accumulator.targets[0u64..accumulator.target_count],
-                    accumulator.target_count,
-                    @accumulator.occurrences[0u64..accumulator.occurrence_count],
-                    recovery_limits
-                );
-                let mapped_status: LockfileStatus = map_reader_verdict(recovered.verdict);
-                match !is_lockfile_valid(mapped_status) {
-                    true -> failed_lockfile_summary(mapped_status),
-                    false ->
-                        LockfileInspectionSummary {
-                            status: LockfileStatus::Valid,
-                            target_count: recovered.targets_validated,
-                            total_packages: recovered.total_packages,
-                            total_occurrences: accumulator.occurrence_count,
-                            total_acceptance_rows: accumulator.total_acceptance_rows,
-                            total_decisions: recovered.total_decisions,
-                            identity_hash_count: recovered.identity_hash_count,
-                            target_profile_mask: accumulator.target_profile_mask
-                        }
+        let recovery_limits: |lock_reader|::LockRecoveryLimits = |lock_reader|::LockRecoveryLimits {
+            maximum_targets: limits.maximum_targets,
+            maximum_packages: limits.maximum_packages,
+            maximum_dependency_requests: limits.maximum_dependency_requests,
+            maximum_decisions: limits.maximum_decisions
+        };
+        let recovered: |lock_reader|::LockRecoveryOutcome = |lock_reader|::finish_recovery(@accumulator.recovery, recovery_limits);
+        let mapped_status: LockfileStatus = map_reader_verdict(recovered.verdict);
+        match !is_lockfile_valid(mapped_status) {
+            true -> failed_lockfile_summary(mapped_status),
+            false ->
+                LockfileInspectionSummary {
+                    status: LockfileStatus::Valid,
+                    target_count: recovered.targets_validated,
+                    total_packages: recovered.total_packages,
+                    total_occurrences: accumulator.occurrence_count,
+                    total_acceptance_rows: accumulator.total_acceptance_rows,
+                    total_decisions: recovered.total_decisions,
+                    identity_hash_count: recovered.identity_hash_count,
+                    target_profile_mask: accumulator.target_profile_mask
                 }
-            }
         }
     }
 }

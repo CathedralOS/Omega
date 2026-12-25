@@ -1,4 +1,5 @@
 use filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use filesystem/platforms/windows/raw/native.omg as win_io;
 use text/platforms/windows/utf8.omg;
 use filesystem/platforms/windows/filesystem_host.omg as win_fs;
@@ -69,16 +70,60 @@ machine windows_filesystem_native_create_file(
     let raw_path: @[u8] = path as - |paths|::Path;
     transition (flags_and_attributes & 1073741824) == 0 {
         true ->
-            match raw_path.length < 2048 {
-                true -> blocks? windows_create_file_small(raw_path, desired_access, share_mode, creation_disposition, flags_and_attributes),
+            match raw_path.length < 512 {
+                true -> blocks? windows_create_file_small(path, desired_access, share_mode, creation_disposition, flags_and_attributes),
                 false -> blocks? windows_create_file_large(raw_path, desired_access, share_mode, creation_disposition, flags_and_attributes)
             },
         false -> windows_filesystem_native_invalid_handle()
     }
 }
 
+// Widen four ASCII bytes at a time. The shared decoder handles all other
+// paths, including malformed input. Never submit a partial path to Windows.
+machine windows_encode_short_path(
+    input: @[u8] in |paths|::Path,
+    wide: @mutable [u16]
+) -> i64 {
+    let path: @[u8] = input as - |paths|::Path;
+    transition path.length < wide.length && path.length < 512 && |bytes|::ascii_only(path) {
+        false -> |utf8|::to_terminated_utf16(path, wide),
+        true -> {
+            widen(path, wide, 0);
+            wide[path.length] = 0;
+            (path.length + 1) as i64
+        }
+    }
+
+    machine widen(
+        path: @[u8],
+        wide: @mutable [u16],
+        offset: u64
+    )
+        requires offset <= path.length && path.length < wide.length && path.length < 512
+        terminates by path.length - offset {
+        transition offset + 4 <= path.length {
+            true -> {
+                wide[offset] = path[offset] as u16;
+                wide[offset + 1] = path[offset + 1] as u16;
+                wide[offset + 2] = path[offset + 2] as u16;
+                wide[offset + 3] = path[offset + 3] as u16;
+                widen(path, wide, offset + 4)
+            },
+            false -> {
+                transition offset < path.length {
+                    true -> {
+                        wide[offset] = path[offset] as u16;
+                        widen(path, wide, offset + 1)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+}
+
 machine windows_create_file_small(
-    raw_path: @[u8],
+    path: @[u8] in |paths|::Path,
     desired_access: u32,
     share_mode: u32,
     creation_disposition: u32,
@@ -86,12 +131,12 @@ machine windows_create_file_small(
 ) -> u64
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks? {
-    mutable wide: [u16; 2048];
-    let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
-    wide[2047] = 0;
+    mutable wide: [u16; 512];
+    let count: i64 = windows_encode_short_path(path, @mutable wide[..]);
+    wide[511] = 0;
     transition count > 0 {
         true ->
-            (windows_filesystem_native_normalize_handle(blocks? |win_io|::WindowsFilesystemIo::c_create_file::<2048>(
+            (windows_filesystem_native_normalize_handle(blocks? |win_io|::WindowsFilesystemIo::c_create_file::<512>(
                 @wide,
                 desired_access,
                 share_mode,

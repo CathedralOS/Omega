@@ -48,7 +48,6 @@ public const ERR_OVERFLOW: u8 = 7u8;
 public const ERR_UNKNOWN_KIND: u8 = 8u8;
 public const ERR_INVALID_SCHEMA: u8 = 9u8;
 
-public const MAX_ROWS: u64 = 16u64;
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
 
 public data BaselineCounts [copy] {
@@ -110,16 +109,6 @@ public data RowSliceBuilder [copy] {
     row_count: u64;
     owned_bytes: u64;
     sequence_elements: u64;
-}
-
-public data RowBuilder [copy] {
-    limits: RowLimits;
-    expected_count: u64;
-    acceptance_only: bool8;
-    row_count: u64;
-    owned_bytes: u64;
-    sequence_elements: u64;
-    rows: [ProjectedRow; 16];
 }
 
 public machine is_valid_row_kind(
@@ -204,19 +193,6 @@ public machine count_acceptance_rows(
     checked_add_u64(s7, count.terminal_permissions)
 }
 
-machine empty_row(
-) -> ProjectedRow {
-    ProjectedRow {
-        kind: 0u8,
-        schema: 0u16,
-        key_id: 0u64,
-        binary_bytes: 0u64,
-        text_bytes: 0u64,
-        initial: false,
-        audit: false
-    }
-}
-
 machine checked_mul_loop(
     left: u64,
     right: u64,
@@ -299,43 +275,6 @@ public machine row_slice_builder_init(
             }
         }
     }
-}
-
-public machine builder_init(
-    limits: RowLimits,
-    expected_count: u64,
-    acceptance_only: bool8,
-    out: @mutable RowBuilder
-) -> u8
-    ensures out.row_count <= MAX_ROWS {
-    let zero: ProjectedRow = empty_row();
-    out.rows = [
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero,
-        zero
-    ];
-    mutable sb: RowSliceBuilder;
-    let error: u8 = row_slice_builder_init(limits, expected_count, acceptance_only, MAX_ROWS, @mutable sb);
-    out.limits = sb.limits;
-    out.expected_count = sb.expected_count;
-    out.acceptance_only = sb.acceptance_only;
-    out.row_count = sb.row_count;
-    out.owned_bytes = sb.owned_bytes;
-    out.sequence_elements = sb.sequence_elements;
-    error
 }
 
 machine checked_add_bounded(
@@ -427,50 +366,6 @@ public machine row_slice_builder_push(
                 }
             }
     }
-}
-
-// 1:1 port of `Builder::push` budget charging and measure/emit agreement.
-public machine builder_push(
-    builder: @mutable RowBuilder,
-    kind: u8,
-    initial: bool8,
-    audit: bool8,
-    key_id: u64,
-    key_bytes: u64,
-    measured_binary: u64,
-    emitted_binary: u64,
-    measured_text: u64,
-    emitted_text: u64,
-    elements_used: u64
-) -> u8
-    requires builder.row_count <= MAX_ROWS
-    ensures builder.row_count <= MAX_ROWS {
-    mutable sb: RowSliceBuilder = RowSliceBuilder {
-        limits: builder.limits,
-        expected_count: builder.expected_count,
-        acceptance_only: builder.acceptance_only,
-        row_count: builder.row_count,
-        owned_bytes: builder.owned_bytes,
-        sequence_elements: builder.sequence_elements
-    };
-    let error: u8 = row_slice_builder_push(
-        @mutable sb,
-        @mutable builder.rows[..],
-        kind,
-        initial,
-        audit,
-        key_id,
-        key_bytes,
-        measured_binary,
-        emitted_binary,
-        measured_text,
-        emitted_text,
-        elements_used
-    );
-    builder.row_count = sb.row_count;
-    builder.owned_bytes = sb.owned_bytes;
-    builder.sequence_elements = sb.sequence_elements;
-    error
 }
 
 machine row_less(
@@ -661,22 +556,4 @@ public machine row_slice_builder_finish(
             }
         }
     }
-}
-
-// 1:1 port of `Builder::finish`: exact count check, strictly-sorted fast path,
-// in-place sort on out-of-order input, and duplicate `(kind, key)` refusal.
-public machine builder_finish(
-    builder: @mutable RowBuilder
-) -> u8
-    requires builder.row_count <= MAX_ROWS
-    ensures builder.row_count <= MAX_ROWS {
-    mutable sb: RowSliceBuilder = RowSliceBuilder {
-        limits: builder.limits,
-        expected_count: builder.expected_count,
-        acceptance_only: builder.acceptance_only,
-        row_count: builder.row_count,
-        owned_bytes: builder.owned_bytes,
-        sequence_elements: builder.sequence_elements
-    };
-    row_slice_builder_finish(@mutable sb, @mutable builder.rows[..])
 }

@@ -18,59 +18,59 @@ public const PACKAGE_CHANGE_VERSION: u16 = 3u16;
 public const ROW_CHANGE_VERSION: u16 = 2u16;
 public const SOURCE_REPLACEMENT_VERSION: u16 = 1u16;
 
+machine write_range(
+    text_pool: @[u8],
+    enc: @mutable |dde|::DomainDigestEncoder,
+    start: u64,
+    length: u64
+) -> bool8 {
+    transition start <= text_pool.length && length <= text_pool.length - start {
+        false -> false,
+        true -> {
+            |dde|::dde_bytes(enc, @text_pool[start..start + length]);
+            true
+        }
+    }
+}
+
 machine write_checked_context(
+    text_pool: @[u8],
     enc: @mutable |dde|::DomainDigestEncoder,
     context: @|mrg|::CheckedContextSummary
-) {
+) -> bool8 {
     |dde|::dde_bool(enc, context.present);
-    match context.present {
+    transition context.present {
+        false -> true,
         true -> {
             |dde|::dde_bool(enc, context.purpose != |mrg|::PURPOSE_PRODUCT);
-            let tlen: u64 = match context.target_len <= |mrg|::MAX_TARGET_LEN {
-                true -> context.target_len,
-                _ -> |mrg|::MAX_TARGET_LEN
-            };
-            |dde|::dde_bytes(enc, @context.target [0u64..tlen]);
-            |dde|::dde_bool(enc, context.has_build_profile);
-            match context.has_build_profile {
+            transition write_range(text_pool, enc, context.target_start, context.target_len) {
+                false -> false,
                 true -> {
-                    let blen: u64 = match context.build_profile_len <= |mrg|::MAX_TARGET_LEN {
-                        true -> context.build_profile_len,
-                        _ -> |mrg|::MAX_TARGET_LEN
-                    };
-                    |dde|::dde_bytes(enc, @context.build_profile[0u64..blen]);
-                },
-                _ -> {}
-            };
-        },
-        _ -> {}
-    };
+                    |dde|::dde_bool(enc, context.has_build_profile);
+                    transition context.has_build_profile {
+                        true -> write_range(text_pool, enc, context.build_profile_start, context.build_profile_len),
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine write_acceptance_row(
+    text_pool: @[u8],
     enc: @mutable |dde|::DomainDigestEncoder,
     row: @|mrg|::AcceptanceRowRecord
-) {
+) -> bool8 {
     |dde|::dde_byte(enc, row.kind_tag);
-    let kl: u64 = match row.key_len <= |mrg|::MAX_KEY_LEN {
-        true -> row.key_len,
-        _ -> |mrg|::MAX_KEY_LEN
-    };
-    let cbl: u64 = match row.canonical_bytes_len <= |mrg|::MAX_CANONICAL_LEN {
-        true -> row.canonical_bytes_len,
-        _ -> |mrg|::MAX_CANONICAL_LEN
-    };
-    let ctl: u64 = match row.canonical_text_len <= |mrg|::MAX_CANONICAL_LEN {
-        true -> row.canonical_text_len,
-        _ -> |mrg|::MAX_CANONICAL_LEN
-    };
-    |dde|::dde_bytes(enc, @row.key_bytes[0u64..kl]);
-    |dde|::dde_bytes(enc, @row.canonical_bytes[0u64..cbl]);
-    |dde|::dde_bytes(enc, @row.canonical_text[0u64..ctl]);
+    let key_ok: bool8 = write_range(text_pool, enc, row.key_start, row.key_len);
+    let bytes_ok: bool8 = write_range(text_pool, enc, row.canonical_bytes_start, row.canonical_bytes_len);
+    let text_ok: bool8 = write_range(text_pool, enc, row.canonical_text_start, row.canonical_text_len);
     |dde|::dde_bool(enc, row.initial_requires_decision);
     |dde|::dde_bool(enc, row.update_requires_decision);
     |dde|::dde_bool(enc, row.audit_recommended_when_present);
     |dde|::dde_bool(enc, row.audit_recommended_on_change);
+    key_ok && bytes_ok && text_ok
 }
 
 // Mirrors `fingerprints.rs::context`: initializes the comparison context hasher
@@ -127,21 +127,23 @@ public machine source_replacement_fingerprint(
 
 // Mirrors `fingerprints.rs::finish_package` row-change fingerprint loop.
 public machine stamp_row_change_fingerprints(
+    text_pool: @[u8],
     enc: @mutable |dde|::DomainDigestEncoder,
     package_fp: @[u8; 32],
     rows: @mutable [|mrg|::PolicyRowChangeRecord],
     count: u64
-)
+) -> bool8
     requires count <= rows.length {
-    stamp_loop(enc, package_fp, rows, count, 0u64)
+    stamp_loop(text_pool, enc, package_fp, rows, count, 0u64)
 
     machine stamp_loop(
+        text_pool: @[u8],
         enc: @mutable |dde|::DomainDigestEncoder,
         package_fp: @[u8; 32],
         rows: @mutable [|mrg|::PolicyRowChangeRecord],
         count: u64,
         index: u64
-    )
+    ) -> bool8
         requires count <= rows.length && index <= count
         terminates by count - index {
         transition index < count {
@@ -152,25 +154,30 @@ public machine stamp_row_change_fingerprints(
                 |dde|::dde_u16(enc, ROW_CHANGE_VERSION);
                 |dde|::dde_bytes(enc, @package_fp[..]);
                 let delta: |mrg|::PolicyRowChangeRecord = rows[index];
-                write_checked_context(enc, @delta.baseline_context);
-                write_checked_context(enc, @delta.candidate_context);
+                let old_context_ok: bool8 = write_checked_context(text_pool, enc, @delta.baseline_context);
+                let new_context_ok: bool8 = write_checked_context(text_pool, enc, @delta.candidate_context);
                 |dde|::dde_byte(enc, delta.change_kind);
                 |dde|::dde_bool(enc, delta.requires_decision);
                 |dde|::dde_bool(enc, delta.audit_recommended);
                 |dde|::dde_bool(enc, delta.has_baseline);
-                match delta.has_baseline {
-                    true -> write_acceptance_row(enc, @delta.baseline),
-                    _ -> {}
+                let baseline_ok: bool8 = match delta.has_baseline {
+                    true -> write_acceptance_row(text_pool, enc, @delta.baseline),
+                    false -> true
                 };
                 |dde|::dde_bool(enc, delta.has_candidate);
-                match delta.has_candidate {
-                    true -> write_acceptance_row(enc, @delta.candidate),
-                    _ -> {}
+                let candidate_ok: bool8 = match delta.has_candidate {
+                    true -> write_acceptance_row(text_pool, enc, @delta.candidate),
+                    false -> true
                 };
-                rows[index].fingerprint = |dde|::dde_finish(enc);
-                stamp_loop(enc, package_fp, rows, count, index + 1u64)
+                transition old_context_ok && new_context_ok && baseline_ok && candidate_ok {
+                    false -> false,
+                    true -> {
+                        rows[index].fingerprint = |dde|::dde_finish(enc);
+                        stamp_loop(text_pool, enc, package_fp, rows, count, index + 1u64)
+                    }
+                }
             },
-            _ -> {}
+            false -> true
         }
     }
 }
