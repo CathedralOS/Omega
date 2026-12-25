@@ -641,105 +641,61 @@ public data ValueInputSpec [copy] {
     projected_type: u64;
 }
 
+machine value_input_ok_out(
+    spec: ValueInputSpec,
+    multiplicity: u8,
+    shape: ValueShapeKey,
+    home_layout_kind: u8
+) -> StorageLoweringOut {
+    StorageLoweringOut {
+        err: SOL_OK,
+        emitted_op_id: 0u64,
+        result_place: spec.place,
+        selected_type: spec.projected_type,
+        multiplicity: multiplicity,
+        access: |usc|::ACCESS_OWNED,
+        through_reference: false,
+        has_case: false,
+        case_id: 0u64,
+        byte_offset: 0u64,
+        shape: shape,
+        home_layout_kind: home_layout_kind,
+        consumed_count: 0u64,
+        relocated_count: 0u64,
+        native_window_consumed: false
+    }
+}
+
 public machine resolve_value_input(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
     spec: ValueInputSpec
 ) -> StorageLoweringOut {
-    match counts.home_count <= homes.length && counts.view_count <= views.length {
-        false -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
-        true ->
-            match spec.access != |usc|::ACCESS_OWNED {
-                true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
+    match {
+        !(counts.home_count <= homes.length && counts.view_count <= views.length) -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
+        spec.access != |usc|::ACCESS_OWNED || !spec.projection_ok -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
+        _ -> {
+            let home_idx: u64 = find_home_slice_loop(homes, counts.home_count, spec.place, 0u64);
+            let empty_shape: ValueShapeKey = ValueShapeKey { valid: false, byte_size: 0u64, alignment: 0u64 };
+            match home_idx < counts.home_count {
+                true ->
+                    match homes[home_idx].access == |usc|::ACCESS_OWNED {
+                        false -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
+                        true -> value_input_ok_out(spec, homes[home_idx].multiplicity, homes[home_idx].shape, homes[home_idx].layout_kind)
+                    },
                 false -> {
-                    let home_idx: u64 = find_home_slice_loop(homes, counts.home_count, spec.place, 0u64);
-                    match home_idx < counts.home_count {
-                        true ->
-                            match homes[home_idx].access != |usc|::ACCESS_OWNED {
-                                true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
-                                false ->
-                                    match !spec.projection_ok {
-                                        true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
-                                        false ->
-                                            StorageLoweringOut {
-                                                err: SOL_OK,
-                                                emitted_op_id: 0u64,
-                                                result_place: spec.place,
-                                                selected_type: spec.projected_type,
-                                                multiplicity: homes[home_idx].multiplicity,
-                                                access: |usc|::ACCESS_OWNED,
-                                                through_reference: false,
-                                                has_case: false,
-                                                case_id: 0u64,
-                                                byte_offset: 0u64,
-                                                shape: homes[home_idx].shape,
-                                                home_layout_kind: homes[home_idx].layout_kind,
-                                                consumed_count: 0u64,
-                                                relocated_count: 0u64,
-                                                native_window_consumed: false
-                                            }
-                                    }
-                            },
-                        false -> {
-                            let view_idx: u64 = find_view_slice_loop(views, counts.view_count, spec.place, 0u64);
-                            match view_idx < counts.view_count {
-                                true ->
-                                    match !spec.projection_ok {
-                                        true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
-                                        false ->
-                                            StorageLoweringOut {
-                                                err: SOL_OK,
-                                                emitted_op_id: 0u64,
-                                                result_place: spec.place,
-                                                selected_type: spec.projected_type,
-                                                multiplicity: views[view_idx].multiplicity,
-                                                access: |usc|::ACCESS_OWNED,
-                                                through_reference: false,
-                                                has_case: false,
-                                                case_id: 0u64,
-                                                byte_offset: 0u64,
-                                                shape: ValueShapeKey { valid: false, byte_size: 0u64, alignment: 0u64 },
-                                                home_layout_kind: HOME_LAYOUT_NONE,
-                                                consumed_count: 0u64,
-                                                relocated_count: 0u64,
-                                                native_window_consumed: false
-                                            }
-                                    },
-                                false ->
-                                    match !spec.has_arrival_param {
-                                        true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
-                                        false -> {
-                                            let borrowed_bad: bool8 = spec.arrival_access != |usc|::ACCESS_OWNED && (!spec.path_empty || !spec.arrival_is_descriptor_join
-                                                || !spec.arrival_observation_matches);
-                                            match borrowed_bad || !spec.projection_ok {
-                                                true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
-                                                false ->
-                                                    StorageLoweringOut {
-                                                        err: SOL_OK,
-                                                        emitted_op_id: 0u64,
-                                                        result_place: spec.place,
-                                                        selected_type: spec.projected_type,
-                                                        multiplicity: spec.arrival_multiplicity,
-                                                        access: |usc|::ACCESS_OWNED,
-                                                        through_reference: false,
-                                                        has_case: false,
-                                                        case_id: 0u64,
-                                                        byte_offset: 0u64,
-                                                        shape: ValueShapeKey { valid: false, byte_size: 0u64, alignment: 0u64 },
-                                                        home_layout_kind: HOME_LAYOUT_NONE,
-                                                        consumed_count: 0u64,
-                                                        relocated_count: 0u64,
-                                                        native_window_consumed: false
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
+                    let view_idx: u64 = find_view_slice_loop(views, counts.view_count, spec.place, 0u64);
+                    let borrowed_bad: bool8 = spec.arrival_access != |usc|::ACCESS_OWNED && (!spec.path_empty || !spec.arrival_is_descriptor_join
+                        || !spec.arrival_observation_matches);
+                    match {
+                        view_idx < counts.view_count -> value_input_ok_out(spec, views[view_idx].multiplicity, empty_shape, HOME_LAYOUT_NONE),
+                        !spec.has_arrival_param || borrowed_bad -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
+                        _ -> value_input_ok_out(spec, spec.arrival_multiplicity, empty_shape, HOME_LAYOUT_NONE)
                     }
                 }
             }
+        }
     }
 }
 
@@ -1478,6 +1434,90 @@ machine flat_consumed_overlaps_loop(
     }
 }
 
+machine record_acc_err(
+    acc: RecordAcc,
+    err: u8
+) -> RecordAcc
+    ensures result.consumed_count == acc.consumed_count
+    ensures result.reloc_count == acc.reloc_count {
+    RecordAcc {
+        consumed_count: acc.consumed_count,
+        reloc_count: acc.reloc_count,
+        err: err
+    }
+}
+
+machine check_one_structural_flat_operand(
+    counts: @LiveStorageCounts,
+    homes: @[HomeRequirement],
+    views: @[LiveViewEntry],
+    op: RecordOperandSpec,
+    operand_path_segs: @[PathSegment],
+    consumed_scratch: @mutable [ConsumedPlace],
+    acc: RecordAcc
+) -> RecordAcc
+    requires acc.consumed_count <= consumed_scratch.length && acc.reloc_count < 18446744073709551615u64
+    ensures result.consumed_count <= consumed_scratch.length
+    ensures result.reloc_count <= acc.reloc_count + 1u64 {
+    let is_desc: bool8 = op.field_category == FIELD_CAT_BORROWED_DESCRIPTOR;
+    let is_atomic: bool8 = op.field_category == FIELD_CAT_ATOMIC_CELL;
+    let is_bounded_bytes: bool8 = op.field_category == FIELD_CAT_BOUNDED_OWNED_BYTES;
+    match {
+        is_desc && !op.descriptor_presentation_unchanged -> record_acc_err(acc, SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
+        !op.carrier_matches -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+        op.arg_path_offset <= operand_path_segs.length && op.arg_path_len <= operand_path_segs.length - op.arg_path_offset -> {
+            let vi: StorageLoweringOut = resolve_value_input(counts, homes, views, op.val_input);
+            let mult: u8 = vi.multiplicity;
+            let bad_basic: bool8 = vi.selected_type != op.expected_nested_type || (is_atomic && mult == |usc|::MULT_UNRESTRICTED) || op.arg_access != |usc|::ACCESS_OWNED
+                || (is_bounded_bytes && mult != |usc|::MULT_UNRESTRICTED);
+            match {
+                vi.err != SOL_OK -> record_acc_err(acc, vi.err),
+                bad_basic -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                _ -> {
+                    let overlap: u8 = match mult != |usc|::MULT_UNRESTRICTED {
+                        true ->
+                            flat_consumed_overlaps_loop(
+                                consumed_scratch,
+                                acc.consumed_count,
+                                operand_path_segs,
+                                op.arg_place,
+                                @operand_path_segs[op.arg_path_offset..op.arg_path_offset + op.arg_path_len],
+                                0u64
+                            ),
+                        false -> REF_SCAN_NONE
+                    };
+                    let next_reloc: u64 = match op.reference_bearing && !is_desc {
+                        true -> acc.reloc_count + 1u64,
+                        false -> acc.reloc_count
+                    };
+                    match {
+                        overlap != REF_SCAN_NONE -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        mult == |usc|::MULT_UNRESTRICTED -> RecordAcc {
+                                consumed_count: acc.consumed_count,
+                                reloc_count: next_reloc,
+                                err: SOL_OK
+                            },
+                        acc.consumed_count < consumed_scratch.length -> {
+                            consumed_scratch[acc.consumed_count] = ConsumedPlace {
+                                place: op.arg_place,
+                                path_offset: op.arg_path_offset,
+                                path_len: op.arg_path_len
+                            };
+                            RecordAcc {
+                                consumed_count: acc.consumed_count + 1u64,
+                                reloc_count: next_reloc,
+                                err: SOL_OK
+                            }
+                        },
+                        _ -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
+                    }
+                }
+            }
+        },
+        _ -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
+    }
+}
+
 machine check_flat_operands_loop(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
@@ -1495,166 +1535,21 @@ machine check_flat_operands_loop(
         false -> acc,
         true -> {
             let op: RecordOperandSpec = operands[idx];
-            match !op.field_id_matches || op.field_is_erased {
-                true -> RecordAcc {
-                        consumed_count: acc.consumed_count,
-                        reloc_count: acc.reloc_count,
-                        err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
+            let scalar_ok: bool8 = (op.field_scalar_kind == op.source_scalar_kind || (op.field_scalar_kind == SCALAR_CALLABLE && op.source_scalar_kind == SCALAR_CALLABLE))
+                && op.field_requires_evidence == op.has_range_obligation;
+            let next_acc: RecordAcc = match {
+                !op.field_id_matches || op.field_is_erased -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                op.kind == OPVAL_UNINITIALIZED -> acc,
+                op.kind == OPVAL_SCALAR || op.kind == OPVAL_PENDING_SCALAR ->
+                    match scalar_ok {
+                        true -> acc,
+                        false -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
                     },
-                false ->
-                    match op.kind == OPVAL_UNINITIALIZED {
-                        true -> check_flat_operands_loop(counts, homes, views, operands, operand_path_segs, consumed_scratch, acc, idx + 1u64),
-                        false ->
-                            match op.kind == OPVAL_SCALAR || op.kind == OPVAL_PENDING_SCALAR {
-                                true -> {
-                                    let sm: bool8 = op.field_scalar_kind == op.source_scalar_kind || (op.field_scalar_kind == SCALAR_CALLABLE
-                                        && op.source_scalar_kind == SCALAR_CALLABLE);
-                                    match !sm || op.field_requires_evidence != op.has_range_obligation {
-                                        true ->
-                                            RecordAcc {
-                                                consumed_count: acc.consumed_count,
-                                                reloc_count: acc.reloc_count,
-                                                err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                            },
-                                        false -> check_flat_operands_loop(counts, homes, views, operands, operand_path_segs, consumed_scratch, acc, idx + 1u64)
-                                    }
-                                },
-                                false -> {
-                                    let is_desc: bool8 = op.field_category == FIELD_CAT_BORROWED_DESCRIPTOR;
-                                    let is_atomic: bool8 = op.field_category == FIELD_CAT_ATOMIC_CELL;
-                                    let is_bounded_bytes: bool8 = op.field_category == FIELD_CAT_BOUNDED_OWNED_BYTES;
-                                    match is_desc && !op.descriptor_presentation_unchanged {
-                                        true ->
-                                            RecordAcc {
-                                                consumed_count: acc.consumed_count,
-                                                reloc_count: acc.reloc_count,
-                                                err: SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT
-                                            },
-                                        false ->
-                                            match !op.carrier_matches {
-                                                true ->
-                                                    RecordAcc {
-                                                        consumed_count: acc.consumed_count,
-                                                        reloc_count: acc.reloc_count,
-                                                        err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                                    },
-                                                false ->
-                                                    match op.arg_path_offset <= operand_path_segs.length && op.arg_path_len <= operand_path_segs.length - op.arg_path_offset {
-                                                        false ->
-                                                            RecordAcc {
-                                                                consumed_count: acc.consumed_count,
-                                                                reloc_count: acc.reloc_count,
-                                                                err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                                            },
-                                                        true -> {
-                                                            let vi: StorageLoweringOut = resolve_value_input(counts, homes, views, op.val_input);
-                                                            match vi.err != SOL_OK {
-                                                                true ->
-                                                                    RecordAcc {
-                                                                        consumed_count: acc.consumed_count,
-                                                                        reloc_count: acc.reloc_count,
-                                                                        err: vi.err
-                                                                    },
-                                                                false -> {
-                                                                    let mult: u8 = vi.multiplicity;
-                                                                    let bad_basic: bool8 = vi.selected_type != op.expected_nested_type || (is_atomic
-                                                                        && mult == |usc|::MULT_UNRESTRICTED) || op.arg_access != |usc|::ACCESS_OWNED
-                                                                        || (is_bounded_bytes && mult != |usc|::MULT_UNRESTRICTED);
-                                                                    match bad_basic {
-                                                                        true ->
-                                                                            RecordAcc {
-                                                                                consumed_count: acc.consumed_count,
-                                                                                reloc_count: acc.reloc_count,
-                                                                                err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                                                            },
-                                                                        false -> {
-                                                                            let overlap: u8 = match mult != |usc|::MULT_UNRESTRICTED {
-                                                                                true ->
-                                                                                    flat_consumed_overlaps_loop(
-                                                                                        consumed_scratch,
-                                                                                        acc.consumed_count,
-                                                                                        operand_path_segs,
-                                                                                        op.arg_place,
-                                                                                        @operand_path_segs[op.arg_path_offset..op.arg_path_offset + op.arg_path_len],
-                                                                                        0u64
-                                                                                    ),
-                                                                                false -> REF_SCAN_NONE
-                                                                            };
-                                                                            match overlap != REF_SCAN_NONE {
-                                                                                true ->
-                                                                                    RecordAcc {
-                                                                                        consumed_count: acc.consumed_count,
-                                                                                        reloc_count: acc.reloc_count,
-                                                                                        err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                                                                    },
-                                                                                false -> {
-                                                                                    let next_reloc: u64 = match op.reference_bearing && !is_desc {
-                                                                                        true -> acc.reloc_count + 1u64,
-                                                                                        false -> acc.reloc_count
-                                                                                    };
-                                                                                    match mult != |usc|::MULT_UNRESTRICTED {
-                                                                                        true ->
-                                                                                            match acc.consumed_count < consumed_scratch.length {
-                                                                                                false ->
-                                                                                                    RecordAcc {
-                                                                                                        consumed_count: acc.consumed_count,
-                                                                                                        reloc_count: acc.reloc_count,
-                                                                                                        err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW
-                                                                                                    },
-                                                                                                true -> {
-                                                                                                    consumed_scratch[acc.consumed_count] = ConsumedPlace {
-                                                                                                        place: op.arg_place,
-                                                                                                        path_offset: op.arg_path_offset,
-                                                                                                        path_len: op.arg_path_len
-                                                                                                    };
-                                                                                                    let next_acc: RecordAcc = RecordAcc {
-                                                                                                        consumed_count: acc.consumed_count + 1u64,
-                                                                                                        reloc_count: next_reloc,
-                                                                                                        err: SOL_OK
-                                                                                                    };
-                                                                                                    check_flat_operands_loop(
-                                                                                                        counts,
-                                                                                                        homes,
-                                                                                                        views,
-                                                                                                        operands,
-                                                                                                        operand_path_segs,
-                                                                                                        consumed_scratch,
-                                                                                                        next_acc,
-                                                                                                        idx + 1u64
-                                                                                                    )
-                                                                                                }
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let next_acc: RecordAcc = RecordAcc {
-                                                                                                consumed_count: acc.consumed_count,
-                                                                                                reloc_count: next_reloc,
-                                                                                                err: SOL_OK
-                                                                                            };
-                                                                                            check_flat_operands_loop(
-                                                                                                counts,
-                                                                                                homes,
-                                                                                                views,
-                                                                                                operands,
-                                                                                                operand_path_segs,
-                                                                                                consumed_scratch,
-                                                                                                next_acc,
-                                                                                                idx + 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
+                _ -> check_one_structural_flat_operand(counts, homes, views, op, operand_path_segs, consumed_scratch, acc)
+            };
+            transition next_acc.err != SOL_OK {
+                true -> next_acc,
+                false -> check_flat_operands_loop(counts, homes, views, operands, operand_path_segs, consumed_scratch, next_acc, idx + 1u64)
             }
         }
     }
@@ -1681,6 +1576,66 @@ machine remove_flat_consumed_homes_loop(
     }
 }
 
+machine establish_shape_matches(
+    header: @EstablishStructuralHeader
+) -> bool8 {
+    match {
+        header.est_kind == EST_RECORD -> header.shape_kind == SHAPE_RECORD && !header.has_result_case,
+        header.est_kind == EST_CASE -> is_sum_or_mixed_shape(header.shape_kind) && header.has_result_case && header.case_found,
+        header.est_kind == EST_ARRAY ->
+            (header.shape_kind == SHAPE_FIXED_ARRAY && !header.has_result_case && header.array_element_count == header.fixed_array_len) || (header.shape_kind == SHAPE_ELEMENT_VIEW
+                && !header.has_result_case && header.elem_view_is_owned && header.array_element_count <= header.elem_view_capacity),
+        _ -> false
+    }
+}
+
+machine commit_establish_structural(
+    counts: @mutable LiveStorageCounts,
+    homes: @mutable [HomeRequirement],
+    header: @EstablishStructuralHeader,
+    hl: HomeLayoutOut,
+    consumed_scratch: @[ConsumedPlace],
+    acc: RecordAcc
+) -> StorageLoweringOut
+    requires counts.home_count < homes.length && acc.consumed_count <= consumed_scratch.length {
+    remove_flat_consumed_homes_loop(homes, counts.home_count, consumed_scratch, acc.consumed_count, 0u64);
+    let req: HomeRequirement = HomeRequirement {
+        active: true,
+        place: header.result_place,
+        origin_kind: HOME_ORIGIN_OP_RESULT,
+        origin_id: header.op_id,
+        structural_type: header.result_type,
+        access: |usc|::ACCESS_OWNED,
+        multiplicity: header.result_multiplicity,
+        has_claims: header.result_has_claims,
+        quals_empty: header.result_quals_empty,
+        proj_quals_empty: header.result_proj_quals_empty,
+        layout_kind: hl.layout_kind,
+        shape: hl.shape
+    };
+    match !insert_home_into(counts, homes, req) {
+        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+        false ->
+            StorageLoweringOut {
+                err: SOL_OK,
+                emitted_op_id: header.op_id,
+                result_place: header.result_place,
+                selected_type: header.result_type,
+                multiplicity: header.result_multiplicity,
+                access: |usc|::ACCESS_OWNED,
+                through_reference: false,
+                has_case: header.has_result_case,
+                case_id: 0u64,
+                byte_offset: 0u64,
+                shape: hl.shape,
+                home_layout_kind: hl.layout_kind,
+                consumed_count: acc.consumed_count,
+                relocated_count: acc.reloc_count,
+                native_window_consumed: false
+            }
+    }
+}
+
 public machine lower_establish_structural(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
@@ -1695,88 +1650,27 @@ public machine lower_establish_structural(
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
             let hl: HomeLayoutOut = compute_value_home_layout(header.layout_spec);
-            match hl.err != SOL_OK {
-                true -> err_out(hl.err),
-                false -> {
-                    let shape_ok: bool8 = match header.est_kind == EST_RECORD {
-                        true -> header.shape_kind == SHAPE_RECORD && !header.has_result_case,
-                        false ->
-                            match header.est_kind == EST_CASE {
-                                true -> is_sum_or_mixed_shape(header.shape_kind) && header.has_result_case && header.case_found,
-                                false ->
-                                    match header.est_kind == EST_ARRAY {
-                                        true ->
-                                            (header.shape_kind == SHAPE_FIXED_ARRAY && !header.has_result_case && header.array_element_count == header.fixed_array_len)
-                                                || (header.shape_kind == SHAPE_ELEMENT_VIEW && !header.has_result_case && header.elem_view_is_owned
-                                                && header.array_element_count <= header.elem_view_capacity),
-                                        false -> false
-                                    }
-                            }
-                    };
-                    let existing_home: u64 = find_home_slice_loop(homes, counts.home_count, header.result_place, 0u64);
-                    match !shape_ok || header.declared_field_count != header.provided_field_count || existing_home < counts.home_count {
-                        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                        false -> {
-                            let acc: RecordAcc = check_flat_operands_loop(
-                                counts,
-                                homes,
-                                views,
-                                operands,
-                                operand_path_segs,
-                                consumed_scratch,
-                                RecordAcc { consumed_count: 0u64, reloc_count: 0u64, err: SOL_OK },
-                                0u64
-                            );
-                            match acc.err != SOL_OK {
-                                true -> err_out(acc.err),
-                                false ->
-                                    match has_any_flat_ref_for_carrier_loop(refs, counts.ref_count, header.result_place, 0u64) {
-                                        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                        false ->
-                                            match counts.home_count < homes.length {
-                                                false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                                true -> {
-                                                    remove_flat_consumed_homes_loop(homes, counts.home_count, consumed_scratch, acc.consumed_count, 0u64);
-                                                    let req: HomeRequirement = HomeRequirement {
-                                                        active: true,
-                                                        place: header.result_place,
-                                                        origin_kind: HOME_ORIGIN_OP_RESULT,
-                                                        origin_id: header.op_id,
-                                                        structural_type: header.result_type,
-                                                        access: |usc|::ACCESS_OWNED,
-                                                        multiplicity: header.result_multiplicity,
-                                                        has_claims: header.result_has_claims,
-                                                        quals_empty: header.result_quals_empty,
-                                                        proj_quals_empty: header.result_proj_quals_empty,
-                                                        layout_kind: hl.layout_kind,
-                                                        shape: hl.shape
-                                                    };
-                                                    match !insert_home_into(counts, homes, req) {
-                                                        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                                        false ->
-                                                            StorageLoweringOut {
-                                                                err: SOL_OK,
-                                                                emitted_op_id: header.op_id,
-                                                                result_place: header.result_place,
-                                                                selected_type: header.result_type,
-                                                                multiplicity: header.result_multiplicity,
-                                                                access: |usc|::ACCESS_OWNED,
-                                                                through_reference: false,
-                                                                has_case: header.has_result_case,
-                                                                case_id: 0u64,
-                                                                byte_offset: 0u64,
-                                                                shape: hl.shape,
-                                                                home_layout_kind: hl.layout_kind,
-                                                                consumed_count: acc.consumed_count,
-                                                                relocated_count: acc.reloc_count,
-                                                                native_window_consumed: false
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
+            let existing_home: u64 = find_home_slice_loop(homes, counts.home_count, header.result_place, 0u64);
+            match {
+                hl.err != SOL_OK -> err_out(hl.err),
+                !establish_shape_matches(header) || header.declared_field_count != header.provided_field_count || existing_home < counts.home_count ->
+                    err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                _ -> {
+                    let acc: RecordAcc = check_flat_operands_loop(
+                        counts,
+                        homes,
+                        views,
+                        operands,
+                        operand_path_segs,
+                        consumed_scratch,
+                        RecordAcc { consumed_count: 0u64, reloc_count: 0u64, err: SOL_OK },
+                        0u64
+                    );
+                    match {
+                        acc.err != SOL_OK -> err_out(acc.err),
+                        has_any_flat_ref_for_carrier_loop(refs, counts.ref_count, header.result_place, 0u64) -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        counts.home_count < homes.length -> commit_establish_structural(counts, homes, header, hl, @consumed_scratch[..], acc),
+                        _ -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
                     }
                 }
             }
@@ -2039,6 +1933,64 @@ public data StoreStructuralFieldHeader [copy] {
     is_native_window: bool8;
 }
 
+machine store_structural_ok_out(
+    header: @StoreStructuralFieldHeader,
+    result_place: u64,
+    vi: StorageLoweringOut,
+    required_access: u8,
+    has_ref: bool8,
+    native_window_consumed: bool8
+) -> StorageLoweringOut {
+    StorageLoweringOut {
+        err: SOL_OK,
+        emitted_op_id: header.op_id,
+        result_place: result_place,
+        selected_type: vi.selected_type,
+        multiplicity: vi.multiplicity,
+        access: required_access,
+        through_reference: has_ref,
+        has_case: false,
+        case_id: 0u64,
+        byte_offset: header.byte_offset,
+        shape: header.field_shape,
+        home_layout_kind: HOME_LAYOUT_NONE,
+        consumed_count: 0u64,
+        relocated_count: 0u64,
+        native_window_consumed: native_window_consumed
+    }
+}
+
+machine finish_non_native_structural_store(
+    counts: @LiveStorageCounts,
+    refs: @mutable [LiveRefEntry],
+    path_segs: @[PathSegment],
+    header: @StoreStructuralFieldHeader,
+    vi: StorageLoweringOut,
+    required_access: u8,
+    has_ref: bool8,
+    custody_path: @[PathSegment]
+) -> StorageLoweringOut
+    requires counts.ref_count <= refs.length && counts.path_seg_count <= path_segs.length {
+    let target_storage: u64 = match header.field_contains_reference {
+        true -> header.storage_place,
+        false -> header.destination.place
+    };
+    let disc_ok: bool8 = match header.disposition == DISP_REPLACE_DISCARDABLE {
+        true -> discard_flat_refs_under_loop(refs, counts.ref_count, path_segs, counts.path_seg_count, target_storage, custody_path, 0u64),
+        false -> true
+    };
+    match !disc_ok {
+        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+        false -> {
+            let remain: u8 = has_non_referent_flat_ref_under_loop(refs, counts.ref_count, path_segs, counts.path_seg_count, target_storage, custody_path, 0u64);
+            match remain != REF_SCAN_NONE {
+                true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                false -> store_structural_ok_out(header, target_storage, vi, required_access, has_ref, false)
+            }
+        }
+    }
+}
+
 public machine lower_store_structural_field(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
@@ -2071,100 +2023,24 @@ public machine lower_store_structural_field(
                 origins,
                 header.disposition
             );
-            match ref_bad || !root_ok || !loan_ok || header.value_access != |usc|::ACCESS_OWNED || !header.value_path_empty || !header.field_path_ok
-                    || !header.indices_ok {
+            let pre_bad: bool8 = ref_bad || !root_ok || !loan_ok || header.value_access != |usc|::ACCESS_OWNED || !header.value_path_empty || !header.field_path_ok
+                || !header.indices_ok;
+            match pre_bad {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> {
                     let vi: StorageLoweringOut = resolve_value_input(counts, homes, views, header.val_input);
-                    match vi.err != SOL_OK {
-                        true -> err_out(vi.err),
-                        false -> {
-                            let expected_value_type: u64 = match header.has_opened_value_type {
-                                true -> header.opened_value_type,
-                                false -> header.field_type
-                            };
-                            let seal_bad: bool8 = header.has_opened_value_type && !header.opened_field_seal_ok;
-                            match seal_bad || vi.selected_type != expected_value_type || !shape_eq(header.value_home_shape, header.field_shape) {
-                                true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                false -> {
-                                    let native_win: bool8 = header.field_contains_reference && header.is_native_window;
-                                    match native_win {
-                                        true ->
-                                            StorageLoweringOut {
-                                                err: SOL_OK,
-                                                emitted_op_id: header.op_id,
-                                                result_place: header.destination.place,
-                                                selected_type: vi.selected_type,
-                                                multiplicity: vi.multiplicity,
-                                                access: required_access,
-                                                through_reference: has_ref,
-                                                has_case: false,
-                                                case_id: 0u64,
-                                                byte_offset: header.byte_offset,
-                                                shape: header.field_shape,
-                                                home_layout_kind: HOME_LAYOUT_NONE,
-                                                consumed_count: 0u64,
-                                                relocated_count: 0u64,
-                                                native_window_consumed: true
-                                            },
-                                        false -> {
-                                            let target_storage: u64 = match header.field_contains_reference {
-                                                true -> header.storage_place,
-                                                false -> header.destination.place
-                                            };
-                                            let disc_ok: bool8 = match header.disposition == DISP_REPLACE_DISCARDABLE {
-                                                true ->
-                                                    discard_flat_refs_under_loop(
-                                                        refs,
-                                                        counts.ref_count,
-                                                        path_segs,
-                                                        counts.path_seg_count,
-                                                        target_storage,
-                                                        custody_path,
-                                                        0u64
-                                                    ),
-                                                false -> true
-                                            };
-                                            match !disc_ok {
-                                                true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                                false -> {
-                                                    let remain: u8 = has_non_referent_flat_ref_under_loop(
-                                                        refs,
-                                                        counts.ref_count,
-                                                        path_segs,
-                                                        counts.path_seg_count,
-                                                        target_storage,
-                                                        custody_path,
-                                                        0u64
-                                                    );
-                                                    match remain != REF_SCAN_NONE {
-                                                        true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                                                        false ->
-                                                            StorageLoweringOut {
-                                                                err: SOL_OK,
-                                                                emitted_op_id: header.op_id,
-                                                                result_place: target_storage,
-                                                                selected_type: vi.selected_type,
-                                                                multiplicity: vi.multiplicity,
-                                                                access: required_access,
-                                                                through_reference: has_ref,
-                                                                has_case: false,
-                                                                case_id: 0u64,
-                                                                byte_offset: header.byte_offset,
-                                                                shape: header.field_shape,
-                                                                home_layout_kind: HOME_LAYOUT_NONE,
-                                                                consumed_count: 0u64,
-                                                                relocated_count: 0u64,
-                                                                native_window_consumed: false
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let expected_value_type: u64 = match header.has_opened_value_type {
+                        true -> header.opened_value_type,
+                        false -> header.field_type
+                    };
+                    let seal_bad: bool8 = header.has_opened_value_type && !header.opened_field_seal_ok;
+                    match {
+                        vi.err != SOL_OK -> err_out(vi.err),
+                        seal_bad || vi.selected_type != expected_value_type || !shape_eq(header.value_home_shape, header.field_shape) ->
+                            err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        header.field_contains_reference && header.is_native_window ->
+                            store_structural_ok_out(header, header.destination.place, vi, required_access, has_ref, true),
+                        _ -> finish_non_native_structural_store(counts, refs, path_segs, header, vi, required_access, has_ref, custody_path)
                     }
                 }
             }

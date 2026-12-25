@@ -193,7 +193,6 @@
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/wide_integer_storage_and_abi/wide_integer_storage_and_abi.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/local_vector_and_fragment_compatibility.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/place_aliasing.omg
-104 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/place_aliasing_analysis.omg
 104 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/records_arrays_and_runs/records_and_arrays_lowering.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/references_and_descriptors/references_and_descriptors_lowering.omg
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalar_array_and_value_transport/scalar_array_lowering.omg
@@ -238,7 +237,6 @@
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/observations_and_references/lowering/reference_establishment_and_transfers.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/structural_layout/reference_and_primitive_projections.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/structural_layout/scalar_and_atomic_fields.omg
-104 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/unit_stores_and_case/storage_operations_lowering.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/unit_stores_and_case/unit_stores_and_case.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/target_lowering_pipeline_orchestration.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/algebra_values.omg
