@@ -1874,12 +1874,28 @@ machine run_hardened_git_source_audit(
                 },
                 |db|::CreateOutcome::Ok { buffer as out_owned } -> {
                     mutable out_buf: |db|::DynamicBuffer<u8> = move out_owned;
-                    let code: i32 = match has_rev {
-                        true -> blocks? run_hardened_git_with_stdout(locator, @git_args_rev[..], @git_env[..], |db|::as_mut_slice::<u8>(@mutable out_buf)),
-                        false -> blocks? run_hardened_git_with_stdout(locator, @git_args_plain[..], @git_env[..], |db|::as_mut_slice::<u8>(@mutable out_buf))
-                    };
-                    |db|::release::<u8>(move out_buf);
-                    code
+                    transition has_rev {
+                        true -> {
+                            let code: i32 = blocks? run_hardened_git_with_stdout(
+                                locator,
+                                @git_args_rev[..],
+                                @git_env[..],
+                                |db|::as_mut_slice::<u8>(@mutable out_buf)
+                            );
+                            |db|::release::<u8>(move out_buf);
+                            code
+                        },
+                        false -> {
+                            let code: i32 = blocks? run_hardened_git_with_stdout(
+                                locator,
+                                @git_args_plain[..],
+                                @git_env[..],
+                                |db|::as_mut_slice::<u8>(@mutable out_buf)
+                            );
+                            |db|::release::<u8>(move out_buf);
+                            code
+                        }
+                    }
                 }
             }
         }
