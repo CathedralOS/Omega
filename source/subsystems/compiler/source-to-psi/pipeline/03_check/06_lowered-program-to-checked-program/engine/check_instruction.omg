@@ -4557,6 +4557,7 @@ machine successor_fits(
     facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
     machine_idx: u32,
+    block_idx: u32,
     inst: |lpir|::LoweredInst,
     branches: @[|branch_bounds|::Branch],
     dominators: @|check_workspace|::Dominators
@@ -4611,7 +4612,7 @@ machine successor_fits(
                 base,
                 branches,
                 dominators
-            ))
+            ) || field_strict_upper_guard(program, facts, machine_idx, block_idx, base))
         }
     }
 }
@@ -4736,7 +4737,7 @@ machine check_instruction(
         },
         op == |lpir|::OP_CONST_FLOAT -> {
             let valid_f32: bool8 = inst.arg_a == 0u32 && inst.type_id == |lowered_types|::TYPE_F32 && inst.imm_u64 <= 4294967295u64;
-            let valid_f64: bool8 = inst.arg_a == 1u32 && inst.type_id == |lowered_types|::TYPE_F64;
+            let valid_f64: bool8 = inst.arg_a == 1u32 && (inst.type_id == |lowered_types|::TYPE_F64 || inst.type_id == |lowered_types|::TYPE_UNTYPED_FLOAT);
             match inst.arg_b == 0u32 && (valid_f32 || valid_f64) {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id as u32),
                 true -> {
@@ -4935,12 +4936,21 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                false ->
-                                    |cverdict|::set_value_range(
-                                        verdict,
-                                        inst_id,
-                                        |result_checks|::apply_nonzero_result_lower_bound(program, machine_idx, inst.arg_a, fact, verdict)
-                                    )
+                                false -> {
+                                    let base_local_iv: |cverdict|::Interval = |result_checks|::apply_nonzero_result_lower_bound(
+                                        program,
+                                        machine_idx,
+                                        inst.arg_a,
+                                        fact,
+                                        verdict
+                                    );
+                                    let tightened_local: |cverdict|::Interval = match program.locals[local_slot].is_param && !program.locals[local_slot].is_mutable
+                                            && carrier.known {
+                                        true -> tighten_param_from_record_field_guard(program, facts, machine_idx, inst.arg_a, carrier, base_local_iv),
+                                        false -> base_local_iv
+                                    };
+                                    |cverdict|::set_value_range(verdict, inst_id, tightened_local);
+                                }
                             };
                         }
                     };
@@ -5096,16 +5106,8 @@ machine check_instruction(
                 float_op && inst.imm_u64 != 0u64 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
                 float_op -> {
-                    let lhs_ok: bool8 = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
-                        @facts.pool,
-                        inst.type_id as u32,
-                        program.insts[(inst.arg_a - 1u32) as u64].type_id as u32
-                    );
-                    let rhs_ok: bool8 = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
-                        @facts.pool,
-                        inst.type_id as u32,
-                        program.insts[(inst.arg_b - 1u32) as u64].type_id as u32
-                    );
+                    let lhs_ok: bool8 = float_operand_compatible(program, facts, inst.type_id as u32, inst.arg_a);
+                    let rhs_ok: bool8 = float_operand_compatible(program, facts, inst.type_id as u32, inst.arg_b);
                     match lhs_ok && rhs_ok {
                         true -> {},
                         false ->
@@ -5209,16 +5211,8 @@ machine check_instruction(
                 float_op && inst.imm_u64 != 0u64 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
                 float_op -> {
-                    let lhs_ok: bool8 = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
-                        @facts.pool,
-                        inst.type_id as u32,
-                        program.insts[(inst.arg_a - 1u32) as u64].type_id as u32
-                    );
-                    let rhs_ok: bool8 = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
-                        @facts.pool,
-                        inst.type_id as u32,
-                        program.insts[(inst.arg_b - 1u32) as u64].type_id as u32
-                    );
+                    let lhs_ok: bool8 = float_operand_compatible(program, facts, inst.type_id as u32, inst.arg_a);
+                    let rhs_ok: bool8 = float_operand_compatible(program, facts, inst.type_id as u32, inst.arg_b);
                     match lhs_ok && rhs_ok {
                         true -> {},
                         false ->
@@ -5237,6 +5231,7 @@ machine check_instruction(
                         facts,
                         verdict,
                         machine_idx,
+                        block_idx,
                         inst,
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot]
@@ -5306,6 +5301,16 @@ machine check_instruction(
                                             program,
                                             facts,
                                             verdict,
+                                            inst.arg_a,
+                                            inst.arg_b,
+                                            @workspace.branches[..],
+                                            @workspace.dominators[block_local_slot]
+                                        ) || strict_lt_plus_one_le(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            machine_idx,
+                                            inst.type_id as u32,
                                             inst.arg_a,
                                             inst.arg_b,
                                             @workspace.branches[..],
@@ -6046,7 +6051,7 @@ machine check_instruction(
                     let right_inst: |lpir|::LoweredInst = program.insts[(inst.arg_b - 1u32) as u64];
                     let is_float_cmp: bool8 = |scalar_facts|::is_float_type(left_inst.type_id as u32) || |scalar_facts|::is_float_type(right_inst.type_id as u32);
                     match {
-                        is_float_cmp && (op == |lpir|::OP_LOG_AND || op == |lpir|::OP_LOG_OR || !|lowered_types|::types_compatible(@facts.pool, left_inst.type_id as u32, right_inst.type_id as u32)) ->
+                        is_float_cmp && (op == |lpir|::OP_LOG_AND || op == |lpir|::OP_LOG_OR || !float_cmp_operands_compatible(program, facts, inst.arg_a, inst.arg_b)) ->
                             |cverdict|::record_refusal(
                                 verdict,
                                 |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
@@ -6079,7 +6084,7 @@ machine check_instruction(
                     match (op == |lpir|::OP_CAST) {
                         true -> {
                             match {
-                                inst.arg_b != 0 && !|domain_checks|::establishes_domain(program, block_idx, inst_id, inst, verdict) ->
+                                inst.arg_b != 0 && !|domain_checks|::establishes_domain(program, facts, workspace, block_idx, block_local_slot, inst_id, inst, verdict) && !(inst.imm_u64 == 0u64 && |instruction_shapes|::byte_field_qualification_for_domain(program, facts, workspace, verdict, block_idx, block_local_slot, inst, inst_slot, inst.arg_b as u64)) ->
                                     |cverdict|::record_refusal(
                                         verdict,
                                         |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
@@ -6089,8 +6094,16 @@ machine check_instruction(
                                         inst.arg_b
                                     ),
                                 inst.imm_u64 == 0 -> {
-                                    match branch_proves_field_cast_fits(program, facts, inst, inst_slot, block_local_slot, workspace, verdict)
-                                            || sub_or_field_guard_proves_cast_fits(
+                                    let use_direct_cast: bool8 = direct_integer_cast_fits(program, facts, inst, verdict);
+                                    match !use_direct_cast && (branch_proves_field_cast_fits(
+                                            program,
+                                            facts,
+                                            inst,
+                                            inst_slot,
+                                            block_local_slot,
+                                            workspace,
+                                            verdict
+                                        ) || sub_or_field_guard_proves_cast_fits(
                                             program,
                                             facts,
                                             machine_idx,
@@ -6099,7 +6112,7 @@ machine check_instruction(
                                             block_local_slot,
                                             workspace,
                                             verdict
-                                        ) || signed_transitivity_cast_fits(program, facts, inst, inst_slot, block_local_slot, workspace, verdict) {
+                                        ) || signed_transitivity_cast_fits(program, facts, inst, inst_slot, block_local_slot, workspace, verdict)) {
                                         true -> {},
                                         false ->
                                             |domain_checks|::check_integer_cast(
@@ -10876,11 +10889,11 @@ machine signed_transitivity_cast_fits(
             transition bounded {
                 false -> false,
                 true -> {
-                    |cverdict|::set_value_range(
-                        verdict,
-                        (inst_slot + 1u64) as u32,
-                        |cverdict|::Interval { known: true, minimum: 0i128, maximum: target_iv.maximum }
-                    );
+                    let out_iv: |cverdict|::Interval = match eff_bias == 0i128 && src_iv.known && src_iv.minimum >= 0i128 && src_iv.maximum <= target_iv.maximum {
+                        true -> src_iv,
+                        false -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: target_iv.maximum }
+                    };
+                    |cverdict|::set_value_range(verdict, (inst_slot + 1u64) as u32, out_iv);
                     verdict.exact_arithmetic_proved[inst_slot] = true;
                     |check_workspace|::record_discharged_obligation(verdict);
                     true
@@ -11449,6 +11462,259 @@ machine signed_transitivity_cast_fits(
                 transition direct || unpacked {
                     true -> true,
                     false -> scan_upper_rel(program, facts, verdict, source, src_carrier, target_max, branches, dominators, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Defer to `|domain_checks|::check_integer_cast` whenever the cast is already
+// exact/widening or its recorded source interval fits the target carrier, so
+// fallback cast provers never drop `KnownBits` or widen exact value ranges.
+machine direct_integer_cast_fits(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    inst: |lpir|::LoweredInst,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let src_id: u64 = inst.arg_a as u64;
+    transition inst.imm_u64 != 0u64 || inst.arg_b != 0u32 || src_id == 0u64 || src_id > program.insts.length || src_id > |cverdict|::MAX_CHECKED_VALUES {
+        true -> false,
+        false -> {
+            let slot: u64 = src_id - 1u64;
+            let orig_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[slot].type_id as u32);
+            let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, inst.type_id as u32);
+            let orig_kind: u8 = |lowered_types|::type_kind(@facts.pool, orig_carrier);
+            let target_kind: u8 = |lowered_types|::type_kind(@facts.pool, target_carrier);
+            transition (orig_kind != |lowered_types|::TY_KIND_INT && orig_kind != |lowered_types|::TY_KIND_UNTYPED_INT) || target_kind != |lowered_types|::TY_KIND_INT {
+                true -> false,
+                false -> {
+                    let from_is_addr: bool8 = orig_carrier == |lowered_types|::TYPE_ADDRESS;
+                    let to_is_addr: bool8 = target_carrier == |lowered_types|::TYPE_ADDRESS;
+                    let from_w: u32 = match from_is_addr || orig_kind == |lowered_types|::TY_KIND_UNTYPED_INT {
+                        true -> 64u32,
+                        false -> |lowered_types|::type_data_b(@facts.pool, orig_carrier)
+                    };
+                    let to_w: u32 = match to_is_addr {
+                        true -> 64u32,
+                        false -> |lowered_types|::type_data_b(@facts.pool, target_carrier)
+                    };
+                    let from_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, orig_carrier);
+                    let target_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, target_carrier);
+                    let addr_boundary: bool8 = from_is_addr != to_is_addr;
+                    let same_or_widen: bool8 = orig_kind == |lowered_types|::TY_KIND_INT && (orig_carrier == target_carrier || (!addr_boundary
+                        && from_w < to_w && (!from_signed || target_signed)));
+                    let target_iv: |cverdict|::Interval = |branch_bounds|::carrier(to_w, target_signed);
+                    let src_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, slot);
+                    let iv_fits: bool8 = target_iv.known && src_iv.known && src_iv.minimum >= target_iv.minimum && src_iv.maximum <= target_iv.maximum;
+                    same_or_widen || iv_fits
+                }
+            }
+        }
+    }
+}
+
+// Float arithmetic accepts compatible float operands, untyped integer literals
+// (e.g. `0 - value` unary negation, `1 + x`), and untyped float literal
+// constants lowered as `OP_CONST_FLOAT(TYPE_F64)` into `f32` expressions,
+// while still refusing mixed non-constant `f32`/`f64` operands.
+machine float_operand_compatible(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    expected_ty: u32,
+    operand_id: u32
+) -> bool8 {
+    let id: u64 = operand_id as u64;
+    transition id == 0u64 || id > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[id - 1u64];
+            let op_ty: u32 = row.type_id as u32;
+            let op_kind: u8 = |lowered_types|::type_kind(@facts.pool, op_ty);
+            let exp_is_float: bool8 = |scalar_facts|::is_float_type(expected_ty);
+            let f64_const_for_f32: bool8 = expected_ty == |lowered_types|::TYPE_F32 && row.op == |lpir|::OP_CONST_FLOAT && op_ty == |lowered_types|::TYPE_F64;
+            |lowered_types|::types_compatible(@facts.pool, expected_ty, op_ty) || (exp_is_float && op_kind == |lowered_types|::TY_KIND_UNTYPED_INT)
+                || f64_const_for_f32
+        }
+    }
+}
+
+machine float_cmp_operands_compatible(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    left_id: u32,
+    right_id: u32
+) -> bool8 {
+    let lid: u64 = left_id as u64;
+    let rid: u64 = right_id as u64;
+    transition lid == 0u64 || lid > program.insts.length || rid == 0u64 || rid > program.insts.length {
+        true -> false,
+        false -> {
+            let l_ty: u32 = program.insts[lid - 1u64].type_id as u32;
+            let r_ty: u32 = program.insts[rid - 1u64].type_id as u32;
+            float_operand_compatible(program, facts, l_ty, right_id) || float_operand_compatible(program, facts, r_ty, left_id)
+        }
+    }
+}
+
+// Discharge unsigned `hi - (mid + 1)` when a machine guard or dominating branch
+// proves `mid < hi` (strict `<`), so `mid + 1 <= hi` holds without underflow.
+machine strict_lt_plus_one_le(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    carrier_ty: u32,
+    lhs_val: u32,
+    rhs_val: u32,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let rhs_unw: u32 = |branch_bounds|::unique_immutable_init(program, rhs_val);
+    let rid: u64 = rhs_unw as u64;
+    transition rid == 0u64 || rid > program.insts.length {
+        true -> false,
+        false -> {
+            let rrow: |lpir|::LoweredInst = program.insts[rid - 1u64];
+            let exact_add: bool8 = rrow.op == |lpir|::OP_ADD && rrow.imm_u64 == 0u64 && (rid - 1u64) < verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[rid - 1u64];
+            transition !exact_add {
+                true -> false,
+                false -> {
+                    let a_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, rrow.arg_a).range;
+                    let b_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, rrow.arg_b).range;
+                    let a_is_one: bool8 = a_iv.known && a_iv.minimum == 1i128 && a_iv.maximum == 1i128;
+                    let b_is_one: bool8 = b_iv.known && b_iv.minimum == 1i128 && b_iv.maximum == 1i128;
+                    let mid_val: u32 = match {
+                        b_is_one -> rrow.arg_a,
+                        a_is_one -> rrow.arg_b,
+                        _ -> 0u32
+                    };
+                    transition mid_val == 0u32 {
+                        true -> false,
+                        false -> {
+                            let mid_loc: u32 = |branch_bounds|::stable_local(program, mid_val);
+                            let hi_loc: u32 = |branch_bounds|::stable_local(program, lhs_val);
+                            (mid_loc != 0u32 && hi_loc != 0u32 && |call_preconditions|::inherited_comparison(
+                                program,
+                                machine_idx,
+                                carrier_ty,
+                                |lpir|::ParameterRelation::Less,
+                                mid_loc,
+                                false,
+                                hi_loc,
+                                false
+                            )) || scan_branch_strict_lt(program, facts, verdict, mid_val, lhs_val, branches, dominators, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_branch_strict_lt(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        lo_val: u32,
+        hi_val: u32,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+            true -> false,
+            false -> {
+                let br: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                let lt_lr: bool8 = yes != no && ((yes && br.op == |lpir|::OP_LT) || (no && br.op == |lpir|::OP_GE));
+                let gt_lr: bool8 = yes != no && ((yes && br.op == |lpir|::OP_GT) || (no && br.op == |lpir|::OP_LE));
+                let hit: bool8 = (lt_lr && same_step_base(program, facts, verdict, lo_val, br.left_value) && same_step_base(
+                    program,
+                    facts,
+                    verdict,
+                    hi_val,
+                    br.right_value
+                )) || (gt_lr && same_step_base(program, facts, verdict, hi_val, br.left_value) && same_step_base(
+                    program,
+                    facts,
+                    verdict,
+                    lo_val,
+                    br.right_value
+                ));
+                transition hit {
+                    true -> true,
+                    false -> scan_branch_strict_lt(program, facts, verdict, lo_val, hi_val, branches, dominators, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Discharge `rec.field + 1` on unsigned integers when an entry guard establishes
+// `rec.field < rhs` (strict `<`) and `rec.field` has not been mutated yet in the entry block.
+machine field_strict_upper_guard(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    base_val: u32
+) -> bool8 {
+    let bid: u64 = base_val as u64;
+    let glim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    transition bid == 0u64 || bid > program.insts.length || glim == 0u64 || program.insts[bid - 1u64].op != |lpir|::OP_FIELD_READ || program.insts[bid - 1u64].imm_u64 != 0u64 {
+        true -> false,
+        false -> {
+            let fread: |lpir|::LoweredInst = program.insts[bid - 1u64];
+            let param_local: u32 = |branch_bounds|::loaded_local(program, fread.arg_a);
+            let field_one: u32 = fread.arg_b +| 1u32;
+            let pslot: u64 = (param_local as u64) -| 1u64;
+            let unmodified: bool8 = param_local != 0u32 && pslot < program.locals.length && program.locals[pslot].is_param && |field_bounds|::ref_param_unmodified_in_entry_block(
+                program,
+                facts,
+                machine_idx,
+                block_idx,
+                base_val,
+                param_local,
+                field_one as u64
+            );
+            transition unmodified {
+                false -> false,
+                true -> scan_field_lt(program, machine_idx, param_local, field_one, 0u64, glim)
+            }
+        }
+    }
+
+    machine scan_field_lt(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        param_local: u32,
+        field_one: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[slot];
+                let ok: bool8 = g.machine_id == machine_idx && match g.predicate {
+                    |lpir|::ScalarGuard::SubConstUpper { value, delta,.. } ->
+                        delta >= 1u64 && value.local == param_local && value.field == field_one && !value.is_length,
+                    |lpir|::ScalarGuard::LengthBound { value, strict,.. } ->
+                        strict && value.local == param_local && value.field == field_one && !value.is_length,
+                    _ -> false
+                };
+                transition ok {
+                    true -> true,
+                    false -> scan_field_lt(program, machine_idx, param_local, field_one, slot + 1u64, limit)
                 }
             }
         }
