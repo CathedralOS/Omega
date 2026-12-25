@@ -20,6 +20,7 @@ use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {omega_package_manager}/package_manager.omg as pm;
@@ -157,26 +158,8 @@ machine copy_bytes_at(
 )
     requires destination_offset <= destination.length
     requires source.length <= destination.length - destination_offset
-    requires source_index <= source.length
-    terminates by source.length - source_index {
-    let dst_at: u64 = destination_offset + source_index;
-    transition {
-        source_index >= source.length -> {},
-        source.length - source_index >= 8u64 && dst_at <= destination.length && destination.length - dst_at >= 8u64 -> {
-            let word: u64 = |bytes|::load_u64_le(source, source_index);
-            |bytes|::store_u64_le(destination, dst_at, word);
-            copy_bytes_at(destination, destination_offset, source, source_index + 8u64)
-        },
-        source.length - source_index >= 4u64 && dst_at <= destination.length && destination.length - dst_at >= 4u64 -> {
-            let half: u32 = |bytes|::load_u32_le(source, source_index);
-            |bytes|::store_u32_le(destination, dst_at, half);
-            copy_bytes_at(destination, destination_offset, source, source_index + 4u64)
-        },
-        _ -> {
-            destination[dst_at] = source[source_index];
-            copy_bytes_at(destination, destination_offset, source, source_index + 1u64)
-        }
-    }
+    requires source_index <= source.length {
+    _ = |slice_ops|::copy_bytes_range(source, destination, source_index, destination_offset + source_index, source.length - source_index);
 }
 
 machine join_child_path(
@@ -1454,12 +1437,10 @@ machine starts_with_bytes(
     prefix: @[u8],
     index: u64
 ) -> bool8
-    requires index <= prefix.length
-    terminates by prefix.length - index {
-    transition {
-        index == prefix.length -> true,
-        index >= text.length || text[index] != prefix[index] -> false,
-        _ -> starts_with_bytes(text, prefix, index + 1u64)
+    requires index <= prefix.length {
+    transition index <= text.length {
+        true -> |slice_ops|::bytes_starts_with(@text[index..text.length], @prefix[index..prefix.length]),
+        false -> index == prefix.length
     }
 }
 

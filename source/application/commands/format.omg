@@ -14,6 +14,7 @@ use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_source}/format/format.omg as fmt;
 use {omega_source}/format/printer/printer.omg as pr;
@@ -417,15 +418,8 @@ machine copy_bytes_at(
 )
     requires dst_off <= destination.length
     requires source.length <= destination.length - dst_off
-    requires position <= source.length
-    terminates by source.length - position {
-    transition position < source.length {
-        false -> {},
-        true -> {
-            destination[dst_off + position] = source[position];
-            copy_bytes_at(destination, dst_off, source, position + 1u64)
-        }
-    }
+    requires position <= source.length {
+    _ = |slice_ops|::copy_bytes_range(source, destination, position, dst_off + position, source.length - position);
 }
 
 machine join_child_path(

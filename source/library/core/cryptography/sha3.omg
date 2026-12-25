@@ -330,8 +330,9 @@ public machine absorb(
         reaches none
         terminates by input.length - byte_index {
         let rate: u64 = sponge.rate;
+        let cursor_position: u64 = sponge.position;
         transition {
-            sponge.position == 0u64 && (rate % 8u64) == 0u64 && input.length - byte_index >= rate -> {
+            cursor_position == 0u64 && (rate % 8u64) == 0u64 && input.length - byte_index >= rate -> {
                 let lane_count: u64 = rate / 8u64;
                 match lane_count <= 25u64 && rate >= lane_count * 8u64 {
                     true -> {
@@ -341,6 +342,22 @@ public machine absorb(
                 };
                 keccak_f1600(@mutable sponge.lanes);
                 absorb_loop(sponge, input, byte_index + rate)
+            },
+            (cursor_position & 7u64) == 0u64 && rate - cursor_position >= 8u64 && input.length - byte_index >= 8u64 && cursor_position / 8u64 < 25u64 -> {
+                let lane_index: u64 = cursor_position / 8u64;
+                sponge.lanes[lane_index] = sponge.lanes[lane_index] ^ |byte_obs|::load_u64_le(input, byte_index);
+                let next_position: u64 = cursor_position + 8u64;
+                transition next_position == rate {
+                    true -> {
+                        keccak_f1600(@mutable sponge.lanes);
+                        sponge.position = 0u64;
+                        absorb_loop(sponge, input, byte_index + 8u64)
+                    },
+                    false -> {
+                        sponge.position = next_position;
+                        absorb_loop(sponge, input, byte_index + 8u64)
+                    }
+                }
             },
             byte_index < input.length -> absorb_step(sponge, input, byte_index),
             _ -> {}
@@ -418,7 +435,7 @@ public machine squeeze(
         transition {
             (cursor_position & 7u64) == 0u64 && rate - cursor_position >= 8u64 && output.length - byte_index >= 8u64 && cursor_position / 8u64 < 25u64 -> {
                 let lane_index: u64 = cursor_position / 8u64;
-                |byte_obs|::store_u64_le(@mutable output[byte_index..byte_index + 8u64], 0u64, sponge.lanes[lane_index]);
+                |byte_obs|::store_u64_le(output, byte_index, sponge.lanes[lane_index]);
                 sponge.position = cursor_position + 8u64;
                 squeeze_loop(sponge, output, byte_index + 8u64)
             },

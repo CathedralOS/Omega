@@ -2,6 +2,8 @@
 // the full input. b64_encode appends at pos, returning the next free index.
 // The append variant stops before a group if fewer than four bytes remain,
 // even for unpadded output. Reserve 4 * ceil(length / 3) bytes.
+use collections/byte_observation.omg as byte_obs;
+
 const STD_TBL: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const URL_TBL: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -43,20 +45,19 @@ public machine b64_encode(
         terminates by source.length - index {
         transition (index + 5u64 < source.length && position + 8u64 <= 2048u64) {
             true -> {
-                let first_arg: u64 = source[index] as u64;
-                let second_arg: u64 = source[index + 1u64] as u64;
-                let a2: u64 = source[index + 2u64] as u64;
-                let b0: u64 = source[index + 3u64] as u64;
-                let b1: u64 = source[index + 4u64] as u64;
-                let b2: u64 = source[index + 5u64] as u64;
-                destination[position] = tbl[(first_arg >> 2u64) & 63u64];
-                destination[position + 1u64] = tbl[(((first_arg & 3u64) << 4u64) | (second_arg >> 4u64)) & 63u64];
-                destination[position + 2u64] = tbl[(((second_arg & 15u64) << 2u64) | (a2 >> 6u64)) & 63u64];
-                destination[position + 3u64] = tbl[a2 & 63u64];
-                destination[position + 4u64] = tbl[(b0 >> 2u64) & 63u64];
-                destination[position + 5u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
-                destination[position + 6u64] = tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64];
-                destination[position + 7u64] = tbl[b2 & 63u64];
+                let packed_in: u64 = match index + 8u64 <= source.length {
+                    true -> |byte_obs|::load_u64_le(source, index),
+                    false ->
+                        (source[index] as u64) | ((source[index + 1u64] as u64) << 8u64) | ((source[index + 2u64] as u64) << 16u64) | ((source[index + 3u64] as u64) << 24u64) | ((source[index + 4u64] as u64) << 32u64) | ((source[index + 5u64] as u64) << 40u64)
+                };
+                let first_arg: u64 = packed_in & 255u64;
+                let second_arg: u64 = (packed_in >> 8u64) & 255u64;
+                let a2: u64 = (packed_in >> 16u64) & 255u64;
+                let b0: u64 = (packed_in >> 24u64) & 255u64;
+                let b1: u64 = (packed_in >> 32u64) & 255u64;
+                let b2: u64 = (packed_in >> 40u64) & 255u64;
+                let out_word: u64 = (tbl[(first_arg >> 2u64) & 63u64] as u64) | ((tbl[(((first_arg & 3u64) << 4u64) | (second_arg >> 4u64)) & 63u64] as u64) << 8u64) | ((tbl[(((second_arg & 15u64) << 2u64) | (a2 >> 6u64)) & 63u64] as u64) << 16u64) | ((tbl[a2 & 63u64] as u64) << 24u64) | ((tbl[(b0 >> 2u64) & 63u64] as u64) << 32u64) | ((tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64] as u64) << 40u64) | ((tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64] as u64) << 48u64) | ((tbl[b2 & 63u64] as u64) << 56u64);
+                |byte_obs|::store_u64_le(@mutable destination[..], position, out_word);
                 enc_loop6(tbl, source, destination, position + 8u64, index + 6u64, pad)
             },
             false -> enc_tail(tbl, source, destination, position, index, pad)

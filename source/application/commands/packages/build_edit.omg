@@ -27,6 +27,7 @@ use {syntax_trees_text}/types/types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {wire}/record_views.omg as views;
 
 const MAX_EDIT_SOURCE_BYTES: u64 = 65536u64;
@@ -358,15 +359,8 @@ machine copy_bytes_loop(
 )
     requires destination_offset <= destination.length
     requires source.length <= destination.length - destination_offset
-    requires source_index <= source.length
-    terminates by source.length - source_index {
-    transition source_index < source.length {
-        false -> {},
-        true -> {
-            destination[destination_offset + source_index] = source[source_index];
-            copy_bytes_loop(destination, destination_offset, source, source_index + 1u64)
-        }
-    }
+    requires source_index <= source.length {
+    _ = |slice_ops|::copy_bytes_range(source, destination, source_index, destination_offset + source_index, source.length - source_index);
 }
 
 machine reset_translated(

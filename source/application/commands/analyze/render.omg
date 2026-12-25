@@ -2,6 +2,7 @@
 // identities. These adapters commit successful names to the report text pool.
 
 use {psi_application_identity_display_and_package_apps}/callable_display.omg as display;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega_source}/source.omg;
 use {source_analysis}/model.omg;
 
@@ -31,29 +32,32 @@ machine out_byte(
     };
 }
 
-machine out_bytes_loop(
-    buffer: @mutable [u8],
-    st: @mutable OutBuf,
-    source: @[u8],
-    index: u64
-)
-    requires index <= source.length
-    terminates by source.length - index {
-    match index < source.length {
-        false -> {},
-        true -> {
-            out_byte(buffer, st, source[index]);
-            out_bytes_loop(buffer, st, source, index + 1u64)
-        }
-    }
-}
-
 machine out_bytes(
     buffer: @mutable [u8],
     st: @mutable OutBuf,
     source: @[u8]
 ) {
-    out_bytes_loop(buffer, st, source, 0u64)
+    let position: u64 = st.pos;
+    transition position <= buffer.length && source.length <= buffer.length - position {
+        true -> {
+            _ = |slice_ops|::copy_bytes_range(source, buffer, 0u64, position, source.length);
+            st.pos = position + source.length;
+        },
+        false -> {
+            let available: u64 = match position <= buffer.length {
+                true -> buffer.length - position,
+                false -> 0u64
+            };
+            match available > 0u64 && position <= buffer.length {
+                true -> {
+                    _ = |slice_ops|::copy_bytes_range(source, buffer, 0u64, position, available);
+                    st.pos = buffer.length;
+                },
+                false -> {}
+            };
+            st.overflow = true;
+        }
+    }
 }
 
 machine out_slice(

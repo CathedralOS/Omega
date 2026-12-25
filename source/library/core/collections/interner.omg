@@ -37,8 +37,16 @@ machine clear(
 )
     requires remaining <= buckets.length
     terminates by remaining {
-    transition remaining > 0u64 {
-        true -> {
+    transition {
+        remaining >= 4u64 -> {
+            let base: u64 = remaining - 4u64;
+            buckets[base] = 0u64;
+            buckets[base + 1u64] = 0u64;
+            buckets[base + 2u64] = 0u64;
+            buckets[base + 3u64] = 0u64;
+            clear(buckets, base)
+        },
+        remaining > 0u64 -> {
             let index: u64 = remaining - 1u64;
             buckets[index] = 0u64;
             clear(buckets, index)

@@ -5,6 +5,8 @@
 // secret material. Keep all fields together and never substitute a public
 // key from an untrusted source. This implementation has not been audited
 // for side-channel resistance or secure erasure.
+use collections/byte_observation.omg as byte_obs;
+use collections/slice.omg as slice_ops;
 use cryptography/field25519.omg as field;
 use cryptography/sha512.omg as sha;
 use cryptography/ed25519_table.omg as table;
@@ -283,17 +285,9 @@ public machine ed_scalarmult_base_comb(
         destination: @mutable [u8; 33],
         index: u64
     )
-        requires index <= 32u64
-        terminates by 32u64 - index {
-        transition (index < 32u64) {
-            true -> {
-                destination[index] = slice[index];
-                pad_scalar(slice, destination, index + 1u64)
-            },
-            false -> {
-                destination[32] = 0u8;
-            }
-        }
+        requires index <= 32u64 {
+        _ = |slice_ops|::copy_bytes_range(@slice[..], @mutable destination[..], 0u64, 0u64, 32u64);
+        destination[32] = 0u8;
     }
 
     machine comb_loop(
@@ -366,7 +360,7 @@ machine sc_load4(
     offset: u64
 ) -> i64
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
-    (bytes[offset] as i64) | ((bytes[offset + 1u64] as i64) << 8i64) | ((bytes[offset + 2u64] as i64) << 16i64) | ((bytes[offset + 3u64] as i64) << 24i64)
+    (|byte_obs|::load_u32_le(bytes, offset) as u64) as i64
 }
 
 machine sc_reduce_26(
@@ -777,15 +771,8 @@ public machine ed25519_init_lazy(
         destination: @mutable [u8; 32],
         index: u64
     )
-        requires index <= 32u64
-        terminates by 32u64 - index {
-        transition (index < 32u64) {
-            true -> {
-                destination[index] = source[index];
-                copy_seed(source, destination, index + 1u64)
-            },
-            _ -> ed25519_done()
-        }
+        requires index <= 32u64 {
+        _ = |slice_ops|::copy_bytes_range(@source[..], @mutable destination[..], 0u64, 0u64, 32u64);
     }
 }
 
@@ -840,15 +827,8 @@ public machine ed25519_expand_key(
         destination: @mutable [u8; 32],
         index: u64
     )
-        requires offset <= 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition (index < 32u64) {
-            true -> {
-                destination[index] = source[offset + index];
-                copy_64_to_32(source, offset, destination, index + 1u64)
-            },
-            _ -> ed25519_done()
-        }
+        requires offset <= 32u64 && index <= 32u64 {
+        _ = |slice_ops|::copy_bytes_range(@source[..], @mutable destination[..], offset, 0u64, 32u64);
     }
 }
 
@@ -919,16 +899,9 @@ machine finish_sign(
         out: @mutable [u8; 64],
         index: u64
     )
-        requires index <= 32u64
-        terminates by 32u64 - index {
-        transition (index < 32u64) {
-            true -> {
-                out[index] = range_value[index];
-                out[32u64 + index] = slice[index];
-                write_sig_e(range_value, slice, out, index + 1u64)
-            },
-            _ -> ed25519_done()
-        }
+        requires index <= 32u64 {
+        _ = |slice_ops|::copy_bytes_range(@range_value[..], @mutable out[..], 0u64, 0u64, 32u64);
+        _ = |slice_ops|::copy_bytes_range(@slice[..], @mutable out[..], 0u64, 32u64, 32u64);
     }
 }
 
@@ -945,15 +918,8 @@ public machine ed25519_pubkey(
         destination: @mutable [u8; 32],
         index: u64
     )
-        requires index <= 32u64
-        terminates by 32u64 - index {
-        transition (index < 32u64) {
-            true -> {
-                destination[index] = source[index];
-                copy_pub(source, destination, index + 1u64)
-            },
-            _ -> ed25519_done()
-        }
+        requires index <= 32u64 {
+        _ = |slice_ops|::copy_bytes_range(@source[..], @mutable destination[..], 0u64, 0u64, 32u64);
     }
 }
 

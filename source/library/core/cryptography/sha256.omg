@@ -76,59 +76,15 @@ machine reset(
 machine stage_block(
     sha256: @mutable Sha256
 ) {
-    sha256.i = 0u64 as + |numeric_policy|::Wrapping;
-    transition {
-        _ -> copy(sha256, 64u64)
-    }
-
-    machine copy(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition {
-            sha256.i < 64 && remaining > 0u64 -> prep(sha256, remaining),
-            _ -> done(sha256)
+    let base: u64 = sha256.base as - |numeric_policy|::Wrapping;
+    match base <= 8128u64 {
+        true -> {
+            _ = |slice_ops|::copy_bytes_range(@sha256.msg[..], @mutable sha256.block[..], base, 0u64, 64u64);
+        },
+        false -> {
+            sha256.bad = true;
         }
-    }
-
-    machine prep(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires remaining > 0u64
-        terminates by remaining {
-        sha256.p0 = sha256.base + sha256.i;
-        sha256.q0 = sha256.i;
-        transition {
-            sha256.p0 < 8192 && sha256.q0 < 64 -> apply(sha256, remaining),
-            _ -> stuck(sha256)
-        }
-    }
-
-    machine apply(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires sha256.p0 < 8192, sha256.q0 < 64, remaining > 0u64
-        terminates by remaining {
-        sha256.block[sha256.q0 as - |numeric_policy|::Wrapping] = sha256.msg[sha256.p0 as - |numeric_policy|::Wrapping];
-        sha256.i = sha256.i + 1;
-        transition {
-            _ -> copy(sha256, remaining - 1u64)
-        }
-    }
-
-    machine done(
-        sha256: @mutable Sha256
-    ) {
-    }
-
-    machine stuck(
-        sha256: @mutable Sha256
-    ) {
-        sha256.bad = true;
-    }
+    };
 }
 
 // Compress the staged `block`.
@@ -147,6 +103,14 @@ machine bswap32(
     word: u32
 ) -> u32 {
     ((word & 0x000000ffu32) <<% 24u32) | ((word & 0x0000ff00u32) <<% 8u32) | ((word >> 8u32) & 0x0000ff00u32) | (word >> 24u32)
+}
+
+machine bswap64(
+    word: u64
+) -> u64 {
+    let swapped16: u64 = ((word & 0x00ff00ff00ff00ffu64) <<% 8u64) | ((word >> 8u64) & 0x00ff00ff00ff00ffu64);
+    let swapped32: u64 = ((swapped16 & 0x0000ffff0000ffffu64) <<% 16u64) | ((swapped16 >> 16u64) & 0x0000ffff0000ffffu64);
+    (swapped32 <<% 32u64) | (swapped32 >> 32u64)
 }
 
 machine load_schedule_be(
@@ -603,48 +567,8 @@ public machine digest(
     machine stage_second(
         sha256: @mutable Sha256
     ) {
-        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
-        transition {
-            _ -> stage_second_loop(sha256, 64u64)
-        }
-    }
-
-    machine stage_second_loop(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition {
-            sha256.i < 64 && remaining > 0u64 -> prep_s(sha256, remaining),
-            _ -> run_second(sha256)
-        }
-    }
-
-    machine prep_s(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires remaining > 0u64
-        terminates by remaining {
-        sha256.q0 = sha256.i;
-        sha256.q2 = 64 + sha256.i;
-        transition {
-            sha256.q0 < 64 && sha256.q2 < 128 -> apply_s(sha256, remaining),
-            _ -> stuck(sha256)
-        }
-    }
-
-    machine apply_s(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires sha256.q0 < 64, sha256.q2 < 128, remaining > 0u64
-        terminates by remaining {
-        sha256.block[sha256.q0 as - |numeric_policy|::Wrapping] = sha256.tail[sha256.q2 as - |numeric_policy|::Wrapping];
-        sha256.i = sha256.i + 1;
-        transition {
-            _ -> stage_second_loop(sha256, remaining - 1u64)
-        }
+        _ = |slice_ops|::copy_bytes_range(@sha256.tail[..], @mutable sha256.block[..], 64u64, 0u64, 64u64);
+        run_second(sha256)
     }
 
     machine run_second(
@@ -670,54 +594,22 @@ public machine digest(
     machine write_begin(
         sha256: @mutable Sha256
     ) {
-        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
-        transition {
-            _ -> write_loop(sha256, 8u64)
-        }
+        write_words(sha256, 0u64)
     }
 
-    machine write_loop(
+    machine write_words(
         sha256: @mutable Sha256,
-        remaining: u64
+        index: u64
     )
-        terminates by remaining {
-        transition {
-            sha256.i < 8 && remaining > 0u64 -> prep_o(sha256, remaining),
+        requires index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
+            true -> {
+                let word: u32 = sha256.h[index] as - |numeric_policy|::Wrapping;
+                |byte_obs|::store_u32_le(@mutable sha256.out32[..], index * 4u64, bswap32(word));
+                write_words(sha256, index + 1u64)
+            },
             _ -> finish(sha256)
-        }
-    }
-
-    machine prep_o(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires remaining > 0u64
-        terminates by remaining {
-        sha256.o0 = sha256.i * 4;
-        sha256.o1 = sha256.o0 + 1;
-        sha256.o2 = sha256.o1 + 1;
-        sha256.o3 = sha256.o2 + 1;
-        sha256.w0 = sha256.i;
-        transition {
-            sha256.o0 < 32 && sha256.o1 < 32 && sha256.o2 < 32 && sha256.o3 < 32 && sha256.w0 < 8 -> apply_o(sha256, remaining),
-            _ -> stuck(sha256)
-        }
-    }
-
-    machine apply_o(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires sha256.o0 < 32, sha256.o1 < 32, sha256.o2 < 32, sha256.o3 < 32, sha256.w0 < 8, remaining > 0u64
-        terminates by remaining {
-        let word: u32 in |numeric_policy|::Wrapping = sha256.h[sha256.w0 as - |numeric_policy|::Wrapping];
-        sha256.out32[sha256.o0 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as - |numeric_policy|::Wrapping);
-        sha256.out32[sha256.o1 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as - |numeric_policy|::Wrapping);
-        sha256.out32[sha256.o2 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as - |numeric_policy|::Wrapping);
-        sha256.out32[sha256.o3 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping(word as - |numeric_policy|::Wrapping);
-        sha256.i = sha256.i + 1;
-        transition {
-            _ -> write_loop(sha256, remaining - 1u64)
         }
     }
 
@@ -738,52 +630,7 @@ public machine digest(
         sha256: @mutable Sha256
     ) {
         sha256.bad = true;
-        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
-        transition {
-            _ -> clear_loop(sha256, 32u64)
-        }
-    }
-
-    machine clear_loop(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        terminates by remaining {
-        transition {
-            sha256.i < 32 && remaining > 0u64 -> prep_c(sha256, remaining),
-            _ -> refused(sha256)
-        }
-    }
-
-    machine prep_c(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires remaining > 0u64
-        terminates by remaining {
-        sha256.o0 = sha256.i;
-        transition {
-            sha256.o0 < 32 -> apply_c(sha256, remaining),
-            _ -> refused(sha256)
-        }
-    }
-
-    machine apply_c(
-        sha256: @mutable Sha256,
-        remaining: u64
-    )
-        requires sha256.o0 < 32, remaining > 0u64
-        terminates by remaining {
-        sha256.out32[sha256.o0 as - |numeric_policy|::Wrapping] = 0;
-        sha256.i = sha256.i + 1;
-        transition {
-            _ -> clear_loop(sha256, remaining - 1u64)
-        }
-    }
-
-    machine refused(
-        sha256: @mutable Sha256
-    ) {
+        |slice_ops|::fill_bytes(@mutable sha256.out32[..], 0u8);
     }
 }
 
@@ -863,32 +710,8 @@ public machine digest_slice(
         bit_len: u64,
         index: u64
     )
-        requires len_off <= 120u64 && index <= 8u64
-        terminates by 8u64 - index {
-        transition index < 8u64 {
-            true -> {
-                let shift: u64 = (7u64 - index) * 8u64;
-                sha256.tail[len_off + index] = |convert|::narrow_u64_to_u8_wrapping(bit_len >> shift);
-                write_len_be(sha256, len_off, bit_len, index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine stage_tail_half(
-        sha256: @mutable Sha256,
-        offset: u64,
-        index: u64
-    )
-        requires offset <= 64u64 && index <= 64u64
-        terminates by 64u64 - index {
-        transition index < 64u64 {
-            true -> {
-                sha256.block[index] = sha256.tail[offset + index];
-                stage_tail_half(sha256, offset, index + 1u64)
-            },
-            _ -> {}
-        }
+        requires len_off <= 120u64 && index <= 8u64 {
+        |byte_obs|::store_u64_le(@mutable sha256.tail[..], len_off, bswap64(bit_len));
     }
 
     machine write_digest(
@@ -899,12 +722,8 @@ public machine digest_slice(
         terminates by 8u64 - index {
         transition index < 8u64 {
             true -> {
-                let word: u32 in |numeric_policy|::Wrapping = sha256.h[index];
-                let offset: u64 = index * 4u64;
-                sha256.out32[offset] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as - |numeric_policy|::Wrapping);
-                sha256.out32[offset + 1u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as - |numeric_policy|::Wrapping);
-                sha256.out32[offset + 2u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as - |numeric_policy|::Wrapping);
-                sha256.out32[offset + 3u64] = |convert|::narrow_u32_to_u8_wrapping(word as - |numeric_policy|::Wrapping);
+                let word: u32 = sha256.h[index] as - |numeric_policy|::Wrapping;
+                |byte_obs|::store_u32_le(@mutable sha256.out32[..], index * 4u64, bswap32(word));
                 write_digest(sha256, index + 1u64)
             },
             _ -> {}
