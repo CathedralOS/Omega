@@ -875,6 +875,8 @@ public machine compound(
     transition {
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in |pb_root|::Target::Machine) ->
             false,
+        (comparison == |ir|::OP_LT || comparison == |ir|::OP_LE || comparison == |ir|::OP_GT || comparison == |ir|::OP_GE) && (match target { |pb_root|::Target::Machine { postcondition,.. } -> !postcondition, _ -> false }) && retain_policy_length_bound(tables, resolved, typed, prepared, target, comparison, test.left, test.right, program) ->
+            true,
         // A field below a scalar parameter is an assumption only in requires.
         // The same shape on result must be proved at every normal exit.
         ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Member && (match target { |pb_root|::Target::Machine { postcondition,.. } -> postcondition, _ -> false }) ->
@@ -4012,12 +4014,14 @@ public machine retain_signed_ordered_params(
     transition !(is_le || is_ge) || !is_pre || lhs >= typed.expr_types.length || rhs >= typed.expr_types.length {
         true -> false,
         false -> {
-            let carrier: u32 = typed.expr_types[lhs];
-            let signed_int: bool8 = carrier == typed.expr_types[rhs] && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+            let carrier: u32 = |tside|::runtime_carrier(typed, typed.expr_types[lhs]);
+            let rhs_carrier: u32 = |tside|::runtime_carrier(typed, typed.expr_types[rhs]);
+            let signed_int: bool8 = carrier == rhs_carrier && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(
                 @typed.pool,
                 carrier
             ) == 1u32 && |tside|::type_data_b(@typed.pool, carrier) > 0u32 && |tside|::type_data_b(@typed.pool, carrier) <= 64u32;
-            transition signed_int {
+            let float_pair: bool8 = carrier == rhs_carrier && (carrier == |tside|::TYPE_F32 || carrier == |tside|::TYPE_F64);
+            transition signed_int || float_pair {
                 false -> false,
                 true -> {
                     let lo_slot: u64 = match is_ge {
@@ -4036,6 +4040,79 @@ public machine retain_signed_ordered_params(
                         carrier,
                         |ir|::ScalarGuard::Ordered { lower: lo, upper: hi, upper_prefix: 0u32 }
                     )
+                }
+            }
+        }
+    }
+}
+
+// Lowers policy-wrapped `index < slice.length` (`u64 in Wrapping`) and
+// domain-removed `(position as - Wrapping) < text.length` (`i32`/`i64`) in
+// `requires` clauses into `ScalarGuard::LengthBound`.
+machine retain_policy_length_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    comparison: u8,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let flipped: bool8 = comparison == |ir|::OP_GE || comparison == |ir|::OP_GT;
+    let strict: bool8 = comparison == |ir|::OP_LT || comparison == |ir|::OP_GT;
+    let val_raw: u64 = match flipped {
+        true -> right_slot,
+        false -> left_slot
+    };
+    let len_slot: u64 = match flipped {
+        true -> left_slot,
+        false -> right_slot
+    };
+    let len_is_member: bool8 = len_slot < typed.member_fields.length && typed.member_fields[len_slot] == 0u32 && len_slot < tables.expressions.nodes.length
+        && tables.expressions.nodes[len_slot] in |exprs|::ExpressionNode::Member && len_slot < typed.expr_types.length && typed.expr_types[len_slot] == |tside|::TYPE_U64;
+    transition !len_is_member || val_raw >= typed.expr_types.length {
+        true -> false,
+        false -> {
+            let val_ty_raw: u32 = typed.expr_types[val_raw];
+            let val_unwrapped: u64 = |pb_bool|::unwrap_domain_removal(tables, val_raw);
+            let val_was_policy: bool8 = |tside|::type_kind(@typed.pool, val_ty_raw) == |tside|::TY_KIND_POLICY_INTEGER || val_unwrapped != val_raw;
+            let val_carrier: u32 = match val_unwrapped < typed.expr_types.length {
+                true -> |tside|::runtime_carrier(typed, typed.expr_types[val_unwrapped]),
+                false -> 0u32
+            };
+            let val_int_ok: bool8 = |tside|::type_kind(@typed.pool, val_carrier) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, val_carrier) <= 64u32
+                && (|tside|::type_data_a(@typed.pool, val_carrier) == 0u32 || |tside|::type_data_a(@typed.pool, val_carrier) == 1u32);
+            transition !val_was_policy || !val_int_ok {
+                true -> false,
+                false -> {
+                    let receiver: u64 = match tables.expressions.nodes[len_slot] {
+                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                            match (member_slot as u64) < tables.expressions.member_expressions.length && tables.expressions.member_expressions[member_slot as u64].receiver.generation == tables.text.sources[0].generation {
+                                true -> tables.expressions.member_expressions[member_slot as u64].receiver.arena_index as u64,
+                                false -> 0u64
+                            },
+                        _ -> 0u64
+                    };
+                    let recv_k: u8 = match receiver > 0u64 && receiver <= len_slot && receiver <= typed.expr_types.length {
+                        true -> |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, typed.expr_types[receiver - 1u64])),
+                        false -> 0u8
+                    };
+                    transition recv_k != |tside|::TY_KIND_SLICE && recv_k != |tside|::TY_KIND_ARRAY {
+                        true -> false,
+                        false -> {
+                            let val_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, val_unwrapped);
+                            let col_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, receiver - 1u64);
+                            val_subj.local != 0u32 && val_subj.field == 0u32 && !val_subj.is_length && col_subj.local != 0u32 && col_subj.field == 0u32
+                                && !col_subj.is_length && retain_guard(
+                                program,
+                                target,
+                                |tside|::TYPE_U64,
+                                |ir|::ScalarGuard::LengthBound { value: val_subj, collection: col_subj, strict: strict }
+                            )
+                        }
+                    }
                 }
             }
         }
