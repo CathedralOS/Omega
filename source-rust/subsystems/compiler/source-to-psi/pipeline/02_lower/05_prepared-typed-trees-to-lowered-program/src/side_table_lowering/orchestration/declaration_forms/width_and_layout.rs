@@ -1094,13 +1094,7 @@ pub(super) fn lower_width_and_layout_forms(
 
     // 1c. Open width-generic `ensures` and width-indexed domain cast checks.
     if !primary_generic_machines.is_empty() {
-        let context = SideTableContext::new(
-            input.syntax,
-            input.dense_index,
-            input.resolved,
-            input.typed,
-            input.prepared,
-        );
+        let context = scope.new_context();
         let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
         let u64_value_type = ValueType::plain(ScalarType::Integer(u64_type));
         for &(idx, handle) in primary_generic_machines {

@@ -24,13 +24,33 @@ pub(super) struct DeclarationFormsScope<'a> {
     pub(super) entry_id: MachineId,
 }
 
-impl DeclarationFormsScope<'_> {
+impl<'a> DeclarationFormsScope<'a> {
     pub(super) fn is_primary_source(&self, sid: source_text::SourceId) -> bool {
         if !self.user_sources.is_empty() {
             self.user_sources.contains(&sid)
         } else {
             self.primary_source_id == Some(sid)
         }
+    }
+
+    pub(super) fn new_context(&self) -> SideTableContext<'a> {
+        let mut context = SideTableContext::new(
+            self.input.syntax,
+            self.input.dense_index,
+            self.input.resolved,
+            self.input.typed,
+            self.input.prepared,
+        );
+        for &root_h in self.root_items {
+            if let Some(sym) = self
+                .input
+                .resolved
+                .item_symbol(self.input.dense_index, root_h)
+            {
+                context.bind_symbol_item(sym.raw(), root_h);
+            }
+        }
+        context
     }
 }
 
