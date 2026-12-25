@@ -208,6 +208,76 @@ public machine forwarded_bases_preserves(
     }
 }
 
+public data ForwardedSlotLookup [copy] {
+    found: bool8;
+    slot_id: u32;
+}
+
+// Mirrors `ForwardedBases::slot_for_register` (`ea5c44df`): fails closed
+// when more than one slot maps to the same reloaded register.
+public machine forwarded_slot_for_register(
+    slots: @[ForwardedBaseSlot],
+    slot_count: u64,
+    register_vreg: u32
+) -> ForwardedSlotLookup {
+    let limit: u64 = match slot_count <= slots.length {
+        true -> slot_count,
+        false -> slots.length
+    };
+    scan(slots, limit, register_vreg, 0u64, false, 0u32)
+
+    machine scan(
+        items: @[ForwardedBaseSlot],
+        limit: u64,
+        target: u32,
+        index: u64,
+        matched: bool8,
+        matched_slot: u32
+    ) -> ForwardedSlotLookup
+        requires limit <= items.length && index <= limit
+        terminates by limit - index {
+        transition index >= limit {
+            true -> ForwardedSlotLookup { found: matched, slot_id: matched_slot },
+            false ->
+                match items[index].result_vreg == target {
+                    false -> scan(items, limit, target, index + 1u64, matched, matched_slot),
+                    true ->
+                        match matched {
+                            true -> ForwardedSlotLookup { found: false, slot_id: 0u32 },
+                            false -> scan(items, limit, target, index + 1u64, true, items[index].slot_id)
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `ForwardedBases::preserves_invariant` (`ea5c44df`).
+public machine forwarded_bases_preserves_invariant(
+    slots: @[ForwardedBaseSlot],
+    slot_count: u64,
+    transport_kind: u8,
+    source_indices_empty: bool8,
+    arg_place: u64,
+    param_place: u64,
+    arg_path_empty: bool8,
+    destination_slot: u32,
+    source_vreg: u32
+) -> bool8 {
+    match transport_kind == STRUCT_TRANSPORT_UNUSED {
+        true -> source_indices_empty && arg_place == param_place && arg_path_empty,
+        false ->
+            match transport_kind == STRUCT_TRANSPORT_REG_ADDR_ZERO && source_indices_empty {
+                true -> {
+                    transition slot_count <= slots.length {
+                        true -> forwarded_slot_matches_loop(slots, slot_count, destination_slot, source_vreg, 0u64),
+                        false -> forwarded_slot_matches_loop(slots, slots.length, destination_slot, source_vreg, 0u64)
+                    }
+                },
+                false -> false
+            }
+    }
+}
+
 machine has_candidate_binding_loop(
     bindings: @[EdgeRegBinding],
     index_vreg: u32,

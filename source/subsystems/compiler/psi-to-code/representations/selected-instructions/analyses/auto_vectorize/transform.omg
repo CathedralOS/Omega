@@ -694,3 +694,16 @@ machine emit_plain_blocks(
     };
     2u64
 }
+
+// Mirrors `ea5c44df` `transform_loop`: preserve leading header base-reload
+// instructions before both vector and scalar paths for both reduce and store loops.
+public machine tr_effective_header_reloads(
+    is_reduce: bool8,
+    sum_reloads: u64,
+    loop_reloads: u64
+) -> u64 {
+    match is_reduce && sum_reloads > loop_reloads {
+        true -> sum_reloads,
+        false -> loop_reloads
+    }
+}

@@ -556,3 +556,90 @@ public machine test_residency_verifier_float_vector_and_operand_classes()
         2u8
     ));
 }
+
+public machine test_block_vector_features_and_memory_backed_record_fields()
+    satisfies VectorSsaTests::run
+    crashes? Trap {
+    let caps: |adm|::VectorConstraintCaps = full_caps();
+    let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
+    let spec32: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 32u32, chunk_bytes: 32u32 };
+
+    // BlockVectorFeatures splits chunk heuristic from strictly proved features.
+    let split_feats: |adm|::BlockVectorFeatures = |adm|::BlockVectorFeatures { chunk: |adm|::X86_BIT_AVX512F, proved: 0u32 };
+    require_true(!|adm|::packed_op_admits_vector_input(true, false, |adm|::PackedOpClass::Int512F, true, true, true, true, true, spec32, split_feats, @caps));
+    let non_wide_ok: bool8 = |adm|::packed_op_admits_vector_input(
+        false,
+        false,
+        |adm|::PackedOpClass::Other128Or256,
+        true,
+        true,
+        true,
+        true,
+        true,
+        spec16,
+        split_feats,
+        @caps
+    );
+    require_true(non_wide_ok);
+
+    // Whole-shape coverage skips redundant zero-init when unprojected packed vector matches field size.
+    require_true(|adm|::structural_operand_writes_whole_shape_vector(true, true, 16u32, true, 16u32));
+    require_true(!|adm|::structural_operand_writes_whole_shape_vector(false, true, 16u32, true, 16u32));
+    require_true(!|adm|::structural_operand_writes_whole_shape_vector(true, true, 16u32, true, 32u32));
+
+    // Memory-backed EstablishRecord admits owned unprojected vector-SSA fields of matching size.
+    let mem_fields: [|adm|::EstablishRecordFieldInit; 2] = [
+        |adm|::EstablishRecordFieldInit {
+            is_structural: true,
+            place: 10u64,
+            is_owned: true,
+            path_empty: true
+        },
+        |adm|::EstablishRecordFieldInit {
+            is_structural: true,
+            place: 11u64,
+            is_owned: true,
+            path_empty: true
+        }
+    ];
+    let mem_shapes: [|adm|::EstablishRecordFieldShape; 2] = [
+        |adm|::EstablishRecordFieldShape { byte_offset: 0u32, byte_size: 16u32 },
+        |adm|::EstablishRecordFieldShape { byte_offset: 16u32, byte_size: 16u32 }
+    ];
+    let dummy_kind: |adm|::CandidateKind = |adm|::CandidateKind::EntryVector128;
+    let admitted_mem: |adm|::AdmissionDecision = |adm|::establish_record_admits_vector_field(
+        10u64,
+        spec16,
+        99u64,
+        32u32,
+        false,
+        spec32,
+        dummy_kind,
+        @mem_fields[..],
+        @mem_shapes[..]
+    );
+    require_true(admitted_mem.admitted);
+
+    // Negative twin: projected (path_empty == false) or mismatched field size refuses.
+    let bad_fields: [|adm|::EstablishRecordFieldInit; 2] = [
+        |adm|::EstablishRecordFieldInit {
+            is_structural: true,
+            place: 10u64,
+            is_owned: true,
+            path_empty: false
+        },
+        mem_fields[1u64]
+    ];
+    let rej_proj: |adm|::AdmissionDecision = |adm|::establish_record_admits_vector_field(
+        10u64,
+        spec16,
+        99u64,
+        32u32,
+        false,
+        spec32,
+        dummy_kind,
+        @bad_fields[..],
+        @mem_shapes[..]
+    );
+    require_true(!rej_proj.admitted);
+}

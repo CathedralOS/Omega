@@ -1249,10 +1249,12 @@ public machine packed_reg_equivalent(
     }
 }
 
-// Mirrors `packed_register_path_supported` (packed_primitive_map.rs lines 769-793),
-// directly querying `{backend_target}/features/simd_features.omg`.
+// Mirrors `packed_register_path_supported` (packed_primitive_map.rs, `a0e107a8`),
+// directly querying `{backend_target}/features/simd_features.omg` with guaranteed
+// or proved x86-64 features unioned with implied features and SSE2 baseline.
 public machine packed_register_path_supported(
     arch: |ssb|::TargetArchKind,
+    x86_features: |xf|::X86FeatureSet,
     op_id: u64
 ) -> bool8 {
     let prim: u64 = packed_instruction_primitive(op_id);
@@ -1261,11 +1263,10 @@ public machine packed_register_path_supported(
         false ->
             match arch {
                 |ssb|::TargetArchKind::Aarch64 -> true,
-                |ssb|::TargetArchKind::X86_64 ->
-                    prim == OP_CONVERT_F16X4_TO_F32X4 || prim == OP_CONVERT_F32X4_TO_F16X4 || |sf|::check_packed_primitive_for_x86(
-                        prim,
-                        |xf|::x86_set_baseline()
-                    ).ok,
+                |ssb|::TargetArchKind::X86_64 -> {
+                    let available: |xf|::X86FeatureSet = |xf|::x86_set_union(|xf|::x86_set_with_implied(x86_features), |xf|::x86_set_baseline());
+                    prim == OP_CONVERT_F16X4_TO_F32X4 || prim == OP_CONVERT_F32X4_TO_F16X4 || |sf|::check_packed_primitive_for_x86(prim, available).ok
+                },
                 |ssb|::TargetArchKind::Wasm32 -> false,
                 |ssb|::TargetArchKind::Wasm64 -> false
             }
@@ -1284,15 +1285,16 @@ machine check_consumer_arg(
     }
 }
 
-// Mirrors `packed_consumer_admits_vector` (packed_primitive_map.rs lines 795-1619).
+// Mirrors `packed_consumer_admits_vector` (packed_primitive_map.rs, `a0e107a8`).
 public machine packed_consumer_admits_vector(
     inst: PackedConsumerInst,
     target: u64,
     target_bytes: u32,
     reg_keys: @[u32],
-    arch: |ssb|::TargetArchKind
+    arch: |ssb|::TargetArchKind,
+    x86_features: |xf|::X86FeatureSet
 ) -> bool8 {
-    transition !packed_register_path_supported(arch, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= MAPPED_OPERATION_COUNT {
+    transition !packed_register_path_supported(arch, x86_features, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= MAPPED_OPERATION_COUNT {
         true -> false,
         false -> {
             let row: [u16; 4] = CONSUMER_VECTOR_TABLE[inst.op_id];

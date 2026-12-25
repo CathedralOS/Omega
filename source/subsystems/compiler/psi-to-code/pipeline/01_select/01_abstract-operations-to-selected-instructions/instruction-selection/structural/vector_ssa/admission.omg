@@ -308,6 +308,26 @@ public machine avx2_packed_input_chunk_bytes(
     }
 }
 
+// Splits block-local chunk heuristics (`chunk`, e.g. AVX2 YMM promotion) from
+// strictly proved ISA features (`proved`) so `vector_ssa` admission and
+// `packed_integer` selection agree on feature gating (`a0e107a8`).
+public data BlockVectorFeatures [copy] {
+    chunk: u32;
+    proved: u32;
+}
+
+public data EstablishRecordFieldInit [copy] {
+    is_structural: bool8;
+    place: u64;
+    is_owned: bool8;
+    path_empty: bool8;
+}
+
+public data EstablishRecordFieldShape [copy] {
+    byte_offset: u32;
+    byte_size: u32;
+}
+
 public machine packed_op_admits_vector_input(
     is_int256_or_f32x8: bool8,
     is_f32x8: bool8,
@@ -318,7 +338,7 @@ public machine packed_op_admits_vector_input(
     projects_chunk16: bool8,
     packed_consumer_16_ok: bool8,
     spec: VectorSsaSpec,
-    x86_features: u32,
+    block_features: BlockVectorFeatures,
     caps: @VectorConstraintCaps
 ) -> bool8
     reaches none {
@@ -327,7 +347,7 @@ public machine packed_op_admits_vector_input(
         true ->
             match is_int256_or_f32x8 {
                 false -> spec.chunk_bytes == 16u32 && projects_chunk16 && packed_consumer_16_ok,
-                true -> wide_input_ok(is_f32x8, op_class, projects_whole_zero, spec, x86_features, caps)
+                true -> wide_input_ok(is_f32x8, op_class, projects_whole_zero, spec, block_features.chunk, caps)
             }
     }
 
@@ -520,5 +540,195 @@ public machine multi_field_source_at(
         CandidateKind::SharedRefAlias { def_block as _, def_op as _, source_place as _, byte_offset as _ } -> 0u64,
         CandidateKind::BlockParameter { block_index as _, source_block as _ } -> 0u64,
         CandidateKind::EntryVector128 -> 0u64
+    }
+}
+
+// Mirrors `record.rs::structural_operand_writes_whole_shape` (`a0e107a8`):
+// returns `true` when an unprojected operand is a packed vector-SSA value
+// covering the entire destination field shape (skipping zero-init).
+public machine structural_operand_writes_whole_shape_vector(
+    arg_path_empty: bool8,
+    has_vec_spec: bool8,
+    spec_total_bytes: u32,
+    has_packed_vector: bool8,
+    field_byte_size: u32
+) -> bool8
+    reaches none {
+    arg_path_empty && has_vec_spec && has_packed_vector && spec_total_bytes == field_byte_size
+}
+
+// Mirrors `EstablishRecord` handling in `vector_ssa/admission.rs` (`a0e107a8`):
+// - Promoted single-field record: requires matching spec, offset 0, owned unprojected arg.
+// - Promoted multi-field record: requires chunk-sized owned unprojected fields.
+// - Memory-backed record (`result_promoted == false`): admits owned unprojected
+//   vector-SSA fields whose `field_shape.byte_size == spec.total_bytes`.
+public machine establish_record_admits_vector_field(
+    place: u64,
+    spec: VectorSsaSpec,
+    record_result_place: u64,
+    record_byte_size: u32,
+    result_promoted: bool8,
+    result_spec: VectorSsaSpec,
+    result_kind: CandidateKind,
+    fields: @[EstablishRecordFieldInit],
+    record_shapes: @[EstablishRecordFieldShape]
+) -> AdmissionDecision
+    reaches none {
+    transition record_result_place == place || fields.length == 0u64 {
+        true -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+        false ->
+            match result_promoted {
+                true -> check_promoted_record(place, spec, record_byte_size, result_spec, result_kind, fields, record_shapes),
+                false -> check_memory_backed_record(place, spec, fields, record_shapes)
+            }
+    }
+
+    machine check_single_field_record(
+        place: u64,
+        spec: VectorSsaSpec,
+        result_spec: VectorSsaSpec,
+        fields: @[EstablishRecordFieldInit],
+        shapes: @[EstablishRecordFieldShape]
+    ) -> AdmissionDecision
+        reaches none {
+        match fields.length != 1u64 || shapes.length != 1u64 {
+            true -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+            false -> {
+                let f0: EstablishRecordFieldInit = fields[0u64];
+                let s0: EstablishRecordFieldShape = shapes[0u64];
+                let ok: bool8 = s0.byte_offset == 0u32 && s0.byte_size == spec.total_bytes && spec_equals(result_spec, spec) && f0.is_structural
+                    && f0.place == place && f0.is_owned && f0.path_empty;
+                match ok {
+                    true -> admit_ok(),
+                    false -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction)
+                }
+            }
+        }
+    }
+
+    machine check_multi_fields(
+        items: @[EstablishRecordFieldInit],
+        idx: u64
+    ) -> bool8
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> true,
+            false -> {
+                let item: EstablishRecordFieldInit = items[idx];
+                match item.is_structural && item.is_owned && item.path_empty {
+                    true -> check_multi_fields(items, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine multi_contains(
+        kind: CandidateKind,
+        count: u64,
+        target: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= count
+        reaches none
+        terminates by count - idx {
+        transition idx >= count {
+            true -> false,
+            false ->
+                match multi_field_source_at(kind, idx) == target {
+                    true -> true,
+                    false -> multi_contains(kind, count, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_promoted_record(
+        place: u64,
+        spec: VectorSsaSpec,
+        record_byte_size: u32,
+        result_spec: VectorSsaSpec,
+        result_kind: CandidateKind,
+        fields: @[EstablishRecordFieldInit],
+        shapes: @[EstablishRecordFieldShape]
+    ) -> AdmissionDecision
+        reaches none {
+        match fields.length == 1u64 && record_byte_size == spec.total_bytes {
+            true -> check_single_field_record(place, spec, result_spec, fields, shapes),
+            false ->
+                match result_kind {
+                    CandidateKind::MultiFieldVectorRecord { def_block as _, def_op as _, field_count, field_source0 as _, field_source1 as _, field_source2 as _, field_source3 as _ } -> {
+                        let count: u64 = field_count as u64;
+                        let ok: bool8 = spec.total_bytes == result_spec.chunk_bytes && spec.chunk_bytes == result_spec.chunk_bytes && record_byte_size == result_spec.total_bytes
+                            && fields.length == count && multi_contains(result_kind, count, place, 0u64) && check_multi_fields(fields, 0u64);
+                        match ok {
+                            true -> admit_ok(),
+                            false -> admit_err(VectorMemoryReason::IncompatibleSourceSpec)
+                        }
+                    },
+                    CandidateKind::PackedOp { def_block as _, def_op as _ } -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::DeferredLocal { def_block as _, source_place as _ } -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::WrapperRecord { def_block as _, def_op as _, source_place as _ } ->
+                        admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::LeafCopy { def_block as _, def_op as _, source_place as _, byte_offset as _ } ->
+                        admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::MemoryLeafLoad { def_block as _, def_op as _, source_place as _ } ->
+                        admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::HomogeneousSplat { def_block as _, def_op as _, lane_bytes as _ } ->
+                        admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::Gpr64Pair { def_block as _, def_op as _ } -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::ZeroedVector { def_block as _, def_op as _ } -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::SharedRefAlias { def_block as _, def_op as _, source_place as _, byte_offset as _ } ->
+                        admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::BlockParameter { block_index as _, source_block as _ } -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+                    CandidateKind::EntryVector128 -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction)
+                }
+        }
+    }
+
+    machine check_memory_backed_record(
+        place: u64,
+        spec: VectorSsaSpec,
+        fields: @[EstablishRecordFieldInit],
+        shapes: @[EstablishRecordFieldShape]
+    ) -> AdmissionDecision
+        reaches none {
+        match fields.length != shapes.length {
+            true -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction),
+            false -> scan_mem_fields(place, spec, fields, shapes, 0u64, false)
+        }
+    }
+
+    machine scan_mem_fields(
+        place: u64,
+        spec: VectorSsaSpec,
+        fields: @[EstablishRecordFieldInit],
+        shapes: @[EstablishRecordFieldShape],
+        idx: u64,
+        saw_place: bool8
+    ) -> AdmissionDecision
+        requires fields.length == shapes.length && idx <= fields.length
+        reaches none
+        terminates by fields.length - idx {
+        transition idx >= fields.length {
+            true ->
+                match saw_place {
+                    true -> admit_ok(),
+                    false -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction)
+                },
+            false -> {
+                let item: EstablishRecordFieldInit = fields[idx];
+                let shape: EstablishRecordFieldShape = shapes[idx];
+                match item.is_structural && item.place == place {
+                    false -> scan_mem_fields(place, spec, fields, shapes, idx + 1u64, saw_place),
+                    true ->
+                        match item.is_owned && item.path_empty && shape.byte_size == spec.total_bytes {
+                            true -> scan_mem_fields(place, spec, fields, shapes, idx + 1u64, true),
+                            false -> admit_err(VectorMemoryReason::UnsupportedConsumerInstruction)
+                        }
+                }
+            }
+        }
     }
 }

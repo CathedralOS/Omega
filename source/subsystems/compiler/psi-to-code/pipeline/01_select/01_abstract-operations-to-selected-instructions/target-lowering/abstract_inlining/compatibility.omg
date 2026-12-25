@@ -1857,3 +1857,237 @@ public machine call_site_arguments_compatible(
         }
     }
 }
+
+public data FeatureProbeBlockRow [copy] {
+    block_id: u64;
+    is_entry: bool8;
+    op_start: u64;
+    op_count: u64;
+    ends_with_conditional: bool8;
+    cond_value: u64;
+    when_true_target: u64;
+    when_false_target: u64;
+}
+
+public data FeatureProbeOpRow [copy] {
+    is_cpu_feature_probe: bool8;
+    is_boolean_not: bool8;
+    operand_value: u64;
+    has_result: bool8;
+    result_value: u64;
+}
+
+// Mirrors `collect_feature_probe_branch_blocks` (`abstract_inlining/compatibility.rs`, `ea5c44df`).
+// Marks dedicated single-predecessor branch arms of `CpuFeatureProbe` conditionals
+// so calls inside them are not inlined into the baseline dispatcher.
+// Returns `true` iff at least one block was marked in `guarded_out`.
+public machine collect_feature_probe_branch_blocks(
+    blocks: @[FeatureProbeBlockRow],
+    ops: @[FeatureProbeOpRow],
+    probe_values_scratch: @mutable [u64],
+    in_degree_scratch: @mutable [u32],
+    guarded_out: @mutable [bool8]
+) -> bool8 {
+    let block_count: u64 = blocks.length;
+    transition block_count == 0u64 || in_degree_scratch.length < block_count || guarded_out.length < block_count {
+        true -> false,
+        false -> {
+            clear_u32(in_degree_scratch, block_count, 0u64);
+            clear_bool8(guarded_out, block_count, 0u64);
+            let probe_len: u64 = collect_probes(ops, 0u64, probe_values_scratch, 0u64);
+            match probe_len == 0u64 {
+                true -> false,
+                false -> {
+                    count_degrees(blocks, block_count, in_degree_scratch, 0u64);
+                    mark_arms(blocks, block_count, @probe_values_scratch[..], probe_len, @in_degree_scratch[..], guarded_out, 0u64, false)
+                }
+            }
+        }
+    }
+
+    machine clear_u32(
+        buf: @mutable [u32],
+        count: u64,
+        idx: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx {
+        transition idx >= count {
+            true -> {},
+            false -> {
+                buf[idx] = 0u32;
+                clear_u32(buf, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine clear_bool8(
+        buf: @mutable [bool8],
+        count: u64,
+        idx: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx {
+        transition idx >= count {
+            true -> {},
+            false -> {
+                buf[idx] = false;
+                clear_bool8(buf, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine contains_u64(
+        buf: @[u64],
+        count: u64,
+        needle: u64,
+        idx: u64
+    ) -> bool8
+        requires count <= buf.length && idx <= count
+        terminates by count - idx {
+        transition idx >= count {
+            true -> false,
+            false ->
+                match buf[idx] == needle {
+                    true -> true,
+                    false -> contains_u64(buf, count, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine collect_probes(
+        items: @[FeatureProbeOpRow],
+        idx: u64,
+        probes: @mutable [u64],
+        probe_len: u64
+    ) -> u64
+        requires idx <= items.length && probe_len <= probes.length
+        ensures result <= probes.length
+        terminates by items.length - idx {
+        transition idx >= items.length {
+            true -> probe_len,
+            false -> {
+                let row: FeatureProbeOpRow = items[idx];
+                let hit_probe: bool8 = row.is_cpu_feature_probe && row.has_result;
+                let hit_not: bool8 = row.is_boolean_not && row.has_result && contains_u64(@probes[..], probe_len, row.operand_value, 0u64);
+                match (hit_probe || hit_not) && probe_len < probes.length {
+                    true -> {
+                        probes[probe_len] = row.result_value;
+                        collect_probes(items, idx + 1u64, probes, probe_len + 1u64)
+                    },
+                    false -> collect_probes(items, idx + 1u64, probes, probe_len)
+                }
+            }
+        }
+    }
+
+    machine find_block_index(
+        blks: @[FeatureProbeBlockRow],
+        count: u64,
+        target_id: u64,
+        idx: u64
+    ) -> u64
+        requires count <= blks.length && idx <= count
+        ensures result <= count
+        terminates by count - idx {
+        transition idx >= count {
+            true -> count,
+            false ->
+                match blks[idx].block_id == target_id {
+                    true -> idx,
+                    false -> find_block_index(blks, count, target_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine bump_target(
+        blks: @[FeatureProbeBlockRow],
+        count: u64,
+        target_id: u64,
+        degrees: @mutable [u32]
+    )
+        requires count <= blks.length && count <= degrees.length {
+        let hit: u64 = find_block_index(blks, count, target_id, 0u64);
+        match hit < count {
+            true -> {
+                degrees[hit] = degrees[hit] +| 1u32;
+            },
+            false -> {}
+        }
+    }
+
+    machine count_degrees(
+        blks: @[FeatureProbeBlockRow],
+        count: u64,
+        degrees: @mutable [u32],
+        idx: u64
+    )
+        requires count <= blks.length && count <= degrees.length && idx <= count
+        terminates by count - idx {
+        transition idx >= count {
+            true -> {},
+            false -> {
+                let blk: FeatureProbeBlockRow = blks[idx];
+                match blk.ends_with_conditional {
+                    true -> {
+                        bump_target(blks, count, blk.when_true_target, degrees);
+                        bump_target(blks, count, blk.when_false_target, degrees);
+                    },
+                    false -> {}
+                };
+                count_degrees(blks, count, degrees, idx + 1u64)
+            }
+        }
+    }
+
+    machine try_mark_arm(
+        blks: @[FeatureProbeBlockRow],
+        count: u64,
+        target_id: u64,
+        degrees: @[u32],
+        guarded: @mutable [bool8]
+    ) -> bool8
+        requires count <= blks.length && count <= degrees.length && count <= guarded.length {
+        let hit: u64 = find_block_index(blks, count, target_id, 0u64);
+        match hit < count {
+            false -> false,
+            true ->
+                match !blks[hit].is_entry && degrees[hit] == 1u32 {
+                    true -> {
+                        guarded[hit] = true;
+                        true
+                    },
+                    false -> false
+                }
+        }
+    }
+
+    machine mark_arms(
+        blks: @[FeatureProbeBlockRow],
+        count: u64,
+        probes: @[u64],
+        probe_len: u64,
+        degrees: @[u32],
+        guarded: @mutable [bool8],
+        idx: u64,
+        any_marked: bool8
+    ) -> bool8
+        requires count <= blks.length && probe_len <= probes.length && count <= degrees.length && count <= guarded.length && idx <= count
+        terminates by count - idx {
+        transition idx >= count {
+            true -> any_marked,
+            false -> {
+                let blk: FeatureProbeBlockRow = blks[idx];
+                let is_probe_branch: bool8 = blk.ends_with_conditional && contains_u64(probes, probe_len, blk.cond_value, 0u64);
+                match is_probe_branch {
+                    false -> mark_arms(blks, count, probes, probe_len, degrees, guarded, idx + 1u64, any_marked),
+                    true -> {
+                        let m0: bool8 = try_mark_arm(blks, count, blk.when_true_target, degrees, guarded);
+                        let m1: bool8 = try_mark_arm(blks, count, blk.when_false_target, degrees, guarded);
+                        mark_arms(blks, count, probes, probe_len, degrees, guarded, idx + 1u64, any_marked || m0 || m1)
+                    }
+                }
+            }
+        }
+    }
+}

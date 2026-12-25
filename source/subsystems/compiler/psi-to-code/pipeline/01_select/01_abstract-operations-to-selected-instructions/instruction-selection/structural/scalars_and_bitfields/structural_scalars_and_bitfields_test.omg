@@ -1,4 +1,5 @@
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as primitives;
+use {backend_target}/features/x86_features.omg as xf;
 use scalars/bitfields.omg as sc;
 use scalars/fragmented_and_scalar_lowering.omg as fsl;
 use packed/packed_f32x8_lowering.omg as pf8;
@@ -1635,18 +1636,27 @@ public machine test_packed_primitive_map_and_vector_consumer_admission()
     assert_true(!|ppm|::is_f32x8_op_id(|ppm|::OP_CONCAT_PAIR_I32X4_TO_I32X8));
 
     // 3. packed_register_path_supported wired live to {backend_target}/features/simd_features.omg.
-    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Aarch64, |ppm|::OP_SHUFFLE_BYTES_U8X16));
-    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Aarch64, |ppm|::OP_FMA_F32X4));
-    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, |ppm|::OP_WRAPPING_ADD_I16X8));
+    let base_x86: |xf|::X86FeatureSet = |xf|::x86_set_baseline();
+    let ssse3_x86: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_SSSE3);
+    let avx2_x86: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX2);
+    let fma3_x86: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_FMA3);
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Aarch64, base_x86, |ppm|::OP_SHUFFLE_BYTES_U8X16));
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Aarch64, base_x86, |ppm|::OP_FMA_F32X4));
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, base_x86, |ppm|::OP_WRAPPING_ADD_I16X8));
     // F16C explicit register exception on x86-64:
-    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, |ppm|::OP_CONVERT_F16X4_TO_F32X4));
-    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, |ppm|::OP_CONVERT_F32X4_TO_F16X4));
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, base_x86, |ppm|::OP_CONVERT_F16X4_TO_F32X4));
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, base_x86, |ppm|::OP_CONVERT_F32X4_TO_F16X4));
     // Non-baseline SSE2 ops refused on x86-64 baseline register path:
-    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, |ppm|::OP_SHUFFLE_BYTES_U8X16));
-    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, |ppm|::OP_FMA_F32X4));
-    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, |ppm|::OP_CLMUL_STEP_U64X2));
-    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Wasm32, |ppm|::OP_WRAPPING_ADD_I16X8));
-    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Wasm64, |ppm|::OP_WRAPPING_ADD_I16X8));
+    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, base_x86, |ppm|::OP_SHUFFLE_BYTES_U8X16));
+    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, base_x86, |ppm|::OP_FMA_F32X4));
+    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, base_x86, |ppm|::OP_CLMUL_STEP_U64X2));
+    // Feature-gated x86-64 register paths (`a0e107a8`):
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, ssse3_x86, |ppm|::OP_SHUFFLE_BYTES_U8X16));
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, avx2_x86, |ppm|::OP_SHUFFLE_BYTES_U8X16));
+    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, avx2_x86, |ppm|::OP_FMA_F32X4));
+    assert_true(|ppm|::packed_register_path_supported(|sc|::TargetArchKind::X86_64, fma3_x86, |ppm|::OP_FMA_F32X4));
+    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Wasm32, base_x86, |ppm|::OP_WRAPPING_ADD_I16X8));
+    assert_true(!|ppm|::packed_register_path_supported(|sc|::TargetArchKind::Wasm64, base_x86, |ppm|::OP_WRAPPING_ADD_I16X8));
 
     // 4. packed_reg_equivalent O(1) lookup + shared constraint keys + missing key refusal.
     mutable reg_keys: [u32; 128];
@@ -1680,27 +1690,27 @@ public machine test_packed_primitive_map_and_vector_consumer_admission()
         arg2: a_other,
         shuffle_lanes: fast_lo_words
     };
-    assert_true(|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
     // Negative twins: wrong byte width, result == target, MutableBorrow, non-empty path.
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
     cinst.result_place = 10u64;
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
     cinst.result_place = 20u64;
     cinst.arg0.access = |pf8|::ACCESS_MUTABLE_BORROW;
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
     cinst.arg0.access = |pf8|::ACCESS_SHARED_BORROW;
     cinst.arg0.path_empty = false;
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
     cinst.arg0.path_empty = true;
 
     // ShuffleI16x8 fast vs general key dispatch:
     cinst.op_id = |ppm|::OP_SHUFFLE_I16X8;
     reg_keys[|ppm|::RK_PACKED_SHUFFLE_GENERAL_I16X8_REG as u64] = 0u32;
-    assert_true(|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
     cinst.shuffle_lanes = general_lanes;
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
     reg_keys[|ppm|::RK_PACKED_SHUFFLE_GENERAL_I16X8_REG as u64] = 99u32;
-    assert_true(|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64));
+    assert_true(|ppm|::packed_consumer_admits_vector(cinst, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::X86_64, base_x86));
 
     // Ternary mixed byte widths: WidenMulAddU8x8ToU16x8 expects (8, 8, 16).
     let wma: |ppm|::PackedConsumerInst = |ppm|::PackedConsumerInst {
@@ -1716,18 +1726,18 @@ public machine test_packed_primitive_map_and_vector_consumer_admission()
         },
         shuffle_lanes: general_lanes
     };
-    assert_true(|ppm|::packed_consumer_admits_vector(wma, 10u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64));
-    assert_true(!|ppm|::packed_consumer_admits_vector(wma, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64));
-    assert_true(|ppm|::packed_consumer_admits_vector(wma, 12u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64));
-    assert_true(!|ppm|::packed_consumer_admits_vector(wma, 12u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64));
+    assert_true(|ppm|::packed_consumer_admits_vector(wma, 10u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64, base_x86));
+    assert_true(!|ppm|::packed_consumer_admits_vector(wma, 10u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64, base_x86));
+    assert_true(|ppm|::packed_consumer_admits_vector(wma, 12u64, 16u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64, base_x86));
+    assert_true(!|ppm|::packed_consumer_admits_vector(wma, 12u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64, base_x86));
 
     // f32x8, 256-bit int, and non-promotable ops are rejected.
     cinst.op_id = |ppm|::OP_ADD_F32X8;
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 32u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 32u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64, base_x86));
     cinst.op_id = |ppm|::OP_WRAPPING_ADD_I16X16;
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 32u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 32u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64, base_x86));
     cinst.op_id = |ppm|::OP_LOAD_I16X4_ZERO_EXTEND;
-    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64));
+    assert_true(!|ppm|::packed_consumer_admits_vector(cinst, 10u64, 8u32, @reg_keys[..], |sc|::TargetArchKind::Aarch64, base_x86));
 
     // 6. Integer & float reduction op mappings + None negative twins.
     match |ppm|::packed_int_reduce_op(|ppm|::OP_REDUCE_ADD_U8X16) {
@@ -1800,6 +1810,7 @@ machine mk_pi128_state(
 ) -> |pi128|::Packed128State {
     |pi128|::Packed128State {
         arch: arch,
+        x86_features: |xf|::x86_set_baseline(),
         x86_aes_ni: aes_ni,
         x86_sha_ni: sha_ni,
         aux: mk_pi128_aux_keys(),
