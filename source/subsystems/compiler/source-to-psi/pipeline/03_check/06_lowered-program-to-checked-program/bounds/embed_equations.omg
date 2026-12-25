@@ -3142,21 +3142,31 @@ machine proves_merge_adj(
     l_len_p: ValPoly,
     r_base_p: ValPoly,
     r_len_p: ValPoly,
+    has_m_base: bool8,
     m_base_p: ValPoly,
     active: @mutable ActivePolySet
 ) -> bool8 {
-    transition !l_base_p.valid || !l_len_p.valid || !r_base_p.valid || !r_len_p.valid || !m_base_p.valid {
+    transition !l_base_p.valid || !l_len_p.valid || !r_base_p.valid || !r_len_p.valid || (has_m_base && !m_base_p.valid) {
         true -> false,
         false -> {
-            let m_eq_r: bool8 = proves_poly_zero(val_poly_combine(m_base_p, r_base_p, -1i128), active);
-            let m_eq_l: bool8 = proves_poly_zero(val_poly_combine(m_base_p, l_base_p, -1i128), active);
+            let m_eq_r: bool8 = !has_m_base || proves_poly_zero(val_poly_combine(m_base_p, r_base_p, -1i128), active);
+            let m_eq_l: bool8 = !has_m_base || proves_poly_zero(val_poly_combine(m_base_p, l_base_p, -1i128), active);
             let adj_diff: ValPoly = val_poly_combine(val_poly_combine(r_base_p, l_base_p, -1i128), l_len_p, -1i128);
             let direct: bool8 = (m_eq_r && proves_poly_zero_or_squeeze(program, facts, verdict, workspace, machine_idx, block_local_slot, l_len_p, active))
                 || (m_eq_l && proves_poly_zero_or_squeeze(program, facts, verdict, workspace, machine_idx, block_local_slot, r_len_p, active))
                 || (m_eq_l && proves_poly_zero(adj_diff, active));
             transition direct {
                 true -> true,
-                false -> m_eq_l && proves_by_record_self_zero(program, facts, verdict, machine_idx, r_len_p, adj_diff, active)
+                false ->
+                    (m_eq_l && proves_by_record_self_zero(program, facts, verdict, machine_idx, r_len_p, adj_diff, active)) || (!has_m_base && proves_by_record_self_zero(
+                        program,
+                        facts,
+                        verdict,
+                        machine_idx,
+                        l_len_p,
+                        adj_diff,
+                        active
+                    ))
             }
         }
     }
@@ -3466,7 +3476,7 @@ public machine proves_call_requires(
                 );
                 proves_split_adj(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, base_p, l_len_p, r_base_p, r_len_p, active)
             },
-            row.relation == |ir|::EMBED_REL_MERGE_ADJ && row.term_count == 5u8 -> {
+            row.relation == |ir|::EMBED_REL_MERGE_ADJ && (row.term_count == 4u8 || row.term_count == 5u8) -> {
                 let l_base_p: ValPoly = instantiate_atom(
                     program,
                     facts,
@@ -3515,18 +3525,11 @@ public machine proves_call_requires(
                     empty_inst,
                     row.terms[3].second
                 );
-                let m_base_p: ValPoly = instantiate_atom(
-                    program,
-                    facts,
-                    verdict,
-                    caller_machine_idx,
-                    1u8,
-                    callee_id,
-                    arg_base,
-                    0u32,
-                    empty_inst,
-                    row.terms[4].second
-                );
+                let has_m: bool8 = row.term_count == 5u8;
+                let m_base_p: ValPoly = match has_m {
+                    true -> instantiate_atom(program, facts, verdict, caller_machine_idx, 1u8, callee_id, arg_base, 0u32, empty_inst, row.terms[4].second),
+                    false -> ValPoly { .. }
+                };
                 proves_merge_adj(
                     program,
                     facts,
@@ -3538,6 +3541,7 @@ public machine proves_call_requires(
                     l_len_p,
                     r_base_p,
                     r_len_p,
+                    has_m,
                     m_base_p,
                     active
                 )

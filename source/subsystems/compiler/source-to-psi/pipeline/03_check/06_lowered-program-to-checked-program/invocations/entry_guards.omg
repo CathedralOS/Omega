@@ -14,6 +14,7 @@ use proofs/bounds/structural/record_limits.omg;
 use proofs/bounds/structural/projection_bounds.omg as projections;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use invocations/entry_guards_ext.omg as eg_ext;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
 
@@ -9817,7 +9818,7 @@ machine eg_same_value_or_field(
         target_is_len && target_field != 0u32 && target_field < 65536u32 -> {
             let recv_i: |ir|::LoweredInst = instruction(program, eg_peel_borrow_or_load(program, ei.arg_a));
             ei.op == |ir|::OP_COLLECTION_LENGTH && recv_i.op == |ir|::OP_FIELD_READ && recv_i.imm_u64 == 0u64 && recv_i.arg_b == target_field - 1u32
-                && eg_matches_rec_local(program, recv_i.arg_a, target_arg)
+                && (eg_matches_rec_local(program, recv_i.arg_a, target_arg) || |eg_ext|::eg_same_receiver_path(program, facts, recv_i.arg_a, target_arg, 4u8))
         },
         target_field >= 65536u32 -> {
             let outer_1: u32 = target_field & 65535u32;
@@ -9841,11 +9842,11 @@ machine eg_same_value_or_field(
         },
         target_field != 0u32 -> {
             let direct_val: u32 = eg_extract_field_val(program, target_arg, target_field);
-            let field_read_match: bool8 = ei.op == |ir|::OP_FIELD_READ && ei.imm_u64 == 0u64 && ei.arg_b == target_field - 1u32 && eg_matches_rec_local(
+            let field_read_match: bool8 = ei.op == |ir|::OP_FIELD_READ && ei.imm_u64 == 0u64 && ei.arg_b == target_field - 1u32 && (eg_matches_rec_local(
                 program,
                 ei.arg_a,
                 target_arg
-            );
+            ) || |eg_ext|::eg_same_receiver_path(program, facts, ei.arg_a, target_arg, 4u8));
             let call_d1: bool8 = target_field == 2u32 && (eg_call_is_dyn_len_of(program, ei, target_arg, 0u32, false) || eg_col_len_is_dyn_len_of(
                 program,
                 ei,

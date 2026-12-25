@@ -1,0 +1,96 @@
+// Extended receiver-path helpers for `invocations/entry_guards.omg`.
+// Kept in a sibling file so `entry_guards.omg` stays well below Stage 01's match-arm cap.
+
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+machine inst_at(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> |ir|::LoweredInst {
+    let idx: u64 = value as u64;
+    match idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length {
+        true -> program.insts[idx - 1u64],
+        false -> |ir|::LoweredInst { .. }
+    }
+}
+
+machine peel_shared_borrow_or_load(
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    fuel: u8
+) -> u32
+    terminates by fuel {
+    transition fuel == 0u8 || value == 0u32 {
+        true -> value,
+        false -> {
+            let init: u32 = |bounds|::unique_immutable_init(program, value);
+            let row: |ir|::LoweredInst = inst_at(program, init);
+            match row.op == |ir|::OP_BORROW && row.arg_b == |types|::REF_ACCESS_SHARED && row.arg_a != 0u32 {
+                true -> peel_shared_borrow_or_load(program, row.arg_a, fuel - 1u8),
+                false -> init
+            }
+        }
+    }
+}
+
+machine root_local_is_immutable_shared(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    loc: u32
+) -> bool8 {
+    let slot: u64 = (loc as u64) -| 1u64;
+    transition loc == 0u32 || slot >= program.locals.length {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredLocal = program.locals[slot];
+            let ty: u32 = row.type_id as u32;
+            let ty_ok: bool8 = |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_SHARED;
+            !row.is_mutable && ty_ok
+        }
+    }
+}
+
+// Match nested immutable receiver paths such as `OP_FIELD_READ(companion, providers_off)`
+// against `OP_BORROW(shared, OP_FIELD_READ(companion, providers_off))` for `ScalarGuard::LengthBound`
+// / `Ordered` branch discharging (e.g. `installed_requests::install_reason`).
+// Requires at least one matching `OP_FIELD_READ` step terminating at an immutable, non-mutable-reference
+// root local so mutable outer records and mutable derefs always fail closed.
+machine eg_same_receiver_path(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    left_val: u32,
+    right_val: u32,
+    depth: u8
+) -> bool8 {
+    walk_nested_path(program, facts, left_val, right_val, depth, false)
+
+    machine walk_nested_path(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        left_val: u32,
+        right_val: u32,
+        depth: u8,
+        stepped: bool8
+    ) -> bool8
+        terminates by depth {
+        let lp: u32 = peel_shared_borrow_or_load(program, left_val, 4u8);
+        let rp: u32 = peel_shared_borrow_or_load(program, right_val, 4u8);
+        let ll: u32 = |bounds|::stable_local(program, lp);
+        let rl: u32 = |bounds|::stable_local(program, rp);
+        transition {
+            lp == 0u32 || rp == 0u32 -> false,
+            stepped && ll != 0u32 && ll == rl && root_local_is_immutable_shared(program, facts, ll) -> true,
+            depth == 0u8 -> false,
+            _ -> {
+                let li: |ir|::LoweredInst = inst_at(program, lp);
+                let ri: |ir|::LoweredInst = inst_at(program, rp);
+                transition li.op == |ir|::OP_FIELD_READ && ri.op == |ir|::OP_FIELD_READ && li.imm_u64 == 0u64 && ri.imm_u64 == 0u64 && li.arg_b == ri.arg_b {
+                    false -> false,
+                    true -> walk_nested_path(program, facts, li.arg_a, ri.arg_a, depth - 1u8, true)
+                }
+            }
+        }
+    }
+}

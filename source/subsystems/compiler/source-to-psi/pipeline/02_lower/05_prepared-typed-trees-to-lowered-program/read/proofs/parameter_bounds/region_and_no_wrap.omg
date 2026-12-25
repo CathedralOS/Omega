@@ -99,8 +99,15 @@ machine retain_split_region_no_wrap(
                     }
             };
             let callee: u64 = callee_u32 as u64;
-            let callee_ok: bool8 = callee > 0 && callee <= resolved.symbol_name.length && callee <= resolved.symbol_parent.length && |rside|::symbol_name_get(resolved, callee - 1) == no_wrap_name
-                && |rside|::find_child_by_name_and_kind(resolved, |rside|::symbol_parent_get(resolved, callee - 1), region_name, |rside|::KIND_DATA) != |rside|::SYMBOL_NONE;
+            let callee_ok: bool8 = callee > 0 && callee <= resolved.symbol_name.length && callee <= resolved.symbol_parent.length && |rside|::symbol_name_get(
+                resolved,
+                callee - 1
+            ) == no_wrap_name && |rside|::find_child_by_name_and_kind(
+                resolved,
+                |rside|::symbol_parent_get(resolved, callee - 1),
+                region_name,
+                |rside|::KIND_DATA
+            ) != |rside|::SYMBOL_NONE;
             transition !callee_ok {
                 true -> false,
                 false ->
@@ -545,8 +552,10 @@ machine retain_region_measure_identity(
                             @resolved.names,
                             |spelling_pool|::spelling(source, s_start, s_end)
                         ) == expected_field;
-                        value.receiver.generation == generation && base_id > 0 && base_id <= resolved.result_owner.length && owner_sym != 0 && |rside|::result_owner_get(resolved, base_id - 1) == owner_sym
-                            && (by_typed || by_source)
+                        value.receiver.generation == generation && base_id > 0 && base_id <= resolved.result_owner.length && owner_sym != 0 && |rside|::result_owner_get(
+                            resolved,
+                            base_id - 1
+                        ) == owner_sym && (by_typed || by_source)
                     },
                     _ -> false
                 }
@@ -974,7 +983,8 @@ machine is_address_bound_expr(
         |rside|::lookup_name_id(@resolved.names, "Bound"),
         |rside|::NS_MATHEMATICAL
     );
-    bound_sym != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |rside|::expr_syms_get(resolved, slot) == bound_sym && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
+    bound_sym != 0u32 && slot < tables.expressions.nodes.length && slot < resolved.expr_syms.length && |rside|::expr_syms_get(resolved, slot) == bound_sym
+        && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name)
 }
 
 machine embedded_u64_subject(
@@ -1122,7 +1132,8 @@ public machine retain_pair(
         !call.target_is_static || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> false,
         call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length ->
             false,
-        (|rside|::expr_syms_get(resolved, head - 1) as u64) != symbol || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) -> false,
+        (|rside|::expr_syms_get(resolved, head - 1) as u64) != symbol || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) ->
+            false,
         call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             false,
         argument == 0 || argument >(tables.expressions.static_count as u64) || argument > typed.static_types.length || call.machine_arguments.start.generation != generation ->
@@ -1144,6 +1155,95 @@ public machine retain_pair(
                 |exprs|::expr_expression_handles_get(@tables.expressions, first),
                 program
             )
+        }
+    }
+}
+
+// Exact runtime u64 non-wrapping bound: `(base as u64) <= 18446744073709551615 - length`
+// (or symmetric `18446744073709551615 - length >= (base as u64)`).
+// Non-strict <= / >= only so the lowered NoWrap { strict_u64: true } is an exact equivalence.
+public machine retain_u64_no_wrap(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: |pb_root|::Target,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    transition !is_le && !is_ge {
+        true -> false,
+        false -> {
+            let lhs_slot: u64 = match is_ge {
+                true -> right_slot,
+                false -> left_slot
+            };
+            let rhs_slot: u64 = match is_ge {
+                true -> left_slot,
+                false -> right_slot
+            };
+            let sub_pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, rhs_slot);
+            let max_ok: bool8 = sub_pair.valid && sub_pair.suffix == 0u64 && (sub_pair.operator in |exprs|::BinaryOperator::Subtract) && |pb_lin|::natural(
+                prepared,
+                sub_pair.left
+            ) == 18446744073709551615i128;
+            transition !max_ok {
+                true -> false,
+                false -> {
+                    let base_subj: |ir|::GuardSubject = unwrap_u64_addr_subject(tables, resolved, typed, prepared, program, owner, generation, lhs_slot);
+                    let len_subj: |ir|::GuardSubject = unwrap_u64_addr_subject(tables, resolved, typed, prepared, program, owner, generation, sub_pair.right);
+                    let record_ok: bool8 = owner in |pb_root|::Target::Record && base_subj.field != 0u32 && len_subj.field != 0u32 && !base_subj.is_length
+                        && !len_subj.is_length;
+                    let machine_ok: bool8 = owner in |pb_root|::Target::Machine && base_subj.local != 0u32 && len_subj.local != 0u32 && base_subj.field == 0u32
+                        && len_subj.field == 0u32 && !base_subj.is_length && !len_subj.is_length;
+                    (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, true)
+                }
+            }
+        }
+    }
+
+    machine unwrap_u64_addr_subject(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        owner: |pb_root|::Target,
+        generation: u32,
+        slot: u64
+    ) -> |ir|::GuardSubject {
+        let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
+        transition slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
+            true -> empty,
+            false -> {
+                let inner_slot: u64 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                        let cast_expr: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
+                        let src_idx: u64 = cast_expr.value.arena_index as u64;
+                        match cast_expr.value.generation == generation && src_idx > 0u64 && src_idx <= slot {
+                            true -> src_idx - 1u64,
+                            false -> slot
+                        }
+                    },
+                    _ -> slot
+                };
+                let ok_ty: bool8 = inner_slot < typed.expr_types.length && is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, inner_slot));
+                transition !ok_ty {
+                    true -> empty,
+                    false -> {
+                        let param_owner: |pb_root|::Target = match owner {
+                            |pb_root|::Target::Machine { machine_index,.. } -> |pb_root|::Target::Machine { machine_index: machine_index, postcondition: false },
+                            _ -> owner
+                        };
+                        |pb_lin|::subject(tables, resolved, typed, prepared, program, param_owner, inner_slot)
+                    }
+                }
+            }
         }
     }
 }
