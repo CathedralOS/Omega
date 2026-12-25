@@ -771,6 +771,79 @@ public machine retain(
     }
 }
 
+const VALIDATE_PACKAGES_SMALL: u64 = 32u64;
+const VALIDATE_EDGES_SMALL: u64 = 128u64;
+const VALIDATE_PACKAGES_MEDIUM: u64 = 256u64;
+const VALIDATE_EDGES_MEDIUM: u64 = 2048u64;
+
+machine validate_closure_in(
+    result: @Closure,
+    role: u8,
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    inbound: @mutable [u64],
+    visited: @mutable [bool8],
+    stack: @mutable [u64]
+) -> Status
+    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
+    let code: u8 = |graph|::validate_canonical_closure(
+        @result.root,
+        role,
+        @result.packages[..result.count],
+        @result.edges[..result.length],
+        @result.aliases[..result.used],
+        offsets,
+        targets,
+        inbound,
+        visited,
+        stack
+    );
+    match {
+        code == |graph|::CLOSURE_OK -> Status::Closed,
+        code == |graph|::CLOSURE_ERR_CYCLE -> Status::Cycle,
+        _ -> Status::Invalid
+    }
+}
+
+machine validate_closure_small(
+    result: @Closure,
+    role: u8
+) -> Status
+    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
+    mutable offsets: [u64; VALIDATE_PACKAGES_SMALL + 1u64];
+    mutable targets: [u64; VALIDATE_EDGES_SMALL];
+    mutable inbound: [u64; VALIDATE_PACKAGES_SMALL];
+    mutable visited: [bool8; VALIDATE_PACKAGES_SMALL];
+    mutable stack: [u64; VALIDATE_PACKAGES_SMALL];
+    validate_closure_in(result, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
+}
+
+machine validate_closure_medium(
+    result: @Closure,
+    role: u8
+) -> Status
+    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
+    mutable offsets: [u64; VALIDATE_PACKAGES_MEDIUM + 1u64];
+    mutable targets: [u64; VALIDATE_EDGES_MEDIUM];
+    mutable inbound: [u64; VALIDATE_PACKAGES_MEDIUM];
+    mutable visited: [bool8; VALIDATE_PACKAGES_MEDIUM];
+    mutable stack: [u64; VALIDATE_PACKAGES_MEDIUM];
+    validate_closure_in(result, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
+}
+
+machine validate_closure_large(
+    result: @Closure,
+    role: u8
+) -> Status
+    requires result.count <= result.packages.length && result.length <= result.edges.length && result.used <= result.aliases.length {
+    mutable offsets: [u64; |acquisition|::MAX_CLOSURE_PACKAGES + 1];
+    mutable targets: [u64; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
+    mutable inbound: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
+    mutable visited: [bool8; |acquisition|::MAX_CLOSURE_PACKAGES];
+    mutable stack: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
+    validate_closure_in(result, role, @mutable offsets[..], @mutable targets[..], @mutable inbound[..], @mutable visited[..], @mutable stack[..])
+}
+
 public machine validate(
     result: @mutable Closure,
     role: u8
@@ -781,30 +854,9 @@ public machine validate(
         result.ceilings.bound != result.ceilings.count -> Status::Invalid,
         result.count == 0 || result.count > result.packages.length || result.length > result.edges.length || result.used > result.aliases.length ->
             Status::Invalid,
-        _ -> {
-            mutable offsets: [u64; |acquisition|::MAX_CLOSURE_PACKAGES + 1];
-            mutable targets: [u64; |acquisition|::MAX_CLOSURE_DEPENDENCY_REQUESTS];
-            mutable inbound: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
-            mutable visited: [bool8; |acquisition|::MAX_CLOSURE_PACKAGES];
-            mutable stack: [u64; |acquisition|::MAX_CLOSURE_PACKAGES];
-            let code: u8 = |graph|::validate_canonical_closure(
-                @result.root,
-                role,
-                @result.packages[..result.count],
-                @result.edges[..result.length],
-                @result.aliases[..result.used],
-                @mutable offsets[..],
-                @mutable targets[..],
-                @mutable inbound[..],
-                @mutable visited[..],
-                @mutable stack[..]
-            );
-            match {
-                code == |graph|::CLOSURE_OK -> Status::Closed,
-                code == |graph|::CLOSURE_ERR_CYCLE -> Status::Cycle,
-                _ -> Status::Invalid
-            }
-        }
+        result.count <= VALIDATE_PACKAGES_SMALL && result.length <= VALIDATE_EDGES_SMALL -> validate_closure_small(@$result, role),
+        result.count <= VALIDATE_PACKAGES_MEDIUM && result.length <= VALIDATE_EDGES_MEDIUM -> validate_closure_medium(@$result, role),
+        _ -> validate_closure_large(@$result, role)
     };
     result.status = state;
     state

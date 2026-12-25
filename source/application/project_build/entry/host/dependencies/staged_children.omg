@@ -104,6 +104,87 @@ public machine installed(
     }
 }
 
+const NORMALIZED_PATH_SMALL: u64 = 512u64;
+const NORMALIZED_PATH_MEDIUM: u64 = 4096u64;
+
+machine retain_path_in(
+    host: @|requests|::Host,
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    alias: |views|::FieldSpan,
+    base_dir: @[u8],
+    member: @[u8],
+    acquired: Member,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    normalized: @mutable [u8],
+    work: @mutable Workspace
+) -> Result {
+    let selected: |paths|::Resolution = |paths|::resolve(host, marker.opaque_identity, marker.structural_type, base_dir, normalized);
+    let valid: bool8 = match selected {
+        |paths|::Resolution::Selected { slot as index, alias as name, length } ->
+            index == slot && name.offset == alias.offset && name.length == alias.length && length > 0 && length <= normalized.length && |views|::view_bytes_equal(
+                @normalized[..],
+                |views|::FieldSpan { offset: 0, length: length },
+                member
+            ),
+        _ -> false
+    };
+    retain_selected(host, slot, marker, alias, valid && !(acquired in Member::Installed), member, acquired, child, dependencies, text, work)
+}
+
+machine retain_path_small(
+    host: @|requests|::Host,
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    alias: |views|::FieldSpan,
+    base_dir: @[u8],
+    member: @[u8],
+    acquired: Member,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    mutable normalized: [u8; NORMALIZED_PATH_SMALL];
+    retain_path_in(host, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, @mutable normalized[..], work)
+}
+
+machine retain_path_medium(
+    host: @|requests|::Host,
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    alias: |views|::FieldSpan,
+    base_dir: @[u8],
+    member: @[u8],
+    acquired: Member,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    mutable normalized: [u8; NORMALIZED_PATH_MEDIUM];
+    retain_path_in(host, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, @mutable normalized[..], work)
+}
+
+machine retain_path_large(
+    host: @|requests|::Host,
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    alias: |views|::FieldSpan,
+    base_dir: @[u8],
+    member: @[u8],
+    acquired: Member,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
+    retain_path_in(host, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, @mutable normalized[..], work)
+}
+
 // Only the caller that evaluated this captured member supplies its returned
 // child. Rejoin the captured slot, alias and canonical path to the live
 // registration under the issuing module's parent. A path alone cannot join.
@@ -120,18 +201,12 @@ public machine retain_path(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result {
-    mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
-    let selected: |paths|::Resolution = |paths|::resolve(host, marker.opaque_identity, marker.structural_type, base_dir, @mutable normalized[..]);
-    let valid: bool8 = match selected {
-        |paths|::Resolution::Selected { slot as index, alias as name, length } ->
-            index == slot && name.offset == alias.offset && name.length == alias.length && length > 0 && length <= normalized.length && |views|::view_bytes_equal(
-                @normalized[..],
-                |views|::FieldSpan { offset: 0, length: length },
-                member
-            ),
-        _ -> false
-    };
-    retain_selected(host, slot, marker, alias, valid && !(acquired in Member::Installed), member, acquired, child, dependencies, text, work)
+    let bound: u64 = base_dir.length +| host.used +| 2u64;
+    transition {
+        bound <= NORMALIZED_PATH_SMALL -> retain_path_small(host, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, work),
+        bound <= NORMALIZED_PATH_MEDIUM -> retain_path_medium(host, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, work),
+        _ -> retain_path_large(host, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, work)
+    }
 }
 
 // The source host already checked the authored walk for links and retained
