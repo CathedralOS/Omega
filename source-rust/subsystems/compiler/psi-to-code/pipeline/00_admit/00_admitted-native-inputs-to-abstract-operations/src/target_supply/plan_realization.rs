@@ -290,15 +290,18 @@ fn checked_plan(
                     .ok_or("selected external provider has no canonical execution")?;
                 (
                     ProviderBinding::CompilerIntrinsic {
-                        machine: row.machine.to_string(),
+                        machine: Box::from(row.machine.as_ref()),
                     },
-                    Some(text(module, supply.realization.machine.identity())?.to_owned()),
+                    Some(Box::from(text(
+                        module,
+                        supply.realization.machine.identity(),
+                    )?)),
                     Some(execution),
                 )
             }
         };
         rows.push(ProviderPlanRow {
-            method: method.name.to_string(),
+            method: Box::from(method.name.as_ref()),
             requirement_identity: identities.intern(&row.requirement),
             declared_requirement_identity: identities.intern(&row.requirement),
             calling_signature: None,
@@ -320,18 +323,19 @@ fn checked_plan(
             &choice.target,
             schema.surface.identity_text(schema.surface.trait_name),
             provider,
-        ),
-        provider_type: provider.to_owned(),
-        provider_declaration: Some(owner.to_owned()),
+        )
+        .into_boxed_str(),
+        provider_type: Box::from(provider),
+        provider_declaration: Some(Box::from(owner)),
         row_numeric_realizations: row_realizations,
         provider_application,
         provider_type_package_identity: choice.provider_package,
-        target: choice.target.to_string(),
+        target: Box::from(choice.target.as_ref()),
         schema: schema_value,
         identities,
         rows,
         origin_package_identity: logical.origin_package,
-        origin_package: owner.to_owned(),
+        origin_package: Box::from(owner),
     };
     Ok(ProviderPlanRealizationInput {
         component: None,
@@ -553,7 +557,7 @@ fn direct_leaves(
             let (binding, execution) = match &row.binding {
                 semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic => (
                     ProviderBinding::CompilerIntrinsic {
-                        machine: callable.to_owned(),
+                        machine: Box::from(callable),
                     },
                     direct_boundary_bindings::DirectBoundaryExecution::Intrinsic(
                         provider_correspondence::external_providers::canonical_external_execution(
@@ -588,18 +592,18 @@ fn direct_leaves(
                 }
             };
             let original = ProviderPlan {
-                name: format!("direct-source:{target}:{callable}"),
-                provider_type: provider.unwrap_or("").to_owned(),
+                name: format!("direct-source:{target}:{callable}").into_boxed_str(),
+                provider_type: Box::from(provider.unwrap_or("")),
                 provider_application: Default::default(),
                 provider_type_package_identity: row
                     .provider
                     .as_ref()
                     .and_then(|owner| owner.package),
-                target: target.to_owned(),
+                target: Box::from(target),
                 schema: schema_value,
                 identities,
                 rows: vec![ProviderPlanRow {
-                    method: method.name.to_string(),
+                    method: Box::from(method.name.as_ref()),
                     requirement_identity: requirement_id,
                     declared_requirement_identity: requirement_id,
                     calling_signature: None,
@@ -608,7 +612,7 @@ fn direct_leaves(
                     binding,
                 }],
                 origin_package_identity: row.realization_package,
-                origin_package: text(module, row.realization.semantic_declaration)?.to_owned(),
+                origin_package: Box::from(text(module, row.realization.semantic_declaration)?),
                 ..ProviderPlan::default()
             };
             let input = DirectBoundaryInput::from_checked(row, &module.identities)
@@ -693,12 +697,12 @@ fn direct_leaves(
         let requirement_id = identities.intern(requirement);
         let declared_requirement_id = identities.intern(declared_requirement);
         let original = ProviderPlan {
-            name: format!("direct-build:{target}:{requirement}"),
-            target: target.to_owned(),
+            name: format!("direct-build:{target}:{requirement}").into_boxed_str(),
+            target: Box::from(target),
             schema: schema_value,
             identities,
             rows: vec![ProviderPlanRow {
-                method: method.name.to_string(),
+                method: Box::from(method.name.as_ref()),
                 requirement_identity: requirement_id,
                 declared_requirement_identity: declared_requirement_id,
                 calling_signature: Some(signature.id),
@@ -707,7 +711,7 @@ fn direct_leaves(
                 binding: receipt.provider_binding(),
             }],
             origin_package_identity: receipt.receipt().producer_package(),
-            origin_package: text(module, boundary.owner.identity())?.to_owned(),
+            origin_package: Box::from(text(module, boundary.owner.identity())?),
             ..ProviderPlan::default()
         };
         let input = DirectBoundaryInput::from_boundary(

@@ -120,7 +120,7 @@ impl SelectedProviderAdapters {
                 || machine_identity.is_empty()
                 || requirement.is_empty()
                 || leaf.plan.provider_declaration.as_deref() != Some(provider_declaration.as_ref())
-                || leaf.plan.provider_type.as_str() != provider_identity.as_ref()
+                || leaf.plan.provider_type.as_ref() != provider_identity.as_ref()
                 || leaf.plan.identity_text(*row_machine) != machine_identity.as_ref()
                 || *machine_package_identity != leaf.plan.origin_package_identity
             {
@@ -211,7 +211,7 @@ pub fn retain_selected_provider_adapters(
                 Some(identity) => std::sync::Arc::clone(identity),
                 None => {
                     let shared: std::sync::Arc<str> =
-                        std::sync::Arc::from(plan.provider_type.as_str());
+                        std::sync::Arc::from(plan.provider_type.as_ref());
                     provider_identity = Some(std::sync::Arc::clone(&shared));
                     shared
                 }

@@ -144,11 +144,11 @@ fn direct_and_indexed_grants_require_the_exact_declaration_and_application() {
     // 12 unsorted plans (> 8 threshold) to exercise both direct-scan (1 grant) and indexed (>1 grants).
     for idx in (0u32..12).rev() {
         let mut plan = ProviderPlan {
-            name: format!("Plan{idx}"),
+            name: format!("Plan{idx}").into_boxed_str(),
             provider_type: if idx == 7 {
-                format!("App{idx}")
+                format!("App{idx}").into_boxed_str()
             } else {
-                format!("Decl{idx}")
+                format!("Decl{idx}").into_boxed_str()
             },
             target: "linux_x86_64".into(),
             provider_type_package_identity: Some(owner),
@@ -188,9 +188,9 @@ fn direct_and_indexed_grants_require_the_exact_declaration_and_application() {
     let both = review_grants(&selected, &grants).unwrap();
     assert_eq!(both, vec![direct[0], named[0]]);
     assert_eq!(both[0].1, Some("App3"));
-    assert_eq!(selected.plans()[both[0].0].name, "Plan3");
+    assert_eq!(selected.plans()[both[0].0].name.as_ref(), "Plan3");
     assert_eq!(both[1].1, Some("App7"));
-    assert_eq!(selected.plans()[both[1].0].name, "Plan7");
+    assert_eq!(selected.plans()[both[1].0].name.as_ref(), "Plan7");
 
     grants[1].subject = RootGrantSubject::Provider {
         declaration: "DifferentDecl".into(),

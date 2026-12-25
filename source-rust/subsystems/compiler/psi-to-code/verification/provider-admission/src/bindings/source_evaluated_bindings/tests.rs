@@ -15,12 +15,12 @@ fn leaf_plan(binding: ProviderBinding, bytes: u64) -> ProviderPlan {
     let mut identities = ProviderIdentityTable::default();
     let requirement_identity = identities.intern("Leaves::output_string");
     let mut plan = ProviderPlan {
-        target: target::TargetProfile::WindowsX64.target_name().to_owned(),
+        target: target::TargetProfile::WindowsX64.target_name().into(),
         provider_type: "LeafWriter".into(),
-        name: "leaves".to_owned(),
+        name: "leaves".into(),
         identities,
         rows: vec![ProviderPlanRow {
-            method: "output_string".to_owned(),
+            method: "output_string".into(),
             requirement_identity,
             declared_requirement_identity: requirement_identity,
             calling_signature: None,

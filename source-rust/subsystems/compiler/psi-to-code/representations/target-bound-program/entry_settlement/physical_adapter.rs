@@ -68,7 +68,7 @@ impl PhysicalProgramEntry {
             .plans()
             .iter()
             .find(|plan| {
-                plan.target == target
+                plan.target.as_ref() == target
                     && plan.provider_declaration.as_deref()
                         == Some(adapter.provider_declaration.as_ref())
                     && plan.identity_digest() == adapter.provider_plan_digest

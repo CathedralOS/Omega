@@ -1699,8 +1699,8 @@ mod installation_tests {
             let req_id = plan_ids.intern("Parent::ping");
             let machine_id = plan_ids.intern(&format!("{root_name}Impl::ping"));
             ProviderPlan {
-                name: format!("linux_x86_64:{root_name}:{root_name}Impl"),
-                provider_type: format!("{root_name}Impl"),
+                name: format!("linux_x86_64:{root_name}:{root_name}Impl").into_boxed_str(),
+                provider_type: format!("{root_name}Impl").into_boxed_str(),
                 target: "linux_x86_64".into(),
                 schema,
                 identities: plan_ids,

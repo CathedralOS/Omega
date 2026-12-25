@@ -174,7 +174,7 @@ fn selected_provider_headers_require_the_retained_deployment() {
     assert!(selected_checked_adapter_header(&selected, row, &module).is_ok());
     assert!(selected_checked_invocation_rows(std::slice::from_ref(&selected), &module).is_ok());
 
-    selected.target.clear();
+    selected.target = Box::from("");
     let row = &selected.rows[0];
     assert_eq!(
         selected_checked_adapter_header(&selected, row, &module).unwrap_err(),
@@ -209,7 +209,7 @@ fn selected_provider_roster_does_not_treat_a_missing_target_as_a_wildcard() {
         terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
     let artifact =
         terminal_codec::CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();
-    declaration.target.clear();
+    declaration.target = Box::from("");
     let selected =
         build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(vec![
             declaration.clone(),
@@ -461,7 +461,7 @@ fn canonical_projection_rejects_duplicate_coordinates_on_every_target() {
 fn selected_closure_retains_selecting_declaration_custody() {
     let (first, module) = fixture();
     let mut second = first.clone();
-    second.provider_declaration = Some("SecondMap".to_owned());
+    second.provider_declaration = Some(Box::from("SecondMap"));
     // The implementing code and its ABI meaning are unchanged, but the
     // two declarations select different canonical candidate rosters.
     assert_eq!(first.identity_digest(), second.identity_digest());
@@ -735,7 +735,7 @@ fn checked_plan(
     ProviderPlan {
         provider_declaration: Some(owner.into()),
         row_numeric_realizations: vec![None; rows.len()],
-        name: format!("{provider_type} for {trait_name}"),
+        name: format!("{provider_type} for {trait_name}").into_boxed_str(),
         provider_type: provider_type.into(),
         target: "linux_x86_64".into(),
         identities,

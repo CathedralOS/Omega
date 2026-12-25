@@ -39,7 +39,7 @@ fn component_references_requirement(
                     .text(candidate.source_requirement_identity)
                     == Some(requirement)
                     && module.identities.text(candidate.provider_identity)
-                        == Some(plan.provider_type.as_str())
+                        == Some(plan.provider_type.as_ref())
             })
 }
 

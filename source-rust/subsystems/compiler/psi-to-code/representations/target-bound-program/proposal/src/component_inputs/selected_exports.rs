@@ -10,13 +10,13 @@ pub(super) fn selected_plan_export_positions(
 ) -> Result<Vec<usize>, IndependentRealizationMismatch> {
     if plan.provider_type.is_empty() {
         return Err(IndependentRealizationMismatch::EmptyProviderType {
-            plan: std::sync::Arc::from(plan.name.as_str()),
+            plan: std::sync::Arc::from(plan.name.as_ref()),
         });
     }
     let coverage = plan.validate_against_schema();
     if plan.rows.is_empty() || !coverage.is_empty() {
         return Err(IndependentRealizationMismatch::InvalidPlan {
-            plan: std::sync::Arc::from(plan.name.as_str()),
+            plan: std::sync::Arc::from(plan.name.as_ref()),
             detail: coverage.join("; ").into(),
         });
     }
@@ -32,7 +32,7 @@ pub(super) fn selected_plan_export_positions(
     let rows =
         target_provider_admission::selected_provider_candidate_rows(plan, component.module())
             .map_err(|detail| IndependentRealizationMismatch::InvalidPlan {
-                plan: std::sync::Arc::from(plan.name.as_str()),
+                plan: std::sync::Arc::from(plan.name.as_ref()),
                 detail: detail.into(),
             })?;
     let mut exports = Vec::with_capacity(rows.len());

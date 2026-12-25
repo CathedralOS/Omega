@@ -484,8 +484,8 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
         .identity_text(plan.schema.declaration.trait_name);
     if plan
         .provider_declaration
-        .as_ref()
-        .is_some_and(String::is_empty)
+        .as_deref()
+        .is_some_and(str::is_empty)
     {
         errors.push(PlanValidationError::EmptySelectingDeclaration);
     }
@@ -872,7 +872,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
         }
         match &row.binding {
             ProviderBinding::FunctionField { evaluated } => {
-                if plan.target != evaluated.target().target_name()
+                if plan.target.as_ref() != evaluated.target().target_name()
                     || evaluated.selector().table.requirement_application
                         != plan.identities.text(row.requirement_identity).as_bytes()
                 {
@@ -884,7 +884,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
             }
             ProviderBinding::Import { evaluated } => {
                 let locator = evaluated.locator();
-                if plan.target != locator.target().target_name() {
+                if plan.target.as_ref() != locator.target().target_name() {
                     errors.push(PlanValidationError::RowImportTargetMismatch {
                         plan: &plan.name,
                         method: &row.method,

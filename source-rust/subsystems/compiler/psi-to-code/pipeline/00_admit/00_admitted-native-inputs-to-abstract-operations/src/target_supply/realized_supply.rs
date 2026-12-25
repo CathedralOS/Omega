@@ -85,7 +85,7 @@ pub(super) fn validate_direct_leaves<'a>(
     }
     for leaf in leaves {
         leaf.validate_calling_custody()?;
-        if leaf.plan.target != target {
+        if leaf.plan.target.as_ref() != target {
             return Err("direct boundary leaf belongs to a different target".into());
         }
         let key = super::direct_leaf_key(leaf);
@@ -329,7 +329,7 @@ impl SelectedProviderRealization {
             if module.identities.text(choice.provider_declaration)
                 != plan.provider_declaration.as_deref()
                 || module.identities.text(choice.provider_identity)
-                    != Some(plan.provider_type.as_str())
+                    != Some(plan.provider_type.as_ref())
                 || choice.provider_package != plan.provider_type_package_identity
                 || provider_application != plan.application_identity()
             {
@@ -337,7 +337,7 @@ impl SelectedProviderRealization {
                     "provider realization differs from the exact normalized selected value".into(),
                 );
             }
-            if plan.target != target {
+            if plan.target.as_ref() != target {
                 return Err("selected provider plan belongs to a different target".into());
             }
             if plan.rows.len() != selected.row_executions.len()

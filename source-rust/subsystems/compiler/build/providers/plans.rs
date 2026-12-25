@@ -59,7 +59,7 @@ pub enum ProviderBinding {
         number: i64,
     },
     CompilerIntrinsic {
-        machine: String,
+        machine: Box<str>,
     },
     CheckedAdapter {
         machine_identity: ProviderIdentityId,
@@ -69,7 +69,7 @@ pub enum ProviderBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderPlanRow {
-    pub method: String,
+    pub method: Box<str>,
     pub requirement_identity: ProviderIdentityId,
     // Several closed calls can implement one declared method. Keep the method
     // contract separately so their distinct bindings share one whole schema.
@@ -82,21 +82,21 @@ pub struct ProviderPlanRow {
 
 #[derive(Debug, Clone, Default)]
 pub struct ProviderPlan {
-    pub name: String,
-    pub provider_type: String,
+    pub name: Box<str>,
+    pub provider_type: Box<str>,
     pub provider_application: ProviderIdentityId, // Interned in `self.identities`.
     pub provider_type_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
     /// Exact selecting declaration and row-aligned external declarations.
     /// These retain selection custody, not a different ABI meaning: the
     /// semantic plan digest excludes them; the selected-closure digest binds them.
-    pub provider_declaration: Option<String>,
-    pub row_numeric_realizations: Vec<Option<String>>, // Empty, or 1:1 row-aligned with `self.rows`.
-    pub target: String,
+    pub provider_declaration: Option<Box<str>>,
+    pub row_numeric_realizations: Vec<Option<Box<str>>>, // Empty, or 1:1 row-aligned with `self.rows`.
+    pub target: Box<str>,
     pub schema: ServiceSchema,
     pub identities: ProviderIdentityTable, // Owns all `ProviderIdentityId`s in `self.provider_application` and `self.rows`.
     pub rows: Vec<ProviderPlanRow>,
     pub origin_package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub origin_package: String,
+    pub origin_package: Box<str>,
 }
 
 // Report coordinates are compact lookup keys. Retain the full digest and
@@ -350,15 +350,15 @@ mod digest_tests {
     #[test]
     fn digests_reflect_field_mutations_immediately() {
         let mut plan = ProviderPlan {
-            name: "alpha".to_string(),
-            target: "linux_x86_64".to_string(),
+            name: "alpha".into(),
+            target: "linux_x86_64".into(),
             ..ProviderPlan::default()
         };
         let initial_digest = plan.identity_digest();
         let initial_fingerprint = plan.report_fingerprint();
         let initial_schema = plan.schema_identity_digest();
 
-        plan.name = "beta".to_string();
+        plan.name = "beta".into();
         assert_ne!(plan.identity_digest(), initial_digest);
         assert_ne!(plan.report_fingerprint(), initial_fingerprint);
 
@@ -373,9 +373,9 @@ mod digest_tests {
 
         let build = |reverse_rows: bool| {
             let mut plan = ProviderPlan {
-                name: "posix.fs".to_string(),
-                provider_type: "PosixFs".to_string(),
-                target: "macos_arm64".to_string(),
+                name: "posix.fs".into(),
+                provider_type: "PosixFs".into(),
+                target: "macos_arm64".into(),
                 origin_package_identity: semantic_vocabulary::PackageKeyIdentity::from_digest(
                     [0x1a; 32],
                 ),
@@ -409,7 +409,7 @@ mod digest_tests {
             let adapter_id = plan.identities.intern("PosixFs::close_adapter");
             let mut rows = vec![
                 ProviderPlanRow {
-                    method: "open".to_string(),
+                    method: "open".into(),
                     requirement_identity: row_open_req,
                     declared_requirement_identity: row_open_req,
                     calling_signature: None,
@@ -418,7 +418,7 @@ mod digest_tests {
                     binding: ProviderBinding::Syscall { number: 5 },
                 },
                 ProviderPlanRow {
-                    method: "close".to_string(),
+                    method: "close".into(),
                     requirement_identity: row_close_req,
                     declared_requirement_identity: row_close_req,
                     calling_signature: None,
