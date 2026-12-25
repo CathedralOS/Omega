@@ -766,19 +766,20 @@ pub(super) fn validate_bodies_into(
                     .as_ref()
                     .map(|declaration| module.identities.text(declaration.semantic_declaration));
                 return Err(ScalarQualificationError::MalformedScalarReturnFoundation {
-                    machine: machine_identity,
+                    machine: machine_identity.into(),
                     domain: module
                         .identities
                         .text(domain.identity)
                         .unwrap_or("<missing domain identity>")
-                        .to_owned(),
+                        .into(),
                     edge: returned.edge,
                     source: returned.source,
                     result: returned.result,
                     reason: format!(
                         "scalar return origin does not match its source or authorized issuer: site={:?}, origin={origin:?}, source memberships={source_memberships:?}, origin authorized={authorized}, prerequisites satisfied={prerequisites}, issuer={issuer:?}, returned declaration={returned_declaration:?}",
                         returned.site,
-                    ),
+                    )
+                    .into(),
                 });
             }
         }

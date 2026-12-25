@@ -57,13 +57,6 @@
 1 source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/framing.rs
 1 source-rust/subsystems/compiler/psi/identities/table.rs
 8 source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs
-3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/mismatch.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/invocations/calls/callable_refinement.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/references/reference_ends.rs
-3 source-rust/subsystems/compiler/psi/semantics/src/scalars/conditions/scalar_qualifications.rs
-5 source-rust/subsystems/compiler/psi/semantics/src/supply/logical_providers/logical_providers.rs
-1 source-rust/subsystems/compiler/psi/semantics/work/src/lib.rs
 1 source-rust/subsystems/compiler/runtime_consent.rs
 4 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs
 2 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/side_table.rs

@@ -365,7 +365,7 @@ pub struct CallableContractView<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallableResultRefinementError {
     pub machine: Option<MachineId>,
-    pub detail: String,
+    pub detail: Box<str>,
 }
 
 /// Validate the declared runtime account and each selected body's actual
@@ -390,7 +390,7 @@ fn callable_result_refinements(
     let module = rows.module();
     let refuse = |machine, detail: &str| CallableResultRefinementError {
         machine,
-        detail: detail.to_owned(),
+        detail: detail.into(),
     };
     for contract in &module.execution.callables.contracts {
         crate::references::callable_reference_result(&module.types.structural_types, contract)
@@ -430,7 +430,7 @@ fn callable_result_refinements(
         )
         .map_err(|error| CallableResultRefinementError {
             machine: Some(error.machine()),
-            detail: error.in_module(module),
+            detail: error.in_module(module).into(),
         })?;
     let mut analysis = crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
         &module.types.structural_types,
@@ -463,7 +463,7 @@ fn callable_result_refinements(
             match analysis.flow_arc(body.id) {
                 Err(error) => CallableResultRefinementError {
                     machine: Some(body.id),
-                    detail: error.in_module(module),
+                    detail: error.in_module(module).into(),
                 },
                 Ok(_) => refuse(
                     Some(body.id),

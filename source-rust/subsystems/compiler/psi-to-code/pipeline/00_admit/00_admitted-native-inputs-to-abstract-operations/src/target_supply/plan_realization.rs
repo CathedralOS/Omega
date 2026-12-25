@@ -263,7 +263,8 @@ fn checked_plan(
             .methods
             .iter()
             .find(|method| {
-                schema.surface.identity_text(method.requirement_identity) == row.requirement
+                schema.surface.identity_text(method.requirement_identity)
+                    == row.requirement.as_ref()
             })
             .ok_or("logical provider row lost its declared service method")?;
         let (binding, declaration, execution) = match &row.realization {
@@ -289,7 +290,7 @@ fn checked_plan(
                     .ok_or("selected external provider has no canonical execution")?;
                 (
                     ProviderBinding::CompilerIntrinsic {
-                        machine: row.machine.clone(),
+                        machine: row.machine.to_string(),
                     },
                     Some(text(module, supply.realization.machine.identity())?.to_owned()),
                     Some(execution),
@@ -754,7 +755,7 @@ pub fn realize_target_supply(
         TargetSupplyCoverage::Complete(realization) => Ok(realization),
         TargetSupplyCoverage::Incomplete { missing, .. } => {
             Err(TargetSupplyRealizationError::MissingSupplies {
-                target,
+                target: target.into(),
                 boundaries: missing,
             })
         }
@@ -951,7 +952,7 @@ pub(crate) fn assess_target_supply_with_analyses(
         inputs,
         analyses,
     )
-    .map_err(TargetSupplyRealizationError::ExistingDiagnostics)?;
+    .map_err(TargetSupplyRealizationError::from)?;
     if missing.is_empty() {
         Ok(TargetSupplyCoverage::Complete(
             RealizedTargetSupply::from_complete_rows(rows),

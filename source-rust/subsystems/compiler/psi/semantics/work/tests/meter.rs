@@ -359,14 +359,14 @@ fn payment_refusal_leaves_new_and_existing_attribution_untouched() {
         meter.charge_operation(&op1),
         Err(WorkMeterError::PaymentRefused {
             site: WorkChargeSite::Operation(op1.id),
-            reason: "sponsor refused".to_owned(),
+            reason: "sponsor refused".into(),
         })
     );
     assert_eq!(
         meter.charge_operation(&op2),
         Err(WorkMeterError::PaymentRefused {
             site: WorkChargeSite::Operation(op2.id),
-            reason: "sponsor refused".to_owned(),
+            reason: "sponsor refused".into(),
         })
     );
     assert_eq!(meter.work_remaining(), Some(2));

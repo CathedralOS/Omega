@@ -56,12 +56,12 @@ pub enum ScalarQualificationError {
     },
     MalformedProposition(semantic_vocabulary::PropositionError),
     MalformedScalarReturnFoundation {
-        machine: String,
-        domain: String,
+        machine: Box<str>,
+        domain: Box<str>,
         edge: EdgeId,
         source: ValueId,
         result: ValueId,
-        reason: String,
+        reason: Box<str>,
     },
 }
 

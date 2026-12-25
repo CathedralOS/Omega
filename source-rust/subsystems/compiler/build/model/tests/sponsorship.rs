@@ -68,7 +68,8 @@ fn invocation_payment_is_atomic_with_local_attribution_and_shared_between_meters
         Err(WorkMeterError::PaymentRefused {
             site: WorkChargeSite::Operation(operation.id),
             reason: EvaluationAccountingError::BudgetExhausted(EvaluationResource::Work)
-                .to_string(),
+                .to_string()
+                .into(),
         })
     );
     assert_eq!(meter.usage(), &before);
