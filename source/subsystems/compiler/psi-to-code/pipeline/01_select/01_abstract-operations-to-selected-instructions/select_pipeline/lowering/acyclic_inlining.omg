@@ -1,0 +1,545 @@
+// Live Stage 01 acyclic direct-call inlining plan and soundness bridge.
+// Routes every candidate direct call through `backend_target_lowering`'s
+// `abstract_inlining`, `compatibility`, and `provenance_and_inline_site` gates
+// so sound single-block helpers (including non-escaping `ADMIT_OP_FRAME_ADDRESS`
+// borrows with resolved origins and non-escaping view/scalar returns) inline
+// directly into the caller instruction stream with zero `SEL_OP_CALL_DIRECT`,
+// while escaping borrows, unresolved origins, external calls, and unknown ops
+// fail closed and stay outlined.
+
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {backend_target_lowering}/abstract_inlining/abstract_inlining.omg as inlining;
+use {backend_target_lowering}/abstract_inlining/compatibility.omg as compat;
+use {backend_target_lowering}/abstract_inlining/provenance_and_inline_site.omg as prov;
+
+public data DirectInlinePlan [copy] {
+    eligible: bool8;
+    callee_machine_id: u64;
+    ops_start: u64;
+    ops_len: u64;
+    arg_count: u64;
+    fresh_base: u64;
+    next_highest_vreg: u64;
+    has_return_value: bool8;
+    return_value_id: u64;
+    return_scalar_type: u8;
+    return_register_class: u8;
+}
+
+public machine skipped_plan(
+) -> DirectInlinePlan {
+    DirectInlinePlan { eligible: false, .. }
+}
+
+machine find_callee_index(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    machine_id: u64,
+    index: u64
+) -> u64
+    requires index <= function_count && function_count <= functions.length
+    terminates by function_count - index {
+    transition index < function_count {
+        false -> function_count,
+        true ->
+            match functions[index].row.machine_id == machine_id {
+                true -> index,
+                false -> find_callee_index(functions, function_count, machine_id, index + 1u64)
+            }
+    }
+}
+
+machine op_origin_resolved(
+    origins: @[|prov|::InlinedOperationOrigin],
+    owner_machine: u64,
+    psi_operation: u64
+) -> bool8 {
+    transition psi_operation == 0u64 {
+        true -> false,
+        false -> {
+            let resolved: |prov|::ResolvedPair = |prov|::resolve_operation_origin(origins, owner_machine, psi_operation);
+            resolved.origin_id != 0u64 && resolved.origin_machine != 0u64
+        }
+    }
+}
+
+machine op_is_pure_scalar_kind(
+    op_kind: u8
+) -> bool8 {
+    op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL || op_kind == |abstract_ir|::ADMIT_OP_ADD || op_kind == |abstract_ir|::ADMIT_OP_SUB
+        || op_kind == |abstract_ir|::ADMIT_OP_MUL || op_kind == |abstract_ir|::ADMIT_OP_DIV || op_kind == |abstract_ir|::ADMIT_OP_REM || op_kind == |abstract_ir|::ADMIT_OP_BIT_AND
+        || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR || op_kind == |abstract_ir|::ADMIT_OP_SHIFT
+        || op_kind == |abstract_ir|::ADMIT_OP_NOT || op_kind == |abstract_ir|::ADMIT_OP_COMPARE || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
+        || op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT || op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX
+        || op_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC || op_kind == |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST || op_kind == |abstract_ir|::ADMIT_OP_INTEGER_WIDEN
+        || op_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
+        || op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES || op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS
+}
+
+machine op_is_simd_or_bitop(
+    op_kind: u8
+) -> bool8 {
+    op_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
+        || op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
+}
+
+machine ops_have_simd_or_bitop(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> false,
+        true ->
+            match op_is_simd_or_bitop(operations[cursor].operation_kind) {
+                true -> true,
+                false -> ops_have_simd_or_bitop(operations, cursor + 1u64, end)
+            }
+    }
+}
+
+machine ops_sum_frame_bytes(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    cursor: u64,
+    end: u64,
+    total: u64
+) -> u64
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> total,
+        true -> {
+            let add: u64 = match operations[cursor].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS {
+                true -> operations[cursor].local_storage_bytes as u64,
+                false -> 0u64
+            };
+            let next_total: u64 = total +| add;
+            ops_sum_frame_bytes(operations, cursor + 1u64, end, next_total)
+        }
+    }
+}
+
+machine ops_have_frame_address(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> false,
+        true ->
+            match operations[cursor].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS {
+                true -> true,
+                false -> ops_have_frame_address(operations, cursor + 1u64, end)
+            }
+    }
+}
+
+// Fail-closed backward provenance walk: returns true if a callee-local
+// `ADMIT_OP_FRAME_ADDRESS` can reach `return_value_id` directly, through
+// `COPY_VALUE`, or through pointer arithmetic (`ADD`/`SUB`).
+machine return_escapes_frame_address(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    start: u64,
+    cursor: u64,
+    target_value: u64,
+    has_frame_addr: bool8
+) -> bool8
+    requires start <= cursor && cursor <= operations.length
+    terminates by cursor - start {
+    transition !has_frame_addr || cursor == start {
+        true -> false,
+        false -> {
+            let prev: u64 = cursor - 1u64;
+            let op: @|abstract_ir|::AbstractOperationEntry = @operations[prev];
+            match op.result_value_id == target_value {
+                false -> return_escapes_frame_address(operations, start, prev, target_value, has_frame_addr),
+                true -> {
+                    let kind: u8 = op.operation_kind;
+                    transition kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS {
+                        true -> true,
+                        false ->
+                            match kind == |abstract_ir|::ADMIT_OP_COPY_VALUE {
+                                true -> return_escapes_frame_address(operations, start, prev, op.left_value_id, has_frame_addr),
+                                false ->
+                                    match kind == |abstract_ir|::ADMIT_OP_ADD || kind == |abstract_ir|::ADMIT_OP_SUB {
+                                        true -> true,
+                                        false -> false
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine map_op_to_compat_desc(
+    op: @|abstract_ir|::AbstractOperationEntry,
+    callee_machine_id: u64,
+    origins: @[|prov|::InlinedOperationOrigin],
+    frame_addr_escapes: bool8
+) -> |compat|::AbstractOpDesc {
+    let kind: u8 = op.operation_kind;
+    transition kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS {
+        true ->
+            |compat|::AbstractOpDesc {
+                kind: |compat|::OP_BORROW_AT,
+                borrow_at_origin_resolved: op_origin_resolved(origins, callee_machine_id, op.psi_operation),
+                borrow_at_escapes: frame_addr_escapes,
+                ..
+            },
+        false ->
+            match kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
+                true -> |compat|::AbstractOpDesc { kind: |compat|::OP_SCALAR_FIELD_OR_CASE_READ, .. },
+                false ->
+                    match kind == |abstract_ir|::ADMIT_OP_STORE_FIELD {
+                        true -> |compat|::AbstractOpDesc { kind: |compat|::OP_STRUCTURAL_FIELD_STORE, .. },
+                        false ->
+                            match kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL {
+                                true -> |compat|::AbstractOpDesc { kind: |compat|::OP_BOUNDARY_CALL, .. },
+                                false ->
+                                    match kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                                        true ->
+                                            |compat|::AbstractOpDesc {
+                                                kind: |compat|::OP_CALL_STRUCTURAL,
+                                                call_target_is_machine: true,
+                                                call_result_is_structural: true,
+                                                call_has_external_origins: true,
+                                                ..
+                                            },
+                                        false ->
+                                            match op_is_pure_scalar_kind(kind) {
+                                                true -> |compat|::AbstractOpDesc { kind: |compat|::OP_SCALAR_PURE, .. },
+                                                false -> |compat|::AbstractOpDesc { kind: 255u8, .. }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_callee_ops(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    cursor: u64,
+    end: u64,
+    callee_machine_id: u64,
+    origins: @[|prov|::InlinedOperationOrigin],
+    frame_addr_escapes: bool8,
+    max_vreg: u64,
+    empty_types: @[|compat|::StructuralTypeDesc],
+    empty_fields: @[|compat|::StructuralFieldDesc],
+    max_tracked_vregs: u64
+) -> u64
+    requires cursor <= end && end <= operations.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> max_vreg,
+        true -> {
+            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            let desc: |compat|::AbstractOpDesc = map_op_to_compat_desc(op, callee_machine_id, origins, frame_addr_escapes);
+            let op_ok: bool8 = |compat|::operation_is_sound_to_inline(desc, empty_types, empty_fields);
+            let reg_ok: bool8 = op.register_class <= 3u8;
+            let vregs_ok: bool8 = op.result_value_id < max_tracked_vregs && op.left_value_id < max_tracked_vregs && op.right_value_id < max_tracked_vregs;
+            let frame_ok: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || (op.local_storage_bytes > 0u16 && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+            let single_field_ok: bool8 = op.result_field_count <= 1u32;
+            transition op_ok && reg_ok && vregs_ok && frame_ok && single_field_ok {
+                false -> max_tracked_vregs,
+                true -> {
+                    let next_max_1: u64 = match op.result_value_id > max_vreg {
+                        true -> op.result_value_id,
+                        false -> max_vreg
+                    };
+                    let next_max_2: u64 = match op.left_value_id > next_max_1 {
+                        true -> op.left_value_id,
+                        false -> next_max_1
+                    };
+                    let next_max_3: u64 = match op.right_value_id > next_max_2 {
+                        true -> op.right_value_id,
+                        false -> next_max_2
+                    };
+                    scan_callee_ops(
+                        operations,
+                        cursor + 1u64,
+                        end,
+                        callee_machine_id,
+                        origins,
+                        frame_addr_escapes,
+                        next_max_3,
+                        empty_types,
+                        empty_fields,
+                        max_tracked_vregs
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine find_return_info(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    start: u64,
+    end: u64,
+    return_value_id: u64,
+    fallback_scalar_type: u8,
+    fallback_reg_class: u8
+) -> u8
+    requires start <= end && end <= operations.length
+    terminates by end - start {
+    transition start < end {
+        false -> fallback_reg_class,
+        true -> {
+            let prev: u64 = end - 1u64;
+            match operations[prev].result_value_id == return_value_id {
+                true -> operations[prev].register_class,
+                false -> find_return_info(operations, start, prev, return_value_id, fallback_scalar_type, fallback_reg_class)
+            }
+        }
+    }
+}
+
+machine check_caller_args_in_bounds(
+    arg_values: @[u32],
+    arg_start: u64,
+    arg_count: u64,
+    index: u64,
+    max_tracked_vregs: u64
+) -> bool8
+    requires arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && index <= arg_count
+    terminates by arg_count - index {
+    transition index < arg_count {
+        false -> true,
+        true ->
+            match (arg_values[arg_start + index] as u64) < max_tracked_vregs {
+                false -> false,
+                true -> check_caller_args_in_bounds(arg_values, arg_start, arg_count, index + 1u64, max_tracked_vregs)
+            }
+    }
+}
+
+// Evaluates whether a direct `ADMIT_OP_CALL_MACHINE` call site is eligible and
+// sound to inline using `target-lowering/abstract_inlining`. Fails closed on
+// every unsupported, escaping, unresolved, external, cyclic, or over-budget case.
+public machine plan_direct_call_inline(
+    selections: |selections|::OptimizationSelections,
+    caller_machine_id: u64,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> DirectInlinePlan {
+    let mode: u8 = |inlining|::select_inline_mode(
+        |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING),
+        |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION)
+    );
+    transition mode == |inlining|::INLINE_MODE_OFF || operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE || operation.result_field_count > 1u32
+            || operation.call_target_id == 0u64 || operation.call_target_id == caller_machine_id || function_count > functions.length || max_tracked_vregs <= 4u64 {
+        true -> skipped_plan(),
+        false -> {
+            let callee_index: u64 = find_callee_index(functions, function_count, operation.call_target_id, 0u64);
+            transition callee_index < function_count {
+                false -> skipped_plan(),
+                true ->
+                    plan_with_callee(
+                        mode,
+                        caller_ops,
+                        highest_vreg,
+                        max_tracked_vregs,
+                        @functions[callee_index],
+                        blocks,
+                        terminators,
+                        operations,
+                        arg_values,
+                        origins,
+                        operation
+                    )
+            }
+        }
+    }
+}
+
+machine plan_with_callee(
+    mode: u8,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    callee: @|abstract_ir|::AbstractFunctionEntry,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> DirectInlinePlan
+    requires max_tracked_vregs > 4u64 {
+    let arg_start: u64 = operation.arguments.start as u64;
+    let arg_count: u64 = operation.arguments.count as u64;
+    let block_index: u64 = callee.row.blocks_start as u64;
+    transition callee.row.blocks_len == 1u32 && block_index < blocks.length && block_index < terminators.length && (callee.signature.scalar_params.count as u64) == arg_count
+            && arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && check_caller_args_in_bounds(
+            arg_values,
+            arg_start,
+            arg_count,
+            0u64,
+            max_tracked_vregs
+        ) {
+        false -> skipped_plan(),
+        true -> {
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[block_index];
+            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[block_index];
+            let ops_start: u64 = block.operations_start as u64;
+            let ops_len: u64 = block.operations_len as u64;
+            let term_kind: u8 = term.terminator_kind;
+            let term_ok: bool8 = (term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && term.returned_fields.count == 0u32) || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
+            let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
+                entry_has_params: false,
+                has_assembly_call_plan: callee.assembly_target_req != 0u8,
+                has_entry_claims: false,
+                block_count: 1u64,
+                has_normal_return: term_ok,
+                is_excluded_machine: false
+            };
+            transition term_ok && |compat|::header_is_sound_to_inline(@header) && ops_start <= operations.length && ops_len <= operations.length - ops_start {
+                false -> skipped_plan(),
+                true ->
+                    plan_with_callee_ops(
+                        mode,
+                        caller_ops,
+                        highest_vreg,
+                        max_tracked_vregs,
+                        callee,
+                        term,
+                        operations,
+                        ops_start,
+                        ops_len,
+                        arg_count,
+                        origins,
+                        operation
+                    )
+            }
+        }
+    }
+}
+
+machine plan_with_callee_ops(
+    mode: u8,
+    caller_ops: u64,
+    highest_vreg: u64,
+    max_tracked_vregs: u64,
+    callee: @|abstract_ir|::AbstractFunctionEntry,
+    term: @|abstract_ir|::AbstractTerminatorEntry,
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    ops_start: u64,
+    ops_len: u64,
+    arg_count: u64,
+    origins: @[|prov|::InlinedOperationOrigin],
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> DirectInlinePlan
+    requires ops_start <= operations.length && ops_len <= operations.length - ops_start && max_tracked_vregs > 4u64 {
+    let ops_end: u64 = ops_start + ops_len;
+    let local_bytes: u64 = ops_sum_frame_bytes(operations, ops_start, ops_end, 0u64);
+    let has_ret: bool8 = term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE;
+    let ret_id: u64 = term.value_id as u64;
+    let has_frame_addr: bool8 = ops_have_frame_address(operations, ops_start, ops_end);
+    let frame_escapes: bool8 = has_ret && return_escapes_frame_address(operations, ops_start, ops_end, ret_id, has_frame_addr);
+    let empty_types: [|compat|::StructuralTypeDesc; 0] = [];
+    let empty_fields: [|compat|::StructuralFieldDesc; 0] = [];
+    let seed_max: u64 = match has_ret {
+        true ->
+            match ret_id > arg_count {
+                true -> ret_id,
+                false -> arg_count
+            },
+        false -> arg_count
+    };
+    let max_vreg: u64 = scan_callee_ops(
+        operations,
+        ops_start,
+        ops_end,
+        callee.row.machine_id,
+        origins,
+        frame_escapes,
+        seed_max,
+        @empty_types[..],
+        @empty_fields[..],
+        max_tracked_vregs
+    );
+    let facts: |inlining|::CalleeInlineFacts = |inlining|::CalleeInlineFacts {
+        op_count: ops_len,
+        block_count: 1u64,
+        local_frame_bytes: local_bytes,
+        local_bytes: local_bytes,
+        is_simd_or_bitop: ops_have_simd_or_bitop(operations, ops_start, ops_end),
+        has_cfg_loop: false,
+        sound: max_vreg < max_tracked_vregs
+    };
+    transition facts.sound && |inlining|::callee_within_budget(facts, 1u64, mode, caller_ops, 0u64) {
+        false -> skipped_plan(),
+        true -> {
+            let limit: u64 = max_tracked_vregs - 4u64;
+            let raw_span: u64 = match max_vreg >= arg_count {
+                true -> max_vreg - arg_count,
+                false -> 0u64
+            };
+            let span: u64 = match max_vreg >= arg_count && raw_span < max_tracked_vregs {
+                true -> raw_span + 1u64,
+                false -> 0u64
+            };
+            transition max_vreg < max_tracked_vregs && (!has_ret || ret_id < max_tracked_vregs) && highest_vreg < limit && span <= limit - highest_vreg {
+                false -> skipped_plan(),
+                true ->
+                    DirectInlinePlan {
+                        eligible: true,
+                        callee_machine_id: callee.row.machine_id,
+                        ops_start: ops_start,
+                        ops_len: ops_len,
+                        arg_count: arg_count,
+                        fresh_base: highest_vreg,
+                        next_highest_vreg: highest_vreg +| span,
+                        has_return_value: has_ret,
+                        return_value_id: ret_id,
+                        return_scalar_type: callee.signature.result_scalar_type,
+                        return_register_class: find_return_info(
+                            operations,
+                            ops_start,
+                            ops_end,
+                            ret_id,
+                            callee.signature.result_scalar_type,
+                            operation.register_class
+                        )
+                    }
+            }
+        }
+    }
+}
+
+public machine remap_callee_vreg(
+    vreg: u64,
+    arg_count: u64,
+    arg_values: @[u32],
+    arg_start: u64,
+    fresh_base: u64,
+    max_tracked_vregs: u64
+) -> u64 {
+    transition vreg < arg_count {
+        true ->
+            match arg_start <= arg_values.length && vreg < arg_values.length - arg_start {
+                true -> arg_values[arg_start + vreg] as u64,
+                false -> max_tracked_vregs
+            },
+        false -> fresh_base +| (vreg - arg_count)
+    }
+}
