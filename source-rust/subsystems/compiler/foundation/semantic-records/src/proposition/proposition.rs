@@ -13,6 +13,7 @@
 
 #[path = "expression_clone/expression_clone.rs"]
 mod expression_clone;
+#[path = "expression_ops/expression_ops.rs"]
 mod expression_ops;
 #[path = "integer_types/integer_types.rs"]
 mod integer_types;

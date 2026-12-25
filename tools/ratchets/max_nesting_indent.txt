@@ -140,7 +140,6 @@
 52 source/subsystems/compiler/foundation/semantic-records/proofs/proof_terms_ops.omg
 76 source/subsystems/compiler/foundation/semantic-records/proofs/propositions.omg
 84 source/subsystems/compiler/foundation/semantic-records/scalars/byte_predicates.omg
-52 source/subsystems/compiler/foundation/semantic-records/scalars/expression_ops.omg
 68 source/subsystems/compiler/foundation/semantic-records/scalars/float_integer_conversions.omg
 52 source/subsystems/compiler/foundation/semantic-records/scalars/scalar_terms.omg
 52 source/subsystems/compiler/foundation/semantic-records/scalars/value_operations.omg

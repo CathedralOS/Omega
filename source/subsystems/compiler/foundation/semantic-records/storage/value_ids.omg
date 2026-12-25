@@ -6,7 +6,9 @@
 
 use semantic-records/scalars/integer_types.omg;
 use semantic-records/scalars/scalar_terms.omg;
-use semantic-records/scalars/expression_ops.omg;
+use semantic-records/scalars/expression_ops/expression_ops.omg;
+use semantic-records/scalars/expression_ops/scalar_ord.omg as expr_scalar_ord;
+use semantic-records/scalars/expression_ops/integer_math.omg as expr_int_math;
 
 // All 27 Proposition variants numbered to match Rust `proposition_rank` 1:1 (0..=26).
 public const FULL_PROP_TRUTH: u8 = 0u8;
@@ -3146,7 +3148,7 @@ public machine remap_prop_nodes_value_ids_into(
                                 let left_node: u16 = prop_nodes[prop_index].left_node;
                                 let right_node: u16 = prop_nodes[prop_index].right_node;
                                 mutable cmp_ovf: bool8 = false;
-                                let ord: u8 = |expression_ops|::scalar_term_cmp_into(
+                                let ord: u8 = |expr_scalar_ord|::scalar_term_cmp_into(
                                     scalar_nodes,
                                     scalar_projections,
                                     scalar_path_segments,
@@ -3185,7 +3187,7 @@ public machine remap_prop_nodes_value_ids_into(
                                 let left_node: u16 = prop_nodes[prop_index].left_node;
                                 let right_node: u16 = prop_nodes[prop_index].right_node;
                                 mutable cmp_ovf: bool8 = false;
-                                let ord: u8 = |expression_ops|::integer_math_cmp_into(
+                                let ord: u8 = |expr_int_math|::integer_math_cmp_into(
                                     math_nodes,
                                     scalar_nodes,
                                     scalar_projections,

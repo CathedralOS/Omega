@@ -1,0 +1,610 @@
+// Total ordering, structural equality, and deterministic hashing for
+// `IntegerMathTerm` arenas.
+// Mirrors `proposition/expression_ops/integer_math.rs`.
+
+use semantic-records/scalars/scalar_terms.omg;
+use semantic-records/scalars/expression_ops/expression_ops.omg as eops;
+use semantic-records/scalars/expression_ops/scalar_ord.omg as sord;
+use semantic-records/scalars/expression_ops/scalar_hash.omg as shash;
+
+public machine integer_math_cmp_into(
+    left_math_nodes: @[|scalar_terms|::MathNode],
+    left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
+    left_root: u16,
+    right_math_nodes: @[|scalar_terms|::MathNode],
+    right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool8
+) -> u8 {
+    $overflowed = false;
+    match math_steps.length == 0u64 {
+        true -> {
+            $overflowed = true;
+            |eops|::EXPR_CMP_ERROR
+        },
+        false -> {
+            math_steps[0u64] = |eops|::ExprPairStep {
+                kind: |eops|::CMP_STEP_TERM,
+                order: |eops|::EXPR_CMP_EQ,
+                left_index: left_root,
+                right_index: right_root
+            };
+            loop_math(
+                left_math_nodes,
+                left_scalar_nodes,
+                left_scalar_projections,
+                left_scalar_path_segments,
+                left_scalar_arguments,
+                left_scalar_limbs,
+                right_math_nodes,
+                right_scalar_nodes,
+                right_scalar_projections,
+                right_scalar_path_segments,
+                right_scalar_arguments,
+                right_scalar_limbs,
+                step_budget,
+                math_steps,
+                scalar_steps,
+                overflowed,
+                1u64,
+                step_budget
+            )
+        }
+    }
+
+    machine loop_math(
+        left_math_nodes: @[|scalar_terms|::MathNode],
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
+        right_math_nodes: @[|scalar_terms|::MathNode],
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
+        scalar_step_budget: u64,
+        math_steps: @mutable [|eops|::ExprPairStep],
+        scalar_steps: @mutable [|eops|::ExprPairStep],
+        overflowed: @mutable bool8,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u8
+        requires stack_len <= math_steps.length
+        terminates by remaining_steps {
+        match $overflowed {
+            true -> |eops|::EXPR_CMP_ERROR,
+            false ->
+                match stack_len == 0u64 {
+                    true -> |eops|::EXPR_CMP_EQ,
+                    false ->
+                        match remaining_steps == 0u64 {
+                            true -> |eops|::EXPR_CMP_ERROR,
+                            false -> {
+                                let top_index: u64 = stack_len - 1u64;
+                                let left_idx: u64 = math_steps[top_index].left_index as u64;
+                                let right_idx: u64 = math_steps[top_index].right_index as u64;
+                                match left_idx >= left_math_nodes.length || right_idx >= right_math_nodes.length {
+                                    true -> |eops|::EXPR_CMP_ERROR,
+                                    false ->
+                                        step_math(
+                                            left_math_nodes,
+                                            left_scalar_nodes,
+                                            left_scalar_projections,
+                                            left_scalar_path_segments,
+                                            left_scalar_arguments,
+                                            left_scalar_limbs,
+                                            left_idx,
+                                            right_math_nodes,
+                                            right_scalar_nodes,
+                                            right_scalar_projections,
+                                            right_scalar_path_segments,
+                                            right_scalar_arguments,
+                                            right_scalar_limbs,
+                                            right_idx,
+                                            scalar_step_budget,
+                                            math_steps,
+                                            scalar_steps,
+                                            overflowed,
+                                            top_index,
+                                            remaining_steps - 1u64
+                                        )
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine step_math(
+        left_math_nodes: @[|scalar_terms|::MathNode],
+        left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        left_scalar_arguments: @[u16],
+        left_scalar_limbs: @[u64],
+        left_idx: u64,
+        right_math_nodes: @[|scalar_terms|::MathNode],
+        right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        right_scalar_arguments: @[u16],
+        right_scalar_limbs: @[u64],
+        right_idx: u64,
+        scalar_step_budget: u64,
+        math_steps: @mutable [|eops|::ExprPairStep],
+        scalar_steps: @mutable [|eops|::ExprPairStep],
+        overflowed: @mutable bool8,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u8
+        requires left_idx < left_math_nodes.length && right_idx < right_math_nodes.length && stack_len < math_steps.length {
+        let left_kind: u8 = left_math_nodes[left_idx].kind;
+        let right_kind: u8 = right_math_nodes[right_idx].kind;
+        let rank_ord: u8 = |eops|::cmp_u64(|eops|::integer_math_rank(left_kind) as u64, |eops|::integer_math_rank(right_kind) as u64);
+        match rank_ord != |eops|::EXPR_CMP_EQ {
+            true -> rank_ord,
+            false ->
+                match left_kind {
+                    0u8 -> {
+                        let ord: u8 = |eops|::cmp_integer_val(left_math_nodes[left_idx].literal_value, right_math_nodes[right_idx].literal_value);
+                        match ord != |eops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false ->
+                                loop_math(
+                                    left_math_nodes,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
+                                    right_math_nodes,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    scalar_step_budget,
+                                    math_steps,
+                                    scalar_steps,
+                                    overflowed,
+                                    stack_len,
+                                    next_steps
+                                )
+                        }
+                    },
+                    1u8 -> {
+                        let ty_ord: u8 = |eops|::cmp_integer_type(left_math_nodes[left_idx].source_type, right_math_nodes[right_idx].source_type);
+                        let ord: u8 = match ty_ord != |eops|::EXPR_CMP_EQ {
+                            true -> ty_ord,
+                            false -> |eops|::cmp_u64(left_math_nodes[left_idx].value_id, right_math_nodes[right_idx].value_id)
+                        };
+                        match ord != |eops|::EXPR_CMP_EQ {
+                            true -> ord,
+                            false ->
+                                loop_math(
+                                    left_math_nodes,
+                                    left_scalar_nodes,
+                                    left_scalar_projections,
+                                    left_scalar_path_segments,
+                                    left_scalar_arguments,
+                                    left_scalar_limbs,
+                                    right_math_nodes,
+                                    right_scalar_nodes,
+                                    right_scalar_projections,
+                                    right_scalar_path_segments,
+                                    right_scalar_arguments,
+                                    right_scalar_limbs,
+                                    scalar_step_budget,
+                                    math_steps,
+                                    scalar_steps,
+                                    overflowed,
+                                    stack_len,
+                                    next_steps
+                                )
+                        }
+                    },
+                    2u8 -> {
+                        mutable sc_ovf: bool8 = false;
+                        let ord: u8 = |sord|::scalar_term_cmp_into(
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
+                            left_math_nodes[left_idx].embedded_scalar_node,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
+                            right_math_nodes[right_idx].embedded_scalar_node,
+                            scalar_step_budget,
+                            scalar_steps,
+                            @mutable sc_ovf
+                        );
+                        match sc_ovf {
+                            true -> {
+                                $overflowed = true;
+                                |eops|::EXPR_CMP_ERROR
+                            },
+                            false ->
+                                match ord != |eops|::EXPR_CMP_EQ {
+                                    true -> ord,
+                                    false ->
+                                        loop_math(
+                                            left_math_nodes,
+                                            left_scalar_nodes,
+                                            left_scalar_projections,
+                                            left_scalar_path_segments,
+                                            left_scalar_arguments,
+                                            left_scalar_limbs,
+                                            right_math_nodes,
+                                            right_scalar_nodes,
+                                            right_scalar_projections,
+                                            right_scalar_path_segments,
+                                            right_scalar_arguments,
+                                            right_scalar_limbs,
+                                            scalar_step_budget,
+                                            math_steps,
+                                            scalar_steps,
+                                            overflowed,
+                                            stack_len,
+                                            next_steps
+                                        )
+                                }
+                        }
+                    },
+                    _ -> {
+                        let after_right: u64 = |eops|::push_step_slice(
+                            math_steps,
+                            overflowed,
+                            stack_len,
+                            |eops|::ExprPairStep {
+                                kind: |eops|::CMP_STEP_TERM,
+                                order: |eops|::EXPR_CMP_EQ,
+                                left_index: left_math_nodes[left_idx].right_node,
+                                right_index: right_math_nodes[right_idx].right_node
+                            }
+                        );
+                        let after_left: u64 = |eops|::push_step_slice(
+                            math_steps,
+                            overflowed,
+                            after_right,
+                            |eops|::ExprPairStep {
+                                kind: |eops|::CMP_STEP_TERM,
+                                order: |eops|::EXPR_CMP_EQ,
+                                left_index: left_math_nodes[left_idx].left_node,
+                                right_index: right_math_nodes[right_idx].left_node
+                            }
+                        );
+                        loop_math(
+                            left_math_nodes,
+                            left_scalar_nodes,
+                            left_scalar_projections,
+                            left_scalar_path_segments,
+                            left_scalar_arguments,
+                            left_scalar_limbs,
+                            right_math_nodes,
+                            right_scalar_nodes,
+                            right_scalar_projections,
+                            right_scalar_path_segments,
+                            right_scalar_arguments,
+                            right_scalar_limbs,
+                            scalar_step_budget,
+                            math_steps,
+                            scalar_steps,
+                            overflowed,
+                            after_left,
+                            next_steps
+                        )
+                    }
+                }
+        }
+    }
+}
+
+public machine integer_math_eq_into(
+    left_math_nodes: @[|scalar_terms|::MathNode],
+    left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    left_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    left_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    left_scalar_arguments: @[u16],
+    left_scalar_limbs: @[u64],
+    left_root: u16,
+    right_math_nodes: @[|scalar_terms|::MathNode],
+    right_scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    right_scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    right_scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    right_scalar_arguments: @[u16],
+    right_scalar_limbs: @[u64],
+    right_root: u16,
+    step_budget: u64,
+    math_steps: @mutable [|eops|::ExprPairStep],
+    scalar_steps: @mutable [|eops|::ExprPairStep],
+    overflowed: @mutable bool8
+) -> bool8 {
+    integer_math_cmp_into(
+        left_math_nodes,
+        left_scalar_nodes,
+        left_scalar_projections,
+        left_scalar_path_segments,
+        left_scalar_arguments,
+        left_scalar_limbs,
+        left_root,
+        right_math_nodes,
+        right_scalar_nodes,
+        right_scalar_projections,
+        right_scalar_path_segments,
+        right_scalar_arguments,
+        right_scalar_limbs,
+        right_root,
+        step_budget,
+        math_steps,
+        scalar_steps,
+        overflowed
+    ) == |eops|::EXPR_CMP_EQ
+}
+
+public machine integer_math_hash_into_slice(
+    seed: u64,
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool8
+) -> u64 {
+    $overflowed = false;
+    match math_hash_stack.length == 0u64 {
+        true -> {
+            $overflowed = true;
+            seed
+        },
+        false -> {
+            math_hash_stack[0u64] = root;
+            loop_hash(
+                seed,
+                math_nodes,
+                scalar_nodes,
+                scalar_projections,
+                scalar_path_segments,
+                scalar_arguments,
+                scalar_limbs,
+                step_budget,
+                math_hash_stack,
+                scalar_hash_stack,
+                overflowed,
+                1u64,
+                step_budget
+            )
+        }
+    }
+
+    machine loop_hash(
+        state: u64,
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
+        scalar_step_budget: u64,
+        math_hash_stack: @mutable [u16],
+        scalar_hash_stack: @mutable [u16],
+        overflowed: @mutable bool8,
+        stack_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires stack_len <= math_hash_stack.length
+        terminates by remaining_steps {
+        match remaining_steps == 0u64 || stack_len == 0u64 {
+            true -> state,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let node_idx: u64 = math_hash_stack[top_index] as u64;
+                match node_idx >= math_nodes.length {
+                    true ->
+                        loop_hash(
+                            |eops|::hash_mix_u8(state, 255u8),
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_path_segments,
+                            scalar_arguments,
+                            scalar_limbs,
+                            scalar_step_budget,
+                            math_hash_stack,
+                            scalar_hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        ),
+                    false ->
+                        hash_node(
+                            state,
+                            math_nodes,
+                            scalar_nodes,
+                            scalar_projections,
+                            scalar_path_segments,
+                            scalar_arguments,
+                            scalar_limbs,
+                            node_idx,
+                            scalar_step_budget,
+                            math_hash_stack,
+                            scalar_hash_stack,
+                            overflowed,
+                            top_index,
+                            remaining_steps - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine hash_node(
+        state: u64,
+        math_nodes: @[|scalar_terms|::MathNode],
+        scalar_nodes: @[|scalar_terms|::FullScalarNode],
+        scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        scalar_arguments: @[u16],
+        scalar_limbs: @[u64],
+        node_idx: u64,
+        scalar_step_budget: u64,
+        math_hash_stack: @mutable [u16],
+        scalar_hash_stack: @mutable [u16],
+        overflowed: @mutable bool8,
+        stack_len: u64,
+        next_steps: u64
+    ) -> u64
+        requires node_idx < math_nodes.length && stack_len < math_hash_stack.length {
+        let kind: u8 = math_nodes[node_idx].kind;
+        let with_kind: u64 = |eops|::hash_mix_u8(state, kind);
+        match kind {
+            0u8 ->
+                loop_hash(
+                    |eops|::hash_integer_val(with_kind, math_nodes[node_idx].literal_value),
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                ),
+            1u8 ->
+                loop_hash(
+                    |eops|::hash_mix_u64(|eops|::hash_integer_type(with_kind, math_nodes[node_idx].source_type), math_nodes[node_idx].value_id),
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                ),
+            2u8 -> {
+                mutable sc_ovf: bool8 = false;
+                let hashed: u64 = |shash|::scalar_term_hash_into_slice(
+                    with_kind,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    math_nodes[node_idx].embedded_scalar_node,
+                    scalar_step_budget,
+                    scalar_hash_stack,
+                    @mutable sc_ovf
+                );
+                match sc_ovf {
+                    true -> {
+                        $overflowed = true;
+                    },
+                    false -> {}
+                };
+                loop_hash(
+                    hashed,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    stack_len,
+                    next_steps
+                )
+            },
+            _ -> {
+                let after_right: u64 = |eops|::push_hash_node_slice(math_hash_stack, overflowed, stack_len, math_nodes[node_idx].right_node);
+                let after_left: u64 = |eops|::push_hash_node_slice(math_hash_stack, overflowed, after_right, math_nodes[node_idx].left_node);
+                loop_hash(
+                    with_kind,
+                    math_nodes,
+                    scalar_nodes,
+                    scalar_projections,
+                    scalar_path_segments,
+                    scalar_arguments,
+                    scalar_limbs,
+                    scalar_step_budget,
+                    math_hash_stack,
+                    scalar_hash_stack,
+                    overflowed,
+                    after_left,
+                    next_steps
+                )
+            }
+        }
+    }
+}
+
+public machine integer_math_hash_slice(
+    math_nodes: @[|scalar_terms|::MathNode],
+    scalar_nodes: @[|scalar_terms|::FullScalarNode],
+    scalar_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    scalar_arguments: @[u16],
+    scalar_limbs: @[u64],
+    root: u16,
+    step_budget: u64,
+    math_hash_stack: @mutable [u16],
+    scalar_hash_stack: @mutable [u16],
+    overflowed: @mutable bool8
+) -> u64 {
+    integer_math_hash_into_slice(
+        |eops|::HASH_OFFSET_BASIS,
+        math_nodes,
+        scalar_nodes,
+        scalar_projections,
+        scalar_path_segments,
+        scalar_arguments,
+        scalar_limbs,
+        root,
+        step_budget,
+        math_hash_stack,
+        scalar_hash_stack,
+        overflowed
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Deep cloning, substitution, and expression normalization over flat DAGs
+// ---------------------------------------------------------------------------
+
+// Copies the entire topological prefix `0..src_nodes.length` into caller-owned
+// destination slices, optionally substituting every `SCALAR_KIND_VALUE` matching
+// `replace_value_id` (when `enable_substitute == true`) with `replacement_dest_node`.
+// Mirrors `expression_clone.rs` and value-level DAG substitution in O(N).
