@@ -109,9 +109,7 @@ pub(super) use self::reachability::preregister_builtin_atomic_in_type_ref;
 use self::reachability::*;
 pub(super) use self::signatures::data_references_any_symbol;
 use self::signatures::*;
-pub(super) use self::signatures::{
-    lower_machine_signature, lower_machine_signature_with_type_args_and_signatures,
-};
+pub(super) use self::signatures::{MachineSignatureRequest, lower_machine_signature};
 
 fn checked_numeric_body(
     sources: &source_symbol_table::source_inputs::SourceMap,
@@ -752,11 +750,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             .map(|&state_handle| context.syntax.items.state(state_handle));
         let mut signature = lower_machine_signature(
             context,
-            bootstrap_machine,
-            None,
-            symbol_id,
-            machine_decl,
-            first_state,
+            MachineSignatureRequest::new(bootstrap_machine, symbol_id, machine_decl, first_state),
         )?;
         // Boundaries require closed crash/reach/invoke ceilings for outcome computation.
         if matches!(signature.crashes, CrashCeiling::Inferred) {

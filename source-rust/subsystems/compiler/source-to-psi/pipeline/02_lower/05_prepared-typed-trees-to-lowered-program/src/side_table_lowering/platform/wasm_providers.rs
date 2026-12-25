@@ -115,7 +115,10 @@ pub(super) fn lower_members(
                     .first()
                     .map(|&handle| syntax.items.state(handle));
                 let signature = super::declarations::lower_machine_signature(
-                    context, entry, None, symbol, machine, state,
+                    context,
+                    super::declarations::MachineSignatureRequest::new(
+                        entry, symbol, machine, state,
+                    ),
                 )?;
                 let state = state.ok_or_else(invalid)?;
                 let (parameters, result) =

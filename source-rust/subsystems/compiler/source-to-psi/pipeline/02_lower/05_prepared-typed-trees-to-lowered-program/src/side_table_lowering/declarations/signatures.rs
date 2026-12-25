@@ -60,11 +60,15 @@ pub(super) fn plan_machine_states(
         };
         let mut signature = lower_machine_signature(
             context,
-            machine_id,
-            Some(plan),
-            declaration_symbol_id,
-            machine_decl,
-            state,
+            MachineSignatureRequest {
+                plan: Some(plan),
+                ..MachineSignatureRequest::new(
+                    machine_id,
+                    declaration_symbol_id,
+                    machine_decl,
+                    state,
+                )
+            },
         )?;
 
         if let Some(conformance_item) = source.conformance() {
@@ -346,33 +350,21 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     spec_type_args: &[u32],
     spec_type_arg_refs: &[syntax_trees::types::TypeReferenceHandle],
 ) -> Checked<semantic_vocabulary::BoundaryMachineId> {
-    let prev_active_tparams = context.active_type_parameters;
     let prev_active_arg_refs = std::mem::replace(
         &mut context.active_spec_type_arg_refs,
         spec_type_arg_refs.to_vec(),
     );
-    let prev_active_machine_tparams = context.active_machine_type_parameters;
-    context.active_type_parameters = Some(context.effective_machine_type_parameters(
-        context.machine_source_for_symbol(symbol_id),
-        machine_decl,
-    ));
-    context.active_machine_type_parameters = context.active_type_parameters;
     let states = context.syntax.items.state_handles(machine_decl.states);
     let first_state = states
         .first()
         .map(|&state_handle| context.syntax.items.state(state_handle));
-    let result = lower_machine_signature_with_args(
+    let result = lower_machine_signature(
         context,
-        machine_id,
-        machine_decl,
-        symbol_id,
-        first_state,
-        None,
-        None,
-        spec_type_args.to_vec(),
+        MachineSignatureRequest {
+            explicit_type_args: Some(spec_type_args),
+            ..MachineSignatureRequest::new(machine_id, symbol_id, machine_decl, first_state)
+        },
     );
-    context.active_type_parameters = prev_active_tparams;
-    context.active_machine_type_parameters = prev_active_machine_tparams;
     context.active_spec_type_arg_refs = prev_active_arg_refs;
     let mut signature = result?;
     if matches!(signature.crashes, CrashCeiling::Inferred) {
@@ -484,57 +476,48 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     Ok(boundary_id)
 }
 
-pub(in super::super) fn lower_machine_signature(
-    context: &mut SideTableContext<'_>,
-    machine_id: MachineId,
-    plan: Option<LoweredMachinePlan>,
-    declaration_symbol_id: u32,
-    machine_decl: &Machine,
-    state: Option<&State>,
-) -> Checked<Signature> {
-    lower_machine_signature_with_type_args(
-        context,
-        machine_id,
-        plan,
-        declaration_symbol_id,
-        machine_decl,
-        state,
-        None,
-    )
+pub(crate) struct MachineSignatureRequest<'a> {
+    pub(crate) machine_id: MachineId,
+    pub(crate) declaration_symbol_id: u32,
+    pub(crate) machine_decl: &'a Machine,
+    pub(crate) state: Option<&'a State>,
+    pub(crate) plan: Option<LoweredMachinePlan>,
+    pub(crate) signatures: Option<&'a arena::IdTable<MachineId, Signature>>,
+    pub(crate) explicit_type_args: Option<&'a [u32]>,
 }
 
-pub(super) fn lower_machine_signature_with_type_args(
+impl<'a> MachineSignatureRequest<'a> {
+    pub(crate) fn new(
+        machine_id: MachineId,
+        declaration_symbol_id: u32,
+        machine_decl: &'a Machine,
+        state: Option<&'a State>,
+    ) -> Self {
+        Self {
+            machine_id,
+            declaration_symbol_id,
+            machine_decl,
+            state,
+            plan: None,
+            signatures: None,
+            explicit_type_args: None,
+        }
+    }
+}
+
+pub(crate) fn lower_machine_signature(
     context: &mut SideTableContext<'_>,
-    machine_id: MachineId,
-    plan: Option<LoweredMachinePlan>,
-    declaration_symbol_id: u32,
-    machine_decl: &Machine,
-    state: Option<&State>,
-    explicit_type_args: Option<&[u32]>,
+    request: MachineSignatureRequest<'_>,
 ) -> Checked<Signature> {
-    lower_machine_signature_with_type_args_and_signatures(
-        context,
-        None,
+    let MachineSignatureRequest {
         machine_id,
-        plan,
         declaration_symbol_id,
         machine_decl,
         state,
+        plan,
+        signatures,
         explicit_type_args,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_machine_signature_with_type_args_and_signatures(
-    context: &mut SideTableContext<'_>,
-    signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    machine_id: MachineId,
-    plan: Option<LoweredMachinePlan>,
-    declaration_symbol_id: u32,
-    machine_decl: &Machine,
-    state: Option<&State>,
-    explicit_type_args: Option<&[u32]>,
-) -> Checked<Signature> {
+    } = request;
     let prev_active_tparams = context.active_type_parameters;
     let prev_active_arg_refs = if explicit_type_args.is_none() {
         let next_arg_refs = context.plan_type_arg_refs(plan);
@@ -552,35 +535,6 @@ pub(crate) fn lower_machine_signature_with_type_args_and_signatures(
     context.active_type_parameters =
         Some(context.effective_machine_type_parameters(source, machine_decl));
     context.active_machine_type_parameters = context.active_type_parameters;
-    let result = lower_machine_signature_inner_with_signatures(
-        context,
-        signatures,
-        machine_id,
-        machine_decl,
-        declaration_symbol_id,
-        state,
-        plan,
-        explicit_type_args,
-    );
-    context.active_type_parameters = prev_active_tparams;
-    context.active_machine_type_parameters = prev_active_machine_tparams;
-    if let Some(prev) = prev_active_arg_refs {
-        context.active_spec_type_arg_refs = prev;
-    }
-    result
-}
-
-#[allow(clippy::too_many_arguments)]
-fn lower_machine_signature_inner_with_signatures(
-    context: &mut SideTableContext<'_>,
-    signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    machine_id: MachineId,
-    machine_decl: &Machine,
-    declaration_symbol_id: u32,
-    state: Option<&State>,
-    plan: Option<LoweredMachinePlan>,
-    explicit_type_args: Option<&[u32]>,
-) -> Checked<Signature> {
     let spec_id = plan.and_then(|plan| plan.spec_id);
     let synthetic_spec = plan.and_then(|plan| plan.synthetic_spec);
     let spec_type_args: Vec<u32> = if let Some(explicit) = explicit_type_args {
@@ -596,7 +550,7 @@ fn lower_machine_signature_inner_with_signatures(
     } else {
         Vec::new()
     };
-    lower_machine_signature_with_args_and_signatures(
+    let result = lower_machine_signature_body(
         context,
         signatures,
         machine_id,
@@ -604,37 +558,18 @@ fn lower_machine_signature_inner_with_signatures(
         declaration_symbol_id,
         state,
         plan,
-        spec_id,
         spec_type_args,
-    )
+    );
+    context.active_type_parameters = prev_active_tparams;
+    context.active_machine_type_parameters = prev_active_machine_tparams;
+    if let Some(prev) = prev_active_arg_refs {
+        context.active_spec_type_arg_refs = prev;
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn lower_machine_signature_with_args(
-    context: &mut SideTableContext<'_>,
-    machine_id: MachineId,
-    machine_decl: &Machine,
-    declaration_symbol_id: u32,
-    state: Option<&State>,
-    plan: Option<LoweredMachinePlan>,
-    spec_id: Option<SpecId>,
-    spec_type_args: Vec<u32>,
-) -> Checked<Signature> {
-    lower_machine_signature_with_args_and_signatures(
-        context,
-        None,
-        machine_id,
-        machine_decl,
-        declaration_symbol_id,
-        state,
-        plan,
-        spec_id,
-        spec_type_args,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn lower_machine_signature_with_args_and_signatures(
+fn lower_machine_signature_body(
     context: &mut SideTableContext<'_>,
     signatures: Option<&arena::IdTable<MachineId, Signature>>,
     machine_id: MachineId,
@@ -642,7 +577,6 @@ fn lower_machine_signature_with_args_and_signatures(
     declaration_symbol_id: u32,
     state: Option<&State>,
     plan: Option<LoweredMachinePlan>,
-    _spec_id: Option<SpecId>,
     spec_type_args: Vec<u32>,
 ) -> Checked<Signature> {
     let mut parameters = Vec::new();

@@ -304,11 +304,12 @@ pub(super) fn lower_open_callback_template_forms(
                 .map_or(idx as u32 + 1, |s| s.raw());
             let Ok(owner_sig) = declarations::lower_machine_signature(
                 &mut context,
-                entry_id,
-                None,
-                owner_symbol,
-                machine_def,
-                Some(&entry_state),
+                declarations::MachineSignatureRequest::new(
+                    entry_id,
+                    owner_symbol,
+                    machine_def,
+                    Some(&entry_state),
+                ),
             ) else {
                 continue;
             };
@@ -387,28 +388,17 @@ pub(super) fn lower_open_callback_template_forms(
                 });
             }
 
-            let empty_callables = crate::callables::CallableNamespace::default();
-            let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
-            let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
-            let Ok(mut elaboration) = crate::elaboration::lower_side_table_program_with_options(
-                None,
-                &mut planned_declarations,
-                &context.scalar_applications,
+            let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
                 &check_bodies,
                 &signatures,
-                &[],
-                &context.records,
-                &requirement_ids,
-                None,
-                &empty_callables,
-                &empty_boundaries,
-                &empty_field_openings,
-                &[],
-                &context.nominal,
-                &[],
-                &[],
-                &[],
-                terminal_codec::TerminalPublication::Portable,
+                crate::elaboration::SideTableProgramOptions {
+                    declarations: &mut planned_declarations,
+                    domains: &context.scalar_applications,
+                    records: Some(&context.records),
+                    requirements: &requirement_ids,
+                    nominal: &context.nominal,
+                    ..Default::default()
+                },
             ) else {
                 continue;
             };
