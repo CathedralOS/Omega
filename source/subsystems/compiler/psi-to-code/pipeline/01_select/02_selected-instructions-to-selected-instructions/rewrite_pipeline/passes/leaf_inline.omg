@@ -531,6 +531,161 @@ machine emit_inlined_ops(
     }
 }
 
+machine emit_inlined_return_copy(
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    call_inst: |selected_ir|::SelectedInstructionEntry,
+    is_ret_val: bool8,
+    ret_vreg: u64,
+    vreg_map: @[u64],
+    after_inline: u64
+)
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let mapped_ret: u64 = match is_ret_val && ret_vreg < vreg_map.length {
+        true -> vreg_map[ret_vreg],
+        false -> 65536u64
+    };
+    match is_ret_val && call_inst.destination_vreg != 0u16 && mapped_ret <= 65535u64 && after_inline < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        true -> {
+            si_instructions[after_inline] = |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                register_class: call_inst.register_class,
+                destination_vreg: call_inst.destination_vreg,
+                source_left_vreg: mapped_ret as u16,
+                ..
+            };
+        },
+        false -> {}
+    }
+}
+
+machine splice_inlined_callee_nonempty(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    caller_block: u64,
+    blk_count: u64,
+    blen: u64,
+    call_pos: u64,
+    tail_start: u64,
+    inst_count: u64,
+    call_inst: |selected_ir|::SelectedInstructionEntry,
+    cstart: u64,
+    clen: u64,
+    cparams: u64,
+    extra_ret: u64,
+    growth: u64,
+    is_ret_val: bool8,
+    ret_vreg: u64,
+    next_vreg: @mutable u64
+) -> bool8
+    requires caller_block < blk_count
+        && blk_count <= |selected_ir|::MAX_SELECTED_BLOCKS
+        && call_pos < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && inst_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && tail_start <= inst_count
+        && cstart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && clen <= LEAF_INLINE_MAX_OPS
+        && cparams <= LEAF_INLINE_MAX_PARAMS
+        && (call_inst.arguments.start as u64) <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && (call_inst.arguments.count as u64) <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_inst.arguments.start as u64)
+        && cparams == (call_inst.arguments.count as u64)
+        && blen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && growth <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_count
+        && growth <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - blen
+        && growth <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart
+        && clen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_pos
+        && extra_ret <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_pos - clen
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    mutable vreg_map: [u64; LEAF_INLINE_MAX_VREG_ID];
+    seed_vreg_map(@mutable vreg_map[..], @si_arg_vregs[..], call_inst.arguments.start as u64, cparams, 0u64);
+    let saved_next: u64 = $next_vreg;
+    match growth > 0u64 {
+        true -> {
+            shift_instructions_right(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                tail_start,
+                inst_count,
+                growth
+            );
+            bump_block_starts(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                blk_count,
+                caller_block,
+                tail_start,
+                growth,
+                0u64
+            );
+            program.instruction_count = inst_count + growth;
+        },
+        false -> {}
+    };
+    let cstart_eff: u64 = match cstart >= tail_start {
+        true -> cstart + growth,
+        false -> cstart
+    };
+    transition cstart_eff > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart_eff {
+        true -> {
+            $next_vreg = saved_next;
+            false
+        },
+        false -> {
+            let ok_emit: bool8 = emit_inlined_ops(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                cstart_eff,
+                clen,
+                0u64,
+                call_pos,
+                @mutable vreg_map[..],
+                next_vreg
+            );
+            transition !ok_emit {
+                true -> {
+                    $next_vreg = saved_next;
+                    si_instructions[call_pos] = call_inst;
+                    false
+                },
+                false -> {
+                    emit_inlined_return_copy(si_instructions, call_inst, is_ret_val, ret_vreg, @vreg_map[..], call_pos + clen);
+                    si_blocks[caller_block].instructions_len = blen + growth;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine splice_inlined_callee(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
@@ -623,103 +778,152 @@ machine splice_inlined_callee(
                                     || growth > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_pos
                                     || extra_ret > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - call_pos - clen {
                                 true -> false,
-                                false -> {
-                                    mutable vreg_map: [u64; LEAF_INLINE_MAX_VREG_ID];
-                                    seed_vreg_map(@mutable vreg_map[..], @si_arg_vregs[..], call_inst.arguments.start as u64, cparams, 0u64);
-                                    let saved_next: u64 = $next_vreg;
-                                    match growth > 0u64 {
-                                        true -> {
-                                            shift_instructions_right(
-                                                program,
-                                                si_functions,
-                                                si_blocks,
-                                                si_instructions,
-                                                si_terminators,
-                                                si_trapping,
-                                                si_arg_vregs,
-                                                si_arg_param_bits,
-                                                tail_start,
-                                                inst_count,
-                                                growth
-                                            );
-                                            bump_block_starts(
-                                                program,
-                                                si_functions,
-                                                si_blocks,
-                                                si_instructions,
-                                                si_terminators,
-                                                si_trapping,
-                                                si_arg_vregs,
-                                                si_arg_param_bits,
-                                                blk_count,
-                                                caller_block,
-                                                tail_start,
-                                                growth,
-                                                0u64
-                                            );
-                                            program.instruction_count = inst_count + growth;
-                                        },
-                                        false -> {}
-                                    };
-                                    let cstart_eff: u64 = match cstart >= tail_start {
-                                        true -> cstart + growth,
-                                        false -> cstart
-                                    };
-                                    transition cstart_eff > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart_eff {
-                                        true -> {
-                                            $next_vreg = saved_next;
-                                            false
-                                        },
-                                        false -> {
-                                            let ok_emit: bool8 = emit_inlined_ops(
-                                                program,
-                                                si_functions,
-                                                si_blocks,
-                                                si_instructions,
-                                                si_terminators,
-                                                si_trapping,
-                                                si_arg_vregs,
-                                                si_arg_param_bits,
-                                                cstart_eff,
-                                                clen,
-                                                0u64,
-                                                call_pos,
-                                                @mutable vreg_map[..],
-                                                next_vreg
-                                            );
-                                            transition !ok_emit {
-                                                true -> {
-                                                    $next_vreg = saved_next;
-                                                    si_instructions[call_pos] = call_inst;
-                                                    false
-                                                },
-                                                false -> {
-                                                    let after_inline: u64 = call_pos + clen;
-                                                    let mapped_ret: u64 = match is_ret_val && ret_vreg < vreg_map.length {
-                                                        true -> vreg_map[ret_vreg],
-                                                        false -> 65536u64
-                                                    };
-                                                    match is_ret_val && call_inst.destination_vreg != 0u16 && mapped_ret <= 65535u64 && after_inline < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-                                                        true -> {
-                                                            si_instructions[after_inline] = |selected_ir|::SelectedInstructionEntry {
-                                                                opcode: |selected_ir|::SEL_OP_COPY_I64,
-                                                                register_class: call_inst.register_class,
-                                                                destination_vreg: call_inst.destination_vreg,
-                                                                source_left_vreg: mapped_ret as u16,
-                                                                ..
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    si_blocks[caller_block].instructions_len = blen + growth;
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false ->
+                                    splice_inlined_callee_nonempty(
+                                        program,
+                                        si_functions,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_trapping,
+                                        si_arg_vregs,
+                                        si_arg_param_bits,
+                                        caller_block,
+                                        blk_count,
+                                        blen,
+                                        call_pos,
+                                        tail_start,
+                                        inst_count,
+                                        call_inst,
+                                        cstart,
+                                        clen,
+                                        cparams,
+                                        extra_ret,
+                                        growth,
+                                        is_ret_val,
+                                        ret_vreg,
+                                        next_vreg
+                                    )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_inline_validated_callee(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    fn_count: u64,
+    blk_count: u64,
+    caller_fn: u64,
+    caller_block: u64,
+    bstart: u64,
+    blen: u64,
+    call_offset: u64,
+    call_inst: |selected_ir|::SelectedInstructionEntry,
+    callee_fn: u64,
+    next_vreg: @mutable u64,
+    next_vreg_ready: @mutable bool8
+) -> bool8
+    requires caller_fn < fn_count
+        && callee_fn < fn_count
+        && fn_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && caller_block < blk_count
+        && blk_count <= |selected_ir|::MAX_SELECTED_BLOCKS
+        && bstart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && blen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart
+        && call_offset < blen
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let callee: @|selected_ir|::SelectedFunctionEntry = @si_functions[callee_fn];
+    let cblk_idx: u64 = callee.blocks_start;
+    let cparams: u64 = callee.parameter_count;
+    let args_start: u64 = call_inst.arguments.start as u64;
+    let args_count: u64 = call_inst.arguments.count as u64;
+    let shape_ok: bool8 = callee.blocks_len == 1u64 && !callee.indirect_result && cblk_idx < blk_count && cblk_idx != caller_block && cparams == args_count
+        && cparams <= LEAF_INLINE_MAX_PARAMS && args_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && args_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - args_start
+        && |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, call_inst.arguments);
+    transition !shape_ok || cblk_idx >= blk_count {
+        true -> false,
+        false -> {
+            let cstart: u64 = si_blocks[cblk_idx].instructions_start;
+            let clen: u64 = si_blocks[cblk_idx].instructions_len;
+            let cterm_kind: u8 = si_terminators[cblk_idx].terminator_kind;
+            let ret_vreg: u64 = si_terminators[cblk_idx].condition_vreg;
+            let is_ret_val: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
+            let is_ret_unit: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_UNIT;
+            transition clen > LEAF_INLINE_MAX_OPS || (!is_ret_val && !is_ret_unit) || cstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart
+                    || cparams != (call_inst.arguments.count as u64) || cparams > LEAF_INLINE_MAX_PARAMS || (call_inst.arguments.start as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                    || (call_inst.arguments.count as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_inst.arguments.start as u64) {
+                true -> false,
+                false -> {
+                    match !$next_vreg_ready {
+                        true -> {
+                            let fbstart: u64 = si_functions[caller_fn].blocks_start;
+                            let fblen: u64 = si_functions[caller_fn].blocks_len;
+                            match fbstart <= blk_count && fblen <= blk_count - fbstart {
+                                true -> {
+                                    let max_v: u64 = max_vreg_in_function(
+                                        program,
+                                        si_functions,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_trapping,
+                                        si_arg_vregs,
+                                        si_arg_param_bits,
+                                        blk_count,
+                                        fbstart + fblen,
+                                        fbstart,
+                                        si_functions[caller_fn].parameter_count
+                                    );
+                                    $next_vreg = max_v +| 1u64;
+                                    $next_vreg_ready = true;
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    };
+                    transition !$next_vreg_ready {
+                        true -> false,
+                        false ->
+                            splice_inlined_callee(
+                                program,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                caller_block,
+                                blk_count,
+                                bstart,
+                                blen,
+                                call_offset,
+                                call_inst,
+                                cstart,
+                                clen,
+                                cparams,
+                                is_ret_val,
+                                ret_vreg,
+                                next_vreg
+                            )
                     }
                 }
             }
@@ -787,94 +991,28 @@ machine try_inline_call_in_block(
                     };
                     transition callee_fn >= fn_count {
                         true -> false,
-                        false -> {
-                            let callee: @|selected_ir|::SelectedFunctionEntry = @si_functions[callee_fn];
-                            let cblk_idx: u64 = callee.blocks_start;
-                            let cparams: u64 = callee.parameter_count;
-                            let args_start: u64 = call_inst.arguments.start as u64;
-                            let args_count: u64 = call_inst.arguments.count as u64;
-                            let shape_ok: bool8 = callee.blocks_len == 1u64 && !callee.indirect_result && cblk_idx < blk_count && cblk_idx != caller_block
-                                && cparams == args_count && cparams <= LEAF_INLINE_MAX_PARAMS && args_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                                && args_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - args_start && |selected_ir|::contains_arguments(
-                                @program.arguments,
+                        false ->
+                            try_inline_validated_callee(
+                                program,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
                                 si_arg_vregs,
-                                call_inst.arguments
-                            );
-                            transition !shape_ok || cblk_idx >= blk_count {
-                                true -> false,
-                                false -> {
-                                    let cstart: u64 = si_blocks[cblk_idx].instructions_start;
-                                    let clen: u64 = si_blocks[cblk_idx].instructions_len;
-                                    let cterm_kind: u8 = si_terminators[cblk_idx].terminator_kind;
-                                    let ret_vreg: u64 = si_terminators[cblk_idx].condition_vreg;
-                                    let is_ret_val: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
-                                    let is_ret_unit: bool8 = cterm_kind == |selected_ir|::SEL_TERM_RETURN_UNIT;
-                                    transition clen > LEAF_INLINE_MAX_OPS || (!is_ret_val && !is_ret_unit) || cstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                                            || clen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - cstart || bstart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                                            || blen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - bstart || call_offset >= blen || cparams != (call_inst.arguments.count as u64)
-                                            || cparams > LEAF_INLINE_MAX_PARAMS || (call_inst.arguments.start as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                                            || (call_inst.arguments.count as u64) > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - (call_inst.arguments.start as u64) {
-                                        true -> false,
-                                        false -> {
-                                            match !$next_vreg_ready {
-                                                true -> {
-                                                    let fbstart: u64 = si_functions[caller_fn].blocks_start;
-                                                    let fblen: u64 = si_functions[caller_fn].blocks_len;
-                                                    match fbstart <= blk_count && fblen <= blk_count - fbstart {
-                                                        true -> {
-                                                            let max_v: u64 = max_vreg_in_function(
-                                                                program,
-                                                                si_functions,
-                                                                si_blocks,
-                                                                si_instructions,
-                                                                si_terminators,
-                                                                si_trapping,
-                                                                si_arg_vregs,
-                                                                si_arg_param_bits,
-                                                                blk_count,
-                                                                fbstart + fblen,
-                                                                fbstart,
-                                                                si_functions[caller_fn].parameter_count
-                                                            );
-                                                            $next_vreg = max_v +| 1u64;
-                                                            $next_vreg_ready = true;
-                                                        },
-                                                        false -> {}
-                                                    }
-                                                },
-                                                false -> {}
-                                            };
-                                            transition !$next_vreg_ready {
-                                                true -> false,
-                                                false ->
-                                                    splice_inlined_callee(
-                                                        program,
-                                                        si_functions,
-                                                        si_blocks,
-                                                        si_instructions,
-                                                        si_terminators,
-                                                        si_trapping,
-                                                        si_arg_vregs,
-                                                        si_arg_param_bits,
-                                                        caller_block,
-                                                        blk_count,
-                                                        bstart,
-                                                        blen,
-                                                        call_offset,
-                                                        call_inst,
-                                                        cstart,
-                                                        clen,
-                                                        cparams,
-                                                        is_ret_val,
-                                                        ret_vreg,
-                                                        next_vreg
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                                si_arg_param_bits,
+                                fn_count,
+                                blk_count,
+                                caller_fn,
+                                caller_block,
+                                bstart,
+                                blen,
+                                call_offset,
+                                call_inst,
+                                callee_fn,
+                                next_vreg,
+                                next_vreg_ready
+                            )
                     }
                 }
             }

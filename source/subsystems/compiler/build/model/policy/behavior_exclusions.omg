@@ -507,6 +507,28 @@ machine scan_evidence_for_exclusion(
     }
 }
 
+machine select_first_u64(
+    keep_existing: bool8,
+    existing: u64,
+    candidate: u64
+) -> u64 {
+    match keep_existing {
+        true -> existing,
+        false -> candidate
+    }
+}
+
+machine select_first_u32(
+    keep_existing: bool8,
+    existing: u32,
+    candidate: u32
+) -> u32 {
+    match keep_existing {
+        true -> existing,
+        false -> candidate
+    }
+}
+
 machine eval_exclusions_loop(
     pool: @[u8],
     exclusions: @[PublishedBehaviorExclusionSpan],
@@ -567,18 +589,9 @@ machine eval_exclusions_loop(
                                         evidence_complete,
                                         index + 1u64,
                                         true,
-                                        match first_unproved {
-                                            true -> unproved_excl,
-                                            false -> row.exclusion_index
-                                        },
-                                        match first_unproved {
-                                            true -> unproved_ev,
-                                            false -> row.evidence_index
-                                        },
-                                        match first_unproved {
-                                            true -> unproved_site,
-                                            false -> row.source_site_id
-                                        }
+                                        select_first_u64(first_unproved, unproved_excl, row.exclusion_index),
+                                        select_first_u64(first_unproved, unproved_ev, row.evidence_index),
+                                        select_first_u32(first_unproved, unproved_site, row.source_site_id)
                                     ),
                                 false ->
                                     match evidence_complete {
@@ -602,18 +615,9 @@ machine eval_exclusions_loop(
                                                 evidence_complete,
                                                 index + 1u64,
                                                 true,
-                                                match first_unproved {
-                                                    true -> unproved_excl,
-                                                    false -> index
-                                                },
-                                                match first_unproved {
-                                                    true -> unproved_ev,
-                                                    false -> 0u64
-                                                },
-                                                match first_unproved {
-                                                    true -> unproved_site,
-                                                    false -> 0u32
-                                                }
+                                                select_first_u64(first_unproved, unproved_excl, index),
+                                                select_first_u64(first_unproved, unproved_ev, 0u64),
+                                                select_first_u32(first_unproved, unproved_site, 0u32)
                                             )
                                     }
                             }

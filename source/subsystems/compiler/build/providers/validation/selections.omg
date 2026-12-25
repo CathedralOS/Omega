@@ -1732,6 +1732,37 @@ public machine resolve_root_service_reach(
         }
     }
 
+    machine process_one_dep(
+        svcs: @[ServiceCatalogEntry],
+        dep: RootInstallationDependency,
+        dep_ids: @[u64],
+        res_rows: @[ReachResolutionRow],
+        res_pool: @[u64],
+        specs: @[SpecializedRequirementRow],
+        exts: @[ExternalRequirementRow],
+        destination: @mutable [u64],
+        count: u64
+    ) -> RootServiceReachResult
+        requires count <= destination.length {
+        let target: TargetRequirementResult = resolve_selected_requirement(specs, exts, dep.requirement_id);
+        let row_idx: u64 = find_unique_resolution(res_rows, target.selected_requirement_id, 0u64, res_rows.length, 0u64);
+        match row_idx < res_rows.length {
+            false -> RootServiceReachResult { status: ROOT_REACH_ERR_MISSING_ROW, count: count },
+            true -> {
+                let row: ReachResolutionRow = res_rows[row_idx];
+                let bound_st: u8 = upper_bounds_match(svcs, dep_ids, dep.upper_start, dep.upper_end, res_pool, row.upper_start, row.upper_end);
+                match bound_st != ROOT_REACH_OK {
+                    true -> RootServiceReachResult { status: bound_st, count: count },
+                    false ->
+                        match row.resolved_start <= row.resolved_end && row.resolved_end <= res_pool.length {
+                            false -> RootServiceReachResult { status: ROOT_REACH_ERR_BOUND_MISMATCH, count: count },
+                            true -> append_resolved_services(svcs, res_pool, row.resolved_start, row.resolved_end, destination, count)
+                        }
+                }
+            }
+        }
+    }
+
     machine process_deps(
         svcs: @[ServiceCatalogEntry],
         deps: @[RootInstallationDependency],
@@ -1749,51 +1780,13 @@ public machine resolve_root_service_reach(
         transition index < deps.length {
             false -> finalize_resolved(destination, count),
             true -> {
-                let dep: RootInstallationDependency = deps[index];
-                let target: TargetRequirementResult = resolve_selected_requirement(specs, exts, dep.requirement_id);
-                let row_idx: u64 = find_unique_resolution(res_rows, target.selected_requirement_id, 0u64, res_rows.length, 0u64);
-                match row_idx < res_rows.length {
-                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_MISSING_ROW, count: count },
-                    true -> {
-                        let row: ReachResolutionRow = res_rows[row_idx];
-                        let bound_st: u8 = upper_bounds_match(svcs, dep_ids, dep.upper_start, dep.upper_end, res_pool, row.upper_start, row.upper_end);
-                        match bound_st != ROOT_REACH_OK {
-                            true -> RootServiceReachResult { status: bound_st, count: count },
-                            false ->
-                                match row.resolved_start <= row.resolved_end && row.resolved_end <= res_pool.length {
-                                    false -> RootServiceReachResult { status: ROOT_REACH_ERR_BOUND_MISMATCH, count: count },
-                                    true -> {
-                                        let appended: RootServiceReachResult = append_resolved_services(
-                                            svcs,
-                                            res_pool,
-                                            row.resolved_start,
-                                            row.resolved_end,
-                                            destination,
-                                            count
-                                        );
-                                        match appended.status != ROOT_REACH_OK {
-                                            true -> appended,
-                                            false -> {
-                                                transition appended.count <= destination.length {
-                                                    true ->
-                                                        process_deps(
-                                                            svcs,
-                                                            deps,
-                                                            dep_ids,
-                                                            res_rows,
-                                                            res_pool,
-                                                            specs,
-                                                            exts,
-                                                            destination,
-                                                            appended.count,
-                                                            index + 1u64
-                                                        ),
-                                                    _ -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: count }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                let appended: RootServiceReachResult = process_one_dep(svcs, deps[index], dep_ids, res_rows, res_pool, specs, exts, destination, count);
+                match appended.status != ROOT_REACH_OK {
+                    true -> appended,
+                    false -> {
+                        transition appended.count <= destination.length {
+                            true -> process_deps(svcs, deps, dep_ids, res_rows, res_pool, specs, exts, destination, appended.count, index + 1u64),
+                            false -> RootServiceReachResult { status: ROOT_REACH_ERR_CAPACITY, count: count }
                         }
                     }
                 }

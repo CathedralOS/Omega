@@ -305,6 +305,49 @@ public machine slab_cursor_u64(
     }
 }
 
+machine slab_cursor_header_fields(
+    cursor: @mutable AlignedSlabCursor,
+    buffer: @[u8],
+    magic_bytes: [u8; 8]
+) -> SlabHeaderRead {
+    let fmt_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
+    let fmt_start: u64 = fmt_span.start;
+    transition fmt_span.status.code != SLAB_OK || buffer.length < 2u64 || fmt_start > buffer.length - 2u64 {
+        true -> SlabHeaderRead {
+                status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, fmt_start, 2u64),
+                header: slab_header_empty()
+            },
+        false -> {
+            let fmt_marker: u16 = |cb|::u16_from_le_bytes(buffer[fmt_start], buffer[fmt_start + 1u64]);
+            let vocab_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
+            let vocab_start: u64 = vocab_span.start;
+            transition vocab_span.status.code != SLAB_OK || buffer.length < 2u64 || vocab_start > buffer.length - 2u64 {
+                true -> SlabHeaderRead {
+                        status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, vocab_start, 2u64),
+                        header: slab_header_empty()
+                    },
+                false -> {
+                    let vocab_marker: u16 = |cb|::u16_from_le_bytes(buffer[vocab_start], buffer[vocab_start + 1u64]);
+                    let rows_read: SlabU32Read = slab_cursor_u32(cursor, buffer);
+                    transition rows_read.status.code != SLAB_OK {
+                        true -> SlabHeaderRead { status: rows_read.status, header: slab_header_empty() },
+                        false ->
+                            SlabHeaderRead {
+                                status: slab_ok(),
+                                header: SlabHeader {
+                                    magic: magic_bytes,
+                                    format_marker: fmt_marker,
+                                    vocabulary_marker: vocab_marker,
+                                    row_count: rows_read.value
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Reads the common 16-byte header and refuses any other format's magic.
 public machine slab_cursor_header(
     cursor: @mutable AlignedSlabCursor,
@@ -337,44 +380,7 @@ public machine slab_cursor_header(
                                 status: slab_err(SLAB_ERR_WRONG_MAGIC, magic_start, 8u64),
                                 header: slab_header_empty()
                             },
-                        false -> {
-                            let fmt_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
-                            let fmt_start: u64 = fmt_span.start;
-                            transition fmt_span.status.code != SLAB_OK || buffer.length < 2u64 || fmt_start > buffer.length - 2u64 {
-                                true -> SlabHeaderRead {
-                                        status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, fmt_start, 2u64),
-                                        header: slab_header_empty()
-                                    },
-                                false -> {
-                                    let fmt_marker: u16 = |cb|::u16_from_le_bytes(buffer[fmt_start], buffer[fmt_start + 1u64]);
-                                    let vocab_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
-                                    let vocab_start: u64 = vocab_span.start;
-                                    transition vocab_span.status.code != SLAB_OK || buffer.length < 2u64 || vocab_start > buffer.length - 2u64 {
-                                        true -> SlabHeaderRead {
-                                                status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, vocab_start, 2u64),
-                                                header: slab_header_empty()
-                                            },
-                                        false -> {
-                                            let vocab_marker: u16 = |cb|::u16_from_le_bytes(buffer[vocab_start], buffer[vocab_start + 1u64]);
-                                            let rows_read: SlabU32Read = slab_cursor_u32(cursor, buffer);
-                                            transition rows_read.status.code != SLAB_OK {
-                                                true -> SlabHeaderRead { status: rows_read.status, header: slab_header_empty() },
-                                                false ->
-                                                    SlabHeaderRead {
-                                                        status: slab_ok(),
-                                                        header: SlabHeader {
-                                                            magic: magic_bytes,
-                                                            format_marker: fmt_marker,
-                                                            vocabulary_marker: vocab_marker,
-                                                            row_count: rows_read.value
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false -> slab_cursor_header_fields(cursor, buffer, magic_bytes)
                     }
                 }
             }
