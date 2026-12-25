@@ -196,7 +196,8 @@ machine read_formations_core(
             false,
         !mark_blocking(sites, @ids[..sites.length], operations, @mutable blocking[..sites.length], 0) -> false,
         !formations_slices(bytes, cursor_position, @ids[..operations], @blocking[..operations], runtime_ids, runtime_count, total, 0, 0) -> false,
-        $runtime_count > total - operations || (!native_admission && $runtime_count != 0) || total - operations - $runtime_count > |scalar|::MAX_BLOCKS -> false,
+        $runtime_count > total - operations || (!native_admission && $runtime_count != 0) || total - operations - $runtime_count > tail_edges.length || total - operations - $runtime_count > tail_callees.length ->
+            false,
         _ ->
             edges(
                 bytes,
@@ -352,12 +353,11 @@ public machine matches_external_exit_edges(
     exit_edges: @[u64],
     index: u64
 ) -> bool8
-    requires index <= |scalar|::MAX_BLOCKS
-    terminates by |scalar|::MAX_BLOCKS - index {
+    requires index <= body.block_count
+    terminates by body.block_count - index {
     transition {
         index == body.block_count -> true,
-        index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index || body.first_block >= block_rows.length || index >= block_rows.length - body.first_block ->
-            false,
+        body.first_block >= block_rows.length || index >= block_rows.length - body.first_block -> false,
         _ -> {
             let row: |scalar|::ScalarBlock = block_rows[body.first_block + index];
             match row.exit {
@@ -460,7 +460,7 @@ public machine validate_tails_slices_with_records(
         tail_owner_edge == 0 -> false,
         tail_count > tail_edges.length || tail_count > tail_callees.length -> false,
         _ -> {
-            let source: u64 = unique_edge_source(table, block_rows, body, tail_owner_edge, 0, |scalar|::MAX_BLOCKS);
+            let source: u64 = unique_edge_source(table, block_rows, body, tail_owner_edge, 0, |scalar|::NO_BLOCK_SLOT);
             let root: u64 = destination(block_rows, body, source);
             let root_offset: u64 = root -| body.first_block;
             let records_match: bool8 = !has_records || (root >= body.first_block && root_offset < block_transfers.length && |inputs|::matches(
@@ -470,8 +470,7 @@ public machine validate_tails_slices_with_records(
                 body.layout.parameters.span
             ));
             transition {
-                root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || !signature_matches(block_params, block_rows[root], params, body.parameter_count, 0) || !records_match ->
-                    false,
+                root >= block_rows.length || !signature_matches(block_params, block_rows[root], params, body.parameter_count, 0) || !records_match -> false,
                 _ -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, false, heads, root, 0)
             }
         }
@@ -482,13 +481,13 @@ public machine validate_tails_slices_with_records(
         body: @|scalar|::ScalarBodyResult,
         source: u64
     ) -> u64 {
-        transition source < |scalar|::MAX_BLOCKS && source < block_rows.length {
-            false -> |scalar|::MAX_BLOCKS,
+        transition source < block_rows.length {
+            false -> |scalar|::NO_BLOCK_SLOT,
             true -> {
                 let row: |scalar|::ScalarBlock = block_rows[source];
                 match row.exit {
                     |scalar|::ScalarExit::Jump { successor } -> |scalar|::block_index(block_rows, body, successor.target, body.block_count),
-                    _ -> |scalar|::MAX_BLOCKS
+                    _ -> |scalar|::NO_BLOCK_SLOT
                 }
             }
         }
@@ -507,17 +506,17 @@ public machine validate_tails_slices_with_records(
         root: u64,
         index: u64
     ) -> bool8
-        requires index <= |scalar|::MAX_BLOCKS
-        terminates by |scalar|::MAX_BLOCKS - index {
+        requires index <= tail_count
+        terminates by tail_count - index {
         transition {
             index == tail_count -> true,
-            index >= |scalar|::MAX_BLOCKS || index >= tail_edges.length || index >= tail_callees.length -> false,
+            index >= tail_edges.length || index >= tail_callees.length -> false,
             _ -> {
-                let source: u64 = unique_edge_source(table, block_rows, body, tail_edges[index], 0, |scalar|::MAX_BLOCKS);
+                let source: u64 = unique_edge_source(table, block_rows, body, tail_edges[index], 0, |scalar|::NO_BLOCK_SLOT);
                 let target: u64 = destination(block_rows, body, source);
                 let callee: u64 = tail_callees[index];
                 transition {
-                    target >= |scalar|::MAX_BLOCKS || !|flow_analysis|::dominates(block_rows, root, source, body.block_count) -> false,
+                    target >= block_rows.length || !|flow_analysis|::dominates(block_rows, root, source, body.block_count) -> false,
                     callee == owner && target == root ->
                         bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, self_only, heads, root, index + 1),
                     self_only || callee == owner || target == root || target >= heads.length || !|flow_analysis|::dominates(block_rows, root, target, body.block_count) ->
@@ -541,12 +540,11 @@ public machine unique_edge_source(
     index: u64,
     found: u64
 ) -> u64
-    requires index <= |scalar|::MAX_BLOCKS
-    terminates by |scalar|::MAX_BLOCKS - index {
+    requires index <= body.block_count
+    terminates by body.block_count - index {
     transition {
         index == body.block_count -> found,
-        index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index || body.first_block >= block_rows.length || index >= block_rows.length - body.first_block ->
-            |scalar|::MAX_BLOCKS,
+        body.first_block >= block_rows.length || index >= block_rows.length - body.first_block -> |scalar|::NO_BLOCK_SLOT,
         _ -> {
             let slot: u64 = body.first_block + index;
             let exit: |scalar|::ScalarExit = block_rows[slot].exit;
@@ -562,7 +560,7 @@ public machine unique_edge_source(
             };
             transition {
                 !matches -> unique_edge_source(table, block_rows, body, edge, index + 1, found),
-                found != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
+                found != |scalar|::NO_BLOCK_SLOT -> |scalar|::NO_BLOCK_SLOT,
                 _ -> unique_edge_source(table, block_rows, body, edge, index + 1, slot)
             }
         }

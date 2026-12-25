@@ -1,17 +1,31 @@
-// Keep hosted recursive-group storage proportional to the active program in a
-// single page-backed hetero8 slab (1 mmap instead of 8 separate allocations).
+// Growable `DynamicBuffer<T>` hosted storage for PSIART v4 inspection,
+// recursive-group folding, and admitted-input lowering with zero arbitrary
+// `MAX_*` ceilings (bounded only by caller `PsiLoadLimits` and OS memory).
 use psiart_to_admitted_input.omg as bridge;
-use page_slab.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_machine_forms}/entry.omg as publication;
+use {psi_artifact_codec}/inspection/callable_inputs.omg as callbacks;
+use {psi_artifact_codec}/inspection/call_components.omg as components;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
-use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/machines/records/closed_callbacks.omg as closed_cb;
+use {psi_artifact_wire}/codecs/machines/records/record_obligations.omg as obligations;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as record_types;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use lowering/tail_transfers.omg;
 
@@ -37,24 +51,181 @@ machine min_u64(
     }
 }
 
-machine clamped_cap(
-    requested: u64,
-    ceiling: u64
+machine max_u64(
+    left: u64,
+    right: u64
 ) -> u64
-    requires ceiling >= 1u64
-    ensures result >= 1u64 && result <= ceiling
-    reaches none {
-    match requested == 0u64 {
-        true -> 1u64,
-        false ->
-            match requested <= ceiling {
-                true -> requested,
-                false -> ceiling
+    ensures result >= left && result >= right {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+data HostedFoldBuffers [linear] {
+    plan_rows: |dyn|::DynamicBuffer<|tail_transfers|::Member>;
+    scratch_fns: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>;
+    scratch_blks: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>;
+    scratch_ops: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>;
+    scratch_args: |dyn|::DynamicBuffer<u32>;
+    scratch_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
+    scratch_ev_idx: |dyn|::DynamicBuffer<u16>;
+    scratch_ev_rows: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence>;
+}
+
+data HostedFoldBuffersOutcome {
+    case Failed;
+    case Ok(bufs: HostedFoldBuffers);
+}
+
+machine release_hosted_fold_buffers(
+    bufs: HostedFoldBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let HostedFoldBuffers {
+        plan_rows,
+        scratch_fns,
+        scratch_blks,
+        scratch_ops,
+        scratch_args,
+        scratch_bindings,
+        scratch_ev_idx,
+        scratch_ev_rows
+    } = move bufs;
+    |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+    |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
+    |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move scratch_blks);
+    |dyn|::release::<|abstract_ir|::AdmittedOpInput>(move scratch_ops);
+    |dyn|::release::<u32>(move scratch_args);
+    |dyn|::release::<|abstract_ir|::ScalarBinding>(move scratch_bindings);
+    |dyn|::release::<u16>(move scratch_ev_idx);
+    |dyn|::release::<|abstract_ir|::IntegerEvidence>(move scratch_ev_rows);
+}
+
+machine alloc_hosted_fold_tail(
+    plan_rows: |dyn|::DynamicBuffer<|tail_transfers|::Member>,
+    scratch_fns: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>,
+    scratch_blks: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>,
+    scratch_ops: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedOpInput>,
+    arg_cap: u64,
+    bind_cap: u64,
+    ev_idx_cap: u64,
+    ev_cap: u64
+) -> HostedFoldBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires arg_cap >= 1u64 && bind_cap >= 1u64 && ev_idx_cap >= 1u64 && ev_cap >= 1u64 {
+    match |dyn|::allocate_zeroed::<u32>(arg_cap) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+            |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
+            |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move scratch_blks);
+            |dyn|::release::<|abstract_ir|::AdmittedOpInput>(move scratch_ops);
+            HostedFoldBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as scratch_args } ->
+            match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(bind_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+                    |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
+                    |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move scratch_blks);
+                    |dyn|::release::<|abstract_ir|::AdmittedOpInput>(move scratch_ops);
+                    |dyn|::release::<u32>(move scratch_args);
+                    HostedFoldBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as scratch_bindings } ->
+                    match |dyn|::allocate_zeroed::<u16>(ev_idx_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+                            |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
+                            |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move scratch_blks);
+                            |dyn|::release::<|abstract_ir|::AdmittedOpInput>(move scratch_ops);
+                            |dyn|::release::<u32>(move scratch_args);
+                            |dyn|::release::<|abstract_ir|::ScalarBinding>(move scratch_bindings);
+                            HostedFoldBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as scratch_ev_idx } ->
+                            match |dyn|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(ev_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+                                    |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
+                                    |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move scratch_blks);
+                                    |dyn|::release::<|abstract_ir|::AdmittedOpInput>(move scratch_ops);
+                                    |dyn|::release::<u32>(move scratch_args);
+                                    |dyn|::release::<|abstract_ir|::ScalarBinding>(move scratch_bindings);
+                                    |dyn|::release::<u16>(move scratch_ev_idx);
+                                    HostedFoldBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as scratch_ev_rows } ->
+                                    HostedFoldBuffersOutcome::Ok {
+                                        bufs: HostedFoldBuffers {
+                                            plan_rows: move plan_rows,
+                                            scratch_fns: move scratch_fns,
+                                            scratch_blks: move scratch_blks,
+                                            scratch_ops: move scratch_ops,
+                                            scratch_args: move scratch_args,
+                                            scratch_bindings: move scratch_bindings,
+                                            scratch_ev_idx: move scratch_ev_idx,
+                                            scratch_ev_rows: move scratch_ev_rows
+                                        }
+                                    }
+                            }
+                    }
             }
     }
 }
 
-machine fold_recursive_groups_with_slab(
+machine alloc_hosted_fold_buffers(
+    fn_cap: u64,
+    blk_cap: u64,
+    op_cap: u64,
+    arg_cap: u64,
+    bind_cap: u64,
+    ev_idx_cap: u64,
+    ev_cap: u64
+) -> HostedFoldBuffersOutcome
+    reaches |vm|::OsPageMemory
+    requires fn_cap >= 1u64 && blk_cap >= 1u64 && op_cap >= 1u64 && arg_cap >= 1u64 && bind_cap >= 1u64 && ev_idx_cap >= 1u64 && ev_cap >= 1u64 {
+    match |dyn|::allocate_zeroed::<|tail_transfers|::Member>(fn_cap) {
+        |dyn|::CreateOutcome::Failed -> HostedFoldBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as plan_rows } ->
+            match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(fn_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+                    HostedFoldBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as scratch_fns } ->
+                    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(blk_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+                            |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
+                            HostedFoldBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as scratch_blks } ->
+                            match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(op_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
+                                    |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
+                                    |dyn|::release::<|abstract_ir|::AdmittedBlockInput>(move scratch_blks);
+                                    HostedFoldBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as scratch_ops } ->
+                                    alloc_hosted_fold_tail(
+                                        move plan_rows,
+                                        move scratch_fns,
+                                        move scratch_blks,
+                                        move scratch_ops,
+                                        arg_cap,
+                                        bind_cap,
+                                        ev_idx_cap,
+                                        ev_cap
+                                    )
+                            }
+                    }
+            }
+    }
+}
+
+machine fold_recursive_groups_with_buffers(
     machines: @[|scalar_inspection|::MachineSummary],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
@@ -73,91 +244,121 @@ machine fold_recursive_groups_with_slab(
     ev_cap: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-    let c_fn: u64 = clamped_cap(fn_cap, |abstract_ir|::MAX_ABSTRACT_FUNCTIONS);
-    let c_blk: u64 = clamped_cap(blk_cap, |abstract_ir|::MAX_ABSTRACT_BLOCKS);
-    let c_op: u64 = clamped_cap(op_cap, |abstract_ir|::MAX_ABSTRACT_OPERATIONS);
-    let c_arg: u64 = clamped_cap(arg_cap, |abstract_ir|::MAX_ABSTRACT_OPERATIONS);
-    let c_bind: u64 = clamped_cap(bind_cap, |abstract_ir|::MAX_ABSTRACT_OPERATIONS);
-    let c_ev: u64 = clamped_cap(ev_cap, |abstract_ir|::MAX_INTEGER_EVIDENCE);
-    match |page_slab|::alloc_hetero8::<|tail_transfers|::Member, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput, u32, |abstract_ir|::ScalarBinding, u16, |abstract_ir|::IntegerEvidence>(
-            c_fn,
-            c_fn,
-            c_blk,
-            c_op,
-            c_arg,
-            c_bind,
-            c_op,
-            c_ev
-        ) {
-        |page_slab|::PageHetero8Outcome::Failed -> |tail_transfers|::FOLD_INVALID,
-        |page_slab|::PageHetero8Outcome::Ok { slab as ready_slab } -> {
-            mutable slab: |page_slab|::PageHetero8<|tail_transfers|::Member, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput, u32, |abstract_ir|::ScalarBinding, u16, |abstract_ir|::IntegerEvidence> = move ready_slab;
-            let plan_rows: @mutable [|tail_transfers|::Member] = |page_slab|::as_chunk_mut_slice::<|tail_transfers|::Member>(@mutable slab.tree.lo.lo.a);
-            let scratch_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable slab.tree.lo.lo.b);
-            let scratch_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable slab.tree.lo.hi.a);
-            let scratch_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable slab.tree.lo.hi.b);
-            let scratch_args: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable slab.tree.hi.lo.a);
-            let scratch_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable slab.tree.hi.lo.b);
-            let scratch_ev_idx: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable slab.tree.hi.hi.a);
-            let scratch_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable slab.tree.hi.hi.b);
-            mutable extra_blocks: u64 = 0u64;
-            mutable extra_bindings: u64 = 0u64;
-            let plan_ok: bool8 = |bridge|::populate_tail_plan_rows(
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
+    let c_fn: u64 = nonzero_local_cap(fn_cap);
+    let c_blk: u64 = nonzero_local_cap(blk_cap);
+    let c_op: u64 = nonzero_local_cap(op_cap);
+    let c_arg: u64 = nonzero_local_cap(arg_cap);
+    let c_bind: u64 = nonzero_local_cap(bind_cap);
+    let c_ev: u64 = nonzero_local_cap(ev_cap);
+    match alloc_hosted_fold_buffers(c_fn, c_blk, c_op, c_arg, c_bind, c_op, c_ev) {
+        HostedFoldBuffersOutcome::Failed -> |tail_transfers|::FOLD_INVALID,
+        HostedFoldBuffersOutcome::Ok { bufs as raw } -> {
+            mutable bufs: HostedFoldBuffers = move raw;
+            let status: u8 = run_hosted_fold(
                 machines,
                 input_program,
-                @ad_types[..],
-                @ad_bindings[..],
-                @ad_args[..],
-                @ad_ev_idx[..],
-                @ad_ev_rows[..],
-                @ad_fns[..],
-                @ad_blks[..],
-                @ad_ops[..],
-                plan_rows,
-                0u64,
-                input_program.function_count,
-                @mutable extra_blocks,
-                @mutable extra_bindings
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                c_blk,
+                c_bind,
+                @mutable bufs
             );
-            let status: u8 = match plan_ok {
-                false -> |tail_transfers|::FOLD_INVALID,
-                true -> {
-                    let needed_blk: u64 = min_u64(ad_blks.length, input_program.block_count +| extra_blocks);
-                    let needed_bind: u64 = min_u64(ad_bindings.length, input_program.bindings.count +| extra_bindings);
-                    match needed_blk > c_blk || needed_bind > c_bind {
-                        true -> |tail_transfers|::FOLD_OVERFLOW,
-                        false ->
-                            |bridge|::fold_recursive_groups_with_rows(
-                                input_program,
-                                ad_types,
-                                ad_bindings,
-                                ad_args,
-                                ad_ev_idx,
-                                ad_ev_rows,
-                                ad_fns,
-                                ad_blks,
-                                ad_ops,
-                                plan_rows,
-                                scratch_fns,
-                                scratch_blks,
-                                scratch_ops,
-                                scratch_args,
-                                scratch_bindings,
-                                scratch_ev_idx,
-                                scratch_ev_rows
-                            )
-                    }
-                }
-            };
-            |page_slab|::release_hetero8::<|tail_transfers|::Member, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput, u32, |abstract_ir|::ScalarBinding, u16, |abstract_ir|::IntegerEvidence>(move slab);
+            release_hosted_fold_buffers(move bufs);
             status
+        }
+    }
+
+    machine run_hosted_fold(
+        machines: @[|scalar_inspection|::MachineSummary],
+        input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @mutable [u8],
+        ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        ad_args: @mutable [u32],
+        ad_ev_idx: @mutable [u16],
+        ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+        ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        c_blk: u64,
+        c_bind: u64,
+        bufs: @mutable HostedFoldBuffers
+    ) -> u8
+        requires ad_ops.length <= 4294967295u64
+            && ad_blks.length <= 4294967295u64
+            && ad_fns.length <= 4294967295u64
+            && ad_args.length <= 4294967295u64
+            && ad_bindings.length <= 4294967295u64
+            && ad_ev_idx.length <= 4294967295u64
+            && ad_ev_rows.length <= 4294967295u64 {
+        let plan_rows: @mutable [|tail_transfers|::Member] = |dyn|::as_mut_slice::<|tail_transfers|::Member>(@mutable bufs.plan_rows);
+        let scratch_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable bufs.scratch_fns);
+        let scratch_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable bufs.scratch_blks);
+        let scratch_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable bufs.scratch_ops);
+        let scratch_args: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.scratch_args);
+        let scratch_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dyn|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bufs.scratch_bindings);
+        let scratch_ev_idx: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.scratch_ev_idx);
+        let scratch_ev_rows: @mutable [|abstract_ir|::IntegerEvidence] = |dyn|::as_mut_slice::<|abstract_ir|::IntegerEvidence>(@mutable bufs.scratch_ev_rows);
+        mutable extra_blocks: u64 = 0u64;
+        mutable extra_bindings: u64 = 0u64;
+        let plan_ok: bool8 = |bridge|::populate_tail_plan_rows(
+            machines,
+            input_program,
+            @ad_types[..],
+            @ad_bindings[..],
+            @ad_args[..],
+            @ad_ev_idx[..],
+            @ad_ev_rows[..],
+            @ad_fns[..],
+            @ad_blks[..],
+            @ad_ops[..],
+            plan_rows,
+            0u64,
+            input_program.function_count,
+            @mutable extra_blocks,
+            @mutable extra_bindings
+        );
+        match plan_ok {
+            false -> |tail_transfers|::FOLD_INVALID,
+            true -> {
+                let needed_blk: u64 = min_u64(ad_blks.length, input_program.block_count +| extra_blocks);
+                let needed_bind: u64 = min_u64(ad_bindings.length, input_program.bindings.count +| extra_bindings);
+                match needed_blk > c_blk || needed_bind > c_bind {
+                    true -> |tail_transfers|::FOLD_OVERFLOW,
+                    false ->
+                        |bridge|::fold_recursive_groups_with_rows(
+                            input_program,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            plan_rows,
+                            scratch_fns,
+                            scratch_blks,
+                            scratch_ops,
+                            scratch_args,
+                            scratch_bindings,
+                            scratch_ev_idx,
+                            scratch_ev_rows
+                        )
+                }
+            }
         }
     }
 }
@@ -175,17 +376,17 @@ machine fold_recursive_groups(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> bool8
     reaches |vm|::OsPageMemory
-    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
     let fn_cap: u64 = input_program.function_count;
     let est_blk: u64 = min_u64(ad_blks.length, (input_program.block_count +| input_program.block_count) +| 16u64);
     let est_bind: u64 = min_u64(ad_bindings.length, (input_program.bindings.count +| input_program.bindings.count) +| 64u64);
-    let first_status: u8 = fold_recursive_groups_with_slab(
+    let first_status: u8 = fold_recursive_groups_with_buffers(
         machines,
         input_program,
         ad_types,
@@ -206,7 +407,7 @@ machine fold_recursive_groups(
     match first_status {
         |tail_transfers|::FOLD_OK -> true,
         |tail_transfers|::FOLD_OVERFLOW ->
-            fold_recursive_groups_with_slab(
+            fold_recursive_groups_with_buffers(
                 machines,
                 input_program,
                 ad_types,
@@ -254,13 +455,13 @@ public machine lower_input(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |bridge|::BlockTranslationStatus
     reaches |vm|::OsPageMemory
-    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
     mutable has_recursive: bool8 = false;
     let translated: |bridge|::BlockTranslationStatus = |bridge|::translate_input(
         @mutable has_recursive,
@@ -301,33 +502,86 @@ public machine lower_input(
     }
 }
 
-data HostedDecodeBuffers [linear] {
+// Capacity plan doubled geometrically on capacity retry with no arbitrary cap.
+data HostedCapacities [copy] {
+    machines: u64;
+    params: u64;
+    ops: u64;
+    args: u64;
+    identities: u64;
+    blocks: u64;
+    block_params: u64;
+    block_literals: u64;
+    records: u64;
+    proofs: u64;
+    rt: u64;
+    rr: u64;
+    structural_types: u64;
+    policy_requests: u64;
+    descriptor_edges: u64;
+    flow_blocks: u64;
+}
+
+machine double_capacities(
+    caps: HostedCapacities
+) -> HostedCapacities {
+    HostedCapacities {
+        machines: caps.machines *| 2u64,
+        params: caps.params *| 2u64,
+        ops: caps.ops *| 2u64,
+        args: caps.args *| 2u64,
+        identities: caps.identities *| 2u64,
+        blocks: caps.blocks *| 2u64,
+        block_params: caps.block_params *| 2u64,
+        block_literals: caps.block_literals *| 2u64,
+        records: caps.records *| 2u64,
+        proofs: caps.proofs *| 2u64,
+        rt: caps.rt *| 2u64,
+        rr: caps.rr *| 2u64,
+        structural_types: caps.structural_types *| 2u64,
+        policy_requests: caps.policy_requests *| 2u64,
+        descriptor_edges: caps.descriptor_edges *| 2u64,
+        flow_blocks: caps.flow_blocks *| 2u64
+    }
+}
+
+data DecodeCoreBuffers [linear] {
     machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
     parameters: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>;
     operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>;
     arguments: |dyn|::DynamicBuffer<u64>;
     identities: |dyn|::DynamicBuffer<|semantic_prefix|::IdentitySlot>;
     block_rows: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>;
-    block_slab: |page_slab|::PageHetero8<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>;
+    block_params: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>;
+    block_literals: |dyn|::DynamicBuffer<u8>;
+    record_rows: |dyn|::DynamicBuffer<|inputs|::Input>;
+    proof_rows: |dyn|::DynamicBuffer<[u64; 4]>;
+    rt_rows: |dyn|::DynamicBuffer<|scalar_body|::RuntimeIndex>;
+    rr_rows: |dyn|::DynamicBuffer<|inputs|::RecordResult>;
 }
 
-data HostedDecodeBuffersOutcome {
+data DecodeCoreOutcome {
     case Failed;
-    case Ok(bufs: HostedDecodeBuffers);
+    case Ok(bufs: DecodeCoreBuffers);
 }
 
-machine release_hosted_decode_buffers(
-    bufs: HostedDecodeBuffers
+machine release_decode_core(
+    bufs: DecodeCoreBuffers
 )
     reaches |vm|::OsPageMemory {
-    let HostedDecodeBuffers {
+    let DecodeCoreBuffers {
         machines,
         parameters,
         operations,
         arguments,
         identities,
         block_rows,
-        block_slab
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows
     } = move bufs;
     |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
     |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
@@ -335,163 +589,166 @@ machine release_hosted_decode_buffers(
     |dyn|::release::<u64>(move arguments);
     |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
     |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
-    |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move block_slab);
+    |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
+    |dyn|::release::<u8>(move block_literals);
+    |dyn|::release::<|inputs|::Input>(move record_rows);
+    |dyn|::release::<[u64; 4]>(move proof_rows);
+    |dyn|::release::<|scalar_body|::RuntimeIndex>(move rt_rows);
+    |dyn|::release::<|inputs|::RecordResult>(move rr_rows);
 }
 
-machine alloc_hosted_decode_tail(
+machine alloc_decode_core_part3(
     machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>,
     parameters: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>,
     operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>,
     arguments: |dyn|::DynamicBuffer<u64>,
-    identity_cap: u64,
-    block_cap: u64,
-    block_param_cap: u64,
-    block_literal_cap: u64,
-    record_cap: u64,
-    proof_cap: u64,
-    rt_cap: u64,
-    rr_cap: u64
-) -> HostedDecodeBuffersOutcome
-    reaches |vm|::OsPageMemory
-    requires identity_cap >= 1u64
-        && block_cap >= 1u64
-        && block_param_cap >= 1u64
-        && block_param_cap <= |scalar_body|::MAX_BLOCK_PARAMS
-        && block_literal_cap >= 1u64
-        && block_literal_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL
-        && record_cap >= 1u64
-        && record_cap <= |inputs|::MAX_INPUTS
-        && proof_cap >= 1u64
-        && proof_cap <= |scalar_body|::MAX_COLD_PROOFS
-        && rt_cap >= 1u64
-        && rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES
-        && rr_cap >= 1u64
-        && rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS {
-    match |dyn|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(identity_cap) {
+    identities: |dyn|::DynamicBuffer<|semantic_prefix|::IdentitySlot>,
+    block_rows: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>,
+    block_params: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>,
+    block_literals: |dyn|::DynamicBuffer<u8>,
+    caps: HostedCapacities
+) -> DecodeCoreOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|inputs|::Input>(nonzero_local_cap(caps.records)) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
             |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
             |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
             |dyn|::release::<u64>(move arguments);
-            HostedDecodeBuffersOutcome::Failed
+            |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+            |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+            |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
+            |dyn|::release::<u8>(move block_literals);
+            DecodeCoreOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as identities } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(block_cap) {
+        |dyn|::CreateOutcome::Ok { buffer as record_rows } ->
+            match |dyn|::allocate_zeroed::<[u64; 4]>(nonzero_local_cap(caps.proofs)) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
                     |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
                     |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
                     |dyn|::release::<u64>(move arguments);
                     |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
-                    HostedDecodeBuffersOutcome::Failed
+                    |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                    |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
+                    |dyn|::release::<u8>(move block_literals);
+                    |dyn|::release::<|inputs|::Input>(move record_rows);
+                    DecodeCoreOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as block_rows } ->
-                    match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
-                u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
-                    block_param_cap,
-                    block_literal_cap,
-                    record_cap,
-                    proof_cap,
-                    rt_cap,
-                    rr_cap,
-                    1u64,
-                    1u64
-                ) {
-                    |page_slab|::PageHetero8Outcome::Failed -> {
-                        |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
-                        |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
-                        |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
-                        |dyn|::release::<u64>(move arguments);
-                        |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
-                        |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
-                        HostedDecodeBuffersOutcome::Failed
-                    },
-                    |page_slab|::PageHetero8Outcome::Ok { slab as block_slab } -> HostedDecodeBuffersOutcome::Ok {
-                        bufs: HostedDecodeBuffers {
-                            machines: move machines,
-                            parameters: move parameters,
-                            operations: move operations,
-                            arguments: move arguments,
-                            identities: move identities,
-                            block_rows: move block_rows,
-                            block_slab: move block_slab
-                        }
-                    }
-                }
-            }
-    }
-}
-
-machine alloc_hosted_decode_buffers(
-    machine_cap: u64,
-    param_cap: u64,
-    op_cap: u64,
-    arg_cap: u64,
-    identity_cap: u64,
-    block_cap: u64,
-    block_param_cap: u64,
-    block_literal_cap: u64,
-    record_cap: u64,
-    proof_cap: u64,
-    rt_cap: u64,
-    rr_cap: u64
-) -> HostedDecodeBuffersOutcome
-    reaches |vm|::OsPageMemory
-    requires machine_cap >= 1u64
-        && param_cap >= 1u64
-        && op_cap >= 1u64
-        && arg_cap >= 1u64
-        && identity_cap >= 1u64
-        && block_cap >= 1u64
-        && block_param_cap >= 1u64
-        && block_param_cap <= |scalar_body|::MAX_BLOCK_PARAMS
-        && block_literal_cap >= 1u64
-        && block_literal_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL
-        && record_cap >= 1u64
-        && record_cap <= |inputs|::MAX_INPUTS
-        && proof_cap >= 1u64
-        && proof_cap <= |scalar_body|::MAX_COLD_PROOFS
-        && rt_cap >= 1u64
-        && rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES
-        && rr_cap >= 1u64
-        && rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(machine_cap) {
-        |dyn|::CreateOutcome::Failed -> HostedDecodeBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as machines } ->
-            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(param_cap) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
-                    HostedDecodeBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as parameters } ->
-                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(op_cap) {
+                |dyn|::CreateOutcome::Ok { buffer as proof_rows } ->
+                    match |dyn|::allocate_zeroed::<|scalar_body|::RuntimeIndex>(nonzero_local_cap(caps.rt)) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
                             |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
-                            HostedDecodeBuffersOutcome::Failed
+                            |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                            |dyn|::release::<u64>(move arguments);
+                            |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                            |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                            |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
+                            |dyn|::release::<u8>(move block_literals);
+                            |dyn|::release::<|inputs|::Input>(move record_rows);
+                            |dyn|::release::<[u64; 4]>(move proof_rows);
+                            DecodeCoreOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as operations } ->
-                            match |dyn|::allocate_zeroed::<u64>(arg_cap) {
+                        |dyn|::CreateOutcome::Ok { buffer as rt_rows } ->
+                            match |dyn|::allocate_zeroed::<|inputs|::RecordResult>(nonzero_local_cap(caps.rr)) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
                                     |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
                                     |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
-                                    HostedDecodeBuffersOutcome::Failed
+                                    |dyn|::release::<u64>(move arguments);
+                                    |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                                    |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
+                                    |dyn|::release::<u8>(move block_literals);
+                                    |dyn|::release::<|inputs|::Input>(move record_rows);
+                                    |dyn|::release::<[u64; 4]>(move proof_rows);
+                                    |dyn|::release::<|scalar_body|::RuntimeIndex>(move rt_rows);
+                                    DecodeCoreOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as arguments } ->
-                                    alloc_hosted_decode_tail(
+                                |dyn|::CreateOutcome::Ok { buffer as rr_rows } ->
+                                    DecodeCoreOutcome::Ok {
+                                        bufs: DecodeCoreBuffers {
+                                            machines: move machines,
+                                            parameters: move parameters,
+                                            operations: move operations,
+                                            arguments: move arguments,
+                                            identities: move identities,
+                                            block_rows: move block_rows,
+                                            block_params: move block_params,
+                                            block_literals: move block_literals,
+                                            record_rows: move record_rows,
+                                            proof_rows: move proof_rows,
+                                            rt_rows: move rt_rows,
+                                            rr_rows: move rr_rows
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_decode_core_part2(
+    machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>,
+    parameters: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>,
+    operations: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>,
+    arguments: |dyn|::DynamicBuffer<u64>,
+    caps: HostedCapacities
+) -> DecodeCoreOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(nonzero_local_cap(caps.identities)) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+            |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+            |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+            |dyn|::release::<u64>(move arguments);
+            DecodeCoreOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as identities } ->
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(nonzero_local_cap(caps.blocks)) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                    |dyn|::release::<u64>(move arguments);
+                    |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                    DecodeCoreOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as block_rows } ->
+                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(nonzero_local_cap(caps.block_params)) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                            |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                            |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                            |dyn|::release::<u64>(move arguments);
+                            |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                            |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                            DecodeCoreOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as block_params } ->
+                            match |dyn|::allocate_zeroed::<u8>(nonzero_local_cap(caps.block_literals)) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                                    |dyn|::release::<u64>(move arguments);
+                                    |dyn|::release::<|semantic_prefix|::IdentitySlot>(move identities);
+                                    |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
+                                    DecodeCoreOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as block_literals } ->
+                                    alloc_decode_core_part3(
                                         move machines,
                                         move parameters,
                                         move operations,
                                         move arguments,
-                                        identity_cap,
-                                        block_cap,
-                                        block_param_cap,
-                                        block_literal_cap,
-                                        record_cap,
-                                        proof_cap,
-                                        rt_cap,
-                                        rr_cap
+                                        move identities,
+                                        move block_rows,
+                                        move block_params,
+                                        move block_literals,
+                                        caps
                                     )
                             }
                     }
@@ -499,22 +756,1336 @@ machine alloc_hosted_decode_buffers(
     }
 }
 
-machine inspect_and_lower_tier(
+machine alloc_decode_core(
+    caps: HostedCapacities
+) -> DecodeCoreOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(nonzero_local_cap(caps.machines)) {
+        |dyn|::CreateOutcome::Failed -> DecodeCoreOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as machines } ->
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(nonzero_local_cap(caps.params)) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                    DecodeCoreOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as parameters } ->
+                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarOperation>(nonzero_local_cap(caps.ops)) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                            |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                            DecodeCoreOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as operations } ->
+                            match |dyn|::allocate_zeroed::<u64>(nonzero_local_cap(caps.args)) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
+                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move operations);
+                                    DecodeCoreOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as arguments } ->
+                                    alloc_decode_core_part2(move machines, move parameters, move operations, move arguments, caps)
+                            }
+                    }
+            }
+    }
+}
+
+data CatalogBuffersA [linear] {
+    scalar_invariants: |dyn|::DynamicBuffer<|proof_crash|::InvariantSpan>;
+    structural_types: |dyn|::DynamicBuffer<|record_types|::StructuralRow>;
+    boundary_machines: |dyn|::DynamicBuffer<|access_calling|::BoundaryMachineRow>;
+    calling_abi_signatures: |dyn|::DynamicBuffer<|access_calling|::CallingAbiSignatureRow>;
+    calling_policy_requests: |dyn|::DynamicBuffer<|access_calling|::CallingPolicyRequestRow>;
+    unoptimized_behavior: |dyn|::DynamicBuffer<|providers|::UnoptimizedBehaviorRow>;
+    callable_contracts: |dyn|::DynamicBuffer<|callables|::CallableContractRow>;
+    callable_descriptors: |dyn|::DynamicBuffer<|callables|::MachineDescriptorRow>;
+}
+
+data CatalogBuffersAOutcome {
+    case Failed;
+    case Ok(bufs: CatalogBuffersA);
+}
+
+machine release_catalog_a(
+    bufs: CatalogBuffersA
+)
+    reaches |vm|::OsPageMemory {
+    let CatalogBuffersA {
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors
+    } = move bufs;
+    |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+    |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
+    |dyn|::release::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+    |dyn|::release::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+    |dyn|::release::<|access_calling|::CallingPolicyRequestRow>(move calling_policy_requests);
+    |dyn|::release::<|providers|::UnoptimizedBehaviorRow>(move unoptimized_behavior);
+    |dyn|::release::<|callables|::CallableContractRow>(move callable_contracts);
+    |dyn|::release::<|callables|::MachineDescriptorRow>(move callable_descriptors);
+}
+
+machine alloc_catalog_a_tail(
+    scalar_invariants: |dyn|::DynamicBuffer<|proof_crash|::InvariantSpan>,
+    structural_types: |dyn|::DynamicBuffer<|record_types|::StructuralRow>,
+    boundary_machines: |dyn|::DynamicBuffer<|access_calling|::BoundaryMachineRow>,
+    calling_abi_signatures: |dyn|::DynamicBuffer<|access_calling|::CallingAbiSignatureRow>,
+    caps: HostedCapacities
+) -> CatalogBuffersAOutcome
+    reaches |vm|::OsPageMemory {
+    let m: u64 = nonzero_local_cap(caps.machines);
+    match |dyn|::allocate_zeroed::<|access_calling|::CallingPolicyRequestRow>(nonzero_local_cap(caps.policy_requests)) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+            |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
+            |dyn|::release::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+            |dyn|::release::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+            CatalogBuffersAOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as calling_policy_requests } ->
+            match |dyn|::allocate_zeroed::<|providers|::UnoptimizedBehaviorRow>(m) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                    |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
+                    |dyn|::release::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                    |dyn|::release::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                    |dyn|::release::<|access_calling|::CallingPolicyRequestRow>(move calling_policy_requests);
+                    CatalogBuffersAOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as unoptimized_behavior } ->
+                    match |dyn|::allocate_zeroed::<|callables|::CallableContractRow>(m) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                            |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
+                            |dyn|::release::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                            |dyn|::release::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                            |dyn|::release::<|access_calling|::CallingPolicyRequestRow>(move calling_policy_requests);
+                            |dyn|::release::<|providers|::UnoptimizedBehaviorRow>(move unoptimized_behavior);
+                            CatalogBuffersAOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as callable_contracts } ->
+                            match |dyn|::allocate_zeroed::<|callables|::MachineDescriptorRow>(m) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                                    |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
+                                    |dyn|::release::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                    |dyn|::release::<|access_calling|::CallingAbiSignatureRow>(move calling_abi_signatures);
+                                    |dyn|::release::<|access_calling|::CallingPolicyRequestRow>(move calling_policy_requests);
+                                    |dyn|::release::<|providers|::UnoptimizedBehaviorRow>(move unoptimized_behavior);
+                                    |dyn|::release::<|callables|::CallableContractRow>(move callable_contracts);
+                                    CatalogBuffersAOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as callable_descriptors } ->
+                                    CatalogBuffersAOutcome::Ok {
+                                        bufs: CatalogBuffersA {
+                                            scalar_invariants: move scalar_invariants,
+                                            structural_types: move structural_types,
+                                            boundary_machines: move boundary_machines,
+                                            calling_abi_signatures: move calling_abi_signatures,
+                                            calling_policy_requests: move calling_policy_requests,
+                                            unoptimized_behavior: move unoptimized_behavior,
+                                            callable_contracts: move callable_contracts,
+                                            callable_descriptors: move callable_descriptors
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_catalog_a(
+    caps: HostedCapacities
+) -> CatalogBuffersAOutcome
+    reaches |vm|::OsPageMemory {
+    let m: u64 = nonzero_local_cap(caps.machines);
+    let st: u64 = nonzero_local_cap(caps.structural_types);
+    match |dyn|::allocate_zeroed::<|proof_crash|::InvariantSpan>(m) {
+        |dyn|::CreateOutcome::Failed -> CatalogBuffersAOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as scalar_invariants } ->
+            match |dyn|::allocate_zeroed::<|record_types|::StructuralRow>(st) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                    CatalogBuffersAOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as structural_types } ->
+                    match |dyn|::allocate_zeroed::<|access_calling|::BoundaryMachineRow>(m) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                            |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
+                            CatalogBuffersAOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as boundary_machines } ->
+                            match |dyn|::allocate_zeroed::<|access_calling|::CallingAbiSignatureRow>(m) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
+                                    |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
+                                    |dyn|::release::<|access_calling|::BoundaryMachineRow>(move boundary_machines);
+                                    CatalogBuffersAOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as calling_abi_signatures } ->
+                                    alloc_catalog_a_tail(
+                                        move scalar_invariants,
+                                        move structural_types,
+                                        move boundary_machines,
+                                        move calling_abi_signatures,
+                                        caps
+                                    )
+                            }
+                    }
+            }
+    }
+}
+
+data CatalogBuffersB [linear] {
+    machine_envelopes: |dyn|::DynamicBuffer<|callables|::OptionalEnvelopeRow>;
+    boundary_envelopes: |dyn|::DynamicBuffer<|callables|::OptionalEnvelopeRow>;
+    declaration_contracts: |dyn|::DynamicBuffer<|callables|::MachineContractSummary>;
+    bindings: |dyn|::DynamicBuffer<|scope|::ProviderBody>;
+    catalog_machines: |dyn|::DynamicBuffer<|catalog|::MachineEntryRow>;
+    descriptor_edges: |dyn|::DynamicBuffer<u64>;
+    native_layouts: |dyn|::DynamicBuffer<|layouts|::NativeLayoutRecordRow>;
+    calling_signatures: |dyn|::DynamicBuffer<|access_calling|::CallingSignatureRow>;
+    declaration_envelopes: |dyn|::DynamicBuffer<|callables|::DeclarationEnvelopeRow>;
+    pub_entry: |dyn|::DynamicBuffer<u32>;
+    pub_calling: |dyn|::DynamicBuffer<u32>;
+    pub_known: |dyn|::DynamicBuffer<u64>;
+    entry_seen: |dyn|::DynamicBuffer<bool8>;
+}
+
+data CatalogBuffersBOutcome {
+    case Failed;
+    case Ok(bufs: CatalogBuffersB);
+}
+
+machine release_catalog_b(
+    bufs: CatalogBuffersB
+)
+    reaches |vm|::OsPageMemory {
+    let CatalogBuffersB {
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        bindings,
+        catalog_machines,
+        descriptor_edges,
+        native_layouts,
+        calling_signatures,
+        declaration_envelopes,
+        pub_entry,
+        pub_calling,
+        pub_known,
+        entry_seen
+    } = move bufs;
+    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+    |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+    |dyn|::release::<|scope|::ProviderBody>(move bindings);
+    |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+    |dyn|::release::<u64>(move descriptor_edges);
+    |dyn|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+    |dyn|::release::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+    |dyn|::release::<|callables|::DeclarationEnvelopeRow>(move declaration_envelopes);
+    |dyn|::release::<u32>(move pub_entry);
+    |dyn|::release::<u32>(move pub_calling);
+    |dyn|::release::<u64>(move pub_known);
+    |dyn|::release::<bool8>(move entry_seen);
+}
+
+machine alloc_catalog_b_part3(
+    machine_envelopes: |dyn|::DynamicBuffer<|callables|::OptionalEnvelopeRow>,
+    boundary_envelopes: |dyn|::DynamicBuffer<|callables|::OptionalEnvelopeRow>,
+    declaration_contracts: |dyn|::DynamicBuffer<|callables|::MachineContractSummary>,
+    bindings: |dyn|::DynamicBuffer<|scope|::ProviderBody>,
+    catalog_machines: |dyn|::DynamicBuffer<|catalog|::MachineEntryRow>,
+    descriptor_edges: |dyn|::DynamicBuffer<u64>,
+    native_layouts: |dyn|::DynamicBuffer<|layouts|::NativeLayoutRecordRow>,
+    calling_signatures: |dyn|::DynamicBuffer<|access_calling|::CallingSignatureRow>,
+    declaration_envelopes: |dyn|::DynamicBuffer<|callables|::DeclarationEnvelopeRow>,
+    caps: HostedCapacities
+) -> CatalogBuffersBOutcome
+    reaches |vm|::OsPageMemory {
+    let m: u64 = nonzero_local_cap(caps.machines);
+    let pol: u64 = nonzero_local_cap(caps.policy_requests);
+    match |dyn|::allocate_zeroed::<u32>(pol) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+            |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+            |dyn|::release::<|scope|::ProviderBody>(move bindings);
+            |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+            |dyn|::release::<u64>(move descriptor_edges);
+            |dyn|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+            |dyn|::release::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+            |dyn|::release::<|callables|::DeclarationEnvelopeRow>(move declaration_envelopes);
+            CatalogBuffersBOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as pub_entry } ->
+            match |dyn|::allocate_zeroed::<u32>(pol) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                    |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                    |dyn|::release::<|scope|::ProviderBody>(move bindings);
+                    |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+                    |dyn|::release::<u64>(move descriptor_edges);
+                    |dyn|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+                    |dyn|::release::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                    |dyn|::release::<|callables|::DeclarationEnvelopeRow>(move declaration_envelopes);
+                    |dyn|::release::<u32>(move pub_entry);
+                    CatalogBuffersBOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as pub_calling } ->
+                    match |dyn|::allocate_zeroed::<u64>(m) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                            |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                            |dyn|::release::<|scope|::ProviderBody>(move bindings);
+                            |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+                            |dyn|::release::<u64>(move descriptor_edges);
+                            |dyn|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+                            |dyn|::release::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                            |dyn|::release::<|callables|::DeclarationEnvelopeRow>(move declaration_envelopes);
+                            |dyn|::release::<u32>(move pub_entry);
+                            |dyn|::release::<u32>(move pub_calling);
+                            CatalogBuffersBOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as pub_known } ->
+                            match |dyn|::allocate_zeroed::<bool8>(m) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                    |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                                    |dyn|::release::<|scope|::ProviderBody>(move bindings);
+                                    |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+                                    |dyn|::release::<u64>(move descriptor_edges);
+                                    |dyn|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+                                    |dyn|::release::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                                    |dyn|::release::<|callables|::DeclarationEnvelopeRow>(move declaration_envelopes);
+                                    |dyn|::release::<u32>(move pub_entry);
+                                    |dyn|::release::<u32>(move pub_calling);
+                                    |dyn|::release::<u64>(move pub_known);
+                                    CatalogBuffersBOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as entry_seen } ->
+                                    CatalogBuffersBOutcome::Ok {
+                                        bufs: CatalogBuffersB {
+                                            machine_envelopes: move machine_envelopes,
+                                            boundary_envelopes: move boundary_envelopes,
+                                            declaration_contracts: move declaration_contracts,
+                                            bindings: move bindings,
+                                            catalog_machines: move catalog_machines,
+                                            descriptor_edges: move descriptor_edges,
+                                            native_layouts: move native_layouts,
+                                            calling_signatures: move calling_signatures,
+                                            declaration_envelopes: move declaration_envelopes,
+                                            pub_entry: move pub_entry,
+                                            pub_calling: move pub_calling,
+                                            pub_known: move pub_known,
+                                            entry_seen: move entry_seen
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_catalog_b_part2(
+    machine_envelopes: |dyn|::DynamicBuffer<|callables|::OptionalEnvelopeRow>,
+    boundary_envelopes: |dyn|::DynamicBuffer<|callables|::OptionalEnvelopeRow>,
+    declaration_contracts: |dyn|::DynamicBuffer<|callables|::MachineContractSummary>,
+    bindings: |dyn|::DynamicBuffer<|scope|::ProviderBody>,
+    caps: HostedCapacities
+) -> CatalogBuffersBOutcome
+    reaches |vm|::OsPageMemory {
+    let m: u64 = nonzero_local_cap(caps.machines);
+    let st: u64 = nonzero_local_cap(caps.structural_types);
+    match |dyn|::allocate_zeroed::<|catalog|::MachineEntryRow>(m) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+            |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+            |dyn|::release::<|scope|::ProviderBody>(move bindings);
+            CatalogBuffersBOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as catalog_machines } ->
+            match |dyn|::allocate_zeroed::<u64>(nonzero_local_cap(caps.descriptor_edges)) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                    |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                    |dyn|::release::<|scope|::ProviderBody>(move bindings);
+                    |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+                    CatalogBuffersBOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as descriptor_edges } ->
+                    match |dyn|::allocate_zeroed::<|layouts|::NativeLayoutRecordRow>(st) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                            |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                            |dyn|::release::<|scope|::ProviderBody>(move bindings);
+                            |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+                            |dyn|::release::<u64>(move descriptor_edges);
+                            CatalogBuffersBOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as native_layouts } ->
+                            match |dyn|::allocate_zeroed::<|access_calling|::CallingSignatureRow>(m) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                    |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                                    |dyn|::release::<|scope|::ProviderBody>(move bindings);
+                                    |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+                                    |dyn|::release::<u64>(move descriptor_edges);
+                                    |dyn|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+                                    CatalogBuffersBOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as calling_signatures } ->
+                                    match |dyn|::allocate_zeroed::<|callables|::DeclarationEnvelopeRow>(m) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                            |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                                            |dyn|::release::<|scope|::ProviderBody>(move bindings);
+                                            |dyn|::release::<|catalog|::MachineEntryRow>(move catalog_machines);
+                                            |dyn|::release::<u64>(move descriptor_edges);
+                                            |dyn|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+                                            |dyn|::release::<|access_calling|::CallingSignatureRow>(move calling_signatures);
+                                            CatalogBuffersBOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as declaration_envelopes } ->
+                                            alloc_catalog_b_part3(
+                                                move machine_envelopes,
+                                                move boundary_envelopes,
+                                                move declaration_contracts,
+                                                move bindings,
+                                                move catalog_machines,
+                                                move descriptor_edges,
+                                                move native_layouts,
+                                                move calling_signatures,
+                                                move declaration_envelopes,
+                                                caps
+                                            )
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_catalog_b(
+    caps: HostedCapacities
+) -> CatalogBuffersBOutcome
+    reaches |vm|::OsPageMemory {
+    let m: u64 = nonzero_local_cap(caps.machines);
+    match |dyn|::allocate_zeroed::<|callables|::OptionalEnvelopeRow>(m) {
+        |dyn|::CreateOutcome::Failed -> CatalogBuffersBOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as machine_envelopes } ->
+            match |dyn|::allocate_zeroed::<|callables|::OptionalEnvelopeRow>(m) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                    CatalogBuffersBOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as boundary_envelopes } ->
+                    match |dyn|::allocate_zeroed::<|callables|::MachineContractSummary>(m) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                            |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                            CatalogBuffersBOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as declaration_contracts } ->
+                            match |dyn|::allocate_zeroed::<|scope|::ProviderBody>(m) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
+                                    |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
+                                    |dyn|::release::<|callables|::MachineContractSummary>(move declaration_contracts);
+                                    CatalogBuffersBOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as bindings } ->
+                                    alloc_catalog_b_part2(move machine_envelopes, move boundary_envelopes, move declaration_contracts, move bindings, caps)
+                            }
+                    }
+            }
+    }
+}
+
+data LinkBuffers [linear] {
+    graph_sites: |dyn|::DynamicBuffer<|scalar_body|::CallSite>;
+    graph_progress: |dyn|::DynamicBuffer<bool8>;
+    loans: |dyn|::DynamicBuffer<|inputs|::Loan>;
+    heads: |dyn|::DynamicBuffer<u64>;
+    folded_by: |dyn|::DynamicBuffer<u64>;
+    formals: |dyn|::DynamicBuffer<|callbacks|::Formal>;
+    wrappers: |dyn|::DynamicBuffer<|scalar_inspection|::PureWrapper>;
+    visits: |dyn|::DynamicBuffer<|components|::Visit>;
+    open: |dyn|::DynamicBuffer<u64>;
+    expr_rows: |dyn|::DynamicBuffer<|conditions|::Term>;
+    domain_rows: |dyn|::DynamicBuffer<|obligations|::Obligation>;
+    selection_rows: |dyn|::DynamicBuffer<|closed_cb|::Selection>;
+    route_rows: |dyn|::DynamicBuffer<|crash_routes|::RoutePredicates>;
+}
+
+data LinkBuffersOutcome {
+    case Failed;
+    case Ok(bufs: LinkBuffers);
+}
+
+machine release_link_buffers(
+    bufs: LinkBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let LinkBuffers {
+        graph_sites,
+        graph_progress,
+        loans,
+        heads,
+        folded_by,
+        formals,
+        wrappers,
+        visits,
+        open,
+        expr_rows,
+        domain_rows,
+        selection_rows,
+        route_rows
+    } = move bufs;
+    |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+    |dyn|::release::<bool8>(move graph_progress);
+    |dyn|::release::<|inputs|::Loan>(move loans);
+    |dyn|::release::<u64>(move heads);
+    |dyn|::release::<u64>(move folded_by);
+    |dyn|::release::<|callbacks|::Formal>(move formals);
+    |dyn|::release::<|scalar_inspection|::PureWrapper>(move wrappers);
+    |dyn|::release::<|components|::Visit>(move visits);
+    |dyn|::release::<u64>(move open);
+    |dyn|::release::<|conditions|::Term>(move expr_rows);
+    |dyn|::release::<|obligations|::Obligation>(move domain_rows);
+    |dyn|::release::<|closed_cb|::Selection>(move selection_rows);
+    |dyn|::release::<|crash_routes|::RoutePredicates>(move route_rows);
+}
+
+machine alloc_link_part3(
+    graph_sites: |dyn|::DynamicBuffer<|scalar_body|::CallSite>,
+    graph_progress: |dyn|::DynamicBuffer<bool8>,
+    loans: |dyn|::DynamicBuffer<|inputs|::Loan>,
+    heads: |dyn|::DynamicBuffer<u64>,
+    folded_by: |dyn|::DynamicBuffer<u64>,
+    formals: |dyn|::DynamicBuffer<|callbacks|::Formal>,
+    wrappers: |dyn|::DynamicBuffer<|scalar_inspection|::PureWrapper>,
+    visits: |dyn|::DynamicBuffer<|components|::Visit>,
+    open: |dyn|::DynamicBuffer<u64>,
+    caps: HostedCapacities
+) -> LinkBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let cold: u64 = nonzero_local_cap(caps.rt);
+    match |dyn|::allocate_zeroed::<|conditions|::Term>(cold) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+            |dyn|::release::<bool8>(move graph_progress);
+            |dyn|::release::<|inputs|::Loan>(move loans);
+            |dyn|::release::<u64>(move heads);
+            |dyn|::release::<u64>(move folded_by);
+            |dyn|::release::<|callbacks|::Formal>(move formals);
+            |dyn|::release::<|scalar_inspection|::PureWrapper>(move wrappers);
+            |dyn|::release::<|components|::Visit>(move visits);
+            |dyn|::release::<u64>(move open);
+            LinkBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as expr_rows } ->
+            match |dyn|::allocate_zeroed::<|obligations|::Obligation>(cold) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                    |dyn|::release::<bool8>(move graph_progress);
+                    |dyn|::release::<|inputs|::Loan>(move loans);
+                    |dyn|::release::<u64>(move heads);
+                    |dyn|::release::<u64>(move folded_by);
+                    |dyn|::release::<|callbacks|::Formal>(move formals);
+                    |dyn|::release::<|scalar_inspection|::PureWrapper>(move wrappers);
+                    |dyn|::release::<|components|::Visit>(move visits);
+                    |dyn|::release::<u64>(move open);
+                    |dyn|::release::<|conditions|::Term>(move expr_rows);
+                    LinkBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as domain_rows } ->
+                    match |dyn|::allocate_zeroed::<|closed_cb|::Selection>(cold) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                            |dyn|::release::<bool8>(move graph_progress);
+                            |dyn|::release::<|inputs|::Loan>(move loans);
+                            |dyn|::release::<u64>(move heads);
+                            |dyn|::release::<u64>(move folded_by);
+                            |dyn|::release::<|callbacks|::Formal>(move formals);
+                            |dyn|::release::<|scalar_inspection|::PureWrapper>(move wrappers);
+                            |dyn|::release::<|components|::Visit>(move visits);
+                            |dyn|::release::<u64>(move open);
+                            |dyn|::release::<|conditions|::Term>(move expr_rows);
+                            |dyn|::release::<|obligations|::Obligation>(move domain_rows);
+                            LinkBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as selection_rows } ->
+                            match |dyn|::allocate_zeroed::<|crash_routes|::RoutePredicates>(cold) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                                    |dyn|::release::<bool8>(move graph_progress);
+                                    |dyn|::release::<|inputs|::Loan>(move loans);
+                                    |dyn|::release::<u64>(move heads);
+                                    |dyn|::release::<u64>(move folded_by);
+                                    |dyn|::release::<|callbacks|::Formal>(move formals);
+                                    |dyn|::release::<|scalar_inspection|::PureWrapper>(move wrappers);
+                                    |dyn|::release::<|components|::Visit>(move visits);
+                                    |dyn|::release::<u64>(move open);
+                                    |dyn|::release::<|conditions|::Term>(move expr_rows);
+                                    |dyn|::release::<|obligations|::Obligation>(move domain_rows);
+                                    |dyn|::release::<|closed_cb|::Selection>(move selection_rows);
+                                    LinkBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as route_rows } ->
+                                    LinkBuffersOutcome::Ok {
+                                        bufs: LinkBuffers {
+                                            graph_sites: move graph_sites,
+                                            graph_progress: move graph_progress,
+                                            loans: move loans,
+                                            heads: move heads,
+                                            folded_by: move folded_by,
+                                            formals: move formals,
+                                            wrappers: move wrappers,
+                                            visits: move visits,
+                                            open: move open,
+                                            expr_rows: move expr_rows,
+                                            domain_rows: move domain_rows,
+                                            selection_rows: move selection_rows,
+                                            route_rows: move route_rows
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_link_part2(
+    graph_sites: |dyn|::DynamicBuffer<|scalar_body|::CallSite>,
+    graph_progress: |dyn|::DynamicBuffer<bool8>,
+    loans: |dyn|::DynamicBuffer<|inputs|::Loan>,
+    heads: |dyn|::DynamicBuffer<u64>,
+    caps: HostedCapacities
+) -> LinkBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let m: u64 = nonzero_local_cap(caps.machines);
+    match |dyn|::allocate_zeroed::<u64>(m) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+            |dyn|::release::<bool8>(move graph_progress);
+            |dyn|::release::<|inputs|::Loan>(move loans);
+            |dyn|::release::<u64>(move heads);
+            LinkBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as folded_by } ->
+            match |dyn|::allocate_zeroed::<|callbacks|::Formal>(m) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                    |dyn|::release::<bool8>(move graph_progress);
+                    |dyn|::release::<|inputs|::Loan>(move loans);
+                    |dyn|::release::<u64>(move heads);
+                    |dyn|::release::<u64>(move folded_by);
+                    LinkBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as formals } ->
+                    match |dyn|::allocate_zeroed::<|scalar_inspection|::PureWrapper>(m) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                            |dyn|::release::<bool8>(move graph_progress);
+                            |dyn|::release::<|inputs|::Loan>(move loans);
+                            |dyn|::release::<u64>(move heads);
+                            |dyn|::release::<u64>(move folded_by);
+                            |dyn|::release::<|callbacks|::Formal>(move formals);
+                            LinkBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as wrappers } ->
+                            match |dyn|::allocate_zeroed::<|components|::Visit>(m) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                                    |dyn|::release::<bool8>(move graph_progress);
+                                    |dyn|::release::<|inputs|::Loan>(move loans);
+                                    |dyn|::release::<u64>(move heads);
+                                    |dyn|::release::<u64>(move folded_by);
+                                    |dyn|::release::<|callbacks|::Formal>(move formals);
+                                    |dyn|::release::<|scalar_inspection|::PureWrapper>(move wrappers);
+                                    LinkBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as visits } ->
+                                    match |dyn|::allocate_zeroed::<u64>(m) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                                            |dyn|::release::<bool8>(move graph_progress);
+                                            |dyn|::release::<|inputs|::Loan>(move loans);
+                                            |dyn|::release::<u64>(move heads);
+                                            |dyn|::release::<u64>(move folded_by);
+                                            |dyn|::release::<|callbacks|::Formal>(move formals);
+                                            |dyn|::release::<|scalar_inspection|::PureWrapper>(move wrappers);
+                                            |dyn|::release::<|components|::Visit>(move visits);
+                                            LinkBuffersOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as open } ->
+                                            alloc_link_part3(
+                                                move graph_sites,
+                                                move graph_progress,
+                                                move loans,
+                                                move heads,
+                                                move folded_by,
+                                                move formals,
+                                                move wrappers,
+                                                move visits,
+                                                move open,
+                                                caps
+                                            )
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_link_buffers(
+    caps: HostedCapacities
+) -> LinkBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let sites: u64 = nonzero_local_cap(caps.ops);
+    let rec: u64 = nonzero_local_cap(caps.records);
+    let blk: u64 = nonzero_local_cap(caps.blocks);
+    match |dyn|::allocate_zeroed::<|scalar_body|::CallSite>(sites) {
+        |dyn|::CreateOutcome::Failed -> LinkBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as graph_sites } ->
+            match |dyn|::allocate_zeroed::<bool8>(sites) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                    LinkBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as graph_progress } ->
+                    match |dyn|::allocate_zeroed::<|inputs|::Loan>(rec) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                            |dyn|::release::<bool8>(move graph_progress);
+                            LinkBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as loans } ->
+                            match |dyn|::allocate_zeroed::<u64>(blk) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
+                                    |dyn|::release::<bool8>(move graph_progress);
+                                    |dyn|::release::<|inputs|::Loan>(move loans);
+                                    LinkBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as heads } ->
+                                    alloc_link_part2(move graph_sites, move graph_progress, move loans, move heads, caps)
+                            }
+                    }
+            }
+    }
+}
+
+data FlowScratchBuffers [linear] {
+    tail_edges: |dyn|::DynamicBuffer<u64>;
+    tail_callees: |dyn|::DynamicBuffer<u64>;
+    runtime_ids: |dyn|::DynamicBuffer<u64>;
+    block_transfers: |dyn|::DynamicBuffer<|inputs|::BlockInputs>;
+    flow_offsets: |dyn|::DynamicBuffer<u64>;
+    flow_targets: |dyn|::DynamicBuffer<u64>;
+    flow_order: |dyn|::DynamicBuffer<u64>;
+    flow_stack: |dyn|::DynamicBuffer<u64>;
+    flow_marks: |dyn|::DynamicBuffer<u8>;
+    flow_cursors: |dyn|::DynamicBuffer<u64>;
+    flow_reached: |dyn|::DynamicBuffer<bool8>;
+    flow_parents: |dyn|::DynamicBuffer<u64>;
+}
+
+data FlowScratchOutcome {
+    case Failed;
+    case Ok(bufs: FlowScratchBuffers);
+}
+
+machine release_flow_scratch(
+    bufs: FlowScratchBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let FlowScratchBuffers {
+        tail_edges,
+        tail_callees,
+        runtime_ids,
+        block_transfers,
+        flow_offsets,
+        flow_targets,
+        flow_order,
+        flow_stack,
+        flow_marks,
+        flow_cursors,
+        flow_reached,
+        flow_parents
+    } = move bufs;
+    |dyn|::release::<u64>(move tail_edges);
+    |dyn|::release::<u64>(move tail_callees);
+    |dyn|::release::<u64>(move runtime_ids);
+    |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+    |dyn|::release::<u64>(move flow_offsets);
+    |dyn|::release::<u64>(move flow_targets);
+    |dyn|::release::<u64>(move flow_order);
+    |dyn|::release::<u64>(move flow_stack);
+    |dyn|::release::<u8>(move flow_marks);
+    |dyn|::release::<u64>(move flow_cursors);
+    |dyn|::release::<bool8>(move flow_reached);
+    |dyn|::release::<u64>(move flow_parents);
+}
+
+machine alloc_flow_part3(
+    tail_edges: |dyn|::DynamicBuffer<u64>,
+    tail_callees: |dyn|::DynamicBuffer<u64>,
+    runtime_ids: |dyn|::DynamicBuffer<u64>,
+    block_transfers: |dyn|::DynamicBuffer<|inputs|::BlockInputs>,
+    flow_offsets: |dyn|::DynamicBuffer<u64>,
+    flow_targets: |dyn|::DynamicBuffer<u64>,
+    flow_order: |dyn|::DynamicBuffer<u64>,
+    flow_stack: |dyn|::DynamicBuffer<u64>,
+    fb: u64
+) -> FlowScratchOutcome
+    reaches |vm|::OsPageMemory
+    requires fb >= 1u64 {
+    match |dyn|::allocate_zeroed::<u8>(fb) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move tail_edges);
+            |dyn|::release::<u64>(move tail_callees);
+            |dyn|::release::<u64>(move runtime_ids);
+            |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+            |dyn|::release::<u64>(move flow_offsets);
+            |dyn|::release::<u64>(move flow_targets);
+            |dyn|::release::<u64>(move flow_order);
+            |dyn|::release::<u64>(move flow_stack);
+            FlowScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as flow_marks } ->
+            match |dyn|::allocate_zeroed::<u64>(fb) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move tail_edges);
+                    |dyn|::release::<u64>(move tail_callees);
+                    |dyn|::release::<u64>(move runtime_ids);
+                    |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+                    |dyn|::release::<u64>(move flow_offsets);
+                    |dyn|::release::<u64>(move flow_targets);
+                    |dyn|::release::<u64>(move flow_order);
+                    |dyn|::release::<u64>(move flow_stack);
+                    |dyn|::release::<u8>(move flow_marks);
+                    FlowScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as flow_cursors } ->
+                    match |dyn|::allocate_zeroed::<bool8>(fb) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move tail_edges);
+                            |dyn|::release::<u64>(move tail_callees);
+                            |dyn|::release::<u64>(move runtime_ids);
+                            |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+                            |dyn|::release::<u64>(move flow_offsets);
+                            |dyn|::release::<u64>(move flow_targets);
+                            |dyn|::release::<u64>(move flow_order);
+                            |dyn|::release::<u64>(move flow_stack);
+                            |dyn|::release::<u8>(move flow_marks);
+                            |dyn|::release::<u64>(move flow_cursors);
+                            FlowScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as flow_reached } ->
+                            match |dyn|::allocate_zeroed::<u64>(fb) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move tail_edges);
+                                    |dyn|::release::<u64>(move tail_callees);
+                                    |dyn|::release::<u64>(move runtime_ids);
+                                    |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+                                    |dyn|::release::<u64>(move flow_offsets);
+                                    |dyn|::release::<u64>(move flow_targets);
+                                    |dyn|::release::<u64>(move flow_order);
+                                    |dyn|::release::<u64>(move flow_stack);
+                                    |dyn|::release::<u8>(move flow_marks);
+                                    |dyn|::release::<u64>(move flow_cursors);
+                                    |dyn|::release::<bool8>(move flow_reached);
+                                    FlowScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as flow_parents } ->
+                                    FlowScratchOutcome::Ok {
+                                        bufs: FlowScratchBuffers {
+                                            tail_edges: move tail_edges,
+                                            tail_callees: move tail_callees,
+                                            runtime_ids: move runtime_ids,
+                                            block_transfers: move block_transfers,
+                                            flow_offsets: move flow_offsets,
+                                            flow_targets: move flow_targets,
+                                            flow_order: move flow_order,
+                                            flow_stack: move flow_stack,
+                                            flow_marks: move flow_marks,
+                                            flow_cursors: move flow_cursors,
+                                            flow_reached: move flow_reached,
+                                            flow_parents: move flow_parents
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_flow_part2(
+    tail_edges: |dyn|::DynamicBuffer<u64>,
+    tail_callees: |dyn|::DynamicBuffer<u64>,
+    runtime_ids: |dyn|::DynamicBuffer<u64>,
+    block_transfers: |dyn|::DynamicBuffer<|inputs|::BlockInputs>,
+    fb: u64
+) -> FlowScratchOutcome
+    reaches |vm|::OsPageMemory
+    requires fb >= 1u64 {
+    match |dyn|::allocate_zeroed::<u64>(fb +| 1u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move tail_edges);
+            |dyn|::release::<u64>(move tail_callees);
+            |dyn|::release::<u64>(move runtime_ids);
+            |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+            FlowScratchOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as flow_offsets } ->
+            match |dyn|::allocate_zeroed::<u64>(fb *| 2u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move tail_edges);
+                    |dyn|::release::<u64>(move tail_callees);
+                    |dyn|::release::<u64>(move runtime_ids);
+                    |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+                    |dyn|::release::<u64>(move flow_offsets);
+                    FlowScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as flow_targets } ->
+                    match |dyn|::allocate_zeroed::<u64>(fb) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move tail_edges);
+                            |dyn|::release::<u64>(move tail_callees);
+                            |dyn|::release::<u64>(move runtime_ids);
+                            |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+                            |dyn|::release::<u64>(move flow_offsets);
+                            |dyn|::release::<u64>(move flow_targets);
+                            FlowScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as flow_order } ->
+                            match |dyn|::allocate_zeroed::<u64>(fb) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move tail_edges);
+                                    |dyn|::release::<u64>(move tail_callees);
+                                    |dyn|::release::<u64>(move runtime_ids);
+                                    |dyn|::release::<|inputs|::BlockInputs>(move block_transfers);
+                                    |dyn|::release::<u64>(move flow_offsets);
+                                    |dyn|::release::<u64>(move flow_targets);
+                                    |dyn|::release::<u64>(move flow_order);
+                                    FlowScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as flow_stack } ->
+                                    alloc_flow_part3(
+                                        move tail_edges,
+                                        move tail_callees,
+                                        move runtime_ids,
+                                        move block_transfers,
+                                        move flow_offsets,
+                                        move flow_targets,
+                                        move flow_order,
+                                        move flow_stack,
+                                        fb
+                                    )
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_flow_scratch(
+    caps: HostedCapacities
+) -> FlowScratchOutcome
+    reaches |vm|::OsPageMemory {
+    let fb: u64 = nonzero_local_cap(caps.flow_blocks);
+    let rt_cap: u64 = nonzero_local_cap(caps.ops);
+    match |dyn|::allocate_zeroed::<u64>(fb) {
+        |dyn|::CreateOutcome::Failed -> FlowScratchOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as tail_edges } ->
+            match |dyn|::allocate_zeroed::<u64>(fb) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move tail_edges);
+                    FlowScratchOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as tail_callees } ->
+                    match |dyn|::allocate_zeroed::<u64>(rt_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move tail_edges);
+                            |dyn|::release::<u64>(move tail_callees);
+                            FlowScratchOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as runtime_ids } ->
+                            match |dyn|::allocate_zeroed::<|inputs|::BlockInputs>(fb) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move tail_edges);
+                                    |dyn|::release::<u64>(move tail_callees);
+                                    |dyn|::release::<u64>(move runtime_ids);
+                                    FlowScratchOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as block_transfers } ->
+                                    alloc_flow_part2(move tail_edges, move tail_callees, move runtime_ids, move block_transfers, fb)
+                            }
+                    }
+            }
+    }
+}
+
+data HostedAttemptOutcome [copy] {
+    case Retry;
+    case Done(status: |bridge|::BlockTranslationStatus);
+}
+
+machine run_hosted_attempt(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
-    machine_cap: u64,
-    param_cap: u64,
-    op_cap: u64,
-    arg_cap: u64,
-    identity_cap: u64,
-    block_cap: u64,
-    block_param_cap: u64,
-    block_literal_cap: u64,
-    record_cap: u64,
-    proof_cap: u64,
-    rt_cap: u64,
-    rr_cap: u64,
+    core: @mutable DecodeCoreBuffers,
+    cat_a: @mutable CatalogBuffersA,
+    cat_b: @mutable CatalogBuffersB,
+    links: @mutable LinkBuffers,
+    flow: @mutable FlowScratchBuffers,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> HostedAttemptOutcome
+    reaches |vm|::OsPageMemory
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
+    let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
+    transition |bridge|::arch_for_profile(selected_profile) == 255u8 {
+        true ->
+            HostedAttemptOutcome::Done {
+                status: |bridge|::BlockTranslationStatus {
+                    error_code: |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE,
+                    error_site: selected_profile as u64,
+                    ..
+                }
+            },
+        false -> {
+            let empty_ext: [u64; 0] = [];
+            let machines_slice: @mutable [|scalar_inspection|::MachineSummary] = |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable core.machines);
+            let params_slice: @mutable [|scalar_body|::ScalarValue] = |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable core.parameters);
+            let ops_slice: @mutable [|scalar_body|::ScalarOperation] = |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable core.operations);
+            let args_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable core.arguments);
+            let ids_slice: @mutable [|semantic_prefix|::IdentitySlot] = |dyn|::as_mut_slice::<|semantic_prefix|::IdentitySlot>(@mutable core.identities);
+            let block_rows_slice: @mutable [|scalar_body|::ScalarBlock] = |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable core.block_rows);
+            let block_params_slice: @mutable [|scalar_body|::ScalarValue] = |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable core.block_params);
+            let block_literals_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable core.block_literals);
+            let record_rows_slice: @mutable [|inputs|::Input] = |dyn|::as_mut_slice::<|inputs|::Input>(@mutable core.record_rows);
+            let proof_rows_slice: @mutable [[u64; 4]] = |dyn|::as_mut_slice::<[u64; 4]>(@mutable core.proof_rows);
+            let rt_rows_slice: @mutable [|scalar_body|::RuntimeIndex] = |dyn|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable core.rt_rows);
+            let rr_rows_slice: @mutable [|inputs|::RecordResult] = |dyn|::as_mut_slice::<|inputs|::RecordResult>(@mutable core.rr_rows);
+            let outcome: |scalar_inspection|::HostedInspectOutcome = |scalar_inspection|::inspect_program_with_tables(
+                artifact_bytes,
+                load_limits,
+                |target_profile_mod|::profile_target_name(selected_profile),
+                @empty_ext[..],
+                |dyn|::as_mut_slice::<|proof_crash|::InvariantSpan>(@mutable cat_a.scalar_invariants),
+                |dyn|::as_mut_slice::<|record_types|::StructuralRow>(@mutable cat_a.structural_types),
+                |dyn|::as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable cat_a.boundary_machines),
+                |dyn|::as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable cat_a.calling_abi_signatures),
+                |dyn|::as_mut_slice::<|access_calling|::CallingPolicyRequestRow>(@mutable cat_a.calling_policy_requests),
+                |dyn|::as_mut_slice::<|providers|::UnoptimizedBehaviorRow>(@mutable cat_a.unoptimized_behavior),
+                |dyn|::as_mut_slice::<|callables|::CallableContractRow>(@mutable cat_a.callable_contracts),
+                |dyn|::as_mut_slice::<|callables|::MachineDescriptorRow>(@mutable cat_a.callable_descriptors),
+                |dyn|::as_mut_slice::<|callables|::OptionalEnvelopeRow>(@mutable cat_b.machine_envelopes),
+                |dyn|::as_mut_slice::<|callables|::OptionalEnvelopeRow>(@mutable cat_b.boundary_envelopes),
+                |dyn|::as_mut_slice::<|callables|::MachineContractSummary>(@mutable cat_b.declaration_contracts),
+                |dyn|::as_mut_slice::<|scope|::ProviderBody>(@mutable cat_b.bindings),
+                |dyn|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable cat_b.catalog_machines),
+                |dyn|::as_mut_slice::<u64>(@mutable cat_b.descriptor_edges),
+                |dyn|::as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable cat_b.native_layouts),
+                |dyn|::as_mut_slice::<|access_calling|::CallingSignatureRow>(@mutable cat_b.calling_signatures),
+                |dyn|::as_mut_slice::<|callables|::DeclarationEnvelopeRow>(@mutable cat_b.declaration_envelopes),
+                |dyn|::as_mut_slice::<u32>(@mutable cat_b.pub_entry),
+                |dyn|::as_mut_slice::<u32>(@mutable cat_b.pub_calling),
+                |dyn|::as_mut_slice::<u64>(@mutable cat_b.pub_known),
+                |dyn|::as_mut_slice::<bool8>(@mutable cat_b.entry_seen),
+                |dyn|::as_mut_slice::<|scalar_body|::CallSite>(@mutable links.graph_sites),
+                |dyn|::as_mut_slice::<bool8>(@mutable links.graph_progress),
+                |dyn|::as_mut_slice::<|inputs|::Loan>(@mutable links.loans),
+                |dyn|::as_mut_slice::<u64>(@mutable links.heads),
+                |dyn|::as_mut_slice::<u64>(@mutable links.folded_by),
+                |dyn|::as_mut_slice::<|callbacks|::Formal>(@mutable links.formals),
+                |dyn|::as_mut_slice::<|scalar_inspection|::PureWrapper>(@mutable links.wrappers),
+                |dyn|::as_mut_slice::<|components|::Visit>(@mutable links.visits),
+                |dyn|::as_mut_slice::<u64>(@mutable links.open),
+                |dyn|::as_mut_slice::<|conditions|::Term>(@mutable links.expr_rows),
+                |dyn|::as_mut_slice::<|obligations|::Obligation>(@mutable links.domain_rows),
+                |dyn|::as_mut_slice::<|closed_cb|::Selection>(@mutable links.selection_rows),
+                |dyn|::as_mut_slice::<|crash_routes|::RoutePredicates>(@mutable links.route_rows),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.tail_edges),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.tail_callees),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.runtime_ids),
+                |dyn|::as_mut_slice::<|inputs|::BlockInputs>(@mutable flow.block_transfers),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.flow_offsets),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.flow_targets),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.flow_order),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.flow_stack),
+                |dyn|::as_mut_slice::<u8>(@mutable flow.flow_marks),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.flow_cursors),
+                |dyn|::as_mut_slice::<bool8>(@mutable flow.flow_reached),
+                |dyn|::as_mut_slice::<u64>(@mutable flow.flow_parents),
+                machines_slice,
+                params_slice,
+                ops_slice,
+                args_slice,
+                block_rows_slice,
+                block_params_slice,
+                block_literals_slice,
+                record_rows_slice,
+                proof_rows_slice,
+                rt_rows_slice,
+                rr_rows_slice,
+                true,
+                ids_slice,
+                scratch
+            );
+            match outcome {
+                |scalar_inspection|::HostedInspectOutcome::Retry -> HostedAttemptOutcome::Retry,
+                |scalar_inspection|::HostedInspectOutcome::Done { status } ->
+                    match status {
+                        |scalar_inspection|::InspectionStatus::Program -> {
+                            mutable empty_imports: |publication|::ExternalImportTable;
+                            HostedAttemptOutcome::Done {
+                                status: lower_input(
+                                    selected_profile,
+                                    @mutable scratch.summary,
+                                    @machines_slice[..],
+                                    empty_imports,
+                                    params_slice,
+                                    ops_slice,
+                                    args_slice,
+                                    block_rows_slice,
+                                    block_params_slice,
+                                    @block_literals_slice[..],
+                                    @record_rows_slice[..],
+                                    @proof_rows_slice[..],
+                                    rt_rows_slice,
+                                    @rr_rows_slice[..],
+                                    input_program,
+                                    ad_types,
+                                    ad_bindings,
+                                    ad_args,
+                                    ad_ev_idx,
+                                    ad_ev_rows,
+                                    ad_fns,
+                                    ad_blks,
+                                    ad_ops
+                                )
+                            }
+                        },
+                        |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
+                            HostedAttemptOutcome::Done {
+                                status: |bridge|::BlockTranslationStatus {
+                                    error_code: |bridge|::BRIDGE_ERR_MISSING_ENTRY,
+                                    error_site: 0u64,
+                                    ..
+                                }
+                            },
+                        |scalar_inspection|::InspectionStatus::UnsupportedShape ->
+                            match stack_target {
+                                true ->
+                                    HostedAttemptOutcome::Done {
+                                        status: |bridge|::BlockTranslationStatus {
+                                            error_code: |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                                            error_site: 0u64,
+                                            ..
+                                        }
+                                    },
+                                false -> HostedAttemptOutcome::Retry
+                            },
+                        _ -> HostedAttemptOutcome::Retry
+                    }
+            }
+        }
+    }
+}
+
+machine inspect_and_lower_with_caps(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    caps: HostedCapacities,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @mutable [u8],
+    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    ad_args: @mutable [u32],
+    ad_ev_idx: @mutable [u16],
+    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> HostedAttemptOutcome
+    reaches |vm|::OsPageMemory
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
+    match alloc_decode_core(caps) {
+        DecodeCoreOutcome::Failed ->
+            HostedAttemptOutcome::Done {
+                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+            },
+        DecodeCoreOutcome::Ok { bufs as raw_core } -> {
+            mutable core: DecodeCoreBuffers = move raw_core;
+            match alloc_catalog_a(caps) {
+                CatalogBuffersAOutcome::Failed -> {
+                    release_decode_core(move core);
+                    HostedAttemptOutcome::Done {
+                        status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+                    }
+                },
+                CatalogBuffersAOutcome::Ok { bufs as raw_a } -> {
+                    mutable cat_a: CatalogBuffersA = move raw_a;
+                    match alloc_catalog_b(caps) {
+                        CatalogBuffersBOutcome::Failed -> {
+                            release_catalog_a(move cat_a);
+                            release_decode_core(move core);
+                            HostedAttemptOutcome::Done {
+                                status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+                            }
+                        },
+                        CatalogBuffersBOutcome::Ok { bufs as raw_b } -> {
+                            mutable cat_b: CatalogBuffersB = move raw_b;
+                            let outcome: HostedAttemptOutcome = run_with_links_and_flow(
+                                artifact_bytes,
+                                load_limits,
+                                selected_profile,
+                                caps,
+                                @mutable core,
+                                @mutable cat_a,
+                                @mutable cat_b,
+                                input_program,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                scratch
+                            );
+                            release_catalog_b(move cat_b);
+                            release_catalog_a(move cat_a);
+                            release_decode_core(move core);
+                            outcome
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_with_links_and_flow(
+        artifact_bytes: @[u8],
+        load_limits: |closed_module|::PsiLoadLimits,
+        selected_profile: u8,
+        caps: HostedCapacities,
+        core: @mutable DecodeCoreBuffers,
+        cat_a: @mutable CatalogBuffersA,
+        cat_b: @mutable CatalogBuffersB,
+        input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+        ad_types: @mutable [u8],
+        ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        ad_args: @mutable [u32],
+        ad_ev_idx: @mutable [u16],
+        ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+        ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    ) -> HostedAttemptOutcome
+        reaches |vm|::OsPageMemory
+        requires ad_ops.length <= 4294967295u64
+            && ad_blks.length <= 4294967295u64
+            && ad_fns.length <= 4294967295u64
+            && ad_args.length <= 4294967295u64
+            && ad_bindings.length <= 4294967295u64
+            && ad_ev_idx.length <= 4294967295u64
+            && ad_ev_rows.length <= 4294967295u64 {
+        match alloc_link_buffers(caps) {
+            LinkBuffersOutcome::Failed ->
+                HostedAttemptOutcome::Done {
+                    status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+                },
+            LinkBuffersOutcome::Ok { bufs as raw_links } -> {
+                mutable links: LinkBuffers = move raw_links;
+                match alloc_flow_scratch(caps) {
+                    FlowScratchOutcome::Failed -> {
+                        release_link_buffers(move links);
+                        HostedAttemptOutcome::Done {
+                            status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
+                        }
+                    },
+                    FlowScratchOutcome::Ok { bufs as raw_flow } -> {
+                        mutable flow: FlowScratchBuffers = move raw_flow;
+                        let outcome: HostedAttemptOutcome = run_hosted_attempt(
+                            artifact_bytes,
+                            load_limits,
+                            selected_profile,
+                            core,
+                            cat_a,
+                            cat_b,
+                            @mutable links,
+                            @mutable flow,
+                            input_program,
+                            ad_types,
+                            ad_bindings,
+                            ad_args,
+                            ad_ev_idx,
+                            ad_ev_rows,
+                            ad_fns,
+                            ad_blks,
+                            ad_ops,
+                            scratch
+                        );
+                        release_flow_scratch(move flow);
+                        release_link_buffers(move links);
+                        outcome
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inspect_and_lower_grow(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    caps: HostedCapacities,
+    remaining_doublings: u64,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
@@ -527,159 +2098,124 @@ machine inspect_and_lower_tier(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |bridge|::BlockTranslationStatus
     reaches |vm|::OsPageMemory
-    requires machine_cap >= 1u64
-        && param_cap >= 1u64
-        && op_cap >= 1u64
-        && arg_cap >= 1u64
-        && identity_cap >= 1u64
-        && block_cap >= 1u64
-        && block_param_cap >= 1u64
-        && block_param_cap <= |scalar_body|::MAX_BLOCK_PARAMS
-        && block_literal_cap >= 1u64
-        && block_literal_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL
-        && record_cap >= 1u64
-        && record_cap <= |inputs|::MAX_INPUTS
-        && proof_cap >= 1u64
-        && proof_cap <= |scalar_body|::MAX_COLD_PROOFS
-        && rt_cap >= 1u64
-        && rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES
-        && rr_cap >= 1u64
-        && rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS
-        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-    match alloc_hosted_decode_buffers(
-            machine_cap,
-            param_cap,
-            op_cap,
-            arg_cap,
-            identity_cap,
-            block_cap,
-            block_param_cap,
-            block_literal_cap,
-            record_cap,
-            proof_cap,
-            rt_cap,
-            rr_cap
-        ) {
-        HostedDecodeBuffersOutcome::Failed -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
-        HostedDecodeBuffersOutcome::Ok { bufs as raw } -> {
-            mutable bufs: HostedDecodeBuffers = move raw;
-            let outcome: |bridge|::BlockTranslationStatus = run_hosted_decode(
-                artifact_bytes,
-                load_limits,
-                selected_profile,
-                @mutable bufs,
-                input_program,
-                ad_types,
-                ad_bindings,
-                ad_args,
-                ad_ev_idx,
-                ad_ev_rows,
-                ad_fns,
-                ad_blks,
-                ad_ops,
-                scratch
-            );
-            release_hosted_decode_buffers(move bufs);
-            outcome
-        }
-    }
-
-    machine run_hosted_decode(
-        artifact_bytes: @[u8],
-        load_limits: |closed_module|::PsiLoadLimits,
-        selected_profile: u8,
-        bufs: @mutable HostedDecodeBuffers,
-        input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-        ad_types: @mutable [u8],
-        ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-        ad_args: @mutable [u32],
-        ad_ev_idx: @mutable [u16],
-        ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-        ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
-        scratch: @mutable |scalar_inspection|::InspectionWorkspace
-    ) -> |bridge|::BlockTranslationStatus
-        reaches |vm|::OsPageMemory
-        requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-        mutable empty_imports: |publication|::ExternalImportTable;
-        let machines_slice: @mutable [|scalar_inspection|::MachineSummary] = |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable bufs.machines);
-        let params_slice: @mutable [|scalar_body|::ScalarValue] = |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable bufs.parameters);
-        let ops_slice: @mutable [|scalar_body|::ScalarOperation] = |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable bufs.operations);
-        let args_slice: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.arguments);
-        let ids_slice: @mutable [|semantic_prefix|::IdentitySlot] = |dyn|::as_mut_slice::<|semantic_prefix|::IdentitySlot>(@mutable bufs.identities);
-        let block_rows_slice: @mutable [|scalar_body|::ScalarBlock] = |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable bufs.block_rows);
-        let block_params_slice: @mutable [|scalar_body|::ScalarValue] = |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable bufs.block_slab.tree.lo.lo.a);
-        let block_literals_slice: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.block_slab.tree.lo.lo.b);
-        let record_rows_slice: @mutable [|inputs|::Input] = |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable bufs.block_slab.tree.lo.hi.a);
-        let proof_rows_slice: @mutable [[u64; 4]] = |page_slab|::as_chunk_mut_slice::<[u64; 4]>(@mutable bufs.block_slab.tree.lo.hi.b);
-        let rt_rows_slice: @mutable [|scalar_body|::RuntimeIndex] = |page_slab|::as_chunk_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable bufs.block_slab.tree.hi.lo.a);
-        let rr_rows_slice: @mutable [|inputs|::RecordResult] = |page_slab|::as_chunk_mut_slice::<|inputs|::RecordResult>(@mutable bufs.block_slab.tree.hi.lo.b);
-        let status: |bridge|::BlockTranslationStatus = |bridge|::inspect_saved_program(
-            artifact_bytes,
-            load_limits,
-            selected_profile,
-            @empty_imports,
-            machines_slice,
-            params_slice,
-            ops_slice,
-            args_slice,
-            block_rows_slice,
-            block_params_slice,
-            block_literals_slice,
-            record_rows_slice,
-            proof_rows_slice,
-            rt_rows_slice,
-            rr_rows_slice,
-            ids_slice,
-            scratch
-        );
-        transition status.ok {
-            false -> status,
-            true ->
-                lower_input(
-                    selected_profile,
-                    @mutable scratch.summary,
-                    @machines_slice[..],
-                    empty_imports,
-                    params_slice,
-                    ops_slice,
-                    args_slice,
-                    block_rows_slice,
-                    block_params_slice,
-                    @block_literals_slice[..],
-                    @record_rows_slice[..],
-                    @proof_rows_slice[..],
-                    rt_rows_slice,
-                    @rr_rows_slice[..],
-                    input_program,
-                    ad_types,
-                    ad_bindings,
-                    ad_args,
-                    ad_ev_idx,
-                    ad_ev_rows,
-                    ad_fns,
-                    ad_blks,
-                    ad_ops
-                )
-        }
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64
+    terminates by remaining_doublings {
+    let attempt: HostedAttemptOutcome = inspect_and_lower_with_caps(
+        artifact_bytes,
+        load_limits,
+        selected_profile,
+        caps,
+        input_program,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        scratch
+    );
+    transition attempt {
+        HostedAttemptOutcome::Done { status } -> status,
+        HostedAttemptOutcome::Retry ->
+            match remaining_doublings == 0u64 {
+                true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
+                false ->
+                    inspect_and_lower_grow(
+                        artifact_bytes,
+                        load_limits,
+                        selected_profile,
+                        double_capacities(caps),
+                        remaining_doublings - 1u64,
+                        input_program,
+                        ad_types,
+                        ad_bindings,
+                        ad_args,
+                        ad_ev_idx,
+                        ad_ev_rows,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        scratch
+                    )
+            }
     }
 }
 
-// Page-backed tiered decode and lowering entry with caller-provided scratch so
-// small artifacts stay fast while large inspection tables stay off the stack.
+machine initial_hosted_capacities(
+    artifact_bytes_len: u64
+) -> HostedCapacities {
+    let lit_seed: u64 = max_u64(4096u64, artifact_bytes_len);
+    transition {
+        artifact_bytes_len <= 32768u64 ->
+            HostedCapacities {
+                machines: 256u64,
+                params: 512u64,
+                ops: 2048u64,
+                args: 4096u64,
+                identities: 2048u64,
+                blocks: 256u64,
+                block_params: 256u64,
+                block_literals: lit_seed,
+                records: 256u64,
+                proofs: 256u64,
+                rt: 256u64,
+                rr: 256u64,
+                structural_types: 128u64,
+                policy_requests: 64u64,
+                descriptor_edges: 2048u64,
+                flow_blocks: 256u64
+            },
+        artifact_bytes_len <= 524288u64 ->
+            HostedCapacities {
+                machines: 2048u64,
+                params: 4096u64,
+                ops: 16384u64,
+                args: 32768u64,
+                identities: 32768u64,
+                blocks: 4096u64,
+                block_params: 2048u64,
+                block_literals: lit_seed,
+                records: 4096u64,
+                proofs: 2048u64,
+                rt: 2048u64,
+                rr: 2048u64,
+                structural_types: 512u64,
+                policy_requests: 256u64,
+                descriptor_edges: 16384u64,
+                flow_blocks: 1024u64
+            },
+        _ ->
+            HostedCapacities {
+                machines: 4096u64,
+                params: 8192u64,
+                ops: 65536u64,
+                args: 131072u64,
+                identities: 65536u64,
+                blocks: 8192u64,
+                block_params: 4096u64,
+                block_literals: lit_seed,
+                records: 8192u64,
+                proofs: 8192u64,
+                rt: 8192u64,
+                rr: 8192u64,
+                structural_types: 1024u64,
+                policy_requests: 512u64,
+                descriptor_edges: 65536u64,
+                flow_blocks: 2048u64
+            }
+    }
+}
+
+// Growable `DynamicBuffer`-backed decode and lowering entry with caller-provided
+// scratch so small artifacts stay fast while Stage 3 modules grow seamlessly.
 public machine inspect_and_lower_to_admitted_hosted_with_scratch(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
@@ -696,184 +2232,22 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |bridge|::BlockTranslationStatus
     reaches |vm|::OsPageMemory
-    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-    transition {
-        artifact_bytes.length < 16u64 -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
-        artifact_bytes.length <= 32768u64 -> {
-            let small: |bridge|::BlockTranslationStatus = inspect_and_lower_tier(
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
+    transition artifact_bytes.length < 16u64 {
+        true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
+        false ->
+            inspect_and_lower_grow(
                 artifact_bytes,
                 load_limits,
                 selected_profile,
-                256u64,
-                512u64,
-                2048u64,
-                4096u64,
-                2048u64,
-                256u64,
-                256u64,
-                4096u64,
-                128u64,
-                128u64,
-                128u64,
-                128u64,
-                input_program,
-                ad_types,
-                ad_bindings,
-                ad_args,
-                ad_ev_idx,
-                ad_ev_rows,
-                ad_fns,
-                ad_blks,
-                ad_ops,
-                scratch
-            );
-            transition small.ok || small.error_code != |bridge|::BRIDGE_ERR_INVALID_PSIART {
-                true -> small,
-                false -> {
-                    let medium: |bridge|::BlockTranslationStatus = inspect_and_lower_tier(
-                        artifact_bytes,
-                        load_limits,
-                        selected_profile,
-                        2048u64,
-                        4096u64,
-                        8192u64,
-                        16384u64,
-                        32768u64,
-                        2048u64,
-                        |scalar_body|::MAX_BLOCK_PARAMS,
-                        |scalar_body|::MAX_BYTE_LITERAL_POOL,
-                        |inputs|::MAX_INPUTS,
-                        1024u64,
-                        1024u64,
-                        1024u64,
-                        input_program,
-                        ad_types,
-                        ad_bindings,
-                        ad_args,
-                        ad_ev_idx,
-                        ad_ev_rows,
-                        ad_fns,
-                        ad_blks,
-                        ad_ops,
-                        scratch
-                    );
-                    transition medium.ok || medium.error_code != |bridge|::BRIDGE_ERR_INVALID_PSIART {
-                        true -> medium,
-                        false ->
-                            inspect_and_lower_tier(
-                                artifact_bytes,
-                                load_limits,
-                                selected_profile,
-                                |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
-                                |canonical_publish|::CANONICAL_MAX_PARAMS,
-                                |canonical_publish|::CANONICAL_MAX_OPS,
-                                |abstract_ir|::BACKEND_MAX_ARGS,
-                                |semantic_prefix|::MAX_DECODE_IDENTITIES,
-                                |scalar_body|::MAX_BLOCKS,
-                                |scalar_body|::MAX_BLOCK_PARAMS,
-                                |scalar_body|::MAX_BYTE_LITERAL_POOL,
-                                |inputs|::MAX_INPUTS,
-                                |scalar_body|::MAX_COLD_PROOFS,
-                                |scalar_body|::MAX_COLD_RUNTIME_INDICES,
-                                |scalar_body|::MAX_COLD_RECORD_RESULTS,
-                                input_program,
-                                ad_types,
-                                ad_bindings,
-                                ad_args,
-                                ad_ev_idx,
-                                ad_ev_rows,
-                                ad_fns,
-                                ad_blks,
-                                ad_ops,
-                                scratch
-                            )
-                    }
-                }
-            }
-        },
-        artifact_bytes.length <= 524288u64 -> {
-            let medium: |bridge|::BlockTranslationStatus = inspect_and_lower_tier(
-                artifact_bytes,
-                load_limits,
-                selected_profile,
-                2048u64,
-                4096u64,
-                8192u64,
-                16384u64,
-                32768u64,
-                2048u64,
-                |scalar_body|::MAX_BLOCK_PARAMS,
-                |scalar_body|::MAX_BYTE_LITERAL_POOL,
-                |inputs|::MAX_INPUTS,
-                1024u64,
-                1024u64,
-                1024u64,
-                input_program,
-                ad_types,
-                ad_bindings,
-                ad_args,
-                ad_ev_idx,
-                ad_ev_rows,
-                ad_fns,
-                ad_blks,
-                ad_ops,
-                scratch
-            );
-            transition medium.ok || medium.error_code != |bridge|::BRIDGE_ERR_INVALID_PSIART {
-                true -> medium,
-                false ->
-                    inspect_and_lower_tier(
-                        artifact_bytes,
-                        load_limits,
-                        selected_profile,
-                        |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
-                        |canonical_publish|::CANONICAL_MAX_PARAMS,
-                        |canonical_publish|::CANONICAL_MAX_OPS,
-                        |abstract_ir|::BACKEND_MAX_ARGS,
-                        |semantic_prefix|::MAX_DECODE_IDENTITIES,
-                        |scalar_body|::MAX_BLOCKS,
-                        |scalar_body|::MAX_BLOCK_PARAMS,
-                        |scalar_body|::MAX_BYTE_LITERAL_POOL,
-                        |inputs|::MAX_INPUTS,
-                        |scalar_body|::MAX_COLD_PROOFS,
-                        |scalar_body|::MAX_COLD_RUNTIME_INDICES,
-                        |scalar_body|::MAX_COLD_RECORD_RESULTS,
-                        input_program,
-                        ad_types,
-                        ad_bindings,
-                        ad_args,
-                        ad_ev_idx,
-                        ad_ev_rows,
-                        ad_fns,
-                        ad_blks,
-                        ad_ops,
-                        scratch
-                    )
-            }
-        },
-        _ ->
-            inspect_and_lower_tier(
-                artifact_bytes,
-                load_limits,
-                selected_profile,
-                |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
-                |canonical_publish|::CANONICAL_MAX_PARAMS,
-                |canonical_publish|::CANONICAL_MAX_OPS,
-                |abstract_ir|::BACKEND_MAX_ARGS,
-                |semantic_prefix|::MAX_DECODE_IDENTITIES,
-                |scalar_body|::MAX_BLOCKS,
-                |scalar_body|::MAX_BLOCK_PARAMS,
-                |scalar_body|::MAX_BYTE_LITERAL_POOL,
-                |inputs|::MAX_INPUTS,
-                |scalar_body|::MAX_COLD_PROOFS,
-                |scalar_body|::MAX_COLD_RUNTIME_INDICES,
-                |scalar_body|::MAX_COLD_RECORD_RESULTS,
+                initial_hosted_capacities(artifact_bytes.length),
+                10u64,
                 input_program,
                 ad_types,
                 ad_bindings,
@@ -888,8 +2262,8 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
     }
 }
 
-// Page-backed tiered decode and lowering entry so Alpha and hosted drivers keep
-// large inspection tables, InspectionWorkspace, and IdentitySlot pools off stack.
+// Growable `DynamicBuffer`-backed decode and lowering entry so Alpha and hosted
+// drivers keep large inspection tables and InspectionWorkspace off the stack.
 public machine inspect_and_lower_to_admitted_hosted(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
@@ -905,13 +2279,13 @@ public machine inspect_and_lower_to_admitted_hosted(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |bridge|::BlockTranslationStatus
     reaches |vm|::OsPageMemory
-    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    requires ad_ops.length <= 4294967295u64
+        && ad_blks.length <= 4294967295u64
+        && ad_fns.length <= 4294967295u64
+        && ad_args.length <= 4294967295u64
+        && ad_bindings.length <= 4294967295u64
+        && ad_ev_idx.length <= 4294967295u64
+        && ad_ev_rows.length <= 4294967295u64 {
     transition artifact_bytes.length < 16u64 {
         true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
         false ->
@@ -956,13 +2330,13 @@ public machine inspect_and_lower_to_admitted_hosted(
         scratch_buf: @mutable |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>
     ) -> |bridge|::BlockTranslationStatus
         reaches |vm|::OsPageMemory
-        requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        requires ad_ops.length <= 4294967295u64
+            && ad_blks.length <= 4294967295u64
+            && ad_fns.length <= 4294967295u64
+            && ad_args.length <= 4294967295u64
+            && ad_bindings.length <= 4294967295u64
+            && ad_ev_idx.length <= 4294967295u64
+            && ad_ev_rows.length <= 4294967295u64 {
         let scratch_slice: @mutable [|scalar_inspection|::InspectionWorkspace] = |pages|::as_mut_slice::<|scalar_inspection|::InspectionWorkspace>(scratch_buf);
         transition scratch_slice.length == 0u64 {
             true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },

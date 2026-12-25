@@ -54,8 +54,7 @@ public machine classify_blocks_slices(
 ) -> |scalar|::ControlFlow {
     let invalid: |scalar|::ControlFlow = |scalar|::ControlFlow { valid: false, cyclic: false };
     transition {
-        block_count == 0 || block_count > |scalar|::MAX_BLOCKS || first_block >= |scalar|::MAX_BLOCKS || block_count > |scalar|::MAX_BLOCKS - first_block || first_block >= block_rows.length || block_count > block_rows.length - first_block ->
-            invalid,
+        block_count == 0 || first_block >= block_rows.length || block_count > block_rows.length - first_block -> invalid,
         declared_must_crash && crash_mask != |scalar|::CRASH_MASK_TRAP && crash_mask != |scalar|::CRASH_MASK_ABORT -> invalid,
         block_count == 1 -> {
             let row: |scalar|::ScalarBlock = block_rows[first_block];
@@ -91,6 +90,70 @@ public machine classify_blocks_slices(
     }
 }
 
+public machine classify_blocks_with_scratch(
+    cases_table: @|cases|::Table,
+    block_rows: @[|scalar|::ScalarBlock],
+    first_block: u64,
+    block_count: u64,
+    entry_block: u64,
+    declared_must_crash: bool8,
+    crash_mask: u8,
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    order: @mutable [u64],
+    stack: @mutable [u64],
+    marks: @mutable [u8],
+    cursors: @mutable [u64]
+) -> |scalar|::ControlFlow {
+    let invalid: |scalar|::ControlFlow = |scalar|::ControlFlow { valid: false, cyclic: false };
+    transition {
+        block_count == 0 || first_block >= block_rows.length || block_count > block_rows.length - first_block -> invalid,
+        declared_must_crash && crash_mask != |scalar|::CRASH_MASK_TRAP && crash_mask != |scalar|::CRASH_MASK_ABORT -> invalid,
+        block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE ->
+            match classify_small_range(cases_table, block_rows, first_block, block_count, entry_block, declared_must_crash, crash_mask) {
+                SmallFlowStatus::Done { flow } -> flow,
+                SmallFlowStatus::Overflow -> {
+                    mutable walk: FlowGraphState;
+                    analyze(
+                        cases_table,
+                        block_rows,
+                        first_block,
+                        block_count,
+                        entry_block,
+                        declared_must_crash,
+                        crash_mask,
+                        @mutable walk,
+                        offsets,
+                        targets,
+                        order,
+                        stack,
+                        marks,
+                        cursors
+                    )
+                }
+            },
+        _ -> {
+            mutable walk: FlowGraphState;
+            analyze(
+                cases_table,
+                block_rows,
+                first_block,
+                block_count,
+                entry_block,
+                declared_must_crash,
+                crash_mask,
+                @mutable walk,
+                offsets,
+                targets,
+                order,
+                stack,
+                marks,
+                cursors
+            )
+        }
+    }
+}
+
 data SmallFlowStatus [copy] {
     case Done(flow: |scalar|::ControlFlow);
     case Overflow;
@@ -107,8 +170,6 @@ machine classify_small_or_large(
 ) -> |scalar|::ControlFlow
     requires block_count > 0
         && block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-        && first_block < |scalar|::MAX_BLOCKS
-        && block_count <= |scalar|::MAX_BLOCKS - first_block
         && first_block < block_rows.length
         && block_count <= block_rows.length - first_block {
     match classify_small_range(cases_table, block_rows, first_block, block_count, entry_block, declared_must_crash, crash_mask) {
@@ -124,18 +185,14 @@ machine find_block_slot(
     target: u64,
     remaining: u64
 ) -> u64
-    requires first_block <= |scalar|::MAX_BLOCKS
-        && block_count <= |scalar|::MAX_BLOCKS - first_block
-        && first_block <= block_rows.length
-        && block_count <= block_rows.length - first_block
-        && remaining <= block_count
+    requires first_block <= block_rows.length && block_count <= block_rows.length - first_block && remaining <= block_count
     terminates by remaining {
     transition remaining == 0 || first_block >= block_rows.length || remaining > block_rows.length - first_block {
-        true -> |scalar|::MAX_BLOCKS,
+        true -> |scalar|::NO_BLOCK_SLOT,
         false -> {
             let slot: u64 = first_block + (remaining - 1);
             transition slot >= block_rows.length {
-                true -> |scalar|::MAX_BLOCKS,
+                true -> |scalar|::NO_BLOCK_SLOT,
                 false ->
                     match block_rows[slot].id == target {
                         true -> slot,
@@ -157,8 +214,6 @@ machine classify_small_range(
 ) -> SmallFlowStatus
     requires block_count > 0
         && block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-        && first_block < |scalar|::MAX_BLOCKS
-        && block_count <= |scalar|::MAX_BLOCKS - first_block
         && first_block < block_rows.length
         && block_count <= block_rows.length - first_block {
     mutable state: FlowGraphState;
@@ -198,8 +253,6 @@ machine analyze_small_into(
 ) -> SmallFlowStatus
     requires block_count > 0
         && block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-        && first_block < |scalar|::MAX_BLOCKS
-        && block_count <= |scalar|::MAX_BLOCKS - first_block
         && first_block < block_rows.length
         && block_count <= block_rows.length - first_block
         && offsets.length > block_count
@@ -210,8 +263,7 @@ machine analyze_small_into(
     walk.used = 0;
     offsets[0] = 0;
     transition {
-        root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || root < first_block || block_rows[root].param_count != 0 || block_rows[root].has_transfer_parameters ->
-            invalid,
+        root >= block_rows.length || root < first_block || block_rows[root].param_count != 0 || block_rows[root].has_transfer_parameters -> invalid,
         _ -> {
             let row_status: u8 = fill_rows(cases_table, block_rows, first_block, block_count, declared_must_crash, crash_mask, walk, offsets, targets, 0);
             transition {
@@ -258,8 +310,6 @@ machine analyze_small_into(
     ) -> u8
         requires index <= block_count
             && block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-            && first_block < |scalar|::MAX_BLOCKS
-            && block_count <= |scalar|::MAX_BLOCKS - first_block
             && first_block < block_rows.length
             && block_count <= block_rows.length - first_block
             && offsets.length > block_count
@@ -312,11 +362,7 @@ machine analyze_small_into(
         first: u64,
         remaining: u64
     ) -> u8
-        requires block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-            && first_block < |scalar|::MAX_BLOCKS
-            && block_count <= |scalar|::MAX_BLOCKS - first_block
-            && first_block < block_rows.length
-            && block_count <= block_rows.length - first_block
+        requires block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && first_block < block_rows.length && block_count <= block_rows.length - first_block
         terminates by remaining {
         transition {
             remaining == 0 -> 0u8,
@@ -339,15 +385,11 @@ machine analyze_small_into(
         targets: @mutable [u64],
         target: u64
     ) -> u8
-        requires block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-            && first_block < |scalar|::MAX_BLOCKS
-            && block_count <= |scalar|::MAX_BLOCKS - first_block
-            && first_block < block_rows.length
-            && block_count <= block_rows.length - first_block {
+        requires block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && first_block < block_rows.length && block_count <= block_rows.length - first_block {
         let index: u64 = find_block_slot(block_rows, first_block, block_count, target, block_count);
         let position: u64 = walk.used;
         transition {
-            index < first_block || index >= |scalar|::MAX_BLOCKS -> 1u8,
+            index < first_block || index >= block_rows.length -> 1u8,
             position >= targets.length -> 2u8,
             _ -> {
                 targets[position] = index - first_block;
@@ -372,6 +414,8 @@ machine classify_large_range(
     mutable targets: [u64; |scalar|::MAX_BLOCKS * 2];
     mutable order: [u64; |scalar|::MAX_BLOCKS];
     mutable stack: [u64; |scalar|::MAX_BLOCKS];
+    mutable marks: [u8; |scalar|::MAX_BLOCKS];
+    mutable cursors: [u64; |scalar|::MAX_BLOCKS];
     analyze(
         cases_table,
         block_rows,
@@ -384,7 +428,9 @@ machine classify_large_range(
         @mutable offsets[..],
         @mutable targets[..],
         @mutable order[..],
-        @mutable stack[..]
+        @mutable stack[..],
+        @mutable marks[..],
+        @mutable cursors[..]
     )
 }
 
@@ -400,13 +446,15 @@ machine analyze(
     offsets: @mutable [u64],
     targets: @mutable [u64],
     order: @mutable [u64],
-    stack: @mutable [u64]
+    stack: @mutable [u64],
+    marks: @mutable [u8],
+    cursors: @mutable [u64]
 ) -> |scalar|::ControlFlow {
     let root: u64 = |scalar|::block_index_span(block_rows, first_block, entry_block, block_count);
     let count: u64 = block_count;
     walk.used = 0;
     transition {
-        count == 0 || count > |scalar|::MAX_BLOCKS || count >= offsets.length || count > order.length || count > stack.length || root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || root < first_block || block_rows[root].param_count != 0 || block_rows[root].has_transfer_parameters ->
+        count == 0 || count >= offsets.length || count > order.length || count > stack.length || count > marks.length || count > cursors.length || root >= block_rows.length || root < first_block || block_rows[root].param_count != 0 || block_rows[root].has_transfer_parameters ->
             |scalar|::ControlFlow { valid: false, cyclic: false },
         declared_must_crash && crash_mask != |scalar|::CRASH_MASK_TRAP && crash_mask != |scalar|::CRASH_MASK_ABORT ->
             |scalar|::ControlFlow { valid: false, cyclic: false },
@@ -416,17 +464,15 @@ machine analyze(
                 true -> |scalar|::ControlFlow { valid: false, cyclic: false },
                 false -> {
                     walk.root = root - first_block;
-                    mutable marks: [u8; |scalar|::MAX_BLOCKS];
-                    mutable cursors: [u64; |scalar|::MAX_BLOCKS];
                     let postorder: |graph|::PostorderCycleResult = |graph|::csr_postorder_and_cycle_check(
                         @offsets[..],
                         @targets[..],
                         count,
                         walk.used,
                         walk.root,
-                        @mutable marks[..],
+                        marks,
                         stack,
-                        @mutable cursors[..],
+                        cursors,
                         order
                     );
                     |scalar|::ControlFlow {
@@ -450,12 +496,11 @@ machine analyze(
         targets: @mutable [u64],
         index: u64
     ) -> bool8
-        requires index <= |scalar|::MAX_BLOCKS
-        terminates by |scalar|::MAX_BLOCKS - index {
+        requires index <= block_count
+        terminates by block_count - index {
         transition {
             index == block_count -> true,
-            index >= |scalar|::MAX_BLOCKS || index + 1 >= offsets.length || first_block >= |scalar|::MAX_BLOCKS - index || first_block >= block_rows.length || index >= block_rows.length - first_block ->
-                false,
+            index + 1 >= offsets.length || first_block >= block_rows.length || index >= block_rows.length - first_block -> false,
             _ -> {
                 let row: |scalar|::ScalarBlock = block_rows[first_block + index];
                 let ok: bool8 = match row.exit {
@@ -515,7 +560,7 @@ machine analyze(
     ) -> bool8 {
         let index: u64 = |scalar|::block_index_span(block_rows, first_block, target, block_count);
         let position: u64 = walk.used;
-        transition index >= first_block && index < |scalar|::MAX_BLOCKS && position < targets.length {
+        transition index >= first_block && index < block_rows.length && position < targets.length {
             true -> {
                 targets[position] = index - first_block;
                 walk.used = position + 1;
@@ -537,7 +582,7 @@ public machine prepare_flow(
     let base: u64 = body.first_block;
     let count: u64 = body.block_count;
     transition {
-        count == 0 || count > |scalar|::MAX_BLOCKS || base >= |scalar|::MAX_BLOCKS || count > |scalar|::MAX_BLOCKS - base || base >= block_rows.length || count > block_rows.length - base -> {
+        count == 0 || base >= block_rows.length || count > block_rows.length - base -> {
             body.cyclic = false;
             false
         },
@@ -554,7 +599,7 @@ public machine prepare_flow(
             body.cyclic = flow.cyclic;
             match flow.valid {
                 true -> {
-                    block_rows[base].parent = |scalar|::MAX_BLOCKS;
+                    block_rows[base].parent = |scalar|::NO_BLOCK_SLOT;
                     true
                 },
                 false -> false
@@ -563,6 +608,283 @@ public machine prepare_flow(
         count <= 64u64 -> prepare_flow_tiny(table, block_rows, body, base, count),
         count <= |scalar|::MAX_BLOCKS_PER_MACHINE -> prepare_flow_small(table, block_rows, body, base, count),
         _ -> prepare_flow_large(table, block_rows, body)
+    }
+}
+
+public machine prepare_flow_with_scratch(
+    table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    body: @mutable |scalar|::ScalarBodyResult,
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    order: @mutable [u64],
+    stack: @mutable [u64],
+    marks: @mutable [u8],
+    cursors: @mutable [u64],
+    reached: @mutable [bool8],
+    parents: @mutable [u64]
+) -> bool8 {
+    let base: u64 = body.first_block;
+    let count: u64 = body.block_count;
+    transition {
+        count == 0 || base >= block_rows.length || count > block_rows.length - base -> {
+            body.cyclic = false;
+            false
+        },
+        count == 1 -> {
+            let flow: |scalar|::ControlFlow = classify_blocks_with_scratch(
+                @table.cases,
+                @block_rows[..],
+                base,
+                count,
+                body.entry_block,
+                body.declared_must_crash,
+                body.crash_mask,
+                offsets,
+                targets,
+                order,
+                stack,
+                marks,
+                cursors
+            );
+            body.cyclic = flow.cyclic;
+            match flow.valid {
+                true -> {
+                    block_rows[base].parent = |scalar|::NO_BLOCK_SLOT;
+                    true
+                },
+                false -> false
+            }
+        },
+        count <= 64u64 -> prepare_flow_tiny_or_scratch(table, block_rows, body, base, count, offsets, targets, order, stack, marks, cursors, reached, parents),
+        count <= |scalar|::MAX_BLOCKS_PER_MACHINE ->
+            prepare_flow_small_or_scratch(table, block_rows, body, base, count, offsets, targets, order, stack, marks, cursors, reached, parents),
+        _ -> prepare_flow_in_slices(table, block_rows, body, offsets, targets, order, stack, marks, cursors, reached, parents)
+    }
+}
+
+machine prepare_flow_tiny_or_scratch(
+    table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    body: @mutable |scalar|::ScalarBodyResult,
+    base: u64,
+    count: u64,
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    order: @mutable [u64],
+    stack: @mutable [u64],
+    marks: @mutable [u8],
+    cursors: @mutable [u64],
+    reached: @mutable [bool8],
+    parents: @mutable [u64]
+) -> bool8
+    requires count > 0 && count <= 64u64 && base < block_rows.length && count <= block_rows.length - base {
+    match body.declared_must_crash && body.crash_mask != |scalar|::CRASH_MASK_TRAP && body.crash_mask != |scalar|::CRASH_MASK_ABORT {
+        true -> {
+            body.cyclic = false;
+            false
+        },
+        false -> {
+            mutable walk: TinyBlockGraph;
+            mutable local_parents: [u64; 64];
+            match analyze_tiny_into(@table.cases, @block_rows[..], base, count, body.entry_block, body.declared_must_crash, body.crash_mask, @mutable walk) {
+                SmallFlowStatus::Overflow -> prepare_flow_in_slices(table, block_rows, body, offsets, targets, order, stack, marks, cursors, reached, parents),
+                SmallFlowStatus::Done { flow } -> {
+                    body.cyclic = flow.cyclic;
+                    transition flow.valid && walk.root < count {
+                        true -> {
+                            local_parents[walk.root] = |scalar|::NO_BLOCK_SLOT;
+                            let ok: bool8 = candidates_slices(
+                                walk.root,
+                                @walk.offsets[..],
+                                @walk.targets[..],
+                                @walk.order[..],
+                                @mutable walk.stack[..],
+                                @mutable walk.reached[..],
+                                @mutable local_parents[..count],
+                                base,
+                                count
+                            );
+                            write_parents(@mutable block_rows[base..base + count], @local_parents[..count], 0u64);
+                            ok
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare_flow_small_or_scratch(
+    table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    body: @mutable |scalar|::ScalarBodyResult,
+    base: u64,
+    count: u64,
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    order: @mutable [u64],
+    stack: @mutable [u64],
+    marks: @mutable [u8],
+    cursors: @mutable [u64],
+    reached: @mutable [bool8],
+    parents: @mutable [u64]
+) -> bool8
+    requires count > 0 && count <= |scalar|::MAX_BLOCKS_PER_MACHINE && base < block_rows.length && count <= block_rows.length - base {
+    match body.declared_must_crash && body.crash_mask != |scalar|::CRASH_MASK_TRAP && body.crash_mask != |scalar|::CRASH_MASK_ABORT {
+        true -> {
+            body.cyclic = false;
+            false
+        },
+        false -> {
+            mutable walk: FlowGraphState;
+            mutable local_offsets: [u64; |scalar|::MAX_BLOCKS_PER_MACHINE + 1];
+            mutable local_targets: [u64; |scalar|::MAX_BLOCKS_PER_MACHINE * 2];
+            mutable local_order: [u64; |scalar|::MAX_BLOCKS_PER_MACHINE];
+            mutable local_stack: [u64; |scalar|::MAX_BLOCKS_PER_MACHINE];
+            mutable local_reached: [bool8; |scalar|::MAX_BLOCKS_PER_MACHINE];
+            mutable local_parents: [u64; |scalar|::MAX_BLOCKS_PER_MACHINE];
+            match analyze_small_into(
+                    @table.cases,
+                    @block_rows[..],
+                    base,
+                    count,
+                    body.entry_block,
+                    body.declared_must_crash,
+                    body.crash_mask,
+                    @mutable walk,
+                    @mutable local_offsets[..],
+                    @mutable local_targets[..],
+                    @mutable local_order[..],
+                    @mutable local_stack[..]
+                ) {
+                SmallFlowStatus::Overflow -> prepare_flow_in_slices(table, block_rows, body, offsets, targets, order, stack, marks, cursors, reached, parents),
+                SmallFlowStatus::Done { flow } -> {
+                    body.cyclic = flow.cyclic;
+                    transition flow.valid && walk.root < count {
+                        true -> {
+                            local_parents[walk.root] = |scalar|::NO_BLOCK_SLOT;
+                            let ok: bool8 = candidates_slices(
+                                walk.root,
+                                @local_offsets[..],
+                                @local_targets[..],
+                                @local_order[..],
+                                @mutable local_stack[..],
+                                @mutable local_reached[..],
+                                @mutable local_parents[..count],
+                                base,
+                                count
+                            );
+                            write_parents(@mutable block_rows[base..base + count], @local_parents[..count], 0u64);
+                            ok
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine candidates_slices(
+    root: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    order: @[u64],
+    stack: @mutable [u64],
+    reached: @mutable [bool8],
+    parents: @mutable [u64],
+    base: u64,
+    remaining: u64
+) -> bool8
+    requires parents.length < offsets.length
+        && parents.length <= stack.length
+        && parents.length <= order.length
+        && parents.length <= reached.length
+        && remaining <= parents.length
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let slot: u64 = order[remaining - 1];
+            _ = |graph|::csr_reachable_avoiding(offsets, targets, parents.length, root, slot, reached, stack);
+            transition slot < parents.length {
+                true -> {
+                    assign_slices(parents, @reached[..], base, slot, 0);
+                    candidates_slices(root, offsets, targets, order, stack, reached, parents, base, remaining - 1)
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine assign_slices(
+        parents: @mutable [u64],
+        reached: @[bool8],
+        base: u64,
+        slot: u64,
+        index: u64
+    )
+        requires index <= parents.length && parents.length <= reached.length
+        terminates by parents.length - index {
+        transition index < parents.length {
+            true -> {
+                match index != slot && !reached[index] {
+                    true -> {
+                        parents[index] = base +| slot;
+                    },
+                    false -> {}
+                };
+                assign_slices(parents, reached, base, slot, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine prepare_flow_in_slices(
+    table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    body: @mutable |scalar|::ScalarBodyResult,
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    order: @mutable [u64],
+    stack: @mutable [u64],
+    marks: @mutable [u8],
+    cursors: @mutable [u64],
+    reached: @mutable [bool8],
+    parents: @mutable [u64]
+) -> bool8 {
+    mutable walk: FlowGraphState;
+    let result: |scalar|::ControlFlow = analyze(
+        @table.cases,
+        @block_rows[..],
+        body.first_block,
+        body.block_count,
+        body.entry_block,
+        body.declared_must_crash,
+        body.crash_mask,
+        @mutable walk,
+        offsets,
+        targets,
+        order,
+        stack,
+        marks,
+        cursors
+    );
+    body.cyclic = result.cyclic;
+    let base: u64 = body.first_block;
+    let count: u64 = body.block_count;
+    transition result.valid && walk.root < count && count < offsets.length && count <= order.length && count <= stack.length && count <= reached.length
+            && count <= parents.length && base < block_rows.length && count <= block_rows.length - base {
+        true -> {
+            parents[walk.root] = |scalar|::NO_BLOCK_SLOT;
+            let ok: bool8 = candidates_slices(walk.root, @offsets[..], @targets[..], @order[..], stack, reached, @mutable parents[..count], base, count);
+            write_parents(@mutable block_rows[base..base + count], @parents[..count], 0u64);
+            ok
+        },
+        false -> false
     }
 }
 
@@ -592,19 +914,13 @@ machine analyze_tiny_into(
     crash_mask: u8,
     walk: @mutable TinyBlockGraph
 ) -> SmallFlowStatus
-    requires block_count > 0
-        && block_count <= 64u64
-        && first_block < |scalar|::MAX_BLOCKS
-        && block_count <= |scalar|::MAX_BLOCKS - first_block
-        && first_block < block_rows.length
-        && block_count <= block_rows.length - first_block {
+    requires block_count > 0 && block_count <= 64u64 && first_block < block_rows.length && block_count <= block_rows.length - first_block {
     let invalid: SmallFlowStatus = SmallFlowStatus::Done { flow: |scalar|::ControlFlow { valid: false, cyclic: false } };
     let root: u64 = find_block_slot(block_rows, first_block, block_count, entry_block, block_count);
     walk.used = 0;
     walk.offsets[0] = 0;
     transition {
-        root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || root < first_block || block_rows[root].param_count != 0 || block_rows[root].has_transfer_parameters ->
-            invalid,
+        root >= block_rows.length || root < first_block || block_rows[root].param_count != 0 || block_rows[root].has_transfer_parameters -> invalid,
         _ -> {
             let row_status: u8 = fill_rows_tiny(cases_table, block_rows, first_block, block_count, declared_must_crash, crash_mask, walk, 0);
             transition {
@@ -646,12 +962,7 @@ machine analyze_tiny_into(
         walk: @mutable TinyBlockGraph,
         index: u64
     ) -> u8
-        requires index <= block_count
-            && block_count <= 64u64
-            && first_block < |scalar|::MAX_BLOCKS
-            && block_count <= |scalar|::MAX_BLOCKS - first_block
-            && first_block < block_rows.length
-            && block_count <= block_rows.length - first_block
+        requires index <= block_count && block_count <= 64u64 && first_block < block_rows.length && block_count <= block_rows.length - first_block
         terminates by block_count - index {
         transition {
             index == block_count -> 0u8,
@@ -700,11 +1011,7 @@ machine analyze_tiny_into(
         first: u64,
         remaining: u64
     ) -> u8
-        requires block_count <= 64u64
-            && first_block < |scalar|::MAX_BLOCKS
-            && block_count <= |scalar|::MAX_BLOCKS - first_block
-            && first_block < block_rows.length
-            && block_count <= block_rows.length - first_block
+        requires block_count <= 64u64 && first_block < block_rows.length && block_count <= block_rows.length - first_block
         terminates by remaining {
         transition {
             remaining == 0 -> 0u8,
@@ -726,15 +1033,11 @@ machine analyze_tiny_into(
         walk: @mutable TinyBlockGraph,
         target: u64
     ) -> u8
-        requires block_count <= 64u64
-            && first_block < |scalar|::MAX_BLOCKS
-            && block_count <= |scalar|::MAX_BLOCKS - first_block
-            && first_block < block_rows.length
-            && block_count <= block_rows.length - first_block {
+        requires block_count <= 64u64 && first_block < block_rows.length && block_count <= block_rows.length - first_block {
         let index: u64 = find_block_slot(block_rows, first_block, block_count, target, block_count);
         let position: u64 = walk.used;
         transition {
-            index < first_block || index >= |scalar|::MAX_BLOCKS -> 1u8,
+            index < first_block || index >= block_rows.length -> 1u8,
             position >= walk.targets.length -> 2u8,
             _ -> {
                 walk.targets[position] = index - first_block;
@@ -752,12 +1055,7 @@ machine prepare_flow_tiny(
     base: u64,
     count: u64
 ) -> bool8
-    requires count > 0
-        && count <= 64u64
-        && base < |scalar|::MAX_BLOCKS
-        && count <= |scalar|::MAX_BLOCKS - base
-        && base < block_rows.length
-        && count <= block_rows.length - base {
+    requires count > 0 && count <= 64u64 && base < block_rows.length && count <= block_rows.length - base {
     match body.declared_must_crash && body.crash_mask != |scalar|::CRASH_MASK_TRAP && body.crash_mask != |scalar|::CRASH_MASK_ABORT {
         true -> {
             body.cyclic = false;
@@ -772,8 +1070,18 @@ machine prepare_flow_tiny(
                     body.cyclic = flow.cyclic;
                     transition flow.valid && walk.root < count {
                         true -> {
-                            parents[walk.root] = |scalar|::MAX_BLOCKS;
-                            let ok: bool8 = candidates_tiny(@mutable walk, @mutable parents[..count], base, count);
+                            parents[walk.root] = |scalar|::NO_BLOCK_SLOT;
+                            let ok: bool8 = candidates_slices(
+                                walk.root,
+                                @walk.offsets[..],
+                                @walk.targets[..],
+                                @walk.order[..],
+                                @mutable walk.stack[..],
+                                @mutable walk.reached[..],
+                                @mutable parents[..count],
+                                base,
+                                count
+                            );
                             write_parents(@mutable block_rows[base..base + count], @parents[..count], 0u64);
                             ok
                         },
@@ -781,61 +1089,6 @@ machine prepare_flow_tiny(
                     }
                 }
             }
-        }
-    }
-
-    machine candidates_tiny(
-        walk: @mutable TinyBlockGraph,
-        parents: @mutable [u64],
-        base: u64,
-        remaining: u64
-    ) -> bool8
-        requires parents.length <= 64u64 && remaining <= parents.length && base < |scalar|::MAX_BLOCKS
-        terminates by remaining {
-        transition remaining == 0 {
-            true -> true,
-            false -> {
-                let slot: u64 = walk.order[remaining - 1];
-                _ = |graph|::csr_reachable_avoiding(
-                    @walk.offsets[..],
-                    @walk.targets[..],
-                    parents.length,
-                    walk.root,
-                    slot,
-                    @mutable walk.reached[..],
-                    @mutable walk.stack[..]
-                );
-                transition slot < parents.length && slot < |scalar|::MAX_BLOCKS {
-                    true -> {
-                        assign_tiny(parents, @walk.reached[..], base, slot, 0);
-                        candidates_tiny(walk, parents, base, remaining - 1)
-                    },
-                    false -> false
-                }
-            }
-        }
-    }
-
-    machine assign_tiny(
-        parents: @mutable [u64],
-        reached: @[bool8],
-        base: u64,
-        slot: u64,
-        index: u64
-    )
-        requires index <= parents.length && parents.length <= reached.length && base < |scalar|::MAX_BLOCKS && slot < |scalar|::MAX_BLOCKS
-        terminates by parents.length - index {
-        transition index < parents.length {
-            true -> {
-                match index != slot && !reached[index] {
-                    true -> {
-                        parents[index] = base + slot;
-                    },
-                    false -> {}
-                };
-                assign_tiny(parents, reached, base, slot, index + 1)
-            },
-            false -> {}
         }
     }
 }
@@ -847,12 +1100,7 @@ machine prepare_flow_small(
     base: u64,
     count: u64
 ) -> bool8
-    requires count > 0
-        && count <= |scalar|::MAX_BLOCKS_PER_MACHINE
-        && base < |scalar|::MAX_BLOCKS
-        && count <= |scalar|::MAX_BLOCKS - base
-        && base < block_rows.length
-        && count <= block_rows.length - base {
+    requires count > 0 && count <= |scalar|::MAX_BLOCKS_PER_MACHINE && base < block_rows.length && count <= block_rows.length - base {
     match body.declared_must_crash && body.crash_mask != |scalar|::CRASH_MASK_TRAP && body.crash_mask != |scalar|::CRASH_MASK_ABORT {
         true -> {
             body.cyclic = false;
@@ -885,8 +1133,8 @@ machine prepare_flow_small(
                     body.cyclic = flow.cyclic;
                     transition flow.valid && walk.root < count {
                         true -> {
-                            parents[walk.root] = |scalar|::MAX_BLOCKS;
-                            let ok: bool8 = candidates_small(
+                            parents[walk.root] = |scalar|::NO_BLOCK_SLOT;
+                            let ok: bool8 = candidates_slices(
                                 walk.root,
                                 @offsets[..],
                                 @targets[..],
@@ -906,64 +1154,6 @@ machine prepare_flow_small(
             }
         }
     }
-
-    machine candidates_small(
-        root: u64,
-        offsets: @[u64],
-        targets: @[u64],
-        order: @[u64],
-        stack: @mutable [u64],
-        reached: @mutable [bool8],
-        parents: @mutable [u64],
-        base: u64,
-        remaining: u64
-    ) -> bool8
-        requires parents.length <= |scalar|::MAX_BLOCKS_PER_MACHINE
-            && parents.length < offsets.length
-            && parents.length <= stack.length
-            && parents.length <= order.length
-            && parents.length <= reached.length
-            && remaining <= parents.length
-            && base < |scalar|::MAX_BLOCKS
-        terminates by remaining {
-        transition remaining == 0 {
-            true -> true,
-            false -> {
-                let slot: u64 = order[remaining - 1];
-                _ = |graph|::csr_reachable_avoiding(offsets, targets, parents.length, root, slot, reached, stack);
-                transition slot < parents.length && slot < |scalar|::MAX_BLOCKS {
-                    true -> {
-                        assign_small(parents, @reached[..], base, slot, 0);
-                        candidates_small(root, offsets, targets, order, stack, reached, parents, base, remaining - 1)
-                    },
-                    false -> false
-                }
-            }
-        }
-    }
-
-    machine assign_small(
-        parents: @mutable [u64],
-        reached: @[bool8],
-        base: u64,
-        slot: u64,
-        index: u64
-    )
-        requires index <= parents.length && parents.length <= reached.length && base < |scalar|::MAX_BLOCKS && slot < |scalar|::MAX_BLOCKS
-        terminates by parents.length - index {
-        transition index < parents.length {
-            true -> {
-                match index != slot && !reached[index] {
-                    true -> {
-                        parents[index] = base + slot;
-                    },
-                    false -> {}
-                };
-                assign_small(parents, reached, base, slot, index + 1)
-            },
-            false -> {}
-        }
-    }
 }
 
 machine prepare_flow_large(
@@ -971,108 +1161,27 @@ machine prepare_flow_large(
     block_rows: @mutable [|scalar|::ScalarBlock],
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
-    mutable walk: FlowGraphState;
     mutable offsets: [u64; |scalar|::MAX_BLOCKS + 1];
     mutable targets: [u64; |scalar|::MAX_BLOCKS * 2];
     mutable order: [u64; |scalar|::MAX_BLOCKS];
     mutable stack: [u64; |scalar|::MAX_BLOCKS];
+    mutable marks: [u8; |scalar|::MAX_BLOCKS];
+    mutable cursors: [u64; |scalar|::MAX_BLOCKS];
     mutable reached: [bool8; |scalar|::MAX_BLOCKS];
     mutable parents: [u64; |scalar|::MAX_BLOCKS];
-    let result: |scalar|::ControlFlow = analyze(
-        @table.cases,
-        @block_rows[..],
-        body.first_block,
-        body.block_count,
-        body.entry_block,
-        body.declared_must_crash,
-        body.crash_mask,
-        @mutable walk,
+    prepare_flow_in_slices(
+        table,
+        block_rows,
+        body,
         @mutable offsets[..],
         @mutable targets[..],
         @mutable order[..],
-        @mutable stack[..]
-    );
-    body.cyclic = result.cyclic;
-    let base: u64 = body.first_block;
-    let count: u64 = body.block_count;
-    transition result.valid && walk.root < count && count <= |scalar|::MAX_BLOCKS && base < |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - base
-            && base < block_rows.length && count <= block_rows.length - base {
-        true -> {
-            parents[walk.root] = |scalar|::MAX_BLOCKS;
-            let ok: bool8 = candidates(
-                walk.root,
-                @offsets[..],
-                @targets[..],
-                @order[..],
-                @mutable stack[..],
-                @mutable reached[..],
-                @mutable parents[..count],
-                base,
-                count
-            );
-            write_parents(@mutable block_rows[base..base + count], @parents[..count], 0u64);
-            ok
-        },
-        false -> false
-    }
-
-    machine candidates(
-        root: u64,
-        offsets: @[u64],
-        targets: @[u64],
-        order: @[u64],
-        stack: @mutable [u64],
-        reached: @mutable [bool8],
-        parents: @mutable [u64],
-        base: u64,
-        remaining: u64
-    ) -> bool8
-        requires parents.length <= |scalar|::MAX_BLOCKS
-            && parents.length < offsets.length
-            && parents.length <= stack.length
-            && parents.length <= order.length
-            && parents.length <= reached.length
-            && remaining <= parents.length
-            && base <= |scalar|::MAX_BLOCKS - parents.length
-        terminates by remaining {
-        transition remaining == 0 {
-            true -> true,
-            false -> {
-                let slot: u64 = order[remaining - 1];
-                _ = |graph|::csr_reachable_avoiding(offsets, targets, parents.length, root, slot, reached, stack);
-                transition slot < parents.length && slot < |scalar|::MAX_BLOCKS && base < |scalar|::MAX_BLOCKS {
-                    true -> {
-                        assign(parents, @reached[..], base, slot, 0);
-                        candidates(root, offsets, targets, order, stack, reached, parents, base, remaining - 1)
-                    },
-                    false -> false
-                }
-            }
-        }
-    }
-
-    machine assign(
-        parents: @mutable [u64],
-        reached: @[bool8],
-        base: u64,
-        slot: u64,
-        index: u64
+        @mutable stack[..],
+        @mutable marks[..],
+        @mutable cursors[..],
+        @mutable reached[..],
+        @mutable parents[..]
     )
-        requires index <= parents.length, parents.length <= reached.length, base < |scalar|::MAX_BLOCKS, slot < |scalar|::MAX_BLOCKS
-        terminates by parents.length - index {
-        transition index < parents.length {
-            true -> {
-                match index != slot && !reached[index] {
-                    true -> {
-                        parents[index] = base + slot;
-                    },
-                    false -> {}
-                };
-                assign(parents, reached, base, slot, index + 1)
-            },
-            false -> {}
-        }
-    }
 }
 
 public machine dominates(
@@ -1083,7 +1192,7 @@ public machine dominates(
 ) -> bool8
     terminates by remaining {
     transition {
-        remaining == 0 || slot >= |scalar|::MAX_BLOCKS || slot >= block_rows.length -> false,
+        remaining == 0 || slot >= block_rows.length -> false,
         slot == head -> true,
         _ -> dominates(block_rows, head, block_rows[slot].parent, remaining - 1)
     }

@@ -260,7 +260,7 @@ public machine ordered_homes(
 ) -> bool8
     terminates by remaining {
     transition {
-        remaining == 0 || slot >= |scalar|::MAX_BLOCKS || slot >= block_rows.length -> false,
+        remaining == 0 || slot >= block_rows.length -> false,
         block_rows[slot].id != expected -> false,
         _ -> {
             let row: |scalar|::ScalarBlock = block_rows[slot];
@@ -370,8 +370,7 @@ public machine read_blocks(
     body.block_count = count.value as u64;
     transition {
         !entry.ok || entry.value == 0 || !count.ok || body.block_count == 0 -> false,
-        table.count > |scalar|::MAX_BLOCKS || body.block_count > |scalar|::MAX_BLOCKS - table.count || table.count > block_rows.length || body.block_count > block_rows.length - table.count || body.block_count > transfers_out.length ->
-            false,
+        table.count > block_rows.length || body.block_count > block_rows.length - table.count || body.block_count > transfers_out.length -> false,
         _ ->
             walk(
                 qualifications,
@@ -418,7 +417,7 @@ public machine read_blocks(
     ) -> bool8 {
         let index: u64 = table.count;
         transition {
-            index >= |scalar|::MAX_BLOCKS || index >= block_rows.length -> false,
+            index >= block_rows.length -> false,
             _ -> {
                 let decoded: |blocks|::DecodeBlockHeader = |blocks|::decode_block_header(bytes, cursor_position.offset);
                 cursor_position.offset = decoded.offset;

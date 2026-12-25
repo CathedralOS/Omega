@@ -59,6 +59,39 @@ public machine resolve(
     }
 }
 
+// Unbounded scratch-backed entry point: uses caller-supplied site scratch when
+// `graph.count <= MAX_MASK_MACHINES`, or the zero-stack `resolve_unbounded`
+// fixed point for arbitrarily large graphs and call-site counts.
+public machine resolve_with_scratch(
+    graph: @|scope|::ScalarGraph,
+    summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    descriptors: @[|callables|::MachineDescriptorRow],
+    formals: @mutable [Formal],
+    site_rows: @mutable [|reach|::CallSiteDesc],
+    selected: @mutable [u64],
+    unresolved: @mutable [bool8]
+) -> bool8 {
+    transition {
+        graph.count != summary.count || graph.count > graph.rows.length || graph.count > machines.length || graph.count > formals.length -> false,
+        !has_inputs(graph, graph.count) -> true,
+        graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, summary, machines, params, ops, arguments, descriptors, formals),
+        _ -> {
+            let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
+            let total_sites: u64 = count_machine_call_sites(ops, 0u64, 0u64);
+            transition {
+                root >= graph.count -> false,
+                total_sites <= site_rows.length && total_sites <= selected.length && total_sites <= unresolved.length ->
+                    resolve_with_site_scratch(graph, machines, params, ops, arguments, descriptors, formals, root, site_rows, selected, unresolved),
+                _ -> resolve_unbounded(graph, summary, machines, params, ops, arguments, descriptors, formals)
+            }
+        }
+    }
+}
+
 const REACHABLE_BIT: u64 = 9223372036854775808u64;
 const CONTRACT_MASK: u64 = 9223372036854775807u64;
 

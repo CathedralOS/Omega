@@ -1267,7 +1267,7 @@ machine proved_sum_payload_len_place(
         let pred_slot: u64 = |crash_guards|::unique_predecessor(table, block_rows, body, target);
         transition {
             from_req != 0 -> from_req,
-            remaining == 0 || target == body.entry_block || pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length -> 0u64,
+            remaining == 0 || target == body.entry_block || pred_slot >= block_rows.length -> 0u64,
             _ -> {
                 let pred: |scalar|::ScalarBlock = block_rows[pred_slot];
                 let tgt_slot: u64 = |scalar|::block_index(block_rows, body, target, body.block_count);

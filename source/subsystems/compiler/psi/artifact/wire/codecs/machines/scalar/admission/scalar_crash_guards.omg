@@ -56,7 +56,7 @@ public machine branch_fact_span(
     let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
     let source: u64 = unique_predecessor_span(cases_table, block_rows, first_block, block_count, target);
     transition {
-        remaining == 0 || target == entry_block || source >= |scalar|::MAX_BLOCKS || source >= block_rows.length -> unknown,
+        remaining == 0 || target == entry_block || source >= block_rows.length -> unknown,
         _ -> {
             let row: |scalar|::ScalarBlock = block_rows[source];
             transition row.exit {
@@ -115,13 +115,12 @@ public machine predecessor_span(
 ) -> u64
     terminates by count {
     transition {
-        count == 0 -> |scalar|::MAX_BLOCKS,
-        first_block >= |scalar|::MAX_BLOCKS || count > |scalar|::MAX_BLOCKS - first_block || first_block >= block_rows.length || count > block_rows.length - first_block ->
-            |scalar|::MAX_BLOCKS,
+        count == 0 -> |scalar|::NO_BLOCK_SLOT,
+        first_block >= block_rows.length || count > block_rows.length - first_block -> |scalar|::NO_BLOCK_SLOT,
         _ -> {
-            let index: u64 = first_block + (count - 1);
+            let index: u64 = first_block +| (count - 1);
             transition index >= block_rows.length {
-                true -> |scalar|::MAX_BLOCKS,
+                true -> |scalar|::NO_BLOCK_SLOT,
                 false -> {
                     let row: |scalar|::ScalarBlock = block_rows[index];
                     let incoming: bool8 = match row.exit {
@@ -158,8 +157,8 @@ public machine unique_predecessor_span(
 ) -> u64 {
     let last: u64 = predecessor_span(cases_table, block_rows, first_block, target, block_count);
     transition {
-        last >= |scalar|::MAX_BLOCKS || predecessor_span(cases_table, block_rows, first_block, target, last -| first_block) != |scalar|::MAX_BLOCKS ->
-            |scalar|::MAX_BLOCKS,
+        last >= block_rows.length || predecessor_span(cases_table, block_rows, first_block, target, last -| first_block) != |scalar|::NO_BLOCK_SLOT ->
+            |scalar|::NO_BLOCK_SLOT,
         _ -> last
     }
 }
@@ -232,8 +231,7 @@ public machine impossible_crash_guard_span(
     let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
     let first: u64 = first_block;
     transition {
-        block_count == 0 || first >= |scalar|::MAX_BLOCKS || block_count > |scalar|::MAX_BLOCKS - first || first >= block_rows.length || block_count > block_rows.length - first ->
-            unknown,
+        block_count == 0 || first >= block_rows.length || block_count > block_rows.length - first -> unknown,
         block_rows[first].id != entry_block -> unknown,
         _ -> {
             let start: u64 = block_rows[first].first_op;
@@ -663,7 +661,7 @@ public machine proves_dispatch_arrival_with_records(
         let slot: u64 = |scalar|::block_index(block_rows, body, header, body.block_count);
         transition {
             slot >= table.count || slot >= block_rows.length -> false,
-            source >= |scalar|::MAX_BLOCKS || source >= block_rows.length ->
+            source >= block_rows.length ->
                 multi_predecessor_view_arrival(
                     bytes,
                     cursor_position,
@@ -1063,7 +1061,7 @@ public machine proves_dispatch_arrival_with_records(
         ) -> bool8
             terminates by remaining {
             let pred_slot: u64 = unique_predecessor(table, block_rows, body, target);
-            transition remaining == 0 || target == body.entry_block || pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length {
+            transition remaining == 0 || target == body.entry_block || pred_slot >= block_rows.length {
                 true -> false,
                 false -> {
                     let pred: |scalar|::ScalarBlock = block_rows[pred_slot];
@@ -1192,11 +1190,11 @@ public machine proves_dispatch_arrival_with_records(
                     let edge_res: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
                     let obl_res: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
                     let edge_id: u64 = edge_res.value;
-                    let pred_slot: u64 = |formations|::unique_edge_source(table, block_rows, body, edge_id, 0, |scalar|::MAX_BLOCKS);
+                    let pred_slot: u64 = |formations|::unique_edge_source(table, block_rows, body, edge_id, 0, |scalar|::NO_BLOCK_SLOT);
                     let before: u64 = earlier_arrivals(block_rows, body.first_block, body.block_count, edge_id, 0);
                     let expected: u64 = prior +| before +| 1;
                     let obl_ok: bool8 = obl_res.ok && obl_res.value != 0 && (body.cyclic || body.tail_count != 0 || obl_res.value >= expected);
-                    transition !edge_res.ok || edge_id == 0 || edge_id <= prev_edge || !obl_ok || pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length {
+                    transition !edge_res.ok || edge_id == 0 || edge_id <= prev_edge || !obl_ok || pred_slot >= block_rows.length {
                         true -> false,
                         false -> {
                             let pred: |scalar|::ScalarBlock = block_rows[pred_slot];
@@ -1482,7 +1480,7 @@ public machine proves_dispatch_arrival_with_records(
                 let pred_slot: u64 = unique_predecessor(table, block_rows, body, src_row.id);
                 let src_param_start: u64 = src_row.first_param;
                 let src_param_count: u64 = src_row.param_count;
-                transition pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length || src_param_start > block_params.length || src_param_count > block_params.length - src_param_start {
+                transition pred_slot >= block_rows.length || src_param_start > block_params.length || src_param_count > block_params.length - src_param_start {
                     true -> invalid,
                     false -> {
                         let pred_row: |scalar|::ScalarBlock = block_rows[pred_slot];
@@ -1535,7 +1533,7 @@ public machine proves_dispatch_arrival_with_records(
             true -> obligation.value == expected,
             false -> obligation.value != 0 && obligation.value >= expected
         };
-        id.ok && id.value != 0 && id.value == edge && |formations|::unique_edge_source(table, block_rows, body, edge, 0, |scalar|::MAX_BLOCKS) == source
+        id.ok && id.value != 0 && id.value == edge && |formations|::unique_edge_source(table, block_rows, body, edge, 0, |scalar|::NO_BLOCK_SLOT) == source
             && obligation.ok && obl_ok
     }
 
@@ -1696,8 +1694,7 @@ machine guard_from_transfers(
         terminates by remaining {
         transition {
             remaining == 0 -> found,
-            body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block || body.first_block >= block_rows.length || remaining > block_rows.length - body.first_block ->
-                false,
+            body.first_block >= block_rows.length || remaining > block_rows.length - body.first_block -> false,
             _ -> {
                 let slot: u64 = body.first_block +| (remaining - 1);
                 transition slot >= block_rows.length {
@@ -1751,7 +1748,7 @@ public machine valid_guards(
     arguments: @[u64],
     guards: |scalar|::CrashGuards
 ) -> bool8
-    requires block_slot < |scalar|::MAX_BLOCKS && block_slot < block_rows.length {
+    requires block_slot < block_rows.length {
     let row: |scalar|::ScalarBlock = block_rows[block_slot];
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
     (guards.count == 1 && guard_from_transfers(table, block_rows, block_params, body, arguments, row, guards.first)) || all(
@@ -1781,7 +1778,7 @@ public machine valid_guards(
         at: u64,
         remaining: u64
     ) -> bool8
-        requires block_slot < |scalar|::MAX_BLOCKS && block_slot < block_rows.length
+        requires block_slot < block_rows.length
         terminates by remaining {
         transition remaining == 0 {
             true -> true,

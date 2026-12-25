@@ -89,8 +89,6 @@ machine discover(
         && src_evidence_rows.length <= 4294967295u64
         && index <= src_functions.length
         && operation <= src_operations.length
-        && src_functions.length <= |ir|::MAX_ABSTRACT_FUNCTIONS
-        && src_operations.length <= |ir|::MAX_ABSTRACT_OPERATIONS
     terminates by src_functions.length - index + (src_operations.length - operation) {
     transition {
         index == source.function_count ->
@@ -1292,8 +1290,8 @@ public machine fold_into(
     out_evidence_rows: @mutable [|ir|::IntegerEvidence]
 ) -> u8 {
     mutable counts: FoldCounts;
-    transition in_functions.length > |ir|::MAX_ABSTRACT_FUNCTIONS || in_operations.length > |ir|::MAX_ABSTRACT_OPERATIONS || in_blocks.length > 4294967295u64
-            || in_arguments.length > 4294967295u64 || in_bindings.length > 4294967295u64 || in_evidence_indices.length > 4294967295u64 || in_evidence_rows.length > 4294967295u64 {
+    transition in_functions.length > 4294967295u64 || in_operations.length > 4294967295u64 || in_blocks.length > 4294967295u64 || in_arguments.length > 4294967295u64
+            || in_bindings.length > 4294967295u64 || in_evidence_indices.length > 4294967295u64 || in_evidence_rows.length > 4294967295u64 {
         true -> FOLD_INVALID,
         false -> {
             let disc_status: u8 = discover(

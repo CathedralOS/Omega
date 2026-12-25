@@ -367,7 +367,7 @@ public machine call_at_with_pools(
     mutable none: [|prelude|::Coercion; 0];
     let block: u64 = |scalar|::operation_block(block_rows, caller, op_index, caller.block_count);
     transition {
-        !caller.ok || !callee.ok || block >= |scalar|::MAX_BLOCKS || block >= block_rows.length -> false,
+        !caller.ok || !callee.ok || block >= block_rows.length -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
         recursive && !forwards_result(block_rows[block], @table.record_results, rr_rows, ops, ops[op_index], op_index) -> false,

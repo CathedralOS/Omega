@@ -86,7 +86,7 @@ machine array_use(
     needs_storage: bool8
 ) -> bool8 {
     transition {
-        slot >= |scalar|::MAX_BLOCKS || slot >= block_rows.length || place == 0 || place > definitions.blocks.length || place > body.layout.array_elements.length || place > definitions.storage.length ->
+        slot >= block_rows.length || place == 0 || place > definitions.blocks.length || place > body.layout.array_elements.length || place > definitions.storage.length ->
             false,
         body.layout.array_elements[place - 1].tag == 0 -> false,
         place <= (body.layout.parameters.span.count as u64) -> true,
@@ -288,7 +288,7 @@ public machine check_array_reads(
                 false -> 0
             };
             let ok: bool8 = match {
-                slot >= |scalar|::MAX_BLOCKS || (slot >= block_rows.length && (read || construct || takes_address || rows || field_store)) -> false,
+                slot >= block_rows.length && (read || construct || takes_address || rows || field_store) -> false,
                 field_store -> {
                     match slot < block_rows.length && block_rows[slot].id != body.entry_block && place >(body.layout.parameters.span.count as u64)
                             && place <= definitions.storage.length {
@@ -320,10 +320,7 @@ public machine check_array_reads(
                 !read -> true,
                 view_copy || view_replace -> {
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.value);
-                    let block_first: u64 = match slot < block_rows.length {
-                        true -> block_rows[slot].first_op,
-                        false -> 0
-                    };
+                    let block_first: u64 = block_rows[slot].first_op;
                     let view_place: u64 = match view_replace {
                         true -> place,
                         false -> operation.right

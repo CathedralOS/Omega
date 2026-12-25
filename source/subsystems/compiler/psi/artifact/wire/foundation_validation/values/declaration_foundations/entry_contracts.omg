@@ -244,6 +244,43 @@ public machine selected_contract(
     }
 }
 
+public machine selected_contract_with_seen(
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    calling_abi_signatures: @[|calls|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|calls|::CallingPolicyRequestRow],
+    machines: @[|catalog|::MachineEntryRow],
+    names: @[|prefix|::IdentitySlot],
+    target: @[u8],
+    require_policy: bool8,
+    seen: @mutable [bool8]
+) -> |providers|::ProgramEntryContractRow {
+    let count: u64 = counts.program_entry_contract_count;
+    let slot: u64 = select(semantic, @tables.program_entry_contracts[..], count, target);
+    transition slot < count && slot < tables.program_entry_contracts.length {
+        false -> |providers|::ProgramEntryContractRow { .. },
+        true -> {
+            let row: |providers|::ProgramEntryContractRow = tables.program_entry_contracts[slot];
+            match !require_policy || |policy|::admitted_with_seen(
+                    semantic,
+                    counts,
+                    tables,
+                    calling_abi_signatures,
+                    calling_policy_requests,
+                    machines,
+                    names,
+                    row.schema_declaration,
+                    row.schema_application,
+                    seen
+                ) {
+                true -> row,
+                false -> |providers|::ProgramEntryContractRow { .. }
+            }
+        }
+    }
+}
+
 machine select(
     semantic: @[u8],
     entries: @[|providers|::ProgramEntryContractRow],

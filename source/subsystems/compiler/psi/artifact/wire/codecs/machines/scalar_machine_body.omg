@@ -711,6 +711,7 @@ public data ScalarBlock [copy] {
     exit: ScalarExit;
 }
 
+public const NO_BLOCK_SLOT: u64 = 18446744073709551615u64;
 public const MAX_BLOCKS: u64 = |names|::PROGRAM_ROWS;
 public const MAX_BLOCKS_PER_MACHINE: u64 = 512;
 public const MAX_BLOCK_PARAMS: u64 = 1024;
@@ -1166,12 +1167,11 @@ public machine block_index_span(
 ) -> u64
     terminates by remaining {
     transition {
-        first_block >= MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - first_block || first_block >= block_rows.length || remaining > block_rows.length - first_block ->
-            MAX_BLOCKS,
+        remaining == 0 || first_block >= block_rows.length || remaining > block_rows.length - first_block -> NO_BLOCK_SLOT,
         _ -> {
-            let slot: u64 = first_block + (remaining - 1);
+            let slot: u64 = first_block +| (remaining - 1);
             transition {
-                slot >= block_rows.length -> MAX_BLOCKS,
+                slot >= block_rows.length -> NO_BLOCK_SLOT,
                 block_rows[slot].id == id -> slot,
                 _ -> block_index_span(block_rows, first_block, id, remaining - 1)
             }
@@ -1233,12 +1233,11 @@ public machine operation_block(
 ) -> u64
     terminates by remaining {
     transition {
-        body.first_block >= MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - body.first_block || body.first_block >= block_rows.length || remaining > block_rows.length - body.first_block ->
-            MAX_BLOCKS,
+        remaining == 0 || body.first_block >= block_rows.length || remaining > block_rows.length - body.first_block -> NO_BLOCK_SLOT,
         _ -> {
-            let index: u64 = body.first_block + (remaining - 1);
+            let index: u64 = body.first_block +| (remaining - 1);
             transition index >= block_rows.length {
-                true -> MAX_BLOCKS,
+                true -> NO_BLOCK_SLOT,
                 false -> {
                     let row: ScalarBlock = block_rows[index];
                     transition at >= row.first_op && at - row.first_op < row.op_count {
@@ -2619,6 +2618,187 @@ machine read_body_blocks_large(
     );
 }
 
+// Caller-supplied scratch variant eliminating per-machine stack caps for
+// tail edges/callees, runtime call sites, block transfers, and flow graphs.
+public machine read_with_records_and_exits_reusing_with_scratch(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    identities: @[|names|::IdentitySlot],
+    start: u64,
+    machine_id: u64,
+    decl_start: u64,
+    decl_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    sites: @[CallSite],
+    exit_edges: @[u64],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    table: @mutable ScalarBlocks,
+    block_rows: @mutable [ScalarBlock],
+    block_params: @mutable [ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|callbacks|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    heads: @mutable [u64],
+    native_admission: bool8,
+    records: @[|record_types|::StructuralRow],
+    contract: ContractSpans,
+    bindings: @mutable |policies|::Bindings,
+    arrays: @mutable |array_reads|::StorageDefinitions,
+    locals: @mutable |local_records|::Locals,
+    definitions: @mutable |value_checks|::BlockDefinitions,
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
+    runtime_ids: @mutable [u64],
+    block_transfers: @mutable [|inputs|::BlockInputs],
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64],
+    body: @mutable ScalarBodyResult
+) {
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    body.semantic_declaration = 0;
+    body.contract = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
+    ];
+    body.has_services = false;
+    body.origins = |inputs|::Origins { .. };
+    body.record_result = |inputs|::RecordResult { .. };
+    |field_layout|::reset_field_layout_prefix(@mutable body.layout);
+    body.ok = false;
+    body.tail_count = 0;
+    body.crash_exit_count = 0;
+    body.call_obligation_count = 0;
+    body.reference_obligation_count = 0;
+    body.has_direct_call = false;
+    body.has_indirect_call = false;
+    body.has_opaque_local_write = false;
+    body.has_guarded_call = false;
+    body.has_trapping_integer = false;
+    body.has_safety_obligations = false;
+    body.has_data_obligations = false;
+    body.has_runtime_arrival = false;
+    body.has_empty_write_frame = false;
+    body.frame = |frames|::Frame { .. };
+    body.cyclic = false;
+    body.has_ranked_scc = false;
+    body.has_blocking_tail = false;
+    body.termination_guaranteed = false;
+    body.declared_must_crash = false;
+    body.crash_mask = 0u8;
+    body.routes = |crash_routes|::RoutePredicates { .. };
+    body.next_offset = start;
+    body.parameter_count = 0;
+    body.operation_count = 0;
+    body.argument_end = argument_start;
+    body.entry_block = 0;
+    body.first_block = 0;
+    body.block_count = 0;
+    body.site_count = 0;
+    body.result = ScalarValue { id: 0, scalar_type: unknown_type() };
+    body.requirements.count = 0;
+    body.first_call_obligation = 0;
+    body.last_call_obligation = 0;
+    body.result_bound.exit_conditions.count = 0;
+    body.result_bound.fields = |returns|::Span { .. };
+    body.result_bound.choices = |choices|::Span { .. };
+    body.result_bound.expression = |conditions|::Term::Invalid;
+    body.result_bound.present = false;
+    body.result_bound.count = 0;
+    body.result_bound.range = |ranges|::ScalarInterval { .. };
+    body.result_bound.clause_start = 0;
+    body.result_bound.clause_end = 0;
+    body.result_bound.clause_result_wire_id = 0;
+    body.result_bound.clause_param_wire_id = 0;
+    body.result_bound.forwarded_callee = 0;
+    body.result_bound.direct_proved = false;
+    let prior_local_count: u64 = locals.count;
+    |local_records|::reset_locals_prefix(locals);
+    bindings.total = 0;
+    |array_reads|::reset_storage_definitions_prefix(arrays, prior_local_count);
+    let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
+    mutable tail_count: u64 = 0u64;
+    mutable tail_owner_edge: u64 = 0u64;
+    mutable runtime_count: u64 = 0u64;
+    transition {
+        decl_start >= decl_end || decl_end > start || machine_id == 0 || argument_start > arguments.length || id.value != machine_id -> {},
+        !|signatures|::record_parameters(bytes, contract.structural_parameters, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
+        !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) || !|row_fields|::byte_is(bytes, @mutable cursor_position, 0) -> {},
+        !read_ranked_scc(bytes, @mutable cursor_position, @mutable body.has_ranked_scc) -> {},
+        !|signatures|::record_declarations(bytes, @mutable cursor_position, records, locals, @mutable table.records, record_rows, @mutable body.layout.parameters) -> {},
+        !|row_fields|::empty_lists(bytes, @mutable cursor_position, 1) -> {},
+        !native_admission && locals.count != 0 -> {},
+        !|field_layout|::field_layout(locals, @mutable body.layout) -> {},
+        !|field_layout|::field_memberships(qualifications, locals, @mutable body.layout, locals.member_count) -> {},
+        !|formations|::read_formations_with_exits_slices(bytes, @mutable cursor_position, sites, exit_edges, machine_id, tail_edges, tail_callees, @mutable tail_count, @mutable tail_owner_edge, @mutable body.has_blocking_tail, runtime_ids, @mutable runtime_count, native_admission) -> {},
+        !|row_fields|::empty_lists(bytes, @mutable cursor_position, 3) -> {},
+        !|contracts|::entry_requirements(bytes, contract.requirements, locals, body) -> {},
+        _ ->
+            read_body_blocks_core_with_flow(
+                bytes,
+                qualifications,
+                identities,
+                @mutable cursor_position,
+                machine_id,
+                decl_start,
+                decl_end,
+                parameter_types,
+                parameters,
+                operations,
+                sites,
+                exit_edges,
+                arguments,
+                table,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                domain_rows,
+                selection_rows,
+                route_rows,
+                heads,
+                native_admission,
+                records,
+                contract,
+                bindings,
+                arrays,
+                locals,
+                definitions,
+                @tail_edges[..],
+                @tail_callees[..],
+                tail_count,
+                tail_owner_edge,
+                @runtime_ids[..],
+                runtime_count,
+                block_transfers,
+                flow_offsets,
+                flow_targets,
+                flow_order,
+                flow_stack,
+                flow_marks,
+                flow_cursors,
+                flow_reached,
+                flow_parents,
+                true,
+                body
+            )
+    }
+}
+
 machine read_body_blocks_core(
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
@@ -2660,6 +2840,149 @@ machine read_body_blocks_core(
     block_transfers: @mutable [|inputs|::BlockInputs],
     body: @mutable ScalarBodyResult
 ) {
+    mutable e_off: [u64; 0];
+    mutable e_tgt: [u64; 0];
+    mutable e_ord: [u64; 0];
+    mutable e_stk: [u64; 0];
+    mutable e_cur: [u64; 0];
+    mutable e_par: [u64; 0];
+    mutable e_mrk: [u8; 0];
+    mutable e_rch: [bool8; 0];
+    read_body_blocks_core_with_flow(
+        bytes,
+        qualifications,
+        identities,
+        cursor_position,
+        machine_id,
+        decl_start,
+        decl_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        exit_edges,
+        arguments,
+        table,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        selection_rows,
+        route_rows,
+        heads,
+        native_admission,
+        records,
+        contract,
+        bindings,
+        arrays,
+        locals,
+        definitions,
+        tail_edges,
+        tail_callees,
+        tail_count,
+        tail_owner_edge,
+        runtime_ids,
+        runtime_count,
+        block_transfers,
+        @mutable e_off[..],
+        @mutable e_tgt[..],
+        @mutable e_ord[..],
+        @mutable e_stk[..],
+        @mutable e_mrk[..],
+        @mutable e_cur[..],
+        @mutable e_rch[..],
+        @mutable e_par[..],
+        false,
+        body
+    );
+}
+
+machine prepare_flow_dispatch(
+    table: @mutable ScalarBlocks,
+    block_rows: @mutable [ScalarBlock],
+    body: @mutable ScalarBodyResult,
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64],
+    use_flow_scratch: bool8
+) -> bool8 {
+    match use_flow_scratch {
+        true ->
+            |flow_analysis|::prepare_flow_with_scratch(
+                table,
+                block_rows,
+                body,
+                flow_offsets,
+                flow_targets,
+                flow_order,
+                flow_stack,
+                flow_marks,
+                flow_cursors,
+                flow_reached,
+                flow_parents
+            ),
+        false -> |flow_analysis|::prepare_flow(table, block_rows, body)
+    }
+}
+
+machine read_body_blocks_core_with_flow(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    identities: @[|names|::IdentitySlot],
+    cursor_position: @mutable |cursor|::Cursor,
+    machine_id: u64,
+    decl_start: u64,
+    decl_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    sites: @[CallSite],
+    exit_edges: @[u64],
+    arguments: @mutable [u64],
+    table: @mutable ScalarBlocks,
+    block_rows: @mutable [ScalarBlock],
+    block_params: @mutable [ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|callbacks|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    heads: @mutable [u64],
+    native_admission: bool8,
+    records: @[|record_types|::StructuralRow],
+    contract: ContractSpans,
+    bindings: @mutable |policies|::Bindings,
+    arrays: @mutable |array_reads|::StorageDefinitions,
+    locals: @mutable |local_records|::Locals,
+    definitions: @mutable |value_checks|::BlockDefinitions,
+    tail_edges: @[u64],
+    tail_callees: @[u64],
+    tail_count: u64,
+    tail_owner_edge: u64,
+    runtime_ids: @[u64],
+    runtime_count: u64,
+    block_transfers: @mutable [|inputs|::BlockInputs],
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64],
+    use_flow_scratch: bool8,
+    body: @mutable ScalarBodyResult
+) {
     transition {
         !|block_rows|::read_blocks(qualifications, locals, bytes, cursor_position, operations, sites, arguments, table, block_rows, block_params, block_literals, record_rows, rt_rows, rr_rows, domain_rows, route_rows, block_transfers, body) -> {},
         !|formations|::matches_external_exit_edges(@block_rows[..], body, exit_edges, 0) -> {},
@@ -2668,7 +2991,7 @@ machine read_body_blocks_core(
         locals.ordered && !|block_rows|::ordered_homes(@block_rows[..], body.first_block, body.entry_block, body.block_count) -> {},
         !|signatures|::signature(native_admission, operations, qualifications, contract, bytes, identities, cursor_position, decl_start, decl_end, parameter_types, parameters, @table.records, @record_rows[..], @mutable table.selections, selection_rows, locals, records, body) -> {},
         !native_admission && (body.has_guarded_call || !|crash_routes|::unconditional(body.routes)) -> {},
-        !|flow_analysis|::prepare_flow(table, block_rows, body) -> {},
+        !prepare_flow_dispatch(table, block_rows, body, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, use_flow_scratch) -> {},
         (locals.count != 0 && body.cyclic && !|local_records|::cyclic_safe_locals(locals)) -> {},
         body.operation_count > operations.length || body.parameter_count > parameters.length -> {},
         runtime_count > runtime_ids.length || !|formations|::matches_runtime_sites(@operations[..body.operation_count], @runtime_ids[..runtime_count], 0, 0, native_admission) -> {},
