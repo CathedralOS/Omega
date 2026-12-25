@@ -58,7 +58,7 @@ machine stage_request(
     transition {
         !|idx|::supported_request(site) -> refused,
         boundary.status != |codec|::CODEC_OK || count > tables.boundary_machines.length || remaining == 0 -> refused,
-        !|requests|::selected(calls, key) -> refused,
+        !|requests|::selected_fast(calls, key, vm.calls_strictly_ordered) -> refused,
         site.place != 0 && |st|::frame_get_place(vm, site.place).found -> refused,
         site.scalar.identity != 0 && |st|::frame_get_scalar(vm, site.scalar.identity).found -> refused,
         _ -> {
@@ -98,6 +98,7 @@ machine stage_request(
                                                 false -> refused,
                                                 true -> {
                                                     frames_mut[fidx].op_offset = after;
+                                                    frames_mut[fidx].op_index = frames_mut[fidx].op_index +% 1u64;
                                                     frames_mut[fidx].ops_remaining = remaining - 1;
                                                     $pending = |requests|::Pending {
                                                         available: true,

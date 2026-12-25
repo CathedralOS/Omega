@@ -267,9 +267,9 @@ machine dispatch_one_path(
     let a2: i64 = scalar_i64(vm, 2u64);
     let a3: i64 = scalar_i64(vm, 3u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
-    transition path_len <= path_ro.length {
+    transition path_len <= path_ro.length && vm.private_fs in |st|::PrivateFsSlot::Active {
         false -> 0i64 - |pfs|::EINVAL,
-        true -> dispatch_one_path_slot(@mutable vm.private_fs, host_kind, scalar_count, first_arg, second_arg, a2, a3, @path_ro[0u64..path_len])
+        true -> dispatch_one_path_slot(@mutable vm.private_fs.filesystem, host_kind, scalar_count, first_arg, second_arg, a2, a3, @path_ro[0u64..path_len])
     }
 }
 
@@ -345,10 +345,18 @@ machine run_path_into_out_buf(
     let second_arg: i64 = scalar_i64(vm, 1u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
     let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-    transition path_len <= path_ro.length && capacity <= out_mut.length {
+    transition path_len <= path_ro.length && capacity <= out_mut.length && vm.private_fs in |st|::PrivateFsSlot::Active {
         false -> 0i64 - |pfs|::EINVAL,
         true ->
-            run_path_into_out_slot(@vm.private_fs, host_kind, scalar_count, first_arg, second_arg, @path_ro[0u64..path_len], @mutable out_mut[0u64..capacity])
+            run_path_into_out_slot(
+                @vm.private_fs.filesystem,
+                host_kind,
+                scalar_count,
+                first_arg,
+                second_arg,
+                @path_ro[0u64..path_len],
+                @mutable out_mut[0u64..capacity]
+            )
     }
 }
 
@@ -438,11 +446,11 @@ machine run_two_path_op(
     let a2: i64 = scalar_i64(vm, 2u64);
     let first_ro: @[u8] = |dyn|::as_slice::<u8>(first_buf);
     let second_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-    transition first_len <= first_ro.length && second_len <= second_ro.length {
+    transition first_len <= first_ro.length && second_len <= second_ro.length && vm.private_fs in |st|::PrivateFsSlot::Active {
         false -> 0i64 - |pfs|::EINVAL,
         true ->
             run_two_path_slot(
-                @mutable vm.private_fs,
+                @mutable vm.private_fs.filesystem,
                 host_kind,
                 scalar_count,
                 first_arg,
@@ -493,11 +501,11 @@ machine exec_fd_read_op(
             let fd: i32 = scalar_i32(vm, 0u64);
             let arg1: i64 = scalar_i64(vm, 1u64);
             let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-            transition capacity <= out_mut.length {
+            transition capacity <= out_mut.length && vm.private_fs in |st|::PrivateFsSlot::Active {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
                 true -> {
                     let destination: @mutable [u8] = @mutable out_mut[0u64..capacity];
-                    let result: i64 = dispatch_fd_read(@mutable vm.private_fs, host_kind, scalar_count, fd, arg1, destination);
+                    let result: i64 = dispatch_fd_read(@mutable vm.private_fs.filesystem, host_kind, scalar_count, fd, arg1, destination);
                     finish_buffer_write(vm, out_place, out_id, has_sres, sres_id, sres_ty, result)
                 }
             }
@@ -552,11 +560,11 @@ machine exec_fd_write_op(
             let arg1: i64 = scalar_i64(vm, 1u64);
             let data_len: u64 = vm.out_len;
             let data_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-            transition data_len <= data_ro.length {
+            transition data_len <= data_ro.length && vm.private_fs in |st|::PrivateFsSlot::Active {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 116u8 }),
                 true -> {
                     let data: @[u8] = @data_ro[0u64..data_len];
-                    let result: i64 = dispatch_fd_write(@mutable vm.private_fs, host_kind, scalar_count, fd, arg1, data);
+                    let result: i64 = dispatch_fd_write(@mutable vm.private_fs.filesystem, host_kind, scalar_count, fd, arg1, data);
                     store_fs_result(vm, has_sres, sres_id, sres_ty, result)
                 }
             }
@@ -589,13 +597,13 @@ machine exec_scalar_only_op(
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    transition scalar_count >= 1u64 {
+    transition scalar_count >= 1u64 && vm.private_fs in |st|::PrivateFsSlot::Active {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 }),
         true -> {
             let fd: i32 = scalar_i32(vm, 0u64);
             let arg1: i64 = scalar_i64(vm, 1u64);
             let arg2: i64 = scalar_i64(vm, 2u64);
-            let result: i64 = dispatch_scalar_only(@mutable vm.private_fs, host_kind, scalar_count, fd, arg1, arg2);
+            let result: i64 = dispatch_scalar_only(@mutable vm.private_fs.filesystem, host_kind, scalar_count, fd, arg1, arg2);
             store_fs_result(vm, has_sres, sres_id, sres_ty, result)
         }
     }

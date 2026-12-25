@@ -42,6 +42,22 @@ machine exec_record_fields_loop(
     case_id: u64,
     common_fields: u64,
     remaining: u64
+) -> bool8 {
+    let cell_start: u64 = vm.cell_count;
+    exec_record_fields_step(reader, semantic, stypes, vm, root_id, owner_type, case_id, common_fields, cell_start, remaining)
+}
+
+machine exec_record_fields_step(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    root_id: u64,
+    owner_type: u64,
+    case_id: u64,
+    common_fields: u64,
+    cell_start: u64,
+    remaining: u64
 ) -> bool8
     terminates by remaining {
     transition remaining == 0u64 {
@@ -55,20 +71,23 @@ machine exec_record_fields_loop(
             match ftag.status != |codec|::CODEC_OK {
                 true -> false,
                 false -> {
-                    // Mixed constructors list common fields before the selected
-                    // payload. Scalar case arguments are read from the parent.
                     let payload: bool8 = case_id != 0 && common_fields == 0;
                     let ident: u64 = match payload {
                         true -> resolve_case_field_identity(vm, owner_type, case_id, fid.value),
                         false -> resolve_case_field_identity(vm, owner_type, 0, fid.value)
                     };
-                    let base: |st|::PathKey = match payload && ftag.value == 2u8 {
-                        true -> |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_CASE, case_id),
-                        false -> |st|::empty_path()
-                    };
-                    let fpath: |st|::PathKey = match ftag.value == 1 {
-                        true -> |idx|::scalar_field_path(base, payload, ident),
-                        false -> |st|::path_append(base, |st|::SEG_KIND_FIELD, ident)
+                    let fpath: |st|::PathKey = match payload {
+                        false -> |st|::single_seg_path(|st|::SEG_KIND_FIELD, ident),
+                        true -> {
+                            let base: |st|::PathKey = match ftag.value == 2u8 {
+                                true -> |st|::single_seg_path(|st|::SEG_KIND_CASE, case_id),
+                                false -> |st|::empty_path()
+                            };
+                            match ftag.value == 1 {
+                                true -> |idx|::scalar_field_path(base, true, ident),
+                                false -> |st|::path_append(base, |st|::SEG_KIND_FIELD, ident)
+                            }
+                        }
                     };
                     let next_common: u64 = common_fields -| 1;
                     let field_tag: u8 = match ident == 4294967296u64 {
@@ -86,10 +105,22 @@ machine exec_record_fields_loop(
                                 true -> false,
                                 false -> {
                                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-                                    match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
+                                    let wrote: bool8 = got.found && |st|::cell_set_fresh_root(vm, root_id, fpath, got.val, cell_start);
+                                    match wrote {
+                                        false -> false,
                                         true ->
-                                            exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
-                                        false -> false
+                                            exec_record_fields_step(
+                                                reader,
+                                                semantic,
+                                                stypes,
+                                                vm,
+                                                root_id,
+                                                owner_type,
+                                                case_id,
+                                                next_common,
+                                                cell_start,
+                                                remaining - 1u64
+                                            )
                                     }
                                 }
                             }
@@ -106,23 +137,46 @@ machine exec_record_fields_loop(
                                     };
                                     match stored {
                                         true ->
-                                            exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
+                                            exec_record_fields_step(
+                                                reader,
+                                                semantic,
+                                                stypes,
+                                                vm,
+                                                root_id,
+                                                owner_type,
+                                                case_id,
+                                                next_common,
+                                                cell_start,
+                                                remaining - 1u64
+                                            ),
                                         false -> false
                                     }
                                 }
                             }
                         },
-                        3u8 -> exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
+                        3u8 -> exec_record_fields_step(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, cell_start, remaining - 1u64),
                         4u8 -> {
                             let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                             match vid.status != |codec|::CODEC_OK {
                                 true -> false,
                                 false -> {
                                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-                                    match got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
+                                    let wrote: bool8 = got.found && |st|::cell_set_fresh_root(vm, root_id, fpath, got.val, cell_start);
+                                    match wrote {
+                                        false -> false,
                                         true ->
-                                            exec_record_fields_loop(reader, semantic, stypes, vm, root_id, owner_type, case_id, next_common, remaining - 1u64),
-                                        false -> false
+                                            exec_record_fields_step(
+                                                reader,
+                                                semantic,
+                                                stypes,
+                                                vm,
+                                                root_id,
+                                                owner_type,
+                                                case_id,
+                                                next_common,
+                                                cell_start,
+                                                remaining - 1u64
+                                            )
                                     }
                                 }
                             }
@@ -143,29 +197,43 @@ machine exec_scalar_case_fields_loop(
     owner_type: u64,
     case_id: u64,
     remaining: u64
-) -> bool8
-    terminates by remaining {
-    transition remaining == 0u64 {
-        true -> true,
-        false -> {
-            let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let vid: |wire|::ReadU64Result = match fid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, semantic),
-                false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
-            };
-            let os: u8 = match vid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_optional_id(reader, semantic).status,
-                false -> vid.status
-            };
-            match os != |codec|::CODEC_OK {
-                true -> false,
-                false -> {
-                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-                    let ident: u64 = resolve_case_field_identity(vm, owner_type, case_id, fid.value);
-                    let fpath: |st|::PathKey = |idx|::scalar_field_path(|st|::empty_path(), true, ident);
-                    match ident != 4294967296u64 && got.found && |st|::cell_set(vm, root_id, fpath, got.val) {
-                        true -> exec_scalar_case_fields_loop(reader, semantic, vm, root_id, owner_type, case_id, remaining - 1u64),
-                        false -> false
+) -> bool8 {
+    let cell_start: u64 = vm.cell_count;
+    exec_scalar_case_fields_step(reader, semantic, vm, root_id, owner_type, case_id, cell_start, remaining)
+
+    machine exec_scalar_case_fields_step(
+        reader: @mutable |wire|::WireReader,
+        semantic: @[u8],
+        vm: @mutable |st|::InterpreterState,
+        root_id: u64,
+        owner_type: u64,
+        case_id: u64,
+        cell_start: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> true,
+            false -> {
+                let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                let vid: |wire|::ReadU64Result = match fid.status == |codec|::CODEC_OK {
+                    true -> |wire|::read_id(reader, semantic),
+                    false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
+                };
+                let os: u8 = match vid.status == |codec|::CODEC_OK {
+                    true -> |wire|::read_optional_id(reader, semantic).status,
+                    false -> vid.status
+                };
+                match os != |codec|::CODEC_OK {
+                    true -> false,
+                    false -> {
+                        let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                        let ident: u64 = resolve_case_field_identity(vm, owner_type, case_id, fid.value);
+                        let fpath: |st|::PathKey = |idx|::scalar_field_path(|st|::empty_path(), true, ident);
+                        match ident != 4294967296u64 && got.found && |st|::cell_set_fresh_root(vm, root_id, fpath, got.val, cell_start) {
+                            true -> exec_scalar_case_fields_step(reader, semantic, vm, root_id, owner_type, case_id, cell_start, remaining - 1u64),
+                            false -> false
+                        }
                     }
                 }
             }
@@ -181,20 +249,34 @@ machine exec_scalar_array_loop(
     index: u64,
     total: u64
 ) -> bool8
-    requires index <= total
-    terminates by total - index {
-    transition index >= total {
-        true -> true,
-        false -> {
-            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            match vid.status != |codec|::CODEC_OK {
-                true -> false,
-                false -> {
-                    let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-                    let ipath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, index);
-                    match got.found && |st|::cell_set(vm, root_id, ipath, got.val) {
-                        true -> exec_scalar_array_loop(reader, semantic, vm, root_id, index + 1u64, total),
-                        false -> false
+    requires index <= total {
+    let cell_start: u64 = vm.cell_count;
+    exec_scalar_array_step(reader, semantic, vm, root_id, cell_start, index, total)
+
+    machine exec_scalar_array_step(
+        reader: @mutable |wire|::WireReader,
+        semantic: @[u8],
+        vm: @mutable |st|::InterpreterState,
+        root_id: u64,
+        cell_start: u64,
+        index: u64,
+        total: u64
+    ) -> bool8
+        requires index <= total
+        terminates by total - index {
+        transition index >= total {
+            true -> true,
+            false -> {
+                let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                match vid.status != |codec|::CODEC_OK {
+                    true -> false,
+                    false -> {
+                        let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
+                        let ipath: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, index);
+                        match got.found && |st|::cell_set_fresh_root(vm, root_id, ipath, got.val, cell_start) {
+                            true -> exec_scalar_array_step(reader, semantic, vm, root_id, cell_start, index + 1u64, total),
+                            false -> false
+                        }
                     }
                 }
             }
@@ -383,7 +465,7 @@ machine exec_struct_field_read(
     let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
     let zero: |vals|::ScalarVal = |idx|::zero_scalar_for_type(sres_ty);
     let pr: |paths|::PathRead = match pid.status == |codec|::CODEC_OK && pl.found && zero.tag != |vals|::VAL_UNIT {
-        true -> |paths|::eval_canonical_path(reader, semantic, stypes, vm, pl.binding, zero),
+        true -> |paths|::eval_canonical_path(reader, semantic, stypes, vm, @pl.binding, zero),
         false -> |paths|::PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 path: |st|::empty_path(),
@@ -645,7 +727,7 @@ machine exec_struct_leaf_copy(
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
     let pr: |paths|::PathRead = match {
-        pid.status == |codec|::CODEC_OK && pl.found && canonical -> |paths|::eval_canonical_path(reader, semantic, stypes, vm, pl.binding, |vals|::zero_val()),
+        pid.status == |codec|::CODEC_OK && pl.found && canonical -> |paths|::eval_canonical_path(reader, semantic, stypes, vm, @pl.binding, |vals|::zero_val()),
         pid.status == |codec|::CODEC_OK && pl.found -> |paths|::eval_structural_path(reader, semantic, stypes, vm, pl.binding.type_id),
         _ -> |paths|::PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
