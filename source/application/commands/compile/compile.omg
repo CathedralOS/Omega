@@ -25,6 +25,8 @@ use {system}/console/stderr.omg as err;
 
 use project_build/inputs/host_target.omg as hosted;
 use project_build/project_build.omg as build;
+use project_build/planning/check_subject.omg as subject;
+use project_build/queries/bundled_input.omg as bundled;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -1445,6 +1447,134 @@ machine compile_batch_with_workspaces(
     terminates?
     crashes? Trap
     crashes? Abort {
+    transition |db|::allocate::<u8>(|subject|::SUBJECT_BYTES_CAPACITY) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            false
+        },
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, |subject|::SUBJECT_BYTES_CAPACITY) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    false
+                },
+                |db|::GrowOutcome::Ok { buffer as sized } -> {
+                    mutable subject_bytes: |db|::DynamicBuffer<u8> = move sized;
+                    let ok: bool8 = blocks? compile_batch_with_library_bytes(
+                        artifact,
+                        ids,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        |db|::as_mut_slice::<u8>(@mutable subject_bytes),
+                        workspaces,
+                        emission,
+                        artifact_buf,
+                        retained_bytes,
+                        slabs
+                    );
+                    |db|::release::<u8>(move subject_bytes);
+                    ok
+                }
+            }
+    }
+}
+
+machine compile_batch_with_library_bytes(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    rows: @mutable [|output|::Directory],
+    batch: bool8,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    project: @mutable |build|::Project,
+    subject_bytes: @mutable [u8],
+    workspaces: @mutable [|frontend|::Stage06Workspace],
+    emission: @mutable |executable|::Workspace,
+    artifact_buf: @mutable [u8],
+    retained_bytes: @mutable [u8],
+    slabs: @mutable |slab_views|::ProjectSlabs
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    requires rows.length <= 15
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |db|::allocate::<u8>(|bundled|::LIBRARY_BYTES_CAPACITY) {
+        |db|::CreateOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            false
+        },
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, |bundled|::LIBRARY_BYTES_CAPACITY) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    false
+                },
+                |db|::GrowOutcome::Ok { buffer as sized } -> {
+                    mutable library_bytes: |db|::DynamicBuffer<u8> = move sized;
+                    let ok: bool8 = blocks? compile_batch_with_subject(
+                        artifact,
+                        ids,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        subject_bytes,
+                        |db|::as_mut_slice::<u8>(@mutable library_bytes),
+                        workspaces,
+                        emission,
+                        artifact_buf,
+                        retained_bytes,
+                        slabs
+                    );
+                    |db|::release::<u8>(move library_bytes);
+                    ok
+                }
+            }
+    }
+}
+
+machine compile_batch_with_subject(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    rows: @mutable [|output|::Directory],
+    batch: bool8,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    project: @mutable |build|::Project,
+    subject_bytes: @mutable [u8],
+    library_bytes: @mutable [u8],
+    workspaces: @mutable [|frontend|::Stage06Workspace],
+    emission: @mutable |executable|::Workspace,
+    artifact_buf: @mutable [u8],
+    retained_bytes: @mutable [u8],
+    slabs: @mutable |slab_views|::ProjectSlabs
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    requires rows.length <= 15
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     transition workspaces.length > 0 {
         false -> false,
         true -> {
@@ -1467,6 +1597,7 @@ machine compile_batch_with_workspaces(
                                         "",
                                         |profile|::profile_target_name(rows[0].target),
                                         project,
+                                        subject_bytes,
                                         workspace,
                                         @mutable slabs.root
                                     ),
@@ -1497,6 +1628,8 @@ machine compile_batch_with_workspaces(
                         request,
                         inputs,
                         project,
+                        subject_bytes,
+                        library_bytes,
                         workspace,
                         emission,
                         artifact_buf,
@@ -1586,6 +1719,8 @@ machine plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    subject_bytes: @mutable [u8],
+    library_bytes: @mutable [u8],
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
     artifact_buf: @mutable [u8],
@@ -1628,6 +1763,8 @@ machine plan_targets(
                                 true ->
                                     blocks? |build|::plan_target(
                                         project,
+                                        subject_bytes,
+                                        library_bytes,
                                         workspace,
                                         emission,
                                         artifact_buf,
@@ -1700,6 +1837,8 @@ machine plan_targets(
                         request,
                         inputs,
                         project,
+                        subject_bytes,
+                        library_bytes,
                         workspace,
                         emission,
                         artifact_buf,
@@ -1721,6 +1860,8 @@ machine plan_targets(
                         request,
                         inputs,
                         project,
+                        subject_bytes,
+                        library_bytes,
                         workspace,
                         emission,
                         artifact_buf,

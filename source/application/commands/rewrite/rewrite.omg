@@ -785,6 +785,7 @@ machine prepare_product(
     inventory: @|capture|::Inventory,
     target: u8,
     ws: @mutable RewriteWorkspace,
+    library_bytes: @mutable [u8],
     frontend_workspace: @|frontend|::Stage06Workspace,
     slabs: @mutable |slab_views|::ProjectSlabs
 ) -> bool8
@@ -808,6 +809,7 @@ machine prepare_product(
         prefix,
         target,
         @mutable ws.children,
+        library_bytes,
         root,
         @mutable ws.child,
         @mutable slabs.child,
@@ -935,76 +937,132 @@ machine build_and_rewrite_inner(
         false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         true -> {
             |bundled|::reset(@mutable ws.children);
-            let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
-                plan,
-                logical_path,
-                inventory,
-                @mutable ws.build_inputs,
-                @mutable slabs.root,
-                frontend_workspace,
-                @mutable ws.publication_workspace,
-                artifact_bytes,
-                @mutable ws.runtime,
-                command,
-                display_path,
-                root,
-                @mutable ws.children,
-                @mutable ws.child,
-                @mutable slabs.child,
-                @mutable slabs.query
-            );
-            transition !blocks? prepare_product(
-                    command,
-                    display_path,
-                    logical_path,
-                    prefix,
-                    root,
-                    build_res,
-                    plan_request,
-                    inventory,
-                    target,
-                    ws,
-                    frontend_workspace,
-                    slabs
-                ) {
-                true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                false -> {
-                    let primary: u64 = ws.bound.primary;
-                    mutable path: [u8; 12288];
-                    let staged: StagedProduct = stage_product(display_path, prefix, request, ws, original_bytes, updated_bytes, @mutable path[..]);
-                    transition staged {
-                        StagedProduct::Finished { exit_code } -> exit_code,
-                        StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
-                            let ready: bool8 = blocks? prepare_product(
-                                command,
-                                display_path,
-                                logical_path,
-                                prefix,
-                                root,
-                                build_res,
-                                plan_request,
-                                inventory,
-                                target,
-                                ws,
-                                frontend_workspace,
-                                slabs
-                            );
-                            transition {
-                                !ready || ws.bound.primary != primary -> recheck_failed(),
-                                end > path.length || original_length > original_bytes.length || written_length > updated_bytes.length || edit_count > ws.edits.length ->
-                                    report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                                _ ->
-                                    blocks? finish(
-                                        @path[..end],
-                                        prefix.length,
-                                        name_start,
-                                        @original_bytes[..original_length],
-                                        request,
-                                        @ws.edits[..edit_count],
-                                        @updated_bytes[..written_length]
-                                    )
-                            }
-                        }
+            transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
+                |db|::CreateOutcome::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+                |db|::CreateOutcome::Ok { buffer } -> {
+                    mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
+                    let code: i32 = blocks? build_and_rewrite_with_library_bytes(
+                        command,
+                        display_path,
+                        logical_path,
+                        prefix,
+                        root,
+                        plan,
+                        plan_request,
+                        inventory,
+                        target,
+                        request,
+                        ws,
+                        artifact_bytes,
+                        original_bytes,
+                        updated_bytes,
+                        frontend_workspace,
+                        slabs,
+                        |db|::as_mut_slice::<u8>(@mutable library_bytes)
+                    );
+                    |db|::release::<u8>(move library_bytes);
+                    code
+                }
+            }
+        }
+    }
+}
+
+machine build_and_rewrite_with_library_bytes(
+    command: |project|::SourceCommand,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    plan: @|planner|::SelectedStage,
+    plan_request: |planner|::BuildPlanRequest,
+    inventory: @|capture|::Inventory,
+    target: u8,
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace,
+    artifact_bytes: @mutable [u8],
+    original_bytes: @mutable [u8],
+    updated_bytes: @mutable [u8],
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    slabs: @mutable |slab_views|::ProjectSlabs,
+    library_bytes: @mutable [u8]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
+        plan,
+        logical_path,
+        inventory,
+        @mutable ws.build_inputs,
+        @mutable slabs.root,
+        frontend_workspace,
+        @mutable ws.publication_workspace,
+        artifact_bytes,
+        @mutable ws.runtime,
+        command,
+        display_path,
+        root,
+        @mutable ws.children,
+        library_bytes,
+        @mutable ws.child,
+        @mutable slabs.child,
+        @mutable slabs.query
+    );
+    transition !blocks? prepare_product(
+            command,
+            display_path,
+            logical_path,
+            prefix,
+            root,
+            build_res,
+            plan_request,
+            inventory,
+            target,
+            ws,
+            library_bytes,
+            frontend_workspace,
+            slabs
+        ) {
+        true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+        false -> {
+            let primary: u64 = ws.bound.primary;
+            mutable path: [u8; 12288];
+            let staged: StagedProduct = stage_product(display_path, prefix, request, ws, original_bytes, updated_bytes, @mutable path[..]);
+            transition staged {
+                StagedProduct::Finished { exit_code } -> exit_code,
+                StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
+                    let ready: bool8 = blocks? prepare_product(
+                        command,
+                        display_path,
+                        logical_path,
+                        prefix,
+                        root,
+                        build_res,
+                        plan_request,
+                        inventory,
+                        target,
+                        ws,
+                        library_bytes,
+                        frontend_workspace,
+                        slabs
+                    );
+                    transition {
+                        !ready || ws.bound.primary != primary -> recheck_failed(),
+                        end > path.length || original_length > original_bytes.length || written_length > updated_bytes.length || edit_count > ws.edits.length ->
+                            report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                        _ ->
+                            blocks? finish(
+                                @path[..end],
+                                prefix.length,
+                                name_start,
+                                @original_bytes[..original_length],
+                                request,
+                                @ws.edits[..edit_count],
+                                @updated_bytes[..written_length]
+                            )
                     }
                 }
             }

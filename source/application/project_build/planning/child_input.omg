@@ -203,6 +203,7 @@ public machine capture(
     inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     library: @mutable |bundled|::Workspace,
+    library_bytes: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
@@ -270,7 +271,7 @@ public machine capture(
                             }
                         },
                         |requests|::Source::Bundled -> {
-                            let package: |bundled|::Result = blocks? |bundled|::collect_one(host, slot, profile, expected, library);
+                            let package: |bundled|::Result = blocks? |bundled|::collect_one(host, slot, profile, expected, library, library_bytes);
                             match {
                                 !(package in |bundled|::Result::Captured) -> Result::BundleRefused { reason: package },
                                 library.batch.count != 1 || library.batch.sources[0].slot != slot -> Result::InvalidRequest,
