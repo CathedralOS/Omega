@@ -198,6 +198,14 @@ impl Field<std::sync::Arc<str>> for Text {
         reader.arc_str("wire text")
     }
 }
+impl Field<Box<str>> for Text {
+    fn write(writer: &mut Writer, value: &Box<str>) -> Result<(), CodecError> {
+        writer.string("wire text", value)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<Box<str>, CodecError> {
+        reader.string("wire text").map(String::into_boxed_str)
+    }
+}
 
 // A pair is just its two existing field encodings in order. Reuse those
 // codecs for tuple-valued data rather than defining another domain marker.

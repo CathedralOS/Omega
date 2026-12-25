@@ -1541,10 +1541,10 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
                     let Some(const_value) =
                         application_identity::const_value::CanonicalConstValue::from_decoded(
                             &application_identity::const_value::DecodedCanonicalConstValue::Record {
-                                type_name: arg_name.clone(),
+                                type_name: arg_name.as_str().into(),
                                 fields: Vec::new(),
                             },
-                            &arg_name,
+                            arg_name,
                         )
                     else {
                         built_ok = false;

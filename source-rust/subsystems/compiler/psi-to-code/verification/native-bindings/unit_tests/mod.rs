@@ -1144,7 +1144,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         .interfaces
         .program_entry_contracts
         .push(TerminalProgramEntryContract {
-            target: profile.target_name().to_owned(),
+            target: profile.target_name().into(),
             entry: entry_machine_id,
             schema_declaration: export_trait,
             schema_application: export_trait,
@@ -1279,7 +1279,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         .interfaces
         .program_entry_contracts
         .push(TerminalProgramEntryContract {
-            target: profile.target_name().to_owned(),
+            target: profile.target_name().into(),
             entry: entry_machine_id,
             schema_declaration: export_trait,
             schema_application: export_trait,

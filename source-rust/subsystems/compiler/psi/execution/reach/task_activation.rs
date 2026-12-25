@@ -82,7 +82,7 @@ impl TerminalActivationStorage {
                 case_name: self.case_name().into(),
                 fields: Vec::new(),
             };
-            let canonical_value = CanonicalConstValue::from_decoded_in_type(&carrier, &value, "");
+            let canonical_value = CanonicalConstValue::from_decoded_in_type(carrier, &value, "");
             let application_key = canonical_value
                 .as_ref()
                 .and_then(|value| value.application_identity())

@@ -372,7 +372,7 @@ fn resolve_provider_operand_type(
                 value: integer,
                 integer_type,
             }) = value.decode_encoding()
-                && integer_type.name() == value.type_name
+                && integer_type.name() == *value.type_name
                 && let Some(parsed) = integer.to_u64()
             {
                 (

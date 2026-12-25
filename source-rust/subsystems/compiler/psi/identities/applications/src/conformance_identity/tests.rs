@@ -10,12 +10,7 @@ fn machine_const_commitments_preserve_scalars_and_exact_callable_records() {
     let mut current = MachineApplicationCommitment::new("template").unwrap();
     current.const_argument(&scalar).unwrap();
     let mut previous = MachineApplicationCommitment::new("template").unwrap();
-    (
-        "canonical-value.v2",
-        scalar.type_name.as_str(),
-        scalar.encoding.as_str(),
-    )
-        .hash(&mut previous);
+    ("canonical-value.v2", &*scalar.type_name, &*scalar.encoding).hash(&mut previous);
     assert_eq!(current.finish(), previous.finish());
     let callable = |declaration: &str, requirement: &str| DecodedCanonicalConstValue::Record {
         type_name: "Operations".into(),

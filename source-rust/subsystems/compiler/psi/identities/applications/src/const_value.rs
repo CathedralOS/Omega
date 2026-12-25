@@ -60,22 +60,22 @@ pub enum DecodedCanonicalConstValue {
     },
     /// Identifies a selected callable; carries no call rights until verified.
     StaticCallable {
-        declaration: String,
-        application: Option<String>,
-        requirement: Option<String>,
+        declaration: Box<str>,
+        application: Option<Box<str>>,
+        requirement: Option<Box<str>>,
     },
     Array {
-        type_name: String,
+        type_name: Box<str>,
         values: Vec<Self>,
     },
     Record {
-        type_name: String,
-        fields: Vec<(String, Self)>,
+        type_name: Box<str>,
+        fields: Vec<(Box<str>, Self)>,
     },
     Variant {
-        type_name: String,
-        case_name: String,
-        fields: Vec<(String, Self)>,
+        type_name: Box<str>,
+        case_name: Box<str>,
+        fields: Vec<(Box<str>, Self)>,
     },
 }
 
@@ -125,9 +125,9 @@ fn canonical_application_identity(value: &CanonicalConstValue) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct CanonicalConstValue {
-    pub type_name: String, // Must be non-empty for canonical static values and index keys.
-    pub encoding: String,  // Length-prefixed canonical encoding; round-trips via `decode_encoding`.
-    pub display: String,   // Non-semantic source spelling kept for diagnostics only.
+    pub type_name: Box<str>, // Must be non-empty for canonical static values and index keys.
+    pub encoding: Box<str>, // Length-prefixed canonical encoding; round-trips via `decode_encoding`.
+    pub display: Box<str>,  // Non-semantic source spelling kept for diagnostics only.
 }
 
 pub fn boolean_literal_spelling(name: &str) -> Option<bool> {
@@ -140,8 +140,8 @@ pub fn boolean_literal_spelling(name: &str) -> Option<bool> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, record_storage::Record)]
 pub struct CanonicalConstIdentity {
-    pub type_name: String,
-    pub encoding: String,
+    pub type_name: Box<str>,
+    pub encoding: Box<str>,
 }
 
 impl CanonicalConstIdentity {
@@ -150,22 +150,22 @@ impl CanonicalConstIdentity {
         let value = value.into();
         let spelling = value.to_string();
         Self {
-            encoding: framed("integer", [type_name.as_str(), spelling.as_str()]),
-            type_name,
+            encoding: framed("integer", [type_name.as_str(), spelling.as_str()]).into(),
+            type_name: type_name.into(),
         }
     }
 
     pub fn from_declaration_value(value: &DecodedCanonicalConstValue) -> Option<Self> {
         let encoding = encoding::encode_declaration(value)?;
         let identity = Self {
-            type_name: String::new(),
-            encoding,
+            type_name: Box::from(""),
+            encoding: encoding.into(),
         };
         (identity.decode_declaration_encoding().as_ref() == Some(value)).then_some(identity)
     }
 
     pub fn decode_encoding(&self) -> Option<DecodedCanonicalConstValue> {
-        decode_canonical_encoding(self.encoding.as_str(), false)
+        decode_canonical_encoding(&self.encoding, false)
     }
 
     pub fn decode_declaration_encoding(&self) -> Option<DecodedCanonicalConstValue> {
@@ -213,7 +213,7 @@ impl CanonicalConstValue {
     pub fn is_canonical_static_value(&self) -> bool {
         !self.type_name.is_empty()
             && self.decode_encoding().is_some_and(|value| {
-                encoding::encode(&value).as_deref() == Some(self.encoding.as_str())
+                encoding::encode(&value).as_deref() == Some(self.encoding.as_ref())
             })
     }
 
@@ -224,7 +224,7 @@ impl CanonicalConstValue {
             return None;
         }
         let decoded = self.decode_encoding()?;
-        if encoding::encode(&decoded).as_deref() != Some(self.encoding.as_str()) {
+        if encoding::encode(&decoded).as_deref() != Some(self.encoding.as_ref()) {
             return None;
         }
         Some(match decoded {
@@ -318,14 +318,14 @@ impl CanonicalConstValue {
 
     pub fn from_decoded(
         value: &DecodedCanonicalConstValue,
-        display: impl Into<String>,
+        display: impl Into<Box<str>>,
     ) -> Option<Self> {
-        let type_name = match value {
-            DecodedCanonicalConstValue::Integer { integer_type, .. } => integer_type.name(),
+        let type_name: Box<str> = match value {
+            DecodedCanonicalConstValue::Integer { integer_type, .. } => integer_type.name().into(),
             DecodedCanonicalConstValue::Array { type_name, .. }
             | DecodedCanonicalConstValue::Record { type_name, .. }
             | DecodedCanonicalConstValue::Variant { type_name, .. } => type_name.clone(),
-            DecodedCanonicalConstValue::Boolean(_) => "bool".to_owned(),
+            DecodedCanonicalConstValue::Boolean(_) => Box::from("bool"),
             DecodedCanonicalConstValue::Float { .. }
             | DecodedCanonicalConstValue::StaticCallable { .. } => return None,
         };
@@ -334,9 +334,9 @@ impl CanonicalConstValue {
 
     /// Encodes `value` under an explicit `type_name` and verifies it round-trips.
     pub fn from_decoded_in_type(
-        type_name: impl Into<String>,
+        type_name: impl Into<Box<str>>,
         value: &DecodedCanonicalConstValue,
-        display: impl Into<String>,
+        display: impl Into<Box<str>>,
     ) -> Option<Self> {
         let encoding = encoding::encode(value)?;
         let result = Self::new(type_name, encoding, display);
@@ -354,9 +354,9 @@ impl CanonicalConstValue {
     }
 
     pub fn new(
-        type_name: impl Into<String>,
-        encoding: impl Into<String>,
-        display: impl Into<String>,
+        type_name: impl Into<Box<str>>,
+        encoding: impl Into<Box<str>>,
+        display: impl Into<Box<str>>,
     ) -> Self {
         Self {
             type_name: type_name.into(),
@@ -396,7 +396,7 @@ impl CanonicalConstValue {
     }
 
     pub fn decode_encoding(&self) -> Option<DecodedCanonicalConstValue> {
-        decode_canonical_encoding(self.encoding.as_str(), false)
+        decode_canonical_encoding(&self.encoding, false)
     }
 }
 
@@ -486,9 +486,9 @@ fn decode_node(
             return None;
         }
         return Some(DecodedCanonicalConstValue::StaticCallable {
-            declaration: declaration.to_owned(),
-            application: (!application.is_empty()).then(|| application.to_owned()),
-            requirement: (!requirement.is_empty()).then(|| requirement.to_owned()),
+            declaration: Box::from(declaration),
+            application: (!application.is_empty()).then(|| Box::from(application)),
+            requirement: (!requirement.is_empty()).then(|| Box::from(requirement)),
         });
     }
 
@@ -505,7 +505,7 @@ fn decode_node(
             values.push(value);
         }
         return Some(DecodedCanonicalConstValue::Array {
-            type_name: type_name.to_owned(),
+            type_name: Box::from(type_name),
             values,
         });
     }
@@ -517,7 +517,7 @@ fn decode_node(
         }
         let fields = decode_fields(&mut rest, depth, decoded_nodes, declaration)?;
         return Some(DecodedCanonicalConstValue::Record {
-            type_name: type_name.to_owned(),
+            type_name: Box::from(type_name),
             fields,
         });
     }
@@ -530,8 +530,8 @@ fn decode_node(
         }
         let fields = decode_fields(&mut rest, depth, decoded_nodes, declaration)?;
         return Some(DecodedCanonicalConstValue::Variant {
-            type_name: type_name.to_owned(),
-            case_name: case_name.to_owned(),
+            type_name: Box::from(type_name),
+            case_name: Box::from(case_name),
             fields,
         });
     }
@@ -573,17 +573,17 @@ fn decode_fields(
     depth: usize,
     decoded_nodes: &mut usize,
     declaration: bool,
-) -> Option<Vec<(String, DecodedCanonicalConstValue)>> {
-    let mut fields = Vec::new();
+) -> Option<Vec<(Box<str>, DecodedCanonicalConstValue)>> {
+    let mut fields: Vec<(Box<str>, DecodedCanonicalConstValue)> = Vec::new();
     while !rest.is_empty() {
         let field_name = take_canonical_piece(rest)?;
-        if field_name.is_empty() || fields.iter().any(|(existing, _)| existing == field_name) {
+        if field_name.is_empty() || fields.iter().any(|(existing, _)| &**existing == field_name) {
             return None;
         }
         let child = take_canonical_piece(rest)?;
         let value = decode_node(child, depth + 1, decoded_nodes, declaration)?;
         fields.try_reserve(1).ok()?;
-        fields.push((field_name.to_owned(), value));
+        fields.push((Box::from(field_name), value));
     }
     Some(fields)
 }

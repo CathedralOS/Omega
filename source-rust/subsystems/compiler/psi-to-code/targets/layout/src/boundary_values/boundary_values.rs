@@ -587,8 +587,8 @@ where
         {
             let carrier = self.value(selected.carrier)?;
             return Ok(self.recipes.values.insert(BoundaryValueRecipe::Opaque {
-                name: std::sync::Arc::from(selected.application.opaque_identity.as_str()),
-                carrier_name: std::sync::Arc::from(selected.application.carrier_identity.as_str()),
+                name: std::sync::Arc::from(&*selected.application.opaque_identity),
+                carrier_name: std::sync::Arc::from(&*selected.application.carrier_identity),
                 selection_ordinal,
                 carrier,
             }));

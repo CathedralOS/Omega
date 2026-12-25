@@ -5,7 +5,7 @@ use super::{
     MAX_DECODED_NODES, MAX_ENCODING_BYTES, boolean_literal_spelling, framed,
 };
 
-fn decode(encoding: impl Into<String>) -> Option<DecodedCanonicalConstValue> {
+fn decode(encoding: impl Into<Box<str>>) -> Option<DecodedCanonicalConstValue> {
     CanonicalConstValue::new("ignored outer carrier", encoding, "ignored display").decode_encoding()
 }
 
@@ -90,7 +90,7 @@ fn static_callable_records_round_trip_exact_selections_and_field_order() {
             unreachable!()
         };
         match ordinal {
-            0 => declaration.push_str("::other-overload"),
+            0 => *declaration = format!("{declaration}::other-overload").into(),
             1 => *application = Some("application(type(u16),value(7))".into()),
             _ => *requirement = Some("closed-requirement(pkg::Other::write)".into()),
         }
@@ -168,7 +168,7 @@ fn structural_writer_preserves_existing_canonical_encoding() {
         .expect("existing record encoding");
     let written = CanonicalConstValue::from_decoded(&value, "different diagnostic display")
         .expect("bounded structural writer");
-    assert_eq!(written.encoding.as_str(), record);
+    assert_eq!(&*written.encoding, record);
     assert_eq!(written.decode_encoding(), Some(value));
 }
 
@@ -185,7 +185,7 @@ fn boolean_literal_spellings_round_trip_through_the_canonical_atom() {
         let spelling = value.to_string();
         assert_eq!(boolean_literal_spelling(&spelling), Some(value));
         let atom = CanonicalConstValue::boolean(value);
-        assert_eq!(atom.display, spelling);
+        assert_eq!(&*atom.display, spelling);
         assert_eq!(
             atom.decode_encoding(),
             Some(DecodedCanonicalConstValue::Boolean(value))
@@ -251,26 +251,23 @@ fn canonical_inner_compounds_preserve_order_and_decode_variants() {
     assert_eq!(
         decode(variant),
         Some(DecodedCanonicalConstValue::Variant {
-            type_name: "pkg::Maybe".to_owned(),
-            case_name: "Some".to_owned(),
+            type_name: "pkg::Maybe".into(),
+            case_name: "Some".into(),
             fields: vec![(
-                "items".to_owned(),
+                "items".into(),
                 DecodedCanonicalConstValue::Array {
-                    type_name: "[pkg::Pair; 1]".to_owned(),
+                    type_name: "[pkg::Pair; 1]".into(),
                     values: vec![DecodedCanonicalConstValue::Record {
-                        type_name: "pkg::Pair".to_owned(),
+                        type_name: "pkg::Pair".into(),
                         fields: vec![
                             (
-                                "left".to_owned(),
+                                "left".into(),
                                 DecodedCanonicalConstValue::Integer {
                                     integer_type: super::LandedIntegerType::U8,
                                     value: 1.into(),
                                 },
                             ),
-                            (
-                                "right".to_owned(),
-                                DecodedCanonicalConstValue::Boolean(false),
-                            ),
+                            ("right".into(), DecodedCanonicalConstValue::Boolean(false),),
                         ],
                     }],
                 },
@@ -352,7 +349,7 @@ fn declaration_floats_do_not_become_structural_indices() {
         let record = framed("record", ["Cell", "value", scalar]);
         let array = framed("array", ["[Cell; 1]", record.as_str()]);
         for encoding in [scalar.to_owned(), record, array] {
-            let value = CanonicalConstValue::new("encoded claim", &encoding, "display");
+            let value = CanonicalConstValue::new("encoded claim", encoding, "display");
             assert!(value.decode_encoding().is_none());
             assert!(value.identity().decode_encoding().is_none());
             let forged = CanonicalConstValue::from_atom(&value.atom()).unwrap();
@@ -389,7 +386,7 @@ fn declaration_floats_do_not_become_structural_indices() {
         assert_eq!(
             CanonicalConstIdentity::from_declaration_value(&value)
                 .map(|identity| identity.encoding),
-            Some(encoding.to_owned()),
+            Some(Box::from(encoding)),
         );
     }
     for encoding in [
@@ -432,7 +429,7 @@ fn decoder_enforces_depth_node_and_byte_bounds() {
 
 fn table(length: usize) -> DecodedCanonicalConstValue {
     DecodedCanonicalConstValue::Array {
-        type_name: format!("[u32; {length}]"),
+        type_name: format!("[u32; {length}]").into(),
         values: (0..length)
             .map(|index| DecodedCanonicalConstValue::Integer {
                 integer_type: super::LandedIntegerType::from_name("u32")
@@ -460,7 +457,7 @@ fn a_declaration_value_may_be_larger_than_an_application_key() {
 fn a_declaration_value_past_its_own_node_bound_is_refused() {
     // The array is one node and each element another.
     let flags = |length| DecodedCanonicalConstValue::Array {
-        type_name: format!("[bool; {length}]"),
+        type_name: format!("[bool; {length}]").into(),
         values: vec![DecodedCanonicalConstValue::Boolean(true); length],
     };
     let limit = CanonicalConstValue::MAXIMUM_DECLARATION_NODES;
@@ -493,11 +490,8 @@ fn canonical_const_identities_escape_delimiters_and_reject_malformed_values() {
 
     // Aggregate with delimiters `(`, `)`, `,`, `\` and multi-byte UTF-8 in type name.
     let agg_decoded = DecodedCanonicalConstValue::Record {
-        type_name: "pkg::Pair(a,b\\μ)".to_owned(),
-        fields: vec![(
-            "flag".to_owned(),
-            DecodedCanonicalConstValue::Boolean(false),
-        )],
+        type_name: "pkg::Pair(a,b\\μ)".into(),
+        fields: vec![("flag".into(), DecodedCanonicalConstValue::Boolean(false))],
     };
     let agg = CanonicalConstValue::from_decoded(&agg_decoded, "Pair").expect("valid aggregate");
     let expected_compound = format!(

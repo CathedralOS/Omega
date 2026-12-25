@@ -2537,15 +2537,16 @@ pub(super) fn declared_type(
                 trait_def.is_public,
                 public_owner,
             )?;
-            let requirement = syntax
-                .ast
-                .items
-                .state_signature(sig_handle)
-                .name
-                .as_str(&syntax.ast)
-                .to_owned();
+            let requirement = Box::from(
+                syntax
+                    .ast
+                    .items
+                    .state_signature(sig_handle)
+                    .name
+                    .as_str(&syntax.ast),
+            );
             Some(DecodedCanonicalConstValue::StaticCallable {
-                declaration: nominal,
+                declaration: nominal.into(),
                 application: None,
                 requirement: Some(requirement),
             })
@@ -2569,7 +2570,7 @@ pub(super) fn declared_type(
                             public_owner,
                         )?;
                         Some(DecodedCanonicalConstValue::StaticCallable {
-                            declaration: nominal,
+                            declaration: nominal.into(),
                             application: None,
                             requirement: None,
                         })

@@ -2326,7 +2326,7 @@ fn capture_applied_provider_operand(
                         )));
                     };
                     if let Some(expected) = expected_type_name
-                        && value.type_name != expected
+                        && &*value.type_name != expected
                     {
                         let literal_text = match value.decode_encoding() {
                             Some(
@@ -2335,7 +2335,7 @@ fn capture_applied_provider_operand(
                                     ..
                                 },
                             ) => int_val.to_string(),
-                            _ => value.encoding.clone(),
+                            _ => value.encoding.to_string(),
                         };
                         return Err(invalid(format!(
                             "cannot supply the value parameter `{param_name}` of type `{expected}` the literal `{literal_text}` of type `{}`",
