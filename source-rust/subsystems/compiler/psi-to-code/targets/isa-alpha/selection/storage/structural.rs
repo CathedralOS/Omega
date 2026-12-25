@@ -28,7 +28,12 @@ impl Selector<'_> {
             .locals
             .binary_search_by_key(&place, |&(slot, _)| slot)
             .map(|position| self.locals[position].1)
-            .map_err(|_| format!("unknown Alpha primitive local {place:?}"))?;
+            .map_err(|_| {
+                format!(
+                    "unknown Alpha primitive local {place:?} in {:?}",
+                    self.machine
+                )
+            })?;
         self.code.push(Instruction::LocalAddress(index));
         Ok(())
     }

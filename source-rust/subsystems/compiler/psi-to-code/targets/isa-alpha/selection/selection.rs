@@ -635,7 +635,11 @@ pub(crate) fn select_with_descriptors(
                 primitive_locals.push((result.place, closed));
             }
             Operation::PackedIntegerUnary { result, .. }
-            | Operation::PackedIntegerBinary { result, .. } => {
+            | Operation::PackedIntegerBinary { result, .. }
+            | Operation::PackedIntegerTernary { result, .. }
+            | Operation::PackedFloatUnary { result, .. }
+            | Operation::PackedFloatBinary { result, .. }
+            | Operation::PackedFloatTernary { result, .. } => {
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha packed integer operation")?;
@@ -1037,13 +1041,126 @@ pub(crate) fn select_with_descriptors(
                     }
                 }
             }
-            Operation::CoreResidentStore { .. }
-            | Operation::CoreResidentLoad { .. }
-            | Operation::CoreResidentProject { .. } => {
-                return Err(
-                    "Alpha bootstrap ISA does not yet select core::memory::resident operations"
-                        .to_string(),
-                );
+            Operation::CoreResidentStore {
+                result,
+                result_byte_size,
+                ..
+            }
+            | Operation::CoreResidentLoad {
+                result,
+                result_byte_size,
+                ..
+            } => {
+                let slot_size = usize::try_from((*result_byte_size).max(1))
+                    .map_err(|_| "Alpha core::memory::resident result exceeds frame geometry")?;
+                reserve_words(result.place, slot_size)?;
+                place_types.push((result.place, result.structural_type));
+                if is_scalar_reference_type(result.structural_type) {
+                    scalar_ref_descriptors.push(result.place);
+                }
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    None,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut structural_arrays,
+                    &mut element_views,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
+            }
+            Operation::CoreResidentProject {
+                result,
+                address_source,
+                ..
+            } => {
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha CoreResidentProject")?;
+                let decl = resolver
+                    .declaration(result.structural_type)
+                    .map_err(|error| {
+                        format!("unknown Alpha CoreResidentProject type: {error:?}")
+                    })?;
+                if matches!(
+                    address_source,
+                    target_vocabulary::CoreResidentAddressSource::Slice { .. }
+                ) {
+                    reserve_words(result.place, 16)?;
+                    place_types.push((result.place, result.structural_type));
+                    match decl.shape {
+                        StructuralTypeShape::ElementView { .. } => {
+                            let view = resolve_local_element_view_with_access(
+                                resolver,
+                                result.structural_type,
+                                Some(StructuralAccess::SharedBorrow),
+                            )?;
+                            element_views.push((result.place, view));
+                        }
+                        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                            access,
+                        }) => {
+                            byte_locals.push((
+                                result.place,
+                                LocalByteSequence::ViewSlot {
+                                    writable: access == Some(StructuralAccess::MutableBorrow),
+                                },
+                            ));
+                        }
+                        StructuralTypeShape::Opaque
+                        | StructuralTypeShape::BorrowingOpaque { .. }
+                        | StructuralTypeShape::Reference { .. }
+                        | StructuralTypeShape::PrimitiveScalar(_)
+                        | StructuralTypeShape::ByteSequence(_)
+                        | StructuralTypeShape::Record { .. }
+                        | StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::Sum { .. }
+                        | StructuralTypeShape::Mixed { .. }
+                        | StructuralTypeShape::TargetSum { .. }
+                        | StructuralTypeShape::AtomicCell(_)
+                        | StructuralTypeShape::TypeParameter => {
+                            return Err(format!(
+                                "unsupported Alpha slice CoreResidentProject result type {:?}",
+                                result.structural_type
+                            ));
+                        }
+                    }
+                } else {
+                    let StructuralTypeShape::Reference { access, .. } = decl.shape else {
+                        return Err(format!(
+                            "unsupported Alpha CoreResidentProject result type {:?}",
+                            result.structural_type
+                        ));
+                    };
+                    if !matches!(
+                        access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    ) {
+                        return Err(format!(
+                            "unsupported Alpha CoreResidentProject access {access:?} for {:?}",
+                            result.structural_type
+                        ));
+                    }
+                    let byte_size = usize::try_from(
+                        resolver
+                            .shape(result.structural_type)
+                            .map_err(|error| {
+                                format!("invalid Alpha CoreResidentProject shape: {error:?}")
+                            })?
+                            .byte_size,
+                    )
+                    .map_err(|_| "Alpha CoreResidentProject reference exceeds frame geometry")?;
+                    reserve_words(result.place, byte_size)?;
+                    place_types.push((result.place, result.structural_type));
+                    if is_scalar_reference_type(result.structural_type) {
+                        scalar_ref_descriptors.push(result.place);
+                    }
+                    if access == StructuralAccess::SharedBorrow {
+                        readonly_param_places.push(result.place);
+                    }
+                }
             }
             Operation::EstablishActivationClaim {
                 result,
@@ -1157,6 +1274,13 @@ pub(crate) fn select_with_descriptors(
                     &mut byte_locals,
                 )?;
             }
+            Operation::EstablishTrivialAffineLocal {
+                place,
+                structural_type,
+            } => {
+                reserve_words(place.id, 0)?;
+                place_types.push((place.id, structural_type.id));
+            }
             Operation::InstallStaticInterrupt { .. }
             | Operation::StaticInterrupt { .. }
             | Operation::AccessLifecycle { .. }
@@ -1180,10 +1304,6 @@ pub(crate) fn select_with_descriptors(
             | Operation::AtomicAccess { .. }
             | Operation::IeeeFloatCompare { .. }
             | Operation::NearestIeeeFloatArithmetic { .. }
-            | Operation::PackedFloatUnary { .. }
-            | Operation::PackedFloatBinary { .. }
-            | Operation::PackedIntegerTernary { .. }
-            | Operation::PackedFloatTernary { .. }
             | Operation::ReleaseReference { .. }
             | Operation::PrimitiveLocalStore { .. }
             | Operation::PrimitiveScalarRead { .. }
@@ -1197,7 +1317,6 @@ pub(crate) fn select_with_descriptors(
             | Operation::StructuralCaseMembership { .. }
             | Operation::StoreStructuralField { .. }
             | Operation::DecomposeStructuralValue { .. }
-            | Operation::EstablishTrivialAffineLocal { .. }
             | Operation::WriteOnlyPrimitiveStore { .. }
             | Operation::HostedWriteByteI32 { .. }
             | Operation::AlphaConsoleReadByte { .. }
