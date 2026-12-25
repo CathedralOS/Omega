@@ -42,7 +42,6 @@ public data RollbackScopeValidationResult [copy] {
 
 public data OptimizationRollbackBuildResult [copy] {
     status: u8;
-    bad_index: u64;
     duplicate_tag: u8;
     rollback: OptimizationRollback;
 }
@@ -150,125 +149,42 @@ public machine rollback_from_tags(
         0u8 ->
             OptimizationRollbackBuildResult {
                 status: ROLLBACK_OK,
-                bad_index: 0u64,
                 duplicate_tag: 0u8,
                 rollback: OptimizationRollback { requested_disabled: selection_result.selections }
             },
-        2u8 ->
-            OptimizationRollbackBuildResult {
+        2u8 -> OptimizationRollbackBuildResult {
                 status: ROLLBACK_ERR_DUPLICATE_RULE,
-                bad_index: 0u64,
                 duplicate_tag: selection_result.bad_tag,
                 rollback: rollback_empty()
             },
-        _ ->
-            OptimizationRollbackBuildResult {
+        _ -> OptimizationRollbackBuildResult {
                 status: ROLLBACK_ERR_UNKNOWN_NAME,
-                bad_index: 0u64,
                 duplicate_tag: selection_result.bad_tag,
                 rollback: rollback_empty()
             }
     }
 }
 
-// Parses exact build-case names from a flat byte pool + start/end slice ranges,
-// failing closed on unknown aliases or duplicate rule names (`rollback/request.rs:from_exact_names`).
-public machine rollback_from_exact_names(
-    name_pool: @[u8],
-    starts: @[u64],
-    ends: @[u64]
+// Fold each argument into the request while its bytes are available. The
+// catalog bounds the set, regardless of the number or length of arguments.
+public machine rollback_add_exact_name(
+    request: OptimizationRollback,
+    name: @[u8]
 ) -> OptimizationRollbackBuildResult {
-    transition starts.length != ends.length {
-        true -> OptimizationRollbackBuildResult {
-                status: ROLLBACK_ERR_UNKNOWN_NAME,
-                bad_index: 0u64,
-                duplicate_tag: 0u8,
-                rollback: rollback_empty()
-            },
-        false -> walk(name_pool, starts, ends, 0u64, 0u128, 0u128)
-    }
-
-    machine walk(
-        name_pool: @[u8],
-        starts: @[u64],
-        ends: @[u64],
-        name_index: u64,
-        mask: u128,
-        duplicate_mask: u128
-    ) -> OptimizationRollbackBuildResult
-        requires name_index <= starts.length && starts.length == ends.length
-        terminates by starts.length - name_index {
-        transition name_index < starts.length {
-            true -> {
-                let name_start: u64 = starts[name_index];
-                let name_end: u64 = ends[name_index];
-                transition name_start <= name_end && name_end <= name_pool.length {
-                    true -> {
-                        let tag: u8 = |cat|::opt_from_build_case_name(name_pool[name_start..name_end]);
-                        transition tag >= 1u8 && tag <= LAST_RULE {
-                            true -> {
-                                let bit: u128 = |cat|::opt_bit(tag);
-                                let next_duplicate_mask: u128 = match (mask & bit) != 0u128 {
-                                    true -> duplicate_mask | bit,
-                                    false -> duplicate_mask
-                                };
-                                walk(name_pool, starts, ends, name_index + 1u64, mask | bit, next_duplicate_mask)
-                            },
-                            false ->
-                                OptimizationRollbackBuildResult {
-                                    status: ROLLBACK_ERR_UNKNOWN_NAME,
-                                    bad_index: name_index,
-                                    duplicate_tag: 0u8,
-                                    rollback: rollback_empty()
-                                }
-                        }
-                    },
-                    false ->
-                        OptimizationRollbackBuildResult {
-                            status: ROLLBACK_ERR_UNKNOWN_NAME,
-                            bad_index: name_index,
-                            duplicate_tag: 0u8,
-                            rollback: rollback_empty()
-                        }
-                }
-            },
-            false -> {
-                transition duplicate_mask != 0u128 {
-                    true ->
-                        OptimizationRollbackBuildResult {
-                            status: ROLLBACK_ERR_DUPLICATE_RULE,
-                            bad_index: 0u64,
-                            duplicate_tag: first_set_tag(duplicate_mask, 1u8),
-                            rollback: rollback_empty()
-                        },
-                    false ->
-                        OptimizationRollbackBuildResult {
-                            status: ROLLBACK_OK,
-                            bad_index: 0u64,
-                            duplicate_tag: 0u8,
-                            rollback: OptimizationRollback {
-                                requested_disabled: |osel|::OptimizationSelections { mask: mask }
-                            }
-                        }
-                }
+    let tag: u8 = |cat|::opt_from_build_case_name(name);
+    transition {
+        tag < 1u8 || tag > LAST_RULE -> OptimizationRollbackBuildResult { status: ROLLBACK_ERR_UNKNOWN_NAME, .. },
+        |osel|::opt_selections_contains(request.requested_disabled, tag) ->
+            OptimizationRollbackBuildResult { status: ROLLBACK_ERR_DUPLICATE_RULE, duplicate_tag: tag, .. },
+        _ -> {
+            let mask: u128 = request.requested_disabled.mask | |cat|::opt_bit(tag);
+            OptimizationRollbackBuildResult {
+                status: ROLLBACK_OK,
+                rollback: OptimizationRollback {
+                    requested_disabled: |osel|::OptimizationSelections { mask: mask }
+                },
+                ..
             }
-        }
-    }
-
-    machine first_set_tag(
-        mask: u128,
-        tag: u8
-    ) -> u8
-        requires tag >= 1u8 && tag <= PAST_RULES
-        terminates by PAST_RULES - tag {
-        transition tag <= LAST_RULE {
-            true -> {
-                transition (mask & |cat|::opt_bit(tag)) != 0u128 {
-                    true -> tag,
-                    false -> first_set_tag(mask, tag + 1u8)
-                }
-            },
-            false -> 0u8
         }
     }
 }

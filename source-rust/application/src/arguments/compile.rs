@@ -412,6 +412,24 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
+    fn rollback_and_directory_mappings_are_independent_in_both_orders() {
+        let mapping = ["--build-directories-readonly", ".::/grammar"];
+        let rollback = ["--disable-optimization", "ControlFlowCleanup"];
+        for flags in [[mapping, rollback], [rollback, mapping]] {
+            let mut arguments = Arguments::new(
+                flags
+                    .into_iter()
+                    .flatten()
+                    .chain(["main.omg"])
+                    .map(OsString::from),
+            );
+            let parsed = parse_source(&mut arguments, true).unwrap().unwrap();
+            assert!(!parsed.optimization_rollback.is_empty());
+            assert!(!parsed.build_directories.is_empty());
+        }
+    }
+
+    #[test]
     fn repeating_build_dir_is_a_usage_error_even_for_the_same_directory() {
         for second in ["first", "second"] {
             let mut arguments = Arguments::new(

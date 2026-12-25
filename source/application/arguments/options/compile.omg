@@ -1,3 +1,4 @@
+use {compiler_build_settings}/optimization_requests.omg as rollback;
 use {omega_source_text}/source_text.omg as st;
 use {omega_diagnostics}/diagnostic.omg as diag;
 use {omega_diagnostics}/rendering/text.omg;
@@ -7,7 +8,6 @@ use {backend_target}/explicit_target_set.omg as sets;
 use subcommands.omg as tokens;
 
 public const MAX_INSTALLATION_ASSUMPTION_BYTES: u64 = 1048576u64;
-public const MAX_DISABLED_OPT_ARGS: u64 = 32u64;
 
 public data BatchOutcomeKind [copy] {
     case Complete;
@@ -214,9 +214,7 @@ public data BuildOptions {
     tests: bool8;
     compare_tests: bool8;
     timings: bool8;
-    disabled_opt_count: u64;
-    disabled_opt_arg_indices: [u64; 32];
-    disabled_opt_overflow: bool8;
+    optimization_rollback: |rollback|::OptimizationRollback;
     validator_mask: u8;
     every_validator: bool8;
     profile_arg_index: u64;
@@ -269,6 +267,8 @@ public data BuildRefusal [copy] {
     case CheckWithOptimizationRollback;
     case MissingDisableOptimization;
     case InvalidDisableOptimization;
+    case UnknownOptimization(length: u64);
+    case DuplicateOptimization;
     case MissingValidator;
     case InvalidValidator;
     case UnknownValidator(length: u64);
@@ -343,7 +343,7 @@ public machine validator_flag_bit(
 public machine finish_build_arguments(
     options: @BuildOptions
 ) -> BuildDecision {
-    let has_disabled_opts: bool8 = options.disabled_opt_count > 0;
+    let has_disabled_opts: bool8 = !|rollback|::rollback_is_empty(options.optimization_rollback);
     let has_validators: bool8 = options.validator_mask != 0u8 || options.every_validator;
     let has_grants: bool8 = options.grants.allow_network || options.grants.allow_program_launch;
     let has_saved_disallowed: bool8 = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
@@ -410,9 +410,7 @@ public machine finish_build_arguments(
                     tests: options.tests || options.compare_tests,
                     compare_tests: options.compare_tests,
                     timings: options.timings,
-                    disabled_opt_count: options.disabled_opt_count,
-                    disabled_opt_arg_indices: options.disabled_opt_arg_indices,
-                    disabled_opt_overflow: options.disabled_opt_overflow,
+                    optimization_rollback: options.optimization_rollback,
                     validator_mask: options.validator_mask,
                     every_validator: options.every_validator,
                     profile_arg_index: options.profile_arg_index,
@@ -442,9 +440,7 @@ public data ProjectBuildRequest [copy] {
     tests: bool8;
     compare_tests: bool8;
     timings: bool8;
-    disabled_opt_count: u64;
-    disabled_opt_arg_indices: [u64; 32];
-    disabled_opt_overflow: bool8;
+    optimization_rollback: |rollback|::OptimizationRollback;
     validator_mask: u8;
     every_validator: bool8;
     profile_arg_index: u64;
@@ -603,5 +599,35 @@ public machine render_build_error(
     match result.ok {
         true -> result.next_pos,
         false -> 0u64
+    }
+}
+
+// Validate the complete command before starting any work. Every matching arm
+// is a refusal, so a supported option cannot hide an unsupported restriction.
+public data HostedBuildSupport [copy] {
+    case Supported;
+    case Validators;
+    case DirectoryMappings;
+    case FloorOnly;
+    case InvalidRollbackScope;
+    case PortableRollback;
+}
+
+public machine hosted_build_support(
+    request: ProjectBuildRequest
+) -> HostedBuildSupport {
+    let scope: u8 = match request.mode {
+        ProjectBuildModeKind::Check -> |rollback|::ROLLBACK_SCOPE_CHECK,
+        ProjectBuildModeKind::EmitPsi -> |rollback|::ROLLBACK_SCOPE_PSI,
+        ProjectBuildModeKind::Build -> |rollback|::ROLLBACK_SCOPE_NATIVE
+    };
+    let scoped: |rollback|::RollbackScopeValidationResult = |rollback|::rollback_scope_validate(scope, request.optimization_rollback);
+    match {
+        request.validator_mask != 0u8 || request.every_validator -> HostedBuildSupport::Validators,
+        request.build_dir_mapping_count > 0u64 -> HostedBuildSupport::DirectoryMappings,
+        request.floor_only -> HostedBuildSupport::FloorOnly,
+        scoped.status != |rollback|::ROLLBACK_SCOPE_OK -> HostedBuildSupport::InvalidRollbackScope,
+        request.mode in ProjectBuildModeKind::EmitPsi && !|rollback|::rollback_is_empty(request.optimization_rollback) -> HostedBuildSupport::PortableRollback,
+        _ -> HostedBuildSupport::Supported
     }
 }

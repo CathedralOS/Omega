@@ -588,6 +588,15 @@ machine build_usage_error(
         |compile|::BuildRefusal::MissingDisableOptimization -> |err|::ErrorConsole::write_line("--disable-optimization requires a value"),
         |compile|::BuildRefusal::InvalidDisableOptimization ->
             |err|::ErrorConsole::write_line("--disable-optimization requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::DuplicateOptimization -> |err|::ErrorConsole::write_line("duplicate optimization rule for --disable-optimization"),
+        |compile|::BuildRefusal::UnknownOptimization { length } -> {
+            |err|::ErrorConsole::write("unknown optimization rule `");
+            match length <= argument.length {
+                true -> |err|::ErrorConsole::write(@argument[..length]),
+                false -> {}
+            };
+            |err|::ErrorConsole::write_line("` for --disable-optimization");
+        },
         |compile|::BuildRefusal::MissingValidator -> |err|::ErrorConsole::write_line("--validator requires a value"),
         |compile|::BuildRefusal::InvalidValidator -> |err|::ErrorConsole::write_line("--validator requires a nonempty value, not an option"),
         |compile|::BuildRefusal::UnknownValidator { length } -> {

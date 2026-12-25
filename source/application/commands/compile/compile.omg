@@ -13,7 +13,6 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
 use commands/compile/saved_psi.omg as saved;
 use {cli_options}/compile.omg;
-use {compiler_build_settings}/optimization_requests.omg as opt_req;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -132,183 +131,6 @@ machine format_u64_digits(
     }
 }
 
-machine apply_rollback_scope(
-    request: |compile|::ProjectBuildRequest,
-    parsed: |opt_req|::OptimizationRollbackBuildResult,
-    has_override: @mutable bool8,
-    effective_mask: @mutable u128
-) -> bool8
-    reaches |process|::StandardError {
-    let scope: u8 = match request.mode {
-        |compile|::ProjectBuildModeKind::Check -> |opt_req|::ROLLBACK_SCOPE_CHECK,
-        |compile|::ProjectBuildModeKind::EmitPsi -> |opt_req|::ROLLBACK_SCOPE_PSI,
-        |compile|::ProjectBuildModeKind::Build -> |opt_req|::ROLLBACK_SCOPE_NATIVE
-    };
-    let scoped: |opt_req|::RollbackScopeValidationResult = |opt_req|::rollback_scope_validate(scope, parsed.rollback);
-    transition scoped.status != |opt_req|::ROLLBACK_SCOPE_OK {
-        true -> {
-            |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
-            false
-        },
-        false ->
-            match request.mode in |compile|::ProjectBuildModeKind::EmitPsi {
-                true -> {
-                    |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler");
-                    false
-                },
-                false -> {
-                    $has_override = true;
-                    $effective_mask = |opt_req|::OPT_ALL_MASK & (parsed.rollback.requested_disabled.mask ^ |opt_req|::OPT_ALL_MASK);
-                    true
-                }
-            }
-    }
-}
-
-machine report_unknown_opt_rule(
-    name_pool: @[u8],
-    starts: @[u64],
-    ends: @[u64],
-    loaded_used: u64,
-    bad_index: u64,
-    count: u64
-)
-    reaches |process|::StandardError {
-    |err|::ErrorConsole::write("error: unknown optimization rule `");
-    match bad_index < count && bad_index < starts.length && bad_index < ends.length {
-        true -> {
-            let slice: u64 = starts[bad_index];
-            let entry: u64 = ends[bad_index];
-            match slice <= entry && entry <= loaded_used && entry <= name_pool.length {
-                true -> |err|::ErrorConsole::write(@name_pool[slice..entry]),
-                false -> {}
-            };
-        },
-        false -> {}
-    };
-    |err|::ErrorConsole::write_line("` for --disable-optimization");
-}
-
-machine resolve_disabled_optimizations(
-    request: |compile|::ProjectBuildRequest,
-    argument: @mutable [u8],
-    has_override: @mutable bool8,
-    effective_mask: @mutable u128
-) -> bool8
-    reaches |process|::ProcessArguments + |process|::StandardError {
-    transition {
-        request.disabled_opt_count == 0u64 && !request.disabled_opt_overflow -> {
-            $has_override = false;
-            $effective_mask = |opt_req|::OPT_ALL_MASK;
-            true
-        },
-        request.disabled_opt_overflow || request.disabled_opt_count > |compile|::MAX_DISABLED_OPT_ARGS -> {
-            |err|::ErrorConsole::write_line("error: too many --disable-optimization flags (maximum 32)");
-            false
-        },
-        _ -> parse_disabled_opts(request, argument, has_override, effective_mask)
-    }
-
-    machine parse_disabled_opts(
-        request: |compile|::ProjectBuildRequest,
-        argument: @mutable [u8],
-        has_override: @mutable bool8,
-        effective_mask: @mutable u128
-    ) -> bool8
-        requires request.disabled_opt_count <= 32u64
-        reaches |process|::ProcessArguments + |process|::StandardError {
-        mutable name_pool: [u8; 4096];
-        mutable starts: [u64; 32];
-        mutable ends: [u64; 32];
-        let loaded_used: u64 = read_disabled_opt_names(
-            @request.disabled_opt_arg_indices[..],
-            request.disabled_opt_count,
-            argument,
-            @mutable name_pool[..],
-            @mutable starts[..],
-            @mutable ends[..],
-            0u64,
-            0u64
-        );
-        transition loaded_used == 18446744073709551615u64 || loaded_used > name_pool.length {
-            true -> {
-                |err|::ErrorConsole::write_line("error: could not read --disable-optimization rule name");
-                false
-            },
-            false -> {
-                let parsed: |opt_req|::OptimizationRollbackBuildResult = |opt_req|::rollback_from_exact_names(
-                    @name_pool[..loaded_used],
-                    @starts[..request.disabled_opt_count],
-                    @ends[..request.disabled_opt_count]
-                );
-                transition parsed.status {
-                    1u8 -> {
-                        report_unknown_opt_rule(@name_pool[..], @starts[..], @ends[..], loaded_used, parsed.bad_index, request.disabled_opt_count);
-                        false
-                    },
-                    2u8 -> {
-                        |err|::ErrorConsole::write_line("error: duplicate optimization rule for --disable-optimization");
-                        false
-                    },
-                    _ -> apply_rollback_scope(request, parsed, has_override, effective_mask)
-                }
-            }
-        }
-    }
-
-    machine read_disabled_opt_names(
-        indices: @[u64],
-        count: u64,
-        argument: @mutable [u8],
-        name_pool: @mutable [u8],
-        starts: @mutable [u64],
-        ends: @mutable [u64],
-        slot: u64,
-        used: u64
-    ) -> u64
-        reaches |process|::ProcessArguments
-        requires count <= indices.length && count <= starts.length && count <= ends.length && slot <= count && used <= name_pool.length
-        ensures result == 18446744073709551615u64 || result <= name_pool.length
-        terminates by count - slot {
-        transition slot == count {
-            true -> used,
-            false -> {
-                transition |argv|::ProcessArgumentReader::read_argument(indices[slot], argument) {
-                    |argv|::ArgumentRead::Ok { length } -> {
-                        transition length == 0u64 || length > argument.length || length > name_pool.length - used {
-                            true -> 18446744073709551615u64,
-                            false -> {
-                                copy_arg_bytes(name_pool, used, @argument[..length], 0u64);
-                                starts[slot] = used;
-                                ends[slot] = used + length;
-                                read_disabled_opt_names(indices, count, argument, name_pool, starts, ends, slot + 1u64, used + length)
-                            }
-                        }
-                    },
-                    _ -> 18446744073709551615u64
-                }
-            }
-        }
-    }
-
-    machine copy_arg_bytes(
-        destination: @mutable [u8],
-        offset: u64,
-        source: @[u8],
-        byte_index: u64
-    )
-        requires offset <= destination.length && source.length <= destination.length - offset && byte_index <= source.length
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
-            true -> {
-                destination[offset + byte_index] = source[byte_index];
-                copy_arg_bytes(destination, offset, source, byte_index + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
 machine ticks_to_ms(
     delta: u64,
     freq: u64
@@ -387,78 +209,69 @@ public machine run_build(
         true -> |time_host|::TimeHost::monotonic_ticks(),
         false -> 0u64
     };
-    // Refuse flags whose execution or enforcement is not yet wired so the
-    // hosted compiler never prints fake checks/dumps or drops restrictions.
-    let unsupported: bool8 = match {
-        request.validator_mask != 0u8 || request.every_validator -> {
+    transition |compile|::hosted_build_support(request) {
+        |compile|::HostedBuildSupport::Validators -> {
             |err|::ErrorConsole::write_line("omega: stage-output validators (--validator, --every-validator) are not yet wired in the hosted compiler");
-            true
+            false
         },
-        request.disabled_opt_count > 0u64 || request.disabled_opt_overflow -> {
-            mutable opt_override: bool8 = false;
-            mutable opt_mask: u128 = |opt_req|::OPT_ALL_MASK;
-            !resolve_disabled_optimizations(request, argument, @mutable opt_override, @mutable opt_mask)
-        },
-        request.build_dir_mapping_count > 0u64 -> {
+        |compile|::HostedBuildSupport::DirectoryMappings -> {
             |err|::ErrorConsole::write_line("omega: --build-directories-* mappings are not yet wired in the hosted compiler");
-            true
+            false
         },
-        request.floor_only -> {
+        |compile|::HostedBuildSupport::FloorOnly -> {
             |err|::ErrorConsole::write_line("omega: --floor-only is not yet wired in the hosted compiler");
-            true
+            false
         },
-        _ -> false
-    };
-    transition unsupported {
-        true -> false,
-        false -> {
-            let assumptions_ok: bool8 = true;
-            transition assumptions_ok {
-                false -> false,
-                true -> {
-                    let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
-                    transition targets {
-                        |compile|::RequestedTargets::Refused { errors, first } -> {
-                            let wildcards: u64 = count_wildcards(names, 0, 0);
-                            let unknown: u64 = match errors >= wildcards {
-                                true -> errors - wildcards,
-                                false -> 0u64
-                            };
-                            let wild_first: bool8 = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
-                            report_group(
-                                names,
-                                request.verbose,
-                                wild_first,
-                                match wild_first {
-                                    true -> wildcards,
-                                    false -> unknown
-                                },
-                                0
-                            );
-                            report_group(
-                                names,
-                                request.verbose,
-                                !wild_first,
-                                match wild_first {
-                                    true -> unknown,
-                                    false -> wildcards
-                                },
-                                0
-                            );
-                            |err|::ErrorConsole::write_line("");
-                            false
+        |compile|::HostedBuildSupport::InvalidRollbackScope -> {
+            |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
+            false
+        },
+        |compile|::HostedBuildSupport::PortableRollback -> {
+            |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to --emit-psi is not yet wired in the hosted compiler");
+            false
+        },
+        |compile|::HostedBuildSupport::Supported -> {
+            let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
+            transition targets {
+                |compile|::RequestedTargets::Refused { errors, first } -> {
+                    let wildcards: u64 = count_wildcards(names, 0, 0);
+                    let unknown: u64 = match errors >= wildcards {
+                        true -> errors - wildcards,
+                        false -> 0u64
+                    };
+                    let wild_first: bool8 = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
+                    report_group(
+                        names,
+                        request.verbose,
+                        wild_first,
+                        match wild_first {
+                            true -> wildcards,
+                            false -> unknown
                         },
-                        |compile|::RequestedTargets::Unavailable -> {
-                            report_internal_error("target selection buffer exhausted");
-                            false
+                        0
+                    );
+                    report_group(
+                        names,
+                        request.verbose,
+                        !wild_first,
+                        match wild_first {
+                            true -> unknown,
+                            false -> wildcards
                         },
-                        _ -> {
-                            mutable stage_timings: |build|::StageTimings = |build|::StageTimings { .. };
-                            let ok: bool8 = blocks? open_project(request, targets, inputs, argument, @mutable stage_timings);
-                            emit_compile_observations(request, ok, start_ticks, @stage_timings);
-                            ok
-                        }
-                    }
+                        0
+                    );
+                    |err|::ErrorConsole::write_line("");
+                    false
+                },
+                |compile|::RequestedTargets::Unavailable -> {
+                    report_internal_error("target selection buffer exhausted");
+                    false
+                },
+                _ -> {
+                    mutable stage_timings: |build|::StageTimings = |build|::StageTimings { .. };
+                    let ok: bool8 = blocks? open_project(request, targets, inputs, argument, @mutable stage_timings);
+                    emit_compile_observations(request, ok, start_ticks, @stage_timings);
+                    ok
                 }
             }
         }
@@ -1364,40 +1177,30 @@ machine compile_batch_with_subject(
                 false -> {}
             };
             project.loaded = loaded;
-            mutable argument_scratch: [u8; 4096];
-            mutable opt_override: bool8 = false;
-            mutable opt_mask: u128 = |opt_req|::OPT_ALL_MASK;
-            let opt_ok: bool8 = resolve_disabled_optimizations(request, @mutable argument_scratch[..], @mutable opt_override, @mutable opt_mask);
-            emission.has_optimization_override = opt_override;
-            emission.optimization_mask = opt_mask;
             mutable failed: [bool8; 15];
-            let count: u64 = match opt_ok {
-                true ->
-                    blocks? plan_targets(
-                        artifact,
-                        ids,
-                        rows,
-                        batch,
-                        result,
-                        entry,
-                        path,
-                        request,
-                        inputs,
-                        project,
-                        subject_bytes,
-                        library_bytes,
-                        workspace,
-                        emission,
-                        artifact_buf,
-                        retained_bytes,
-                        slabs,
-                        buffers,
-                        @mutable failed[..],
-                        0,
-                        0
-                    ),
-                false -> rows.length
-            };
+            let count: u64 = blocks? plan_targets(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                subject_bytes,
+                library_bytes,
+                workspace,
+                emission,
+                artifact_buf,
+                retained_bytes,
+                slabs,
+                buffers,
+                @mutable failed[..],
+                0,
+                0
+            );
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);

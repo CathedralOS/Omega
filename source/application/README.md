@@ -182,6 +182,12 @@ portable verification and native emission diverge. The same checked Psi can
 supply the [Alpha tape backend](../subsystems/compiler/psi-to-code/targets/isa-alpha/README.md)
 for supported scalar programs.
 
+The [argument parser](arguments/commands/compile.omg) folds each exact optimization
+name into the request. [Hosted option checks](arguments/options/compile.omg) reject
+unsupported combinations before loading sources. For each target, [Build settlement](../subsystems/compiler/build/settings/optimization_requests.omg)
+subtracts disabled rules from the selected product's settings or the defaults
+for a standalone source. Emission receives only the effective selection.
+
 For an authored Build, the [site collector](project_build/entry/host/bindings/binding_sites.omg)
 orders each pair of root calls with the dependency calls. The
 [request loop](project_build/entry/host/dependencies/dependency_requests.omg) shares the

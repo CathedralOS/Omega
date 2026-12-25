@@ -171,16 +171,12 @@ public machine test_optimization_rollback_and_display(
     satisfies BuildSettingsTests::run
     crashes? Trap {
     // Mirrors `exact_names_reject_aliases_and_duplicates`.
-    let alias_pool: @[u8] = "control_flow_cleanup";
-    let alias_s: [u64; 1] = [0u64];
-    let alias_e: [u64; 1] = [20u64];
-    let r_alias: |req|::OptimizationRollbackBuildResult = |req|::rollback_from_exact_names(alias_pool, @alias_s[..], @alias_e[..]);
-    assert_true(r_alias.status == |req|::ROLLBACK_ERR_UNKNOWN_NAME && r_alias.bad_index == 0u64);
-
-    let dup_pool: @[u8] = "ControlFlowCleanupControlFlowCleanup";
-    let dup_s: [u64; 2] = [0u64, 18u64];
-    let dup_e: [u64; 2] = [18u64, 36u64];
-    let r_dup: |req|::OptimizationRollbackBuildResult = |req|::rollback_from_exact_names(dup_pool, @dup_s[..], @dup_e[..]);
+    let empty_request: |req|::OptimizationRollback = |req|::rollback_empty();
+    let r_alias: |req|::OptimizationRollbackBuildResult = |req|::rollback_add_exact_name(empty_request, "control_flow_cleanup");
+    assert_true(r_alias.status == |req|::ROLLBACK_ERR_UNKNOWN_NAME);
+    let named: |req|::OptimizationRollbackBuildResult = |req|::rollback_add_exact_name(empty_request, "ControlFlowCleanup");
+    assert_true(named.status == |req|::ROLLBACK_OK);
+    let r_dup: |req|::OptimizationRollbackBuildResult = |req|::rollback_add_exact_name(named.rollback, "ControlFlowCleanup");
     assert_true(r_dup.status == |req|::ROLLBACK_ERR_DUPLICATE_RULE && r_dup.duplicate_tag == |cat|::OPT_CONTROL_FLOW_CLEANUP);
 
     // Mirrors `settlement_preserves_authored_selection_and_records_only_subtraction`.
@@ -215,25 +211,7 @@ public machine test_optimization_rollback_and_display(
 
     // Undersized output buffer fails closed with len == 0 and leaves buffer untouched.
     mutable tiny_out: [u8; 20] = [
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
-        0x5au8,
+        0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8, 0x5au8,
         0x5au8
     ];
     let tiny_fmt: |req|::DisplayFormatResult = |req|::rollback_receipt_format_display(settled.receipt, @mutable tiny_out[..]);
@@ -281,7 +259,7 @@ public machine test_optimization_rollback_and_display(
 
     let all_psi: |req|::OptimizationRollback = |req|::rollback_disable_all_psi();
     assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_PSI, all_psi).status == |req|::ROLLBACK_SCOPE_OK);
-    verify_rollback_scope_catalog(all_psi, 1u8);
+    verify_rollback_scope_catalog(all_psi, 1u8, empty_rb, @mutable bufs.text_out[..]);
 
     // Mixed Psi + native rule fails Psi scope and identifies the offending native rule tag.
     let mixed_tags: [u8; 2] = [
@@ -298,7 +276,9 @@ public machine test_optimization_rollback_and_display(
 
     machine verify_rollback_scope_catalog(
         all_psi_rb: |req|::OptimizationRollback,
-        tag: u8
+        tag: u8,
+        named: |req|::OptimizationRollback,
+        scratch: @mutable [u8]
     )
         requires tag >= 1u8 && tag <= |req|::PAST_RULES
         terminates by |req|::PAST_RULES - tag
@@ -319,9 +299,19 @@ public machine test_optimization_rollback_and_display(
                 };
                 assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_CHECK, req_one).status == |req|::ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK);
                 assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_NATIVE, req_one).status == |req|::ROLLBACK_SCOPE_OK);
-                verify_rollback_scope_catalog(all_psi_rb, tag + 1u8)
+                let length: u64 = |cat|::opt_name_copy(tag, scratch);
+                transition length > 0 && length <= scratch.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let next: |req|::OptimizationRollbackBuildResult = |req|::rollback_add_exact_name(named, @scratch[..length]);
+                        assert_true(next.status == |req|::ROLLBACK_OK);
+                        verify_rollback_scope_catalog(all_psi_rb, tag + 1u8, next.rollback, scratch)
+                    }
+                }
             },
-            false -> {}
+            false -> assert_true(|osel|::opt_selections_eq(named.requested_disabled, |req|::rollback_disable_all().requested_disabled))
         }
     }
 }
