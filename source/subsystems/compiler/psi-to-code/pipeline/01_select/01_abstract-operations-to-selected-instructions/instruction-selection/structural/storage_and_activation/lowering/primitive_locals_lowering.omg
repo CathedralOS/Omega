@@ -26,6 +26,7 @@ public data PrimLocalInstKind [copy] {
     case FragmentedScalarRead;
     case PackedToGpr64;
     case PackedHighToGpr64;
+    case PackedLaneToGpr;
     case ShiftRightU64Imm;
     case MaskLowBits;
     case CopyI64;
@@ -664,12 +665,80 @@ machine emit_prim_write_store(
 // read_from_fragments (primitive_locals.rs lines 301-457)
 // ============================================================================
 
+public data ConstantLaneExtract [copy] {
+    valid: bool8;
+    lane_bytes: u8;
+    lane_index: u8;
+    sign_extend: bool8;
+    canonical: bool8;
+    constraint_key: u32;
+}
+
+// Mirrors `primitive_locals.rs::constant_lane_extract`: selects an AArch64 `umov` / `smov`
+// lane extract for a scalar read at `offset_in_chunk` of a 16-byte register-resident vector chunk.
+// Fails closed (`valid: false`) on non-AArch64 targets, missing key, unsupported widths,
+// unaligned or straddling offsets, or unknown/callable scalar kinds.
+public machine constant_lane_extract(
+    is_aarch64: bool8,
+    packed_to_gpr64_key: u32,
+    def: PrimScalarDef,
+    lane_bytes: u32,
+    offset_in_chunk: u32
+) -> ConstantLaneExtract {
+    let invalid: ConstantLaneExtract = ConstantLaneExtract {
+        valid: false,
+        lane_bytes: 0u8,
+        lane_index: 0u8,
+        sign_extend: false,
+        canonical: false,
+        constraint_key: 0u32
+    };
+    let width_ok: bool8 = lane_bytes == 1u32 || lane_bytes == 2u32 || lane_bytes == 4u32 || lane_bytes == 8u32;
+    let in_bounds: bool8 = width_ok && offset_in_chunk < 16u32 && (offset_in_chunk % lane_bytes) == 0u32 && (offset_in_chunk as u64) + (lane_bytes as u64) <= 16u64;
+    transition !is_aarch64 || packed_to_gpr64_key == 0u32 || !in_bounds {
+        true -> invalid,
+        false -> {
+            let sign_extend: bool8 = match def.kind {
+                PrimScalarKind::Integer -> lane_bytes < 8u32 && def.is_signed && (def.bits as u32) == lane_bytes * 8u32,
+                PrimScalarKind::Boolean -> false,
+                PrimScalarKind::Other -> false
+            };
+            let lane_index_u32: u32 = match lane_bytes {
+                1u32 -> offset_in_chunk,
+                2u32 -> offset_in_chunk >> 1u32,
+                4u32 -> offset_in_chunk >> 2u32,
+                8u32 -> offset_in_chunk >> 3u32,
+                _ -> 0u32
+            };
+            ConstantLaneExtract {
+                valid: true,
+                lane_bytes: lane_bytes as u8,
+                lane_index: lane_index_u32 as u8,
+                sign_extend: sign_extend,
+                canonical: sign_extend,
+                constraint_key: packed_to_gpr64_key
+            }
+        }
+    }
+}
+
 public machine emit_read_from_fragments(
     st: @mutable PrimLocalState,
     insts: @mutable [PrimLocalInst],
     pending: @mutable [|als|::PendingProvenanceEntry],
     frags: @[PrimTransportFragment],
     spec: FragmentReadSpec
+) -> |als|::VregEmitResult {
+    emit_read_from_fragments_for_target(st, insts, pending, frags, spec, false)
+}
+
+public machine emit_read_from_fragments_for_target(
+    st: @mutable PrimLocalState,
+    insts: @mutable [PrimLocalInst],
+    pending: @mutable [|als|::PendingProvenanceEntry],
+    frags: @[PrimTransportFragment],
+    spec: FragmentReadSpec,
+    is_aarch64: bool8
 ) -> |als|::VregEmitResult {
     let valid_width: bool8 = spec.codec_bytes == 1u32 || spec.codec_bytes == 2u32 || spec.codec_bytes == 4u32 || spec.codec_bytes == 8u32;
     let valid: bool8 = spec.pointer_slots_empty && spec.eligible_read && spec.has_result && !spec.has_storage_fragments && spec.codec_valid && spec.codec_matches_canonical
@@ -680,7 +749,47 @@ public machine emit_read_from_fragments(
             let flk: FragLookup = pl_find_fragment_loop(frags, spec.place, spec.byte_offset, spec.def.shape_bytes, 0u64);
             transition !flk.found || spec.byte_offset < flk.frag.byte_offset {
                 true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
-                false -> emit_frag_extract_and_finalize(st, insts, pending, spec, flk.frag)
+                false -> emit_frag_extract_and_finalize(st, insts, pending, spec, flk.frag, is_aarch64)
+            }
+        }
+    }
+}
+
+machine emit_frag_lane_to_gpr(
+    st: @mutable PrimLocalState,
+    insts: @mutable [PrimLocalInst],
+    pending: @mutable [|als|::PendingProvenanceEntry],
+    spec: FragmentReadSpec,
+    frag_vreg: u32,
+    lane: ConstantLaneExtract
+) -> |als|::VregEmitResult {
+    let pending_status: u8 = pl_push_pending(st, pending, spec.operation, spec.work_count);
+    transition pending_status != |als|::ST_OK {
+        true -> |als|::VregEmitResult { status: pending_status, vreg: 0u32 },
+        false -> {
+            let output_vreg: u32 = pl_alloc_vreg(st);
+            let sign_ext_imm: u64 = match lane.sign_extend {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let inst_status: u8 = pl_push_inst(
+                st,
+                insts,
+                PrimLocalInst {
+                    kind: PrimLocalInstKind::PackedLaneToGpr,
+                    constraint_key: lane.constraint_key,
+                    slot: pl_zero_slot(),
+                    imm_u64: sign_ext_imm,
+                    byte_offset: lane.lane_index as u32,
+                    byte_width: lane.lane_bytes,
+                    op0: frag_vreg,
+                    op1: output_vreg,
+                    op2: 0u32
+                }
+            );
+            transition inst_status != |als|::ST_OK || lane.canonical {
+                true -> |als|::VregEmitResult { status: inst_status, vreg: output_vreg },
+                false -> emit_normalize_storage_load(st, insts, spec.def, output_vreg)
             }
         }
     }
@@ -730,11 +839,38 @@ machine emit_frag_extract_and_finalize(
     insts: @mutable [PrimLocalInst],
     pending: @mutable [|als|::PendingProvenanceEntry],
     spec: FragmentReadSpec,
-    frag: PrimTransportFragment
+    frag: PrimTransportFragment,
+    is_aarch64: bool8
 ) -> |als|::VregEmitResult
     requires spec.byte_offset >= frag.byte_offset
     requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32 {
     let rel_bytes: u32 = spec.byte_offset - frag.byte_offset;
+    let lane_extract: ConstantLaneExtract = match frag.is_vec128 && frag.byte_size == 16u32 {
+        true -> constant_lane_extract(is_aarch64, st.keys.packed_to_gpr64, spec.def, spec.def.shape_bytes, rel_bytes),
+        false -> ConstantLaneExtract {
+                valid: false,
+                lane_bytes: 0u8,
+                lane_index: 0u8,
+                sign_extend: false,
+                canonical: false,
+                constraint_key: 0u32
+            }
+    };
+    transition lane_extract.valid {
+        true -> emit_frag_lane_to_gpr(st, insts, pending, spec, frag.vreg, lane_extract),
+        false -> emit_frag_extract_shifted(st, insts, pending, spec, frag, rel_bytes)
+    }
+}
+
+machine emit_frag_extract_shifted(
+    st: @mutable PrimLocalState,
+    insts: @mutable [PrimLocalInst],
+    pending: @mutable [|als|::PendingProvenanceEntry],
+    spec: FragmentReadSpec,
+    frag: PrimTransportFragment,
+    rel_bytes: u32
+) -> |als|::VregEmitResult
+    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32 {
     let end_rel: u64 = (rel_bytes as u64) + (spec.def.shape_bytes as u64) - 1u64;
     let extract_vec128: bool8 = frag.is_vec128 && frag.byte_size == 16u32 && ((rel_bytes as u64) / 8u64) == (end_rel / 8u64);
     let word_r: |als|::VregEmitResult = match extract_vec128 {

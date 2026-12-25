@@ -184,9 +184,10 @@ public machine collect_node_rewrites(
                 30u8 -> rewrite_vec_narrow(class_id, node.a, caps, nodes, class_head, node_next, is_vec_zero, out_equivs, counts),
                 31u8 -> rewrite_vec_unary_zero(class_id, node.a, caps, is_vec_zero, out_equivs, counts),
                 32u8 -> rewrite_vec_add_u32x4(class_id, node.a, node.b, caps, nodes, class_head, node_next, is_vec_zero, out_equivs, out_unions, counts),
-                33u8 -> rewrite_vec_sub_zero(class_id, node.a, node.b, caps, is_vec_zero, out_equivs, out_unions, counts),
+                33u8 -> rewrite_vec_sub_i32x4(class_id, node.a, node.b, caps, nodes, class_head, node_next, is_vec_zero, out_equivs, out_unions, counts),
                 34u8 -> rewrite_vec_mul_zero(class_id, node.a, node.b, caps, is_vec_zero, out_equivs, counts),
                 35u8 -> rewrite_vec_ternary_zero_ident(class_id, node.a, node.b, node.c, is_vec_zero, out_unions, counts),
+                58u8 -> rewrite_vec_ternary_zero_ident(class_id, node.a, node.b, node.c, is_vec_zero, out_unions, counts),
                 44u8 -> rewrite_vec_xor(class_id, node.a, node.b, caps, is_vec_zero, out_equivs, out_unions, counts),
                 45u8 -> rewrite_vec_xor(class_id, node.a, node.b, caps, is_vec_zero, out_equivs, out_unions, counts),
                 46u8 -> rewrite_vec_and(class_id, node.a, node.b, caps, is_vec_zero, out_equivs, out_unions, counts),
@@ -1871,11 +1872,16 @@ machine rewrite_vec_add_u32x4(
     }
 }
 
-machine rewrite_vec_sub_zero(
+// `mls.4s` shares `mla.4s`'s register row; wrapping i32 lanes make `minuend - lhs * rhs`
+// bit-exact with the unfused pair. Only the subtrahend (right operand) may be the product.
+machine rewrite_vec_sub_i32x4(
     class_id: u64,
     left: u64,
     right: u64,
     caps: |cap|::TargetRewriteCaps,
+    nodes: @[|cap|::ENode],
+    class_head: @[u64],
+    node_next: @[u64],
     is_vec_zero: @[bool8],
     out_equivs: @mutable [|cap|::PendingEquiv],
     out_unions: @mutable [|cap|::PendingUnion],
@@ -1883,7 +1889,25 @@ machine rewrite_vec_sub_zero(
 ) -> EmitCounts {
     transition left == right && caps.has_vec_zero {
         true -> push_equiv(out_equivs, counts, class_id, |cap|::enode_unary(|cap|::ENODE_VEC_ZERO, 0u64, 0u64)),
-        false -> push_union_if(class_is_vec_zero(is_vec_zero, right), out_unions, counts, class_id, left)
+        false -> {
+            let after_zero: EmitCounts = push_union_if(class_is_vec_zero(is_vec_zero, right), out_unions, counts, class_id, left);
+            transition caps.has_vec_mul_sub_i32x4 {
+                false -> after_zero,
+                true ->
+                    fuse_vec_mla_loop(
+                        |cap|::ENODE_VEC_MUL_I32X4,
+                        |cap|::ENODE_VEC_MUL_SUB_I32X4,
+                        class_id,
+                        left,
+                        class_head_at(class_head, right),
+                        nodes,
+                        node_next,
+                        out_equivs,
+                        after_zero,
+                        0u64
+                    )
+            }
+        }
     }
 }
 

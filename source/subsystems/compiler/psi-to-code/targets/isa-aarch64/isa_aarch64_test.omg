@@ -2803,7 +2803,96 @@ public machine test_packed_neon_reg_aliasing_and_parity(
 
     let acc_smlal2: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_SMLAL2_I16X8, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(acc_smlal2.ok && acc_smlal2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x4e608000u32, 3u8, 1u8, 2u8));
-    assert_true(!|pn|::encode_packed_acc_reg(11u8, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // mls.4s v2, v0, v1 (tied d == c and aliased d == a).
+    let mls32_tied: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_MLS_I32X4, false, 0u8, 1u8, 2u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(mls32_tied.ok && mls32_tied.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x6ea19402u32);
+    let mls32_alias: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_MLS_I32X4, false, 0u8, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(mls32_alias.ok && mls32_alias.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 0u64) == 0x4ea21c5fu32 && word_at(
+        @bufs.buf_a[0u64..12u64],
+        4u64
+    ) == 0x6ea1941fu32 && word_at(@bufs.buf_a[0u64..12u64], 8u64) == 0x4ebf1fe0u32);
+
+    // 32-to-64 widening multiplies (`clang -arch arm64` reference words for `(v1, v2) -> v3`).
+    let w_smull: |io|::AppendBytesResult = |pnro|::encode_packed_binary_neon_reg(
+        |pnro|::NEON_BIN_WIDEN_MUL_I32X2_TO_I64X2,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(w_smull.ok && w_smull.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x0ea2c023u32);
+    let w_smull2: |io|::AppendBytesResult = |pnro|::encode_packed_binary_neon_reg(
+        |pnro|::NEON_BIN_WIDEN_MUL_HIGH_I32X4_TO_I64X2,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(w_smull2.ok && w_smull2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x4ea2c023u32);
+    let w_umull: |io|::AppendBytesResult = |pnro|::encode_packed_binary_neon_reg(
+        |pnro|::NEON_BIN_WIDEN_MUL_U32X2_TO_U64X2,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(w_umull.ok && w_umull.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x2ea2c023u32);
+    let w_umull2: |io|::AppendBytesResult = |pnro|::encode_packed_binary_neon_reg(
+        |pnro|::NEON_BIN_WIDEN_MUL_HIGH_U32X4_TO_U64X2,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(w_umull2.ok && w_umull2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x6ea2c023u32);
+    assert_true(!|pnro|::encode_packed_binary_neon_reg(|pnro|::NEON_BIN_WIDEN_MUL_I32X2_TO_I64X2, 32u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // 32-to-64 widening MACs (`(v1, v2, v3) -> v3`, untied `-> v4`, and aliased `d == a`).
+    let w_smlal: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_SMLAL_I32X2, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(w_smlal.ok && w_smlal.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x0ea28023u32);
+    let w_smlal2: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_SMLAL2_I32X4, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(w_smlal2.ok && w_smlal2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x4ea28023u32);
+    let w_umlal: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_UMLAL_U32X2, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(w_umlal.ok && w_umlal.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x2ea28023u32);
+    let w_umlal2: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_UMLAL2_U32X4, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(w_umlal2.ok && w_umlal2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x6ea28023u32);
+    let w_smlal_untied: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_SMLAL_I32X2, false, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(w_smlal_untied.ok && w_smlal_untied.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 0x4ea31c64u32 && word_at(
+        @bufs.buf_a[0u64..8u64],
+        4u64
+    ) == 0x0ea28024u32);
+    let w_smlal_alias: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_SMLAL_I32X2, false, 1u8, 2u8, 3u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(w_smlal_alias.ok && w_smlal_alias.next_len == 12u64 && word_at(@bufs.buf_a[0u64..12u64], 0u64) == 0x4ea31c7fu32 && word_at(
+        @bufs.buf_a[0u64..12u64],
+        4u64
+    ) == 0x0ea2803fu32 && word_at(@bufs.buf_a[0u64..12u64], 8u64) == 0x4ebf1fe1u32);
+    assert_true(!|pn|::encode_packed_acc_reg(16u8, false, 1u8, 2u8, 3u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // umov / smov lane extracts (`clang -arch arm64` reference words) and fail-closed refusals.
+    let l0: |io|::AppendBytesResult = |pn|::encode_packed_lane_to_gpr(2u8, 3u8, false, 0u8, 1u8, @mutable bufs.buf_a[..]);
+    assert_true(l0.ok && l0.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x0e0e3c01u32);
+    let l1: |io|::AppendBytesResult = |pn|::encode_packed_lane_to_gpr(1u8, 15u8, true, 5u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(l1.ok && l1.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x4e1f2ca2u32);
+    let l2: |io|::AppendBytesResult = |pn|::encode_packed_lane_to_gpr(8u8, 1u8, false, 7u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(l2.ok && l2.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x4e183ce3u32);
+    let l3: |io|::AppendBytesResult = |pn|::encode_packed_lane_to_gpr(4u8, 2u8, true, 1u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(l3.ok && l3.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x4e142c24u32);
+    let l4: |io|::AppendBytesResult = |pn|::encode_packed_lane_to_gpr(4u8, 3u8, false, 2u8, 5u8, @mutable bufs.buf_a[..]);
+    assert_true(l4.ok && l4.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x0e1c3c45u32);
+    let l5: |io|::AppendBytesResult = |pn|::encode_packed_lane_to_gpr(1u8, 0u8, false, 9u8, 6u8, @mutable bufs.buf_a[..]);
+    assert_true(l5.ok && l5.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x0e013d26u32);
+    let l6: |io|::AppendBytesResult = |pn|::encode_packed_lane_to_gpr(2u8, 7u8, true, 3u8, 7u8, @mutable bufs.buf_a[..]);
+    assert_true(l6.ok && l6.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x4e1e2c67u32);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(1u8, 16u8, false, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(2u8, 8u8, false, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(4u8, 4u8, true, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(8u8, 2u8, false, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(8u8, 0u8, true, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(3u8, 0u8, false, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(16u8, 0u8, false, 0u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(2u8, 1u8, false, 32u8, 1u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_lane_to_gpr(2u8, 1u8, false, 0u8, 31u8, @mutable bufs.buf_a[..]).ok);
 
     // 2b. Mixed dot-product register form (`encode_packed_usdot_add_reg`): normal + scratch-aliased.
     let usdot_ok: |io|::AppendBytesResult = |pnro|::encode_packed_usdot_add_reg(26u8, 27u8, 28u8, 26u8, @mutable bufs.buf_a[..]);
@@ -3039,7 +3128,7 @@ public machine test_neon_batch4_indexed64_stnp_binary_reg_and_widening_mem(
     let b_ushl: |io|::AppendBytesResult = |pnro|::encode_packed_binary_neon_reg(|pnro|::NEON_BIN_SHIFT_LANES_U16X8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(b_ushl.ok && b_ushl.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0x6e604400u32, 3u8, 1u8, 2u8));
 
-    assert_true(!|pnro|::encode_packed_binary_neon_reg(83u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pnro|::encode_packed_binary_neon_reg(87u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
     assert_true(!|pnro|::encode_packed_binary_neon_reg(|pnro|::NEON_BIN_ADD_U8X16, 32u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
 
     // 4. Memory-form widening multiply / multiply-add (all 4 ops) + fail-closed checks.

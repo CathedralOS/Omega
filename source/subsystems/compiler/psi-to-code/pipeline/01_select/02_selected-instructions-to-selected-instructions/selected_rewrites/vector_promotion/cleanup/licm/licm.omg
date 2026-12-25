@@ -20,6 +20,7 @@ public const ROOT_STRUCTURAL_MUTABLE: u8 = 3u8;
 public const ROOT_LOCAL: u8 = 4u8;
 public const ROOT_INCOMING: u8 = 5u8;
 public const ROOT_EXTERNAL: u8 = 6u8;
+public const ROOT_READ_ONLY_STATIC_CONTENT: u8 = 7u8;
 
 public data BlockLivenessBits [copy] {
     uses: u64;
@@ -519,7 +520,7 @@ public machine is_load_safe_to_hoist(
     match !total_ok {
         true -> false,
         _ ->
-            match root_kind == ROOT_READ_ONLY_STATIC {
+            match root_kind == ROOT_READ_ONLY_STATIC || root_kind == ROOT_READ_ONLY_STATIC_CONTENT {
                 true -> true,
                 _ ->
                     match has_unknown_write {
@@ -1077,6 +1078,197 @@ public machine build_licm_dominator_euler_from_idom(
                         }
                     }
                 }
+        }
+    }
+}
+
+// Per-instruction summary for pre-barrier local work-provenance transfer (`licm.rs`).
+public data PreBarrierHostInst [copy] {
+    blocks_transfer_to_terminator: bool8;
+    has_any_obligations: bool8;
+    is_image_address: bool8;
+    work_settles_only_claimed_sites: bool8;
+    is_licm_hoistable_kind: bool8;
+    can_hoist_zmm_broadcast: bool8;
+    is_packed_vec_load: bool8;
+    is_scalar_load: bool8;
+}
+
+// Mirrors `licm.rs::is_guaranteed_local_provenance_host`: only a surviving
+// non-barrier, non-obligation, non-ImageAddress, non-hoistable instruction can
+// host pure work provenance before the next barrier.
+public machine is_guaranteed_local_provenance_host(
+    inst: PreBarrierHostInst
+) -> bool8 {
+    !inst.blocks_transfer_to_terminator && !inst.has_any_obligations && !inst.is_image_address && inst.work_settles_only_claimed_sites && !inst.is_licm_hoistable_kind
+        && !inst.can_hoist_zmm_broadcast && !inst.is_packed_vec_load && !inst.is_scalar_load
+}
+
+// Mirrors `licm.rs::compute_pre_barrier_local_host_slots`: walks a block backward
+// and records for each instruction whether a guaranteed surviving local host
+// exists strictly before the next barrier.
+public machine compute_pre_barrier_local_host_slots(
+    insts: @[PreBarrierHostInst],
+    slots_out: @mutable [bool8]
+)
+    requires slots_out.length >= insts.length {
+    scan_backward(insts, slots_out, insts.length, false)
+
+    machine scan_backward(
+        rows: @[PreBarrierHostInst],
+        slots: @mutable [bool8],
+        remaining: u64,
+        has_local_host_before_barrier: bool8
+    )
+        requires remaining <= rows.length && rows.length <= slots.length
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> {},
+            true -> {
+                let index: u64 = remaining - 1u64;
+                let row: PreBarrierHostInst = rows[index];
+                transition row.blocks_transfer_to_terminator {
+                    true -> {
+                        slots[index] = false;
+                        scan_backward(rows, slots, index, false)
+                    },
+                    false -> {
+                        slots[index] = has_local_host_before_barrier;
+                        let next_host: bool8 = has_local_host_before_barrier || is_guaranteed_local_provenance_host(row);
+                        scan_backward(rows, slots, index, next_host)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data HoistedImageAddressEntry [copy] {
+    valid: bool8;
+    root_kind: u8;
+    root_id: u32;
+    register: u32;
+    alignment: u8;
+    live_in_loop: bool8;
+}
+
+public data HoistedImageAddressDecision [copy] {
+    reuse: bool8;
+    reused_register: u32;
+    charge_gpr_budget: bool8;
+    skip_hoist_all_cse_hits: bool8;
+    updated_gpr_count: u64;
+    record_entry: bool8;
+}
+
+// Mirrors `licm.rs` `hoisted_image_addresses` CSE decision with alignment guard
+// (`existing.alignment >= candidate_alignment`) and GPR pressure accounting.
+public machine evaluate_hoisted_image_address_cse(
+    root_kind: u8,
+    root_id: u32,
+    candidate_alignment: u8,
+    candidate_reg_class: u8,
+    existing_reg_class: u8,
+    term_uses_dst: bool8,
+    origin_has_other: bool8,
+    is_ephemeral_vec_gpr: bool8,
+    all_consumers_are_cse_hits: bool8,
+    hoisted_gpr_count: u64,
+    expensive_gpr_pressure_budget: u64,
+    entries: @mutable [HoistedImageAddressEntry],
+    entry_count: u64
+) -> HoistedImageAddressDecision
+    requires entry_count <= entries.length {
+    let is_ro_static: bool8 = root_kind == ROOT_READ_ONLY_STATIC || root_kind == ROOT_READ_ONLY_STATIC_CONTENT;
+    transition !is_ro_static {
+        true ->
+            HoistedImageAddressDecision {
+                reuse: false,
+                reused_register: 0u32,
+                charge_gpr_budget: false,
+                skip_hoist_all_cse_hits: all_consumers_are_cse_hits,
+                updated_gpr_count: hoisted_gpr_count,
+                record_entry: false
+            },
+        false -> {
+            let match_idx: u64 = find_root(entries, entry_count, root_kind, root_id, 0u64);
+            transition match_idx < entry_count {
+                false ->
+                    HoistedImageAddressDecision {
+                        reuse: false,
+                        reused_register: 0u32,
+                        charge_gpr_budget: false,
+                        skip_hoist_all_cse_hits: all_consumers_are_cse_hits,
+                        updated_gpr_count: hoisted_gpr_count,
+                        record_entry: !all_consumers_are_cse_hits
+                    },
+                true -> {
+                    let existing: HoistedImageAddressEntry = entries[match_idx];
+                    let pressure_ok: bool8 = existing.live_in_loop || is_ephemeral_vec_gpr || all_consumers_are_cse_hits || hoisted_gpr_count < expensive_gpr_pressure_budget;
+                    let can_reuse: bool8 = existing.valid && existing.alignment >= candidate_alignment && !term_uses_dst && !origin_has_other
+                        && existing_reg_class == candidate_reg_class && pressure_ok;
+                    transition !can_reuse {
+                        true ->
+                            HoistedImageAddressDecision {
+                                reuse: false,
+                                reused_register: 0u32,
+                                charge_gpr_budget: false,
+                                skip_hoist_all_cse_hits: all_consumers_are_cse_hits,
+                                updated_gpr_count: hoisted_gpr_count,
+                                record_entry: !all_consumers_are_cse_hits && existing.alignment < candidate_alignment
+                            },
+                        false -> {
+                            let charge_gpr: bool8 = !existing.live_in_loop && !is_ephemeral_vec_gpr && !all_consumers_are_cse_hits;
+                            let next_gpr_count: u64 = match charge_gpr {
+                                true -> {
+                                    entries[match_idx] = HoistedImageAddressEntry {
+                                        valid: existing.valid,
+                                        root_kind: existing.root_kind,
+                                        root_id: existing.root_id,
+                                        register: existing.register,
+                                        alignment: existing.alignment,
+                                        live_in_loop: true
+                                    };
+                                    match hoisted_gpr_count < ALL_BITS_U64 {
+                                        true -> hoisted_gpr_count + 1u64,
+                                        false -> hoisted_gpr_count
+                                    }
+                                },
+                                false -> hoisted_gpr_count
+                            };
+                            HoistedImageAddressDecision {
+                                reuse: true,
+                                reused_register: existing.register,
+                                charge_gpr_budget: charge_gpr,
+                                skip_hoist_all_cse_hits: false,
+                                updated_gpr_count: next_gpr_count,
+                                record_entry: false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_root(
+        table: @[HoistedImageAddressEntry],
+        len: u64,
+        kind: u8,
+        id: u32,
+        index: u64
+    ) -> u64
+        requires len <= table.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            false -> len,
+            true -> {
+                let row: HoistedImageAddressEntry = table[index];
+                match row.valid && row.root_kind == kind && row.root_id == id {
+                    true -> index,
+                    false -> find_root(table, len, kind, id, index + 1u64)
+                }
+            }
         }
     }
 }

@@ -751,6 +751,7 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
         can_introduce_shift_or_mask: false,
         has_vec_mul_add_i16x8: x64.has_vec_mul_add_i16x8,
         has_vec_mul_add_i32x4: x64.has_vec_mul_add_i32x4,
+        has_vec_mul_sub_i32x4: x64.has_vec_mul_sub_i32x4,
         has_vec_sra_narrow_u8x8: x64.has_vec_sra_narrow_u8x8,
         has_vec_zero: x64.has_vec_zero,
         has_vec_add_i16x8: x64.has_vec_add_i16x8,
@@ -1095,6 +1096,79 @@ public machine test_vector_parity_identities_and_mla_narrowing(
         third_value
     );
     require_true(c_vmla_zero.union_len == 1u64 && bufs.unions[0u64].rhs == 2u64);
+
+    // 2b. AArch64 i32x4 mls.4s fusion: subtrahend product fuses; minuend product and x86-64 do not; zero factor simplifies to minuend.
+    bufs.nodes[20u64] = |cap|::enode_binary(|cap|::ENODE_VEC_MUL_I32X4, 1u64, 3u64);
+    bufs.class_head[12u64] = 20u64;
+    bufs.node_next[20u64] = |cap|::EMPTY_ID;
+    let c_mls32: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        13u64,
+        |cap|::enode_binary(|cap|::ENODE_VEC_SUB_I32X4, 2u64, 12u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        third_value
+    );
+    require_true(c_mls32.equiv_len == 1u64 && bufs.equivs[0u64].node.kind == |cap|::ENODE_VEC_MUL_SUB_I32X4 && bufs.equivs[0u64].node.a == 1u64
+        && bufs.equivs[0u64].node.b == 3u64 && bufs.equivs[0u64].node.c == 2u64);
+
+    let c_mls32_minuend: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        13u64,
+        |cap|::enode_binary(|cap|::ENODE_VEC_SUB_I32X4, 12u64, 2u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        third_value
+    );
+    require_true(c_mls32_minuend.equiv_len == 0u64);
+
+    let c_mls32_x64: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        13u64,
+        |cap|::enode_binary(|cap|::ENODE_VEC_SUB_I32X4, 2u64, 12u64),
+        |cap|::caps_x86_64(|cap|::known_flags_none()),
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        third_value
+    );
+    require_true(c_mls32_x64.equiv_len == 0u64);
+
+    let c_vmls_zero: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        14u64,
+        |cap|::enode_ternary(|cap|::ENODE_VEC_MUL_SUB_I32X4, 5u64, 1u64, 2u64),
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        third_value
+    );
+    require_true(c_vmls_zero.union_len == 1u64 && bufs.unions[0u64].rhs == 2u64);
 
     // 3. Pack(VecMulAddI32x4(lo), VecMulAddI32x4(hi)) narrows to VecMulAddI16x8 when operands are widened pairs and results fit i16.
     _ = reset_all(bufs);

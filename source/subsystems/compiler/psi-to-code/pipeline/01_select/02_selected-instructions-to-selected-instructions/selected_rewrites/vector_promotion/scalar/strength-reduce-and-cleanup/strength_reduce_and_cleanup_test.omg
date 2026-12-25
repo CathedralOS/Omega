@@ -632,4 +632,144 @@ public machine test_wired_all_strength_reduce_and_cleanup_entrypoints()
 
     require_true(|entry|::strength_reduce_mulhi_operand_count_supported(3u8));
     require_true(!|entry|::strength_reduce_mulhi_operand_count_supported(5u8));
+
+    // AArch64 mls.4s fusion (`sub.4s(minuend, mul.4s(a, b))` -> kind 27), clobbers_safe_at,
+    // registers_redefined_between, and multi-def source relaxation.
+    let q28_31: [u32; 4] = [28u32, 29u32, 30u32, 31u32];
+    let pinned_other: [u32; 1] = [10u32];
+    let pinned_q28: [u32; 1] = [28u32];
+    require_true(|cp|::clobbers_safe_at(@pinned_other[..], false, @q28_31[..]));
+    require_true(!|cp|::clobbers_safe_at(@pinned_q28[..], false, @q28_31[..]));
+    require_true(!|cp|::clobbers_safe_at(@pinned_other[..], true, @q28_31[..]));
+
+    mutable mls_insts: [|cp|::PackedInstRow; 2];
+    mls_insts[0u64] = |cp|::PackedInstRow {
+        kind: 1u8,
+        op0: 0u32,
+        op1: 1u32,
+        op2: 0u32,
+        dst: 3u32,
+        shift_count: 0u8,
+        has_edges: false,
+        single_use_dst: true,
+        multi_def_any: true
+    };
+    mls_insts[1u64] = |cp|::PackedInstRow {
+        kind: 14u8,
+        op0: 2u32,
+        op1: 3u32,
+        op2: 0u32,
+        dst: 4u32,
+        shift_count: 0u8,
+        has_edges: false,
+        single_use_dst: true,
+        multi_def_any: false
+    };
+    mutable mls_prods: [|cp|::ProducerEntry; 8];
+    let multi_def_flags: [bool8; 8] = [true, false, false, false, false, false, false, false];
+    let mls_ok: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+        true,
+        @mutable mls_insts[..],
+        @mutable mls_prods[..],
+        10u32,
+        @multi_def_flags[..],
+        @pinned_other[..],
+        false,
+        @q28_31[..]
+    );
+    require_true(mls_ok.fused_count == 1u32 && mls_insts[1u64].kind == 27u8 && mls_insts[1u64].op0 == 0u32 && mls_insts[1u64].op1 == 1u32 && mls_insts[1u64].op2 == 2u32);
+
+    // Pinned q28 blocks fusion.
+    mls_insts[1u64].kind = 14u8;
+    mls_insts[1u64].op0 = 2u32;
+    mls_insts[1u64].op1 = 3u32;
+    let mls_pinned: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+        true,
+        @mutable mls_insts[..],
+        @mutable mls_prods[..],
+        11u32,
+        @multi_def_flags[..],
+        @pinned_q28[..],
+        false,
+        @q28_31[..]
+    );
+    require_true(mls_pinned.fused_count == 0u32 && mls_insts[1u64].kind == 14u8);
+
+    // Minuend product does not fuse into mls.4s, nor does x86-64.
+    mls_insts[1u64].op0 = 3u32;
+    mls_insts[1u64].op1 = 2u32;
+    let mls_minuend: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+        true,
+        @mutable mls_insts[..],
+        @mutable mls_prods[..],
+        12u32,
+        @multi_def_flags[..],
+        @pinned_other[..],
+        false,
+        @q28_31[..]
+    );
+    require_true(mls_minuend.fused_count == 0u32 && mls_insts[1u64].kind == 14u8);
+
+    mls_insts[1u64].op0 = 2u32;
+    mls_insts[1u64].op1 = 3u32;
+    let mls_x86: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+        false,
+        @mutable mls_insts[..],
+        @mutable mls_prods[..],
+        13u32,
+        @multi_def_flags[..],
+        @pinned_other[..],
+        false,
+        @q28_31[..]
+    );
+    require_true(mls_x86.fused_count == 0u32 && mls_insts[1u64].kind == 14u8);
+
+    // Redefined factor between mul.4s and sub.4s refuses fusion.
+    mutable redef_insts: [|cp|::PackedInstRow; 3];
+    redef_insts[0u64] = |cp|::PackedInstRow {
+        kind: 1u8,
+        op0: 0u32,
+        op1: 1u32,
+        op2: 0u32,
+        dst: 3u32,
+        shift_count: 0u8,
+        has_edges: false,
+        single_use_dst: true,
+        multi_def_any: false
+    };
+    redef_insts[1u64] = |cp|::PackedInstRow {
+        kind: 99u8,
+        op0: 2u32,
+        op1: 0u32,
+        op2: 0u32,
+        dst: 1u32,
+        shift_count: 0u8,
+        has_edges: false,
+        single_use_dst: true,
+        multi_def_any: false
+    };
+    redef_insts[2u64] = |cp|::PackedInstRow {
+        kind: 14u8,
+        op0: 2u32,
+        op1: 3u32,
+        op2: 0u32,
+        dst: 4u32,
+        shift_count: 0u8,
+        has_edges: false,
+        single_use_dst: true,
+        multi_def_any: false
+    };
+    require_true(|cp|::registers_redefined_between(@redef_insts[..], 0u64, 2u64, 2u8, 0u32, 1u32));
+    require_true(!|cp|::registers_redefined_between(@redef_insts[..], 0u64, 2u64, 2u8, 0u32, 5u32));
+    let mls_redef: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block_checked(
+        true,
+        @mutable redef_insts[..],
+        @mutable mls_prods[..],
+        14u32,
+        @multi_def_flags[..],
+        @pinned_other[..],
+        false,
+        @q28_31[..]
+    );
+    require_true(mls_redef.fused_count == 0u32 && redef_insts[2u64].kind == 14u8);
 }

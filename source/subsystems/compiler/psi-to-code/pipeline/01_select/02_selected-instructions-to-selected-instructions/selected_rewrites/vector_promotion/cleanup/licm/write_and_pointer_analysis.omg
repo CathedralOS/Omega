@@ -13,6 +13,7 @@ public const PTR_STRUCTURAL_MUTABLE: u8 = 4u8;
 public const PTR_LOCAL: u8 = 5u8;
 public const PTR_INCOMING: u8 = 6u8;
 public const PTR_EXTERNAL: u8 = 7u8;
+public const PTR_READ_ONLY_STATIC_CONTENT: u8 = 8u8;
 
 // Instruction kinds for pointer-origin & write-summary analysis.
 public const OP_OTHER_SAFE: u8 = 0u8;
@@ -282,7 +283,7 @@ machine mark_root_escaped(
                                 }
                             },
                         false ->
-                            match orig.root_kind > PTR_EXTERNAL {
+                            match orig.root_kind > PTR_READ_ONLY_STATIC_CONTENT {
                                 true -> {
                                     escapes.has_untrackable_escape = true;
                                 },
@@ -430,13 +431,235 @@ machine mark_truncated_initial_origins_loop(
     }
 }
 
-public machine build_pointer_origins_into(
+public data PublishedLiteralFact [copy] {
+    has_published: bool8;
+    bytes_start: u64;
+    bytes_len: u64;
+    alignment: u8;
+}
+
+public data LiteralInternerEntry [copy] {
+    digest: u64;
+    bytes_start: u64;
+    bytes_len: u64;
+}
+
+data LicmInternResult [copy] {
+    ok: bool8;
+    content_id: u32;
+    next_len: u64;
+}
+
+machine licm_intern_literal(
+    pool: @[u8],
+    entries: @mutable [LiteralInternerEntry],
+    current_len: u64,
+    bytes_start: u64,
+    bytes_len: u64
+) -> LicmInternResult {
+    transition current_len > entries.length || current_len > 4294967295u64 || bytes_start > pool.length || bytes_len > pool.length - bytes_start {
+        true -> LicmInternResult { ok: false, content_id: 0u32, next_len: current_len },
+        false -> {
+            let digest: u64 = fnv1a_hash(pool, bytes_start, bytes_len, 0u64, 14695981039346656037u64);
+            find_entry(pool, entries, current_len, digest, bytes_start, bytes_len, 0u64)
+        }
+    }
+
+    machine fnv1a_hash(
+        bytes: @[u8],
+        base: u64,
+        len: u64,
+        offset: u64,
+        digest: u64
+    ) -> u64
+        requires offset <= len
+        terminates by len - offset {
+        transition offset < len && base <= bytes.length && offset < bytes.length - base {
+            false -> digest,
+            true -> fnv1a_hash(bytes, base, len, offset + 1u64, (digest ^ (bytes[base + offset] as u64)) *% 1099511628211u64)
+        }
+    }
+
+    machine range_eq(
+        bytes: @[u8],
+        left_start: u64,
+        left_len: u64,
+        right_start: u64,
+        right_len: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= left_len
+        terminates by left_len - offset {
+        transition left_len != right_len {
+            true -> false,
+            false -> {
+                transition offset < left_len {
+                    false -> true,
+                    true -> {
+                        transition left_start <= bytes.length && right_start <= bytes.length && offset < bytes.length - left_start && offset < bytes.length - right_start {
+                            false -> false,
+                            true ->
+                                match bytes[left_start + offset] == bytes[right_start + offset] {
+                                    false -> false,
+                                    true -> range_eq(bytes, left_start, left_len, right_start, right_len, offset + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_entry(
+        bytes: @[u8],
+        table: @mutable [LiteralInternerEntry],
+        len: u64,
+        digest: u64,
+        start: u64,
+        span: u64,
+        entry_index: u64
+    ) -> LicmInternResult
+        requires len <= table.length && len <= 4294967295u64 && entry_index <= len
+        terminates by len - entry_index {
+        transition entry_index < len {
+            true -> {
+                let row: LiteralInternerEntry = table[entry_index];
+                match row.digest == digest && range_eq(bytes, row.bytes_start, row.bytes_len, start, span, 0u64) {
+                    true -> LicmInternResult { ok: true, content_id: entry_index as u32, next_len: len },
+                    false -> find_entry(bytes, table, len, digest, start, span, entry_index + 1u64)
+                }
+            },
+            false -> {
+                transition len < table.length && len <= 4294967295u64 {
+                    false -> LicmInternResult { ok: false, content_id: 0u32, next_len: len },
+                    true -> {
+                        table[len] = LiteralInternerEntry { digest: digest, bytes_start: start, bytes_len: span };
+                        LicmInternResult { ok: true, content_id: len as u32, next_len: len + 1u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_inst_origins_with_literals_loop(
+    insts: @[PtrAnalysisInst],
+    inst_index: u64,
+    multi_def_mask: u64,
+    published_literals: @[PublishedLiteralFact],
+    literal_pool: @[u8],
+    interner: @mutable [LiteralInternerEntry],
+    intern_len: u64,
+    literal_alignments_out: @mutable [u8],
+    origins: @mutable [PtrOrigin],
+    escapes: @mutable PtrEscapeMasks
+) -> u64
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index {
+    transition inst_index < insts.length {
+        false -> intern_len,
+        true -> {
+            let inst: PtrAnalysisInst = insts[inst_index];
+            let is_local: bool8 = inst.kind_tag == OP_FRAME_ADDRESS_LOCAL;
+            let is_incoming: bool8 = inst.kind_tag == OP_FRAME_ADDRESS_INCOMING;
+            let is_image: bool8 = inst.kind_tag == OP_IMAGE_ADDRESS;
+            let next_intern_len: u64 = match is_image && inst_index < published_literals.length && published_literals[inst_index].has_published {
+                true -> {
+                    let lit: PublishedLiteralFact = published_literals[inst_index];
+                    let interned: LicmInternResult = licm_intern_literal(literal_pool, interner, intern_len, lit.bytes_start, lit.bytes_len);
+                    let destination: u64 = inst.dst_vreg as u64;
+                    let candidate: PtrOrigin = match interned.ok {
+                        true -> PtrOrigin {
+                                root_kind: PTR_READ_ONLY_STATIC_CONTENT,
+                                root_id: interned.content_id,
+                                byte_offset: 0u32
+                            },
+                        false -> PtrOrigin {
+                                root_kind: PTR_READ_ONLY_STATIC,
+                                root_id: inst.slot_or_place_id,
+                                byte_offset: 0u32
+                            }
+                    };
+                    let alignment_value: u8 = match interned.ok {
+                        true -> lit.alignment,
+                        false -> 0u8
+                    };
+                    match inst.has_dst && destination < origins.length && is_single_def_vreg(destination, multi_def_mask) {
+                        true -> {
+                            origins[destination] = candidate;
+                            match destination < literal_alignments_out.length {
+                                true -> {
+                                    literal_alignments_out[destination] = alignment_value;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    interned.next_len
+                },
+                false -> {
+                    match is_local || is_incoming || is_image {
+                        true -> {
+                            let destination_fallback: u64 = inst.dst_vreg as u64;
+                            match is_image && inst.has_dst && destination_fallback < literal_alignments_out.length && is_single_def_vreg(
+                                    destination_fallback,
+                                    multi_def_mask
+                                ) {
+                                true -> {
+                                    literal_alignments_out[destination_fallback] = 0u8;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    intern_len
+                }
+            };
+            seed_inst_origins_with_literals_loop(
+                insts,
+                inst_index + 1u64,
+                multi_def_mask,
+                published_literals,
+                literal_pool,
+                interner,
+                next_intern_len,
+                literal_alignments_out,
+                origins,
+                escapes
+            )
+        }
+    }
+}
+
+machine clear_alignments_loop(
+    alignments: @mutable [u8],
+    index: u64
+)
+    requires index <= alignments.length
+    terminates by alignments.length - index {
+    transition index < alignments.length {
+        false -> {},
+        true -> {
+            alignments[index] = 0u8;
+            clear_alignments_loop(alignments, index + 1u64)
+        }
+    }
+}
+
+public machine build_pointer_origins_with_literals_into(
     initial_origins: @[PtrOrigin],
     insts: @[PtrAnalysisInst],
     multi_def_mask: u64,
+    published_literals: @[PublishedLiteralFact],
+    literal_pool: @[u8],
+    interner: @mutable [LiteralInternerEntry],
+    literal_alignments_out: @mutable [u8],
     origins_out: @mutable [PtrOrigin]
 ) -> PtrEscapeMasks {
     mutable escapes: PtrEscapeMasks;
+    clear_alignments_loop(literal_alignments_out, 0u64);
     copy_or_zero_origins_loop(initial_origins, 0u64, multi_def_mask, origins_out, @mutable escapes);
     match initial_origins.length > origins_out.length {
         true -> {
@@ -445,9 +668,48 @@ public machine build_pointer_origins_into(
         false -> {}
     };
     seed_inst_origins_loop(insts, 0u64, multi_def_mask, origins_out, @mutable escapes);
+    match published_literals.length > 0u64 {
+        true -> {
+            _ = seed_inst_origins_with_literals_loop(
+                insts,
+                0u64,
+                multi_def_mask,
+                published_literals,
+                literal_pool,
+                interner,
+                0u64,
+                literal_alignments_out,
+                origins_out,
+                @mutable escapes
+            );
+        },
+        false -> {}
+    };
     propagate_origins_rounds(insts, multi_def_mask, origins_out, insts.length);
     scan_escapes_loop(insts, 0u64, origins_out, @mutable escapes);
     escapes
+}
+
+public machine build_pointer_origins_into(
+    initial_origins: @[PtrOrigin],
+    insts: @[PtrAnalysisInst],
+    multi_def_mask: u64,
+    origins_out: @mutable [PtrOrigin]
+) -> PtrEscapeMasks {
+    let empty_literals: [PublishedLiteralFact; 0] = [];
+    let empty_pool: [u8; 0] = [];
+    mutable empty_interner: [LiteralInternerEntry; 0];
+    mutable empty_alignments: [u8; 0];
+    build_pointer_origins_with_literals_into(
+        initial_origins,
+        insts,
+        multi_def_mask,
+        @empty_literals[..],
+        @empty_pool[..],
+        @mutable empty_interner[..],
+        @mutable empty_alignments[..],
+        origins_out
+    )
 }
 
 // =========================================================================
@@ -525,6 +787,8 @@ machine record_ptr_write_origin(
                                     };
                                 },
                                 false -> {
+                                    // Deliberately fail closed (unlike Rust `=> {}`) if a store targets
+                                    // PTR_READ_ONLY_STATIC or PTR_READ_ONLY_STATIC_CONTENT.
                                     match orig.root_kind == PTR_NONE || orig.root_kind == PTR_EXTERNAL {
                                         true -> {
                                             match !inst_has_rostered_write(accesses, 0u64, inst_id) {

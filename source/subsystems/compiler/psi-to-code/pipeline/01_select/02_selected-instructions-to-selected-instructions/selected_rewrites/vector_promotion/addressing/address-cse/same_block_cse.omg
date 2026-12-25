@@ -11,6 +11,41 @@ public const MAX_ADDR_CSE_DISTANCE: u64 = 64u64;
 public const KEY_NONE: u8 = 0u8;
 public const KEY_ADDR_OFFSET: u8 = 1u8;
 public const KEY_MAT_I64: u8 = 2u8;
+public const KEY_IMAGE_ADDR: u8 = 3u8;
+public const KEY_IMAGE_ADDR_CONTENT: u8 = 4u8;
+
+public const FNV_OFFSET_BASIS_U64: u64 = 14695981039346656037u64;
+public const FNV_PRIME_U64: u64 = 1099511628211u64;
+
+// Published byte-literal metadata for an `INST_IMAGE_ADDR` instruction (1:1 by inst index).
+// When `has_published` is false, CSE falls back to exact `(owner_id, operation_id, place_id)`.
+public data ImageAddrLiteralFact [copy] {
+    has_published: bool8;
+    owner_id: u32;
+    operation_id: u32;
+    place_id: u32;
+    bytes_start: u64;
+    bytes_len: u64;
+    alignment: u8;
+    surviving_owner_op: u32;
+}
+
+public data LiteralContentInternerEntry [copy] {
+    digest: u64;
+    bytes_start: u64;
+    bytes_len: u64;
+}
+
+public data InternResult [copy] {
+    ok: bool8;
+    content_id: u32;
+    next_len: u64;
+}
+
+public data PreservedImageOwner [copy] {
+    prev_idx: u64;
+    owner_operation: u32;
+}
 
 public data VregMeta [copy] {
     valid: bool8;
@@ -78,6 +113,125 @@ public data CseResult [copy] {
     prov_move_count: u64;
 }
 
+public data CseWithLiteralsResult [copy] {
+    changed: bool8;
+    kept_len: u64;
+    prov_move_count: u64;
+    preserved_owner_count: u64;
+}
+
+machine fnv1a_byte_slice(
+    pool: @[u8],
+    start: u64,
+    byte_count: u64
+) -> u64 {
+    hash_loop(pool, start, byte_count, 0u64, FNV_OFFSET_BASIS_U64)
+
+    machine hash_loop(
+        bytes: @[u8],
+        base: u64,
+        len: u64,
+        offset: u64,
+        digest: u64
+    ) -> u64
+        requires offset <= len
+        terminates by len - offset {
+        transition offset < len && base <= bytes.length && offset < bytes.length - base {
+            false -> digest,
+            true -> {
+                let next_digest: u64 = (digest ^ (bytes[base + offset] as u64)) *% FNV_PRIME_U64;
+                hash_loop(bytes, base, len, offset + 1u64, next_digest)
+            }
+        }
+    }
+}
+
+machine bytes_range_eq(
+    pool: @[u8],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
+) -> bool8 {
+    transition left_len != right_len {
+        true -> false,
+        false -> cmp_loop(pool, left_start, right_start, left_len, 0u64)
+    }
+
+    machine cmp_loop(
+        bytes: @[u8],
+        l_base: u64,
+        r_base: u64,
+        len: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= len
+        terminates by len - offset {
+        transition offset < len {
+            false -> true,
+            true -> {
+                transition l_base <= bytes.length && r_base <= bytes.length && offset < bytes.length - l_base && offset < bytes.length - r_base {
+                    false -> false,
+                    true ->
+                        match bytes[l_base + offset] == bytes[r_base + offset] {
+                            false -> false,
+                            true -> cmp_loop(bytes, l_base, r_base, len, offset + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Flat FNV-1a interner mapping identical published byte-literal slices in `pool`
+// to dense function-local `u32` content IDs without `HashMap` or fixed-capacity arrays.
+public machine intern_literal_content(
+    pool: @[u8],
+    entries: @mutable [LiteralContentInternerEntry],
+    current_len: u64,
+    bytes_start: u64,
+    bytes_len: u64
+) -> InternResult {
+    transition current_len > entries.length || current_len > 4294967295u64 || bytes_start > pool.length || bytes_len > pool.length - bytes_start {
+        true -> InternResult { ok: false, content_id: 0u32, next_len: current_len },
+        false -> {
+            let digest: u64 = fnv1a_byte_slice(pool, bytes_start, bytes_len);
+            search_loop(pool, entries, current_len, digest, bytes_start, bytes_len, 0u64)
+        }
+    }
+
+    machine search_loop(
+        bytes: @[u8],
+        table: @mutable [LiteralContentInternerEntry],
+        len: u64,
+        digest: u64,
+        start: u64,
+        span: u64,
+        entry_index: u64
+    ) -> InternResult
+        requires len <= table.length && len <= 4294967295u64 && entry_index <= len
+        terminates by len - entry_index {
+        transition entry_index < len {
+            true -> {
+                let row: LiteralContentInternerEntry = table[entry_index];
+                match row.digest == digest && bytes_range_eq(bytes, row.bytes_start, row.bytes_len, start, span) {
+                    true -> InternResult { ok: true, content_id: entry_index as u32, next_len: len },
+                    false -> search_loop(bytes, table, len, digest, start, span, entry_index + 1u64)
+                }
+            },
+            false -> {
+                transition len < table.length && len <= 4294967295u64 {
+                    false -> InternResult { ok: false, content_id: 0u32, next_len: len },
+                    true -> {
+                        table[len] = LiteralContentInternerEntry { digest: digest, bytes_start: start, bytes_len: span };
+                        InternResult { ok: true, content_id: len as u32, next_len: len + 1u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine resolve_vreg(
     repl_map: @[u64],
     value: u64
@@ -108,13 +262,19 @@ data ExtractedKey [copy] {
     key: PureKey;
     dst: u64;
     max_dist: u64;
+    next_intern_len: u64;
 }
 
-machine extract_pure_key(
+machine extract_pure_key_with_literals(
+    inst_index: u64,
     ins: |regs|::InstRec,
     facts: @[|regs|::RegisterFacts],
     vreg_meta: @[VregMeta],
-    repl_map: @[u64]
+    repl_map: @[u64],
+    literal_facts: @[ImageAddrLiteralFact],
+    literal_pool: @[u8],
+    interner: @mutable [LiteralContentInternerEntry],
+    intern_len: u64
 ) -> ExtractedKey {
     let empty_k: PureKey = PureKey {
         kind: KEY_NONE,
@@ -124,56 +284,146 @@ machine extract_pure_key(
         reg_class: 0u8,
         scalar_type: 0u8
     };
-    transition !ins.unprotected || ins.has_mem_access {
-        true -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 },
+    let empty_result: ExtractedKey = ExtractedKey {
+        key: empty_k,
+        dst: 0u64,
+        max_dist: 0u64,
+        next_intern_len: intern_len
+    };
+    let is_addr_offset: bool8 = ins.kind == |regs|::INST_ADDR_OFFSET && ins.op_count == 2u8 && ins.op0_access == |regs|::ACCESS_USE && ins.op1_access == |regs|::ACCESS_DEF;
+    let is_mat_i64: bool8 = ins.kind == |regs|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |regs|::ACCESS_DEF;
+    let is_image_addr: bool8 = ins.kind == |regs|::INST_IMAGE_ADDR && ins.op_count == 1u8 && ins.op0_access == |regs|::ACCESS_DEF && inst_index < literal_facts.length;
+    transition {
+        !ins.unprotected || ins.has_mem_access -> empty_result,
+        is_addr_offset -> extract_addr_offset_key(ins, facts, vreg_meta, repl_map, empty_result, intern_len),
+        is_mat_i64 -> extract_mat_i64_key(ins, facts, vreg_meta, empty_result, intern_len),
+        is_image_addr -> extract_image_addr_key(inst_index, ins, facts, vreg_meta, literal_facts, literal_pool, interner, empty_result, intern_len),
+        _ -> empty_result
+    }
+}
+
+machine extract_addr_offset_key(
+    ins: |regs|::InstRec,
+    facts: @[|regs|::RegisterFacts],
+    vreg_meta: @[VregMeta],
+    repl_map: @[u64],
+    empty_result: ExtractedKey,
+    intern_len: u64
+) -> ExtractedKey {
+    let base: u64 = resolve_vreg(repl_map, ins.op0);
+    let destination: u64 = ins.op1;
+    let mask: VregMeta = vreg_meta_at(vreg_meta, destination);
+    let ok: bool8 = base != destination && base != |regs|::EMPTY_IDX && destination != |regs|::EMPTY_IDX && base < facts.length && facts[base].definitions <= 1
+        && destination < facts.length && facts[destination].definitions == 1 && mask.valid;
+    transition ok {
+        false -> empty_result,
+        true ->
+            ExtractedKey {
+                key: PureKey {
+                    kind: KEY_ADDR_OFFSET,
+                    base: base,
+                    byte_offset: ins.byte_offset,
+                    imm_val: 0u64,
+                    reg_class: mask.reg_class,
+                    scalar_type: mask.scalar_type
+                },
+                dst: destination,
+                max_dist: MAX_ADDR_CSE_DISTANCE,
+                next_intern_len: intern_len
+            }
+    }
+}
+
+machine extract_mat_i64_key(
+    ins: |regs|::InstRec,
+    facts: @[|regs|::RegisterFacts],
+    vreg_meta: @[VregMeta],
+    empty_result: ExtractedKey,
+    intern_len: u64
+) -> ExtractedKey {
+    let destination_value: u64 = ins.op0;
+    let member: VregMeta = vreg_meta_at(vreg_meta, destination_value);
+    let ok: bool8 = destination_value != |regs|::EMPTY_IDX && destination_value < facts.length && facts[destination_value].definitions == 1 && member.valid;
+    transition ok {
+        false -> empty_result,
+        true ->
+            ExtractedKey {
+                key: PureKey {
+                    kind: KEY_MAT_I64,
+                    base: 0u64,
+                    byte_offset: 0u32,
+                    imm_val: ins.imm_val,
+                    reg_class: member.reg_class,
+                    scalar_type: member.scalar_type
+                },
+                dst: destination_value,
+                max_dist: MAX_MAT_CSE_DISTANCE,
+                next_intern_len: intern_len
+            }
+    }
+}
+
+machine exact_image_addr_key(
+    lit: ImageAddrLiteralFact,
+    meta_img: VregMeta,
+    destination_img: u64,
+    intern_len: u64
+) -> ExtractedKey {
+    ExtractedKey {
+        key: PureKey {
+            kind: KEY_IMAGE_ADDR,
+            base: lit.owner_id as u64,
+            byte_offset: lit.operation_id,
+            imm_val: lit.place_id as u64,
+            reg_class: meta_img.reg_class,
+            scalar_type: meta_img.scalar_type
+        },
+        dst: destination_img,
+        max_dist: MAX_ADDR_CSE_DISTANCE,
+        next_intern_len: intern_len
+    }
+}
+
+machine extract_image_addr_key(
+    inst_index: u64,
+    ins: |regs|::InstRec,
+    facts: @[|regs|::RegisterFacts],
+    vreg_meta: @[VregMeta],
+    literal_facts: @[ImageAddrLiteralFact],
+    literal_pool: @[u8],
+    interner: @mutable [LiteralContentInternerEntry],
+    empty_result: ExtractedKey,
+    intern_len: u64
+) -> ExtractedKey {
+    let destination_img: u64 = ins.op0;
+    let meta_img: VregMeta = vreg_meta_at(vreg_meta, destination_img);
+    let ok: bool8 = destination_img != |regs|::EMPTY_IDX && destination_img < facts.length && facts[destination_img].definitions == 1 && meta_img.valid
+        && inst_index < literal_facts.length;
+    transition !ok {
+        true -> empty_result,
         false -> {
-            transition ins.kind == |regs|::INST_ADDR_OFFSET && ins.op_count == 2u8 && ins.op0_access == |regs|::ACCESS_USE && ins.op1_access == |regs|::ACCESS_DEF {
+            let lit: ImageAddrLiteralFact = literal_facts[inst_index];
+            transition lit.has_published {
+                false -> exact_image_addr_key(lit, meta_img, destination_img, intern_len),
                 true -> {
-                    let base: u64 = resolve_vreg(repl_map, ins.op0);
-                    let destination: u64 = ins.op1;
-                    let mask: VregMeta = vreg_meta_at(vreg_meta, destination);
-                    transition base != destination && base != |regs|::EMPTY_IDX && destination != |regs|::EMPTY_IDX && base < facts.length && facts[base].definitions <= 1
-                            && destination < facts.length && facts[destination].definitions == 1 && mask.valid {
+                    let interned: InternResult = intern_literal_content(literal_pool, interner, intern_len, lit.bytes_start, lit.bytes_len);
+                    match interned.ok {
+                        // Fail closed: fall back to exact identity when interning cannot succeed.
+                        false -> exact_image_addr_key(lit, meta_img, destination_img, intern_len),
                         true ->
                             ExtractedKey {
                                 key: PureKey {
-                                    kind: KEY_ADDR_OFFSET,
-                                    base: base,
-                                    byte_offset: ins.byte_offset,
+                                    kind: KEY_IMAGE_ADDR_CONTENT,
+                                    base: interned.content_id as u64,
+                                    byte_offset: lit.alignment as u32,
                                     imm_val: 0u64,
-                                    reg_class: mask.reg_class,
-                                    scalar_type: mask.scalar_type
+                                    reg_class: meta_img.reg_class,
+                                    scalar_type: meta_img.scalar_type
                                 },
-                                dst: destination,
-                                max_dist: MAX_ADDR_CSE_DISTANCE
-                            },
-                        false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
-                    }
-                },
-                false -> {
-                    transition ins.kind == |regs|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |regs|::ACCESS_DEF {
-                        true -> {
-                            let destination_value: u64 = ins.op0;
-                            let member: VregMeta = vreg_meta_at(vreg_meta, destination_value);
-                            transition destination_value != |regs|::EMPTY_IDX && destination_value < facts.length && facts[destination_value].definitions == 1
-                                    && member.valid {
-                                true ->
-                                    ExtractedKey {
-                                        key: PureKey {
-                                            kind: KEY_MAT_I64,
-                                            base: 0u64,
-                                            byte_offset: 0u32,
-                                            imm_val: ins.imm_val,
-                                            reg_class: member.reg_class,
-                                            scalar_type: member.scalar_type
-                                        },
-                                        dst: destination_value,
-                                        max_dist: MAX_MAT_CSE_DISTANCE
-                                    },
-                                false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
+                                dst: destination_img,
+                                max_dist: MAX_ADDR_CSE_DISTANCE,
+                                next_intern_len: interned.next_len
                             }
-                        },
-                        false -> ExtractedKey { key: empty_k, dst: 0u64, max_dist: 0u64 }
                     }
                 }
             }
@@ -295,6 +545,36 @@ data ScanBlockState [copy] {
     seen_len: u64;
     repl_count: u64;
     prov_count: u64;
+    intern_len: u64;
+    preserved_owner_count: u64;
+}
+
+machine push_preserved_owner(
+    preserved: @mutable [PreservedImageOwner],
+    count: u64,
+    prev_idx: u64,
+    owner_operation: u32
+) -> u64 {
+    transition count < preserved.length {
+        true -> {
+            preserved[count] = PreservedImageOwner { prev_idx: prev_idx, owner_operation: owner_operation };
+            count + 1u64
+        },
+        false -> count
+    }
+}
+
+machine maybe_preserve_image_owner(
+    insts: @[|regs|::InstRec],
+    literal_facts: @[ImageAddrLiteralFact],
+    preserved: @mutable [PreservedImageOwner],
+    count: u64,
+    prev_idx: u64
+) -> u64 {
+    transition prev_idx < insts.length && insts[prev_idx].kind == |regs|::INST_IMAGE_ADDR && prev_idx < literal_facts.length {
+        true -> push_preserved_owner(preserved, count, prev_idx, literal_facts[prev_idx].surviving_owner_op),
+        false -> count
+    }
 }
 
 machine cse_scan_block_loop(
@@ -303,10 +583,14 @@ machine cse_scan_block_loop(
     inst_count: u64,
     facts: @[|regs|::RegisterFacts],
     vreg_meta: @[VregMeta],
+    literal_facts: @[ImageAddrLiteralFact],
+    literal_pool: @[u8],
+    interner: @mutable [LiteralContentInternerEntry],
     seen: @mutable [SeenEntry],
     repl_map: @mutable [u64],
     delete_flags: @mutable [bool8],
     prov_moves: @mutable [ProvMove],
+    preserved_owners: @mutable [PreservedImageOwner],
     inst_index: u64,
     st: ScanBlockState
 ) -> ScanBlockState
@@ -324,22 +608,60 @@ machine cse_scan_block_loop(
                         inst_count,
                         facts,
                         vreg_meta,
+                        literal_facts,
+                        literal_pool,
+                        interner,
                         seen,
                         repl_map,
                         delete_flags,
                         prov_moves,
+                        preserved_owners,
                         inst_index + 1u64,
                         ScanBlockState {
                             seen_len: 0u64,
                             repl_count: st.repl_count,
-                            prov_count: st.prov_count
+                            prov_count: st.prov_count,
+                            intern_len: st.intern_len,
+                            preserved_owner_count: st.preserved_owner_count
                         }
                     ),
                 false -> {
-                    let ext: ExtractedKey = extract_pure_key(ins, facts, vreg_meta, repl_map);
+                    let ext: ExtractedKey = extract_pure_key_with_literals(
+                        inst_index,
+                        ins,
+                        facts,
+                        vreg_meta,
+                        repl_map,
+                        literal_facts,
+                        literal_pool,
+                        interner,
+                        st.intern_len
+                    );
                     transition ext.key.kind == KEY_NONE {
                         true ->
-                            cse_scan_block_loop(block_idx, insts, inst_count, facts, vreg_meta, seen, repl_map, delete_flags, prov_moves, inst_index + 1u64, st),
+                            cse_scan_block_loop(
+                                block_idx,
+                                insts,
+                                inst_count,
+                                facts,
+                                vreg_meta,
+                                literal_facts,
+                                literal_pool,
+                                interner,
+                                seen,
+                                repl_map,
+                                delete_flags,
+                                prov_moves,
+                                preserved_owners,
+                                inst_index + 1u64,
+                                ScanBlockState {
+                                    seen_len: st.seen_len,
+                                    repl_count: st.repl_count,
+                                    prov_count: st.prov_count,
+                                    intern_len: ext.next_intern_len,
+                                    preserved_owner_count: st.preserved_owner_count
+                                }
+                            ),
                         false -> {
                             let dst_constrained: bool8 = ext.dst < facts.length && facts[ext.dst].constrained_use;
                             let dst_clobbered_constrained: bool8 = ext.dst < facts.length && facts[ext.dst].clobbered_constrained_use;
@@ -355,6 +677,13 @@ machine cse_scan_block_loop(
                                             repl_map[ext.dst] = prev.vreg;
                                             delete_flags[inst_index] = true;
                                             let next_prov: u64 = push_prov_move(prov_moves, st.prov_count, inst_index, prev.inst_idx);
+                                            let next_preserved: u64 = maybe_preserve_image_owner(
+                                                insts,
+                                                literal_facts,
+                                                preserved_owners,
+                                                st.preserved_owner_count,
+                                                prev.inst_idx
+                                            );
                                             let next_rc: u64 = sat_inc_u64(st.repl_count);
                                             cse_scan_block_loop(
                                                 block_idx,
@@ -362,15 +691,21 @@ machine cse_scan_block_loop(
                                                 inst_count,
                                                 facts,
                                                 vreg_meta,
+                                                literal_facts,
+                                                literal_pool,
+                                                interner,
                                                 seen,
                                                 repl_map,
                                                 delete_flags,
                                                 prov_moves,
+                                                preserved_owners,
                                                 inst_index + 1u64,
                                                 ScanBlockState {
                                                     seen_len: st.seen_len,
                                                     repl_count: next_rc,
-                                                    prov_count: next_prov
+                                                    prov_count: next_prov,
+                                                    intern_len: ext.next_intern_len,
+                                                    preserved_owner_count: next_preserved
                                                 }
                                             )
                                         },
@@ -387,12 +722,22 @@ machine cse_scan_block_loop(
                                                 inst_count,
                                                 facts,
                                                 vreg_meta,
+                                                literal_facts,
+                                                literal_pool,
+                                                interner,
                                                 seen,
                                                 repl_map,
                                                 delete_flags,
                                                 prov_moves,
+                                                preserved_owners,
                                                 inst_index + 1u64,
-                                                st
+                                                ScanBlockState {
+                                                    seen_len: st.seen_len,
+                                                    repl_count: st.repl_count,
+                                                    prov_count: st.prov_count,
+                                                    intern_len: ext.next_intern_len,
+                                                    preserved_owner_count: st.preserved_owner_count
+                                                }
                                             )
                                         }
                                     }
@@ -408,15 +753,21 @@ machine cse_scan_block_loop(
                                         inst_count,
                                         facts,
                                         vreg_meta,
+                                        literal_facts,
+                                        literal_pool,
+                                        interner,
                                         seen,
                                         repl_map,
                                         delete_flags,
                                         prov_moves,
+                                        preserved_owners,
                                         inst_index + 1u64,
                                         ScanBlockState {
                                             seen_len: next_seen,
                                             repl_count: st.repl_count,
-                                            prov_count: st.prov_count
+                                            prov_count: st.prov_count,
+                                            intern_len: ext.next_intern_len,
+                                            preserved_owner_count: st.preserved_owner_count
                                         }
                                     )
                                 }
@@ -518,6 +869,78 @@ machine write_inst_if(
     }
 }
 
+// Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates_with_scratch`
+// including content-keyed `ImageAddress` byte-literal CSE and surviving owner recording.
+public machine cse_same_block_with_literals(
+    block_idx: u64,
+    insts: @mutable [|regs|::InstRec],
+    inst_count: u64,
+    facts: @[|regs|::RegisterFacts],
+    vreg_meta: @[VregMeta],
+    literal_facts: @[ImageAddrLiteralFact],
+    literal_pool: @[u8],
+    interner: @mutable [LiteralContentInternerEntry],
+    block_has_settlement: bool8,
+    seen: @mutable [SeenEntry],
+    repl_map: @mutable [u64],
+    delete_flags: @mutable [bool8],
+    prov_moves: @mutable [ProvMove],
+    preserved_owners: @mutable [PreservedImageOwner]
+) -> CseWithLiteralsResult {
+    transition block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
+        true -> CseWithLiteralsResult {
+                changed: false,
+                kept_len: inst_count,
+                prov_move_count: 0u64,
+                preserved_owner_count: 0u64
+            },
+        false -> {
+            _ = clear_repl_map_loop(repl_map, 0u64);
+            _ = clear_bool_loop(delete_flags, 0u64, inst_count);
+            let st: ScanBlockState = cse_scan_block_loop(
+                block_idx,
+                insts,
+                inst_count,
+                facts,
+                vreg_meta,
+                literal_facts,
+                literal_pool,
+                interner,
+                seen,
+                repl_map,
+                delete_flags,
+                prov_moves,
+                preserved_owners,
+                0u64,
+                ScanBlockState {
+                    seen_len: 0u64,
+                    repl_count: 0u64,
+                    prov_count: 0u64,
+                    intern_len: 0u64,
+                    preserved_owner_count: 0u64
+                }
+            );
+            transition st.repl_count == 0u64 {
+                true -> CseWithLiteralsResult {
+                        changed: false,
+                        kept_len: inst_count,
+                        prov_move_count: 0u64,
+                        preserved_owner_count: 0u64
+                    },
+                false -> {
+                    let kept: u64 = rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, 0u64, 0u64);
+                    CseWithLiteralsResult {
+                        changed: true,
+                        kept_len: kept,
+                        prov_move_count: st.prov_count,
+                        preserved_owner_count: st.preserved_owner_count
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates` (`#19184`):
 // skips blocks with `boundary_settlements` so instruction deletion cannot shift
 // settlement instruction indices.
@@ -533,35 +956,29 @@ public machine cse_same_block(
     delete_flags: @mutable [bool8],
     prov_moves: @mutable [ProvMove]
 ) -> CseResult {
-    transition block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
-        true -> CseResult { changed: false, kept_len: inst_count, prov_move_count: 0u64 },
-        false -> {
-            _ = clear_repl_map_loop(repl_map, 0u64);
-            _ = clear_bool_loop(delete_flags, 0u64, inst_count);
-            let st: ScanBlockState = cse_scan_block_loop(
-                block_idx,
-                insts,
-                inst_count,
-                facts,
-                vreg_meta,
-                seen,
-                repl_map,
-                delete_flags,
-                prov_moves,
-                0u64,
-                ScanBlockState { seen_len: 0u64, repl_count: 0u64, prov_count: 0u64 }
-            );
-            transition st.repl_count == 0u64 {
-                true -> CseResult { changed: false, kept_len: inst_count, prov_move_count: 0u64 },
-                false -> {
-                    let kept: u64 = rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, 0u64, 0u64);
-                    CseResult {
-                        changed: true,
-                        kept_len: kept,
-                        prov_move_count: st.prov_count
-                    }
-                }
-            }
-        }
+    let empty_literals: [ImageAddrLiteralFact; 0] = [];
+    let empty_pool: [u8; 0] = [];
+    mutable empty_interner: [LiteralContentInternerEntry; 0];
+    mutable empty_preserved: [PreservedImageOwner; 0];
+    let res: CseWithLiteralsResult = cse_same_block_with_literals(
+        block_idx,
+        insts,
+        inst_count,
+        facts,
+        vreg_meta,
+        @empty_literals[..],
+        @empty_pool[..],
+        @mutable empty_interner[..],
+        block_has_settlement,
+        seen,
+        repl_map,
+        delete_flags,
+        prov_moves,
+        @mutable empty_preserved[..]
+    );
+    CseResult {
+        changed: res.changed,
+        kept_len: res.kept_len,
+        prov_move_count: res.prov_move_count
     }
 }

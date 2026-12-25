@@ -657,6 +657,75 @@ public machine test_primitive_locals_write_and_fragment_reads()
         }
     };
 
+    // AArch64 constant-index lane extract emits PackedLaneToGpr (`smov` skips normalization).
+    st = mk_pl_state(true);
+    let fspec_smov: |pl|::FragmentReadSpec = |pl|::FragmentReadSpec {
+        operation: 60u64,
+        place: 10u64,
+        byte_offset: 10u32,
+        pointer_slots_empty: true,
+        eligible_read: true,
+        has_result: true,
+        has_storage_fragments: false,
+        codec_valid: true,
+        codec_matches_canonical: true,
+        codec_bytes: 2u32,
+        ownership_empty: true,
+        bits_is_gpr_unfixed: true,
+        same_carrier_type: true,
+        can_alias_same_type: true,
+        can_alias: false,
+        work_count: 1u32,
+        def: |pl|::PrimScalarDef {
+            value_id: 1u64,
+            kind: |pl|::PrimScalarKind::Integer,
+            bits: 16u16,
+            is_signed: true,
+            shape_bytes: 2u32
+        }
+    };
+    let fr_smov: |als|::VregEmitResult = |pl|::emit_read_from_fragments_for_target(
+        @mutable st,
+        @mutable insts[..],
+        @mutable pending[..],
+        @frags[..],
+        fspec_smov,
+        true
+    );
+    assert_true(fr_smov.status == |als|::ST_OK && st.inst_len == 1u64 && st.pending_len == 1u64);
+    match insts[0u64].kind {
+        |pl|::PrimLocalInstKind::PackedLaneToGpr -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(insts[0u64].byte_width == 2u8 && insts[0u64].byte_offset == 5u32 && insts[0u64].imm_u64 == 1u64 && insts[0u64].constraint_key == 21u32);
+
+    // Unsigned u16 lane uses `umov` (sign_extend=0) and still keeps normalization path open cleanly.
+    let u16_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+        value_id: 2u64,
+        kind: |pl|::PrimScalarKind::Integer,
+        bits: 16u16,
+        is_signed: false,
+        shape_bytes: 2u32
+    };
+    let u16_lane: |pl|::ConstantLaneExtract = |pl|::constant_lane_extract(true, 21u32, u16_def, 2u32, 6u32);
+    assert_true(u16_lane.valid && u16_lane.lane_bytes == 2u8 && u16_lane.lane_index == 3u8 && !u16_lane.sign_extend && !u16_lane.canonical);
+    let i64_def: |pl|::PrimScalarDef = |pl|::PrimScalarDef {
+        value_id: 3u64,
+        kind: |pl|::PrimScalarKind::Integer,
+        bits: 64u16,
+        is_signed: true,
+        shape_bytes: 8u32
+    };
+    let i64_lane: |pl|::ConstantLaneExtract = |pl|::constant_lane_extract(true, 21u32, i64_def, 8u32, 8u32);
+    assert_true(i64_lane.valid && i64_lane.lane_bytes == 8u8 && i64_lane.lane_index == 1u8 && !i64_lane.sign_extend);
+    assert_true(!|pl|::constant_lane_extract(false, 21u32, u16_def, 2u32, 0u32).valid);
+    assert_true(!|pl|::constant_lane_extract(true, 0u32, u16_def, 2u32, 0u32).valid);
+    assert_true(!|pl|::constant_lane_extract(true, 21u32, u16_def, 3u32, 0u32).valid);
+    assert_true(!|pl|::constant_lane_extract(true, 21u32, u16_def, 2u32, 1u32).valid);
+    assert_true(!|pl|::constant_lane_extract(true, 21u32, u16_def, 4u32, 14u32).valid);
+
     // Alias elision on full 8B unsigned fragment: zero insts emitted, returns fragment vreg 901 directly, records pending!
     st = mk_pl_state(true);
     let fspec_alias: |pl|::FragmentReadSpec = |pl|::FragmentReadSpec {
