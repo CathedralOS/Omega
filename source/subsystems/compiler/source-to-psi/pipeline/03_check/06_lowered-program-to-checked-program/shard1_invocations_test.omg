@@ -4155,3 +4155,664 @@ machine run_add_le_min_block_param_twin(
     );
     run_checker_kind(@program)
 }
+
+// =========================================================================
+// Pass 6 unit tests (5 positive + fail-closed negative twin pairs)
+// =========================================================================
+
+public trait Shard1Pass6Tests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_pass6_prefix_window_zero_start_and_caller_cmp()
+    satisfies Shard1Pass6Tests::run
+    crashes? Trap {
+    require_true(run_prefix_zero_start_case(0u64, false) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(run_prefix_zero_start_case(1u64, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    require_true(run_prefix_zero_start_case(0u64, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine run_prefix_zero_start_case(
+    start_const: u64,
+    callee_strict: bool8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
+    // Callee (spec 2001): requires pos <=/< win.length
+    let cp_win: u32 = |ir|::append_local(@mutable program, 1u32, ref_slice_u8, true, false);
+    let cp_pos: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
+    let cb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, cb);
+    let c_ret: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, cb, |ir|::TERM_RETURN, c_ret, 0u32, 0u32, 0u32);
+    let callee_idx: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2001u32,
+            spec_id: 2001u32,
+            param_start: cp_win -| 1u32,
+            param_count: 2u32,
+            local_start: cp_win -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: cb,
+            block_start: cb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        @mutable program,
+        |ir|::ParameterComparison {
+            carrier: |types|::TYPE_U64,
+            owner: (callee_idx as u64) -| 1u64,
+            left: cp_pos,
+            left_length: false,
+            right: cp_win,
+            right_length: true,
+            relation: match callee_strict {
+                true -> |ir|::ParameterRelation::Less,
+                false -> |ir|::ParameterRelation::LessOrEqual
+            },
+            ..
+        },
+        0u32
+    );
+    // Caller (spec 2002): requires pos <= end && end <= buf.length; calls callee(@buf[start_const..end], pos)
+    let p_buf: u32 = |ir|::append_local(@mutable program, 10u32, ref_slice_u8, true, false);
+    let p_end: u32 = |ir|::append_local(@mutable program, 11u32, |types|::TYPE_U64, true, false);
+    let p_pos: u32 = |ir|::append_local(@mutable program, 12u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(@mutable program);
+    let b_chk: u32 = |ir|::append_block(@mutable program);
+    let b1: u32 = |ir|::append_block(@mutable program);
+    let b_exit: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b0);
+    let buf_v: u32 = |ir|::append_inst(@mutable program, b0, |ir|::OP_PARAM, ref_slice_u8, p_buf, 0u32, 0u64);
+    let end_v: u32 = |ir|::append_inst(@mutable program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_end, 0u32, 0u64);
+    let pos_v: u32 = |ir|::append_inst(@mutable program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, p_pos, 0u32, 0u64);
+    let buf_len: u32 = |ir|::append_inst(@mutable program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, buf_v, 0u32, 0u64);
+    let s_const: u32 = |ir|::append_inst(@mutable program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, start_const);
+    let ok_s: u32 = |ir|::append_inst(@mutable program, b0, |ir|::OP_LE, |types|::TYPE_BOOL, s_const, end_v, 0u64);
+    |ir|::set_block_terminator(@mutable program, b0, |ir|::TERM_BRANCH, ok_s, 0u32, b_chk, b_exit);
+    |ir|::begin_block_insts(@mutable program, b_chk);
+    let ok_e: u32 = |ir|::append_inst(@mutable program, b_chk, |ir|::OP_LE, |types|::TYPE_BOOL, end_v, buf_len, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_chk, |ir|::TERM_BRANCH, ok_e, 0u32, b1, b_exit);
+    |ir|::begin_block_insts(@mutable program, b1);
+    let win_v: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_COLLECTION_WINDOW, ref_slice_u8, buf_v, s_const, end_v as u64);
+    let call_base: u32 = push_arg(@mutable program, win_v);
+    _ = push_arg(@mutable program, pos_v);
+    let call_res: u32 = |ir|::append_inst(@mutable program, b1, |ir|::OP_CALL, |types|::TYPE_U64, 2001u32, call_base, 2u64);
+    |ir|::set_block_terminator(@mutable program, b1, |ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    |ir|::begin_block_insts(@mutable program, b_exit);
+    let e_ret: u32 = |ir|::append_inst(@mutable program, b_exit, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_exit, |ir|::TERM_RETURN, e_ret, 0u32, 0u32, 0u32);
+    let caller_idx: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2002u32,
+            spec_id: 2002u32,
+            param_start: p_buf -| 1u32,
+            param_count: 3u32,
+            local_start: p_buf -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b0,
+            block_start: b0 -| 1u32,
+            block_count: 4u32,
+            ..
+        }
+    );
+    _ = |ir|::append_comparison(
+        @mutable program,
+        |ir|::ParameterComparison {
+            carrier: |types|::TYPE_U64,
+            owner: (caller_idx as u64) -| 1u64,
+            left: p_end,
+            left_length: false,
+            right: p_buf,
+            right_length: true,
+            relation: |ir|::ParameterRelation::LessOrEqual,
+            ..
+        },
+        0u32
+    );
+    _ = |ir|::append_comparison(
+        @mutable program,
+        |ir|::ParameterComparison {
+            carrier: |types|::TYPE_U64,
+            owner: (caller_idx as u64) -| 1u64,
+            left: p_pos,
+            left_length: false,
+            right: p_end,
+            right_length: false,
+            relation: |ir|::ParameterRelation::LessOrEqual,
+            ..
+        },
+        0u32
+    );
+    run_checker_kind(@program)
+}
+
+public machine test_pass6_pfb_field_projection_call()
+    satisfies Shard1Pass6Tests::run
+    crashes? Trap {
+    require_true(run_pfb_projection_call_case(true, false) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(run_pfb_projection_call_case(false, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    require_true(run_pfb_projection_call_case(true, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine run_pfb_projection_call_case(
+    caller_has_bound: bool8,
+    has_prior_mut_call: bool8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 501u32, 0u32, 0u32);
+    let ref_inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, inner_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 502u32, 0u32, 0u32);
+    let ref_outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, outer_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    // Machine 1 (spec 2101): pure projection `stack_of(m: @mutable Outer) -> @mutable Inner { @mutable m.field0 }`
+    let pp_m: u32 = |ir|::append_local(@mutable program, 1u32, ref_outer, true, false);
+    let pb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, pb);
+    let pm_v: u32 = |ir|::append_inst(@mutable program, pb, |ir|::OP_PARAM, ref_outer, pp_m, 0u32, 0u64);
+    let pf_v: u32 = |ir|::append_inst(@mutable program, pb, |ir|::OP_FIELD_READ, inner_ty, pm_v, 0u32, 0u64);
+    let pbr_v: u32 = |ir|::append_inst(@mutable program, pb, |ir|::OP_BORROW, ref_inner, pf_v, 1u32, 1u64);
+    |ir|::set_block_terminator(@mutable program, pb, |ir|::TERM_RETURN, pbr_v, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2101u32,
+            spec_id: 2101u32,
+            param_start: pp_m -| 1u32,
+            param_count: 1u32,
+            local_start: pp_m -| 1u32,
+            local_count: 1u32,
+            return_type: ref_inner,
+            entry_block: pb,
+            block_start: pb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    // Machine 2 (spec 2102): `push(s: @mutable Inner)` requires `s.field0 < 16`
+    let qp_s: u32 = |ir|::append_local(@mutable program, 2u32, ref_inner, true, false);
+    let qb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, qb);
+    let q_ret: u32 = |ir|::append_inst(@mutable program, qb, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, qb, |ir|::TERM_RETURN, q_ret, 0u32, 0u32, 0u32);
+    let callee_idx: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2102u32,
+            spec_id: 2102u32,
+            param_start: qp_s -| 1u32,
+            param_count: 1u32,
+            local_start: qp_s -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: qb,
+            block_start: qb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable callee_pfb: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+        owner: (callee_idx as u64) -| 1u64,
+        param_local: qp_s,
+        depth: 1u64,
+        upper: true,
+        strict: true,
+        endpoint: 16u64,
+        ..
+    };
+    callee_pfb.offsets[0] = 0u32;
+    _ = |ir|::append_param_field_bound(@mutable program, callee_pfb);
+    // Machine 3 (spec 2103): mutator `clobber(m: @mutable Outer)`
+    let mp_m: u32 = |ir|::append_local(@mutable program, 3u32, ref_outer, true, false);
+    let mb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, mb);
+    let m_ret: u32 = |ir|::append_inst(@mutable program, mb, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, mb, |ir|::TERM_RETURN, m_ret, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2103u32,
+            spec_id: 2103u32,
+            param_start: mp_m -| 1u32,
+            param_count: 1u32,
+            local_start: mp_m -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: mb,
+            block_start: mb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    // Machine 4 (spec 2104): caller `entry(m: @mutable Outer)`
+    let cp_m: u32 = |ir|::append_local(@mutable program, 4u32, ref_outer, true, false);
+    let cb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, cb);
+    let cm_v: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_PARAM, ref_outer, cp_m, 0u32, 0u64);
+    match has_prior_mut_call {
+        true -> {
+            let mb_base: u32 = push_arg(@mutable program, cm_v);
+            _ = |ir|::append_inst(@mutable program, cb, |ir|::OP_CALL, |types|::TYPE_U64, 2103u32, mb_base, 1u64);
+        },
+        false -> {}
+    };
+    let proj_base: u32 = push_arg(@mutable program, cm_v);
+    let proj_res: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CALL, ref_inner, 2101u32, proj_base, 1u64);
+    let push_base: u32 = push_arg(@mutable program, proj_res);
+    let push_res: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CALL, |types|::TYPE_U64, 2102u32, push_base, 1u64);
+    |ir|::set_block_terminator(@mutable program, cb, |ir|::TERM_RETURN, push_res, 0u32, 0u32, 0u32);
+    let caller_idx: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2104u32,
+            spec_id: 2104u32,
+            param_start: cp_m -| 1u32,
+            param_count: 1u32,
+            local_start: cp_m -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: cb,
+            block_start: cb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    match caller_has_bound {
+        true -> {
+            mutable caller_pfb: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                owner: (caller_idx as u64) -| 1u64,
+                param_local: cp_m,
+                depth: 2u64,
+                upper: true,
+                strict: true,
+                endpoint: 16u64,
+                ..
+            };
+            caller_pfb.offsets[0] = 0u32;
+            caller_pfb.offsets[1] = 0u32;
+            _ = |ir|::append_param_field_bound(@mutable program, caller_pfb);
+        },
+        false -> {}
+    };
+    run_checker_kind(@program)
+}
+
+public machine test_pass6_pfb_depth2_field_write()
+    satisfies Shard1Pass6Tests::run
+    crashes? Trap {
+    require_true(run_pfb_depth2_write_case(2u64, false) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(run_pfb_depth2_write_case(1u64, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    require_true(run_pfb_depth2_write_case(2u64, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine run_pfb_depth2_write_case(
+    written_val: u64,
+    clobber_outer: bool8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 601u32, 0u32, 0u32);
+    let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 602u32, 0u32, 0u32);
+    let ref_outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, outer_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    // Callee (spec 2201): requires m.field0.field1 >= 2
+    let qp_m: u32 = |ir|::append_local(@mutable program, 1u32, ref_outer, true, false);
+    let qb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, qb);
+    let q_ret: u32 = |ir|::append_inst(@mutable program, qb, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, qb, |ir|::TERM_RETURN, q_ret, 0u32, 0u32, 0u32);
+    let callee_idx: u32 = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2201u32,
+            spec_id: 2201u32,
+            param_start: qp_m -| 1u32,
+            param_count: 1u32,
+            local_start: qp_m -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: qb,
+            block_start: qb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    mutable callee_pfb: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+        owner: (callee_idx as u64) -| 1u64,
+        param_local: qp_m,
+        depth: 2u64,
+        lower: true,
+        strict: false,
+        endpoint: 2u64,
+        ..
+    };
+    callee_pfb.offsets[0] = 0u32;
+    callee_pfb.offsets[1] = 1u32;
+    _ = |ir|::append_param_field_bound(@mutable program, callee_pfb);
+    // Caller (spec 2202): m.field0.field1 = written_val; (optional outer overwrite); callee(m)
+    let cp_m: u32 = |ir|::append_local(@mutable program, 2u32, ref_outer, true, false);
+    let cb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, cb);
+    let cm_v: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_PARAM, ref_outer, cp_m, 0u32, 0u64);
+    let outer_fr: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_FIELD_READ, inner_ty, cm_v, 0u32, 0u64);
+    let val_c: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, written_val);
+    _ = |ir|::append_inst(@mutable program, cb, |ir|::OP_FIELD_WRITE, |types|::TYPE_UNIT, outer_fr, val_c, 1u64);
+    match clobber_outer {
+        true -> {
+            let dummy: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_FIELD_READ, inner_ty, cm_v, 0u32, 0u64);
+            _ = |ir|::append_inst(@mutable program, cb, |ir|::OP_FIELD_WRITE, |types|::TYPE_UNIT, cm_v, dummy, 0u64);
+        },
+        false -> {}
+    };
+    let call_base: u32 = push_arg(@mutable program, cm_v);
+    let call_res: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CALL, |types|::TYPE_U64, 2201u32, call_base, 1u64);
+    |ir|::set_block_terminator(@mutable program, cb, |ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2202u32,
+            spec_id: 2202u32,
+            param_start: cp_m -| 1u32,
+            param_count: 1u32,
+            local_start: cp_m -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: cb,
+            block_start: cb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(@program)
+}
+
+public machine test_pass6_ordered_unsigned_zero_and_field_bound()
+    satisfies Shard1Pass6Tests::run
+    crashes? Trap {
+    require_true(run_ordered_zero_case(0u64) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(run_ordered_zero_case(1u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    require_true(run_ordered_field_bound_case(255u64) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(run_ordered_field_bound_case(300u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine run_ordered_zero_case(
+    low_const: u64
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    // Callee (spec 2301): ScalarGuard::Ordered(a <= b) on u32
+    let qp_a: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U32, true, false);
+    let qp_b: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U32, true, false);
+    let qb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, qb);
+    let q_ret: u32 = |ir|::append_inst(@mutable program, qb, |ir|::OP_CONST_UINT, |types|::TYPE_U32, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, qb, |ir|::TERM_RETURN, q_ret, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2301u32,
+            spec_id: 1u32,
+            param_start: qp_a -| 1u32,
+            param_count: 2u32,
+            local_start: qp_a -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U32,
+            entry_block: qb,
+            block_start: qb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_guard(
+        @mutable program,
+        |ir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |types|::TYPE_U32,
+            predicate: |ir|::ScalarGuard::Ordered {
+                lower: |ir|::GuardSubject { local: qp_a, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { local: qp_b, field: 0u32, is_length: false },
+                upper_prefix: 0u32
+            }
+        },
+        0u32
+    );
+    // Caller (spec 2302): calls callee(low_const as u32, x)
+    let cp_x: u32 = |ir|::append_local(@mutable program, 3u32, |types|::TYPE_U32, true, false);
+    let cb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, cb);
+    let cx_v: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_PARAM, |types|::TYPE_U32, cp_x, 0u32, 0u64);
+    let low_v: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CONST_UINT, |types|::TYPE_U32, 0u32, 0u32, low_const);
+    let call_base: u32 = push_arg(@mutable program, low_v);
+    _ = push_arg(@mutable program, cx_v);
+    let call_res: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CALL, |types|::TYPE_U32, 1u32, call_base, 2u64);
+    |ir|::set_block_terminator(@mutable program, cb, |ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2302u32,
+            spec_id: 2302u32,
+            param_start: cp_x -| 1u32,
+            param_count: 1u32,
+            local_start: cp_x -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U32,
+            entry_block: cb,
+            block_start: cb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    run_checker_kind(@program)
+}
+
+machine run_ordered_field_bound_case(
+    field_upper_limit: u64
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 701u32, 0u32, 0u32);
+    let ref_rec: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_SHARED, 0u32);
+    // Callee (spec 2401): requires v in [0, 255]
+    let qp_v: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U32, true, false);
+    let qb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, qb);
+    let q_ret: u32 = |ir|::append_inst(@mutable program, qb, |ir|::OP_CONST_UINT, |types|::TYPE_U32, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, qb, |ir|::TERM_RETURN, q_ret, 0u32, 0u32, 0u32);
+    |ir|::set_local_entry_range(@mutable program, (qp_v -| 1u32) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 255i128 });
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2401u32,
+            spec_id: 2401u32,
+            param_start: qp_v -| 1u32,
+            param_count: 1u32,
+            local_start: qp_v -| 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_U32,
+            entry_block: qb,
+            block_start: qb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    // Unconditional FieldBound on rec (sym 701) field 0 <= field_upper_limit
+    mutable fb: |ir|::FieldBound = |ir|::FieldBound {
+        owner: 701u32,
+        depth: 1u64,
+        upper: true,
+        strict: false,
+        endpoint: field_upper_limit,
+        ..
+    };
+    fb.offsets[0] = 0u32;
+    _ = |ir|::append_field_bound(@mutable program, fb);
+    // Caller (spec 2402): Ordered(x <= rec.field0); calls callee(x)
+    let cp_rec: u32 = |ir|::append_local(@mutable program, 2u32, ref_rec, true, false);
+    let cp_x: u32 = |ir|::append_local(@mutable program, 3u32, |types|::TYPE_U32, true, false);
+    let cb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, cb);
+    let cx_v: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_PARAM, |types|::TYPE_U32, cp_x, 0u32, 0u64);
+    let call_base: u32 = push_arg(@mutable program, cx_v);
+    let call_res: u32 = |ir|::append_inst(@mutable program, cb, |ir|::OP_CALL, |types|::TYPE_U32, 2401u32, call_base, 1u64);
+    |ir|::set_block_terminator(@mutable program, cb, |ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2402u32,
+            spec_id: 2402u32,
+            param_start: cp_rec -| 1u32,
+            param_count: 2u32,
+            local_start: cp_rec -| 1u32,
+            local_count: 2u32,
+            return_type: |types|::TYPE_U32,
+            entry_block: cb,
+            block_start: cb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_guard(
+        @mutable program,
+        |ir|::EntryGuard {
+            machine_id: 2u32,
+            carrier: |types|::TYPE_U32,
+            predicate: |ir|::ScalarGuard::Ordered {
+                lower: |ir|::GuardSubject { local: cp_x, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { local: cp_rec, field: 1u32, is_length: false },
+                upper_prefix: 0u32
+            }
+        },
+        0u32
+    );
+    run_checker_kind(@program)
+}
+
+public machine test_pass6_min_block_param_linear_and_diff()
+    satisfies Shard1Pass6Tests::run
+    crashes? Trap {
+    require_true(run_min_bp_guard_case(false, true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(run_min_bp_guard_case(false, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    require_true(run_min_bp_guard_case(true, true) == |verdict|::CHECK_REFUSAL_NONE);
+    require_true(run_min_bp_guard_case(true, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine run_min_bp_guard_case(
+    use_diff_bound: bool8,
+    guard_true_arm: bool8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    init_test_program(@mutable program);
+    // Callee (spec 2501): LinearRelation(cnt + cur <= 512) OR DifferenceBound(cnt <= cap - cur)
+    let qp_cur: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false);
+    let qp_cnt: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
+    let qp_cap: u32 = |ir|::append_local(@mutable program, 3u32, |types|::TYPE_U64, true, false);
+    let qb: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, qb);
+    let q_ret: u32 = |ir|::append_inst(@mutable program, qb, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, qb, |ir|::TERM_RETURN, q_ret, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2501u32,
+            spec_id: 1u32,
+            param_start: qp_cur -| 1u32,
+            param_count: 3u32,
+            local_start: qp_cur -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: qb,
+            block_start: qb -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    let guard_pred: |ir|::ScalarGuard = match use_diff_bound {
+        false ->
+            |ir|::ScalarGuard::LinearRelation {
+                left_a: |ir|::GuardSubject { local: qp_cnt, field: 0u32, is_length: false },
+                left_b: |ir|::GuardSubject { local: qp_cur, field: 0u32, is_length: false },
+                right: |ir|::GuardSubject { .. },
+                right_const: 512u64,
+                equal: false
+            },
+        true ->
+            |ir|::ScalarGuard::DifferenceBound {
+                value: |ir|::GuardSubject { local: qp_cnt, field: 0u32, is_length: false },
+                lower: |ir|::GuardSubject { local: qp_cur, field: 0u32, is_length: false },
+                upper: |ir|::GuardSubject { local: qp_cap, field: 0u32, is_length: false }
+            }
+    };
+    _ = |ir|::append_guard(@mutable program, |ir|::EntryGuard { machine_id: 1u32, carrier: |types|::TYPE_U64, predicate: guard_pred }, 0u32);
+    // Caller (spec 2502):
+    //   let cap_v = (use_diff_bound ? param_cap : 512);
+    //   if cur <= cap_v {
+    //     let avail = cap_v - cur;
+    //     let count = match part <= avail { true -> part, false -> avail };
+    //     callee(cur, count, cap_v)
+    //   }
+    let cp_cur: u32 = |ir|::append_local(@mutable program, 10u32, |types|::TYPE_U64, true, false);
+    let cp_part: u32 = |ir|::append_local(@mutable program, 11u32, |types|::TYPE_U64, true, false);
+    let cp_cap: u32 = |ir|::append_local(@mutable program, 12u32, |types|::TYPE_U64, true, false);
+    let b_entry: u32 = |ir|::append_block(@mutable program);
+    let b_sub: u32 = |ir|::append_block(@mutable program);
+    let b_arm_t: u32 = |ir|::append_block(@mutable program);
+    let b_arm_f: u32 = |ir|::append_block(@mutable program);
+    let b_join: u32 = |ir|::append_block(@mutable program);
+    let b_exit: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, b_entry);
+    let cur_v: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, cp_cur, 0u32, 0u64);
+    let part_v: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, cp_part, 0u32, 0u64);
+    let cap_v: u32 = match use_diff_bound {
+        true -> |ir|::append_inst(@mutable program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, cp_cap, 0u32, 0u64),
+        false -> |ir|::append_inst(@mutable program, b_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 512u64)
+    };
+    let c_le: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_LE, |types|::TYPE_BOOL, cur_v, cap_v, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_entry, |ir|::TERM_BRANCH, c_le, 0u32, b_sub, b_exit);
+    |ir|::begin_block_insts(@mutable program, b_sub);
+    let avail_v: u32 = |ir|::append_inst(@mutable program, b_sub, |ir|::OP_SUB, |types|::TYPE_U64, cap_v, cur_v, 0u64);
+    let cmp_op: u8 = match guard_true_arm {
+        true -> |ir|::OP_LE,
+        false -> |ir|::OP_GT
+    };
+    let c_part: u32 = |ir|::append_inst(@mutable program, b_sub, cmp_op, |types|::TYPE_BOOL, part_v, avail_v, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_sub, |ir|::TERM_BRANCH, c_part, 0u32, b_arm_t, b_arm_f);
+    |ir|::begin_block_insts(@mutable program, b_arm_t);
+    |ir|::set_block_terminator(@mutable program, b_arm_t, |ir|::TERM_JUMP, part_v, 0u32, b_join, 0u32);
+    |ir|::begin_block_insts(@mutable program, b_arm_f);
+    |ir|::set_block_terminator(@mutable program, b_arm_f, |ir|::TERM_JUMP, avail_v, 0u32, b_join, 0u32);
+    |ir|::begin_block_insts(@mutable program, b_join);
+    let bp_cnt: u32 = |ir|::append_inst(@mutable program, b_join, |ir|::OP_BLOCK_PARAM, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let call_base: u32 = push_arg(@mutable program, cur_v);
+    _ = push_arg(@mutable program, bp_cnt);
+    _ = push_arg(@mutable program, cap_v);
+    let call_res: u32 = |ir|::append_inst(@mutable program, b_join, |ir|::OP_CALL, |types|::TYPE_U64, 1u32, call_base, 3u64);
+    |ir|::set_block_terminator(@mutable program, b_join, |ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    |ir|::begin_block_insts(@mutable program, b_exit);
+    let e_ret: u32 = |ir|::append_inst(@mutable program, b_exit, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_exit, |ir|::TERM_RETURN, e_ret, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 2502u32,
+            spec_id: 2502u32,
+            param_start: cp_cur -| 1u32,
+            param_count: 3u32,
+            local_start: cp_cur -| 1u32,
+            local_count: 3u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: b_entry,
+            block_start: b_entry -| 1u32,
+            block_count: 6u32,
+            ..
+        }
+    );
+    run_checker_kind(@program)
+}

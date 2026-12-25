@@ -1664,8 +1664,22 @@ machine compare(
                                         nonneg_ep,
                                         program
                                     );
+                                    let ne_zero_field_ok: bool8 = !shifted_field_ok && try_unsigned_ne_zero_pfb(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        variable,
+                                        machine_index,
+                                        scalar_ne,
+                                        postcondition,
+                                        receiver,
+                                        nonneg_const,
+                                        nonneg_ep,
+                                        program
+                                    );
                                     transition {
-                                        shifted_field_ok -> true,
+                                        shifted_field_ok || ne_zero_field_ok -> true,
                                         !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member) && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const && ((tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) || (receiver == 0 && widened_var != unwrapped_var && widened_unsigned_member_fits(tables, typed, widened_var, nonneg_ep))) -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
                                             let field_expr: u64 = match {
@@ -2592,5 +2606,53 @@ machine const_generic_requires_true(
             }
         },
         _ -> false
+    }
+}
+
+machine try_unsigned_ne_zero_pfb(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    variable: u64,
+    machine_index: u64,
+    scalar_ne: bool8,
+    postcondition: bool8,
+    receiver: u64,
+    nonneg_const: bool8,
+    nonneg_ep: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let basic_ok: bool8 = scalar_ne && !postcondition && receiver == 0 && nonneg_const && nonneg_ep == 0u64 && machine_index < (program.machine_count as u64)
+        && machine_index < program.machines.length && variable < tables.expressions.nodes.length && variable < typed.expr_types.length && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member
+        || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed);
+    transition basic_ok {
+        false -> false,
+        true -> {
+            let carrier: u32 = |tside|::runtime_carrier(typed, typed.expr_types[variable]);
+            let is_unsigned_int: bool8 = |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 0u32;
+            transition is_unsigned_int {
+                false -> false,
+                true -> {
+                    let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                    mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                        is_length: false,
+                        owner: machine_index,
+                        lower: true,
+                        upper: false,
+                        strict: true,
+                        endpoint: 0u64,
+                        ..
+                    };
+                    transition |data_bounds|::param_projection(tables, resolved, typed, prepared, variable, machine_row, program, @mutable param_bound) {
+                        true -> {
+                            |data_bounds|::retain_param_field(program, param_bound);
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
     }
 }
