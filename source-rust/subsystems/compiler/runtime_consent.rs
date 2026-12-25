@@ -248,7 +248,7 @@ pub(super) fn compare(
         };
         PackageReviewNominalIdentity {
             owner,
-            path: identity.path.clone(),
+            path: identity.path.to_string(),
         }
     };
     for binding in bindings

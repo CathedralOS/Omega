@@ -30,20 +30,20 @@ pub enum RuntimeNominalOwner {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeNominalIdentity {
     pub owner: RuntimeNominalOwner,
-    pub path: String,
+    pub path: Box<str>,
 }
 
 /// Checked requirement declaration extracted for locked runtime consent comparison.
 #[derive(Clone, Debug)]
 pub struct RuntimeServiceRequirementDeclaration {
-    pub callable: String,
+    pub callable: Box<str>,
     pub identity: Result<RuntimeNominalIdentity, Vec<Diagnostic>>,
 }
 
 /// Checked boundary service declaration extracted for locked runtime consent comparison.
 #[derive(Clone, Debug)]
 pub struct RuntimeServiceDeclaration {
-    pub display_path: String,
+    pub display_path: Box<str>,
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub is_process_exit_service: bool,
     pub identity: Result<RuntimeNominalIdentity, Vec<Diagnostic>>,
@@ -63,7 +63,7 @@ impl RuntimeServiceDeclaration {
         let mut methods = self
             .requirements
             .iter()
-            .filter(|method| method.callable == callable);
+            .filter(|method| method.callable.as_ref() == callable);
         let (Some(method), None) = (methods.next(), methods.next()) else {
             return Err(vec![
                 Diagnostic::error(format!(
@@ -172,7 +172,7 @@ impl RuntimePermissionDeclarations {
             let is_process_exit_service = trait_name == "ProcessExit"
                 && matches!(&owner, Ok(RuntimeNominalOwner::ToolchainSource(digest))
                     if *digest == language_core::bundled_files::core_revision::PROCESS_EXIT);
-            let display_path = trait_name.to_owned();
+            let display_path: Box<str> = Box::from(trait_name);
             let identity = if display_path.is_empty() {
                 Err(unavailable("declaration without a stable path"))
             } else {
@@ -189,7 +189,8 @@ impl RuntimePermissionDeclarations {
                 .map(|&sig_handle| {
                     let method = syntax.items.state_signature(sig_handle);
                     let method_name = method.name.as_str(syntax);
-                    let method_path = format!("{display_path}::{method_name}");
+                    let method_path: Box<str> =
+                        format!("{display_path}::{method_name}").into_boxed_str();
                     let method_identity = if method_name.is_empty() {
                         Err(unavailable("declaration without a stable path"))
                     } else {
@@ -247,7 +248,7 @@ impl RuntimePermissionDeclarations {
         is_process_exit_service: bool,
     ) -> Result<&RuntimeServiceDeclaration, Vec<Diagnostic>> {
         let mut services = self.services.iter().filter(|service| {
-            service.display_path == declaration_path
+            service.display_path.as_ref() == declaration_path
                 && if is_process_exit_service {
                     service.is_process_exit_service
                 } else {
@@ -315,22 +316,22 @@ mod tests {
         };
         let service_identity = RuntimeNominalIdentity {
             owner: RuntimeNominalOwner::Package(root),
-            path: "pkg::Service".to_owned(),
+            path: "pkg::Service".into(),
         };
         let method_identity = RuntimeNominalIdentity {
             owner: RuntimeNominalOwner::Package(root),
-            path: "pkg::Service::call".to_owned(),
+            path: "pkg::Service::call".into(),
         };
         let declarations = RuntimePermissionDeclarations {
             root_grants: vec![grant].into(),
             root_grant_packages: vec![Some(root)].into(),
             services: vec![RuntimeServiceDeclaration {
-                display_path: "pkg::Service".to_owned(),
+                display_path: "pkg::Service".into(),
                 package: Some(root),
                 is_process_exit_service: false,
                 identity: Ok(service_identity.clone()),
                 requirements: vec![RuntimeServiceRequirementDeclaration {
-                    callable: "call".to_owned(),
+                    callable: "call".into(),
                     identity: Ok(method_identity.clone()),
                 }],
             }]
@@ -383,20 +384,20 @@ mod tests {
         let other = PackageKeyIdentity::from_digest([4; 32]).unwrap();
         let identity = RuntimeNominalIdentity {
             owner: RuntimeNominalOwner::ToolchainSource([0xab; 32]),
-            path: "core::ProcessExit".to_owned(),
+            path: "core::ProcessExit".into(),
         };
         let exit_service = RuntimeServiceDeclaration {
-            display_path: "core::ProcessExit".to_owned(),
+            display_path: "core::ProcessExit".into(),
             package: None,
             is_process_exit_service: true,
             identity: Ok(identity.clone()),
             requirements: vec![
                 RuntimeServiceRequirementDeclaration {
-                    callable: "exit".to_owned(),
+                    callable: "exit".into(),
                     identity: Ok(identity.clone()),
                 },
                 RuntimeServiceRequirementDeclaration {
-                    callable: "exit".to_owned(),
+                    callable: "exit".into(),
                     identity: Ok(identity),
                 },
             ],
@@ -500,14 +501,14 @@ mod tests {
             clock.identity().unwrap(),
             &RuntimeNominalIdentity {
                 owner: RuntimeNominalOwner::Package(pkg),
-                path: "Clock".to_owned(),
+                path: "Clock".into(),
             }
         );
         assert_eq!(
             clock.requirement_identity("Clock::now", "Clock").unwrap(),
             &RuntimeNominalIdentity {
                 owner: RuntimeNominalOwner::Package(pkg),
-                path: "Clock::now".to_owned(),
+                path: "Clock::now".into(),
             }
         );
         // Build-scoped boundary traits must not leak into Product runtime declarations.

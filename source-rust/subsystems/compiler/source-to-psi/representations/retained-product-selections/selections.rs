@@ -33,7 +33,7 @@ pub struct RetainedProviderSelection {
     pub subject: RetainedProviderSubject,
     pub provider: RetainedDeclaration,
     pub record_constants: Vec<RetainedDeclaration>,
-    pub provider_identity: String,
+    pub provider_identity: Box<str>,
     pub provider_application: Option<RetainedProductApplication>,
     pub target: Option<ProductTarget>,
     pub composition_mode: CompositionMode,
@@ -53,7 +53,7 @@ impl RetainedProviderSelection {
 pub enum RetainedProviderSubject {
     Declaration {
         declaration: RetainedDeclaration,
-        identity: String,
+        identity: Box<str>,
         application: Option<RetainedProductApplication>,
     },
     OperatorFamily(RetainedOperatorFamily),
@@ -62,19 +62,19 @@ pub enum RetainedProviderSubject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedOperatorCoordinate {
     pub declaration: RetainedDeclaration,
-    pub requirement_identity: String,
+    pub requirement_identity: Box<str>,
     pub static_parameter_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedOperatorFamily {
-    pub canonical_path: String,
+    pub canonical_path: Box<str>,
     coordinates: Vec<RetainedOperatorCoordinate>, // Non-empty, strictly ascending by requirement_identity, callable kinds only.
 }
 
 impl RetainedOperatorFamily {
     pub fn new(
-        canonical_path: String,
+        canonical_path: Box<str>,
         coordinates: Vec<RetainedOperatorCoordinate>,
     ) -> Result<Self, &'static str> {
         if canonical_path.is_empty() || coordinates.is_empty() {
@@ -90,13 +90,13 @@ impl RetainedOperatorFamily {
                         | symbols::SymbolKind::State
                 )
                 || previous_identity
-                    .is_some_and(|prev| prev >= member.requirement_identity.as_str())
+                    .is_some_and(|prev| prev >= member.requirement_identity.as_ref())
             {
                 return Err(
                     "retained operator family needs its complete canonical coordinate roster",
                 );
             }
-            previous_identity = Some(member.requirement_identity.as_str());
+            previous_identity = Some(member.requirement_identity.as_ref());
         }
         Ok(Self {
             canonical_path,
@@ -135,9 +135,9 @@ pub struct CapturedNativeDeclaration {
     pub application: Option<RetainedProductApplication>,
     pub source: NativeBindingSource,
     pub requirement: RetainedDeclaration,
-    pub requirement_identity: String,
+    pub requirement_identity: Box<str>,
     pub service_declaration: [u8; 32],
-    pub dependency_alias: Option<String>,
+    pub dependency_alias: Option<Box<str>>,
 }
 
 /// The static arguments and source locations needed to rebuild the same application.
@@ -145,7 +145,7 @@ pub struct CapturedNativeDeclaration {
 pub struct RetainedProductApplication {
     pub graph: ProductStaticOperandGraph,
     pub sources: Arc<SourceMap>,
-    pub identity: String,
+    pub identity: Box<str>,
 }
 impl RetainedProductApplication {
     pub fn declaration_spans(&self) -> impl Iterator<Item = source_text::SourceSpan> + '_ {
@@ -199,7 +199,7 @@ mod tests {
         });
         let application = RetainedProductApplication {
             graph,
-            identity: String::new(),
+            identity: "".into(),
             sources: Arc::default(),
         };
         assert_eq!(
@@ -246,7 +246,7 @@ mod tests {
             .expect("valid sorted operator family");
         assert_eq!(family.coordinates().len(), 3);
 
-        assert!(RetainedOperatorFamily::new(String::new(), coords.clone()).is_err());
+        assert!(RetainedOperatorFamily::new("".into(), coords.clone()).is_err());
         assert!(RetainedOperatorFamily::new("core::ops::Add".into(), Vec::new()).is_err());
 
         // Reject non-callable symbol kind.

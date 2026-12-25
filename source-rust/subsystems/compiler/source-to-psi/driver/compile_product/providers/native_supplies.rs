@@ -380,7 +380,7 @@ pub(in super::super) fn native_supply_selection(
         application: None,
         subject,
         requirement,
-        requirement_identity,
+        requirement_identity: requirement_identity.into_boxed_str(),
         service_declaration,
         target: selection.target,
         locator: selection.locator.clone(),

@@ -23,10 +23,7 @@
 1 source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/constant_reads.rs
 8 source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/side_table.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/view_policies.rs
-8 source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs/provider_choice_inputs.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers/publication.rs
-3 source-rust/subsystems/compiler/source-to-psi/representations/published_target_program.rs
-7 source-rust/subsystems/compiler/source-to-psi/representations/retained-product-selections/selections.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/source-files/custody/src/lib.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs
 13 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection/product.rs

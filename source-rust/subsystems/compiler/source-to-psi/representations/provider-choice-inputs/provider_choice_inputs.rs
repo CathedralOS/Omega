@@ -61,7 +61,7 @@ pub struct NativeBindingSelection {
     pub application: Option<ProviderApplicationId>, // None for an unapplied template binding; Some when pinned to one closed application.
     pub subject: SymbolHandle,
     pub requirement: SymbolHandle,
-    pub requirement_identity: String,
+    pub requirement_identity: Box<str>,
     pub service_declaration: [u8; 32],
     pub target: ProductTarget,
     pub locator: semantic_vocabulary::NativeBindingLocator,
@@ -96,7 +96,7 @@ pub struct BoundaryRequirementSummary {
     pub owner_has_static_parameters: bool,
     pub requirement_symbol: SymbolHandle,
     pub declared_in_owner: bool,
-    pub callable_identity: String,
+    pub callable_identity: Box<str>,
 }
 
 /// Source-free lookup surface for validating native binding selections and
@@ -150,7 +150,7 @@ impl NativeBuildSupply {
             return Ok(None);
         };
         let mut supply = self.clone();
-        supply.selection.requirement_identity = identity;
+        supply.selection.requirement_identity = identity.into_boxed_str();
         Ok(Some(ResolvedNativeSupply {
             supply,
             requirement,
@@ -176,7 +176,7 @@ impl NativeBuildSupply {
     }
 
     pub fn materialization(&self) -> build_model::receipts::NativeBindingMaterialization {
-        self.materialization_with_identity(self.selection.requirement_identity.clone())
+        self.materialization_with_identity(self.selection.requirement_identity.to_string())
     }
 
     /// Source-free materialization lookup backed by [`NativeBindingRequirementLookup`].
@@ -237,7 +237,7 @@ impl NativeBindingSelection {
                     && actual.requirement_symbol == requirement
             })
             .ok_or("native binding application lost its exact requirement signature")?;
-        Ok(Some(actual.callable_identity))
+        Ok(Some(actual.callable_identity.to_string()))
     }
 }
 
@@ -246,22 +246,22 @@ pub struct ProviderSelectionIdentity {
     pub symbol: SymbolHandle,
     pub application: ProviderApplicationId,
     pub applied: bool,
-    pub application_identity: Option<String>,
+    pub application_identity: Option<Box<str>>,
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub canonical_path: String,
-    pub authored_path: String,
+    pub canonical_path: Box<str>,
+    pub authored_path: Box<str>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderOperatorFamilyCoordinate {
     pub symbol: SymbolHandle,
-    pub requirement_identity: String,
+    pub requirement_identity: Box<str>,
     pub static_parameter_count: usize,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderOperatorFamilySelection {
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    pub canonical_path: String,
-    pub authored_path: String,
+    pub canonical_path: Box<str>,
+    pub authored_path: Box<str>,
     coordinates: Vec<ProviderOperatorFamilyCoordinate>, // Non-empty, sorted by requirement_identity, with no duplicate identities.
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,8 +284,8 @@ pub struct ProviderSelection {
 impl ProviderOperatorFamilySelection {
     pub fn new(
         package: Option<semantic_vocabulary::PackageKeyIdentity>,
-        canonical_path: String,
-        authored_path: String,
+        canonical_path: Box<str>,
+        authored_path: Box<str>,
         mut coordinates: Vec<ProviderOperatorFamilyCoordinate>,
     ) -> Result<Self, String> {
         if coordinates.is_empty() {
@@ -463,7 +463,7 @@ mod tests {
         let ordered: Vec<_> = family
             .coordinates()
             .iter()
-            .map(|c| c.requirement_identity.as_str())
+            .map(|c| c.requirement_identity.as_ref())
             .collect();
         assert_eq!(ordered, ["op::a", "op::b", "op::c"]);
 

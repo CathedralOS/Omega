@@ -795,11 +795,11 @@ pub(in super::super) fn collect_captured_from_side_tables(
             services
                 .apply_captured_arguments(&mut resolved, &reanchored, instance.package_identity)
                 .map_err(invalid)?;
-            application.identity.as_str()
+            application.identity.as_ref()
         } else {
             resolved.identity()
         };
-        if captured.requirement_identity != identity
+        if captured.requirement_identity.as_ref() != identity
             || captured.service_declaration != resolved.service.commitment()
         {
             return Err(invalid(
@@ -814,7 +814,7 @@ pub(in super::super) fn collect_captured_from_side_tables(
             source_span: source_text::SourceSpan::default(),
             origin: NativeBindingOrigin::Captured {
                 source: captured.source.clone(),
-                requirement_identity: Box::from(captured.requirement_identity.as_str()),
+                requirement_identity: captured.requirement_identity.clone(),
                 service_declaration: captured.service_declaration,
             },
         });
@@ -1087,7 +1087,7 @@ mod side_table_commitment_tests {
                 symbols::SymbolKind::State,
             )
             .unwrap(),
-            requirement_identity: selected.identity().to_owned(),
+            requirement_identity: Box::from(selected.identity()),
             service_declaration: selected.service.commitment(),
             application: None,
             dependency_alias: None,
