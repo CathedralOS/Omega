@@ -897,119 +897,52 @@ public machine validate_entry_calling_plans(
     }
 }
 
+machine validate_physical_adapter_row(
+    row: PhysicalAdapterRow,
+    already_found: bool8
+) -> u32 {
+    match {
+        !row.has_selecting_owner -> VERDICT_ADAPTER_MISSING_OWNER,
+        row.explicit_source_choice_count != 1u32 -> VERDICT_ADAPTER_NON_UNIQUE_CHOICE,
+        !row.is_checked_adapter_binding -> VERDICT_ADAPTER_ABSENT,
+        !(row.header_present && row.supplies_checked_body && row.type_parameter_count == 0u32) -> VERDICT_ADAPTER_NO_CHECKED_BODY,
+        !row.exact_requirement_row_found -> VERDICT_ADAPTER_LOST_REQUIREMENT_ROW,
+        row.canonical_realization_count != 1u32 -> VERDICT_ADAPTER_NON_UNIQUE_REALIZATION,
+        !row.candidate_machine_present -> VERDICT_ADAPTER_ABSENT,
+        !row.has_nominal_declaration -> VERDICT_ADAPTER_LOST_DECLARATION,
+        already_found -> VERDICT_ADAPTER_COMPETING,
+        _ -> VERDICT_OK
+    }
+}
+
 machine bind_physical_adapter_loop(
     rows: @[PhysicalAdapterRow],
     physical_requirement_id: u32,
-    index: u64,
+    row_index: u64,
     found: bool8,
     selected_id: u32
 ) -> PhysicalAdapterBindingOutcome
-    requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    requires row_index <= rows.length
+    terminates by rows.length - row_index {
+    match row_index < rows.length {
         false -> PhysicalAdapterBindingOutcome {
                 verdict: VERDICT_OK,
                 found: found,
                 adapter_declaration_id: selected_id
             },
         true -> {
-            let row: PhysicalAdapterRow = rows[index];
+            let row: PhysicalAdapterRow = rows[row_index];
             match row.requirement_identity_id == physical_requirement_id {
-                false -> bind_physical_adapter_loop(rows, physical_requirement_id, index + 1u64, found, selected_id),
+                false -> bind_physical_adapter_loop(rows, physical_requirement_id, row_index + 1u64, found, selected_id),
                 true -> {
-                    match row.has_selecting_owner {
+                    let row_verdict: u32 = validate_physical_adapter_row(row, found);
+                    match row_verdict == VERDICT_OK {
                         false -> PhysicalAdapterBindingOutcome {
-                                verdict: VERDICT_ADAPTER_MISSING_OWNER,
+                                verdict: row_verdict,
                                 found: false,
                                 adapter_declaration_id: 0u32
                             },
-                        true -> {
-                            match row.explicit_source_choice_count == 1u32 {
-                                false ->
-                                    PhysicalAdapterBindingOutcome {
-                                        verdict: VERDICT_ADAPTER_NON_UNIQUE_CHOICE,
-                                        found: false,
-                                        adapter_declaration_id: 0u32
-                                    },
-                                true -> {
-                                    match row.is_checked_adapter_binding {
-                                        false -> PhysicalAdapterBindingOutcome {
-                                                verdict: VERDICT_ADAPTER_ABSENT,
-                                                found: false,
-                                                adapter_declaration_id: 0u32
-                                            },
-                                        true -> {
-                                            match row.header_present && row.supplies_checked_body && row.type_parameter_count == 0u32 {
-                                                false ->
-                                                    PhysicalAdapterBindingOutcome {
-                                                        verdict: VERDICT_ADAPTER_NO_CHECKED_BODY,
-                                                        found: false,
-                                                        adapter_declaration_id: 0u32
-                                                    },
-                                                true -> {
-                                                    match row.exact_requirement_row_found {
-                                                        false ->
-                                                            PhysicalAdapterBindingOutcome {
-                                                                verdict: VERDICT_ADAPTER_LOST_REQUIREMENT_ROW,
-                                                                found: false,
-                                                                adapter_declaration_id: 0u32
-                                                            },
-                                                        true -> {
-                                                            match row.canonical_realization_count == 1u32 {
-                                                                false ->
-                                                                    PhysicalAdapterBindingOutcome {
-                                                                        verdict: VERDICT_ADAPTER_NON_UNIQUE_REALIZATION,
-                                                                        found: false,
-                                                                        adapter_declaration_id: 0u32
-                                                                    },
-                                                                true -> {
-                                                                    match row.candidate_machine_present {
-                                                                        false ->
-                                                                            PhysicalAdapterBindingOutcome {
-                                                                                verdict: VERDICT_ADAPTER_ABSENT,
-                                                                                found: false,
-                                                                                adapter_declaration_id: 0u32
-                                                                            },
-                                                                        true -> {
-                                                                            match row.has_nominal_declaration {
-                                                                                false ->
-                                                                                    PhysicalAdapterBindingOutcome {
-                                                                                        verdict: VERDICT_ADAPTER_LOST_DECLARATION,
-                                                                                        found: false,
-                                                                                        adapter_declaration_id: 0u32
-                                                                                    },
-                                                                                true -> {
-                                                                                    match found {
-                                                                                        true ->
-                                                                                            PhysicalAdapterBindingOutcome {
-                                                                                                verdict: VERDICT_ADAPTER_COMPETING,
-                                                                                                found: false,
-                                                                                                adapter_declaration_id: 0u32
-                                                                                            },
-                                                                                        false ->
-                                                                                            bind_physical_adapter_loop(
-                                                                                                rows,
-                                                                                                physical_requirement_id,
-                                                                                                index + 1u64,
-                                                                                                true,
-                                                                                                row.adapter_declaration_id
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        true -> bind_physical_adapter_loop(rows, physical_requirement_id, row_index + 1u64, true, row.adapter_declaration_id)
                     }
                 }
             }

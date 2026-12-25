@@ -165,7 +165,6 @@
 56 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/loop_fusion.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/native_bindings/plans.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/native_execution/native_execution_and_exports.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/program_entry/program_entry.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/providers/provider_rows_and_review.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/published_application/published_application.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/scalar-applications/scalar_completion_and_custody.omg
@@ -329,18 +328,15 @@
 72 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-uses/analysis/unit_effects_and_constraints.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-uses/uses/snapshot_and_case_payload.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-spill-uses/uses/structural_uses.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-split/admission.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/hosted/hosted_entry.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/hosted/windows_internet.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/native-entry-bridge/native_entry_bridge.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/physical-entry/physical_entry_plan.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/physical-entry/physical_stack_switch.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/descriptor_input.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/foreign/foreign_call_results.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/foreign/foreign_calls.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/internal/internal_call_publication.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/internal/internal_calls.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/primitive_locals.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/callee_save_storage.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/frame_layout.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/frame_protocol.omg
@@ -458,7 +454,6 @@
 52 source/subsystems/compiler/psi-to-code/representations/operation-evidence/value_ranges.omg
 52 source/subsystems/compiler/psi-to-code/representations/operation-operands/structural_stores.omg
 72 source/subsystems/compiler/psi-to-code/representations/post-allocation-machine/program.omg
-96 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/hosted_receiver.omg
 80 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/storage_binding.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/admission/allocation_legality.omg
 56 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/admission/allocator_availability.omg
