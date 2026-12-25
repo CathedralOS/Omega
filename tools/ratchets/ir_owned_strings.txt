@@ -224,7 +224,7 @@
 5 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/machine_contracts.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/source_selections.rs
 7 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/side_table.rs
-11 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs.rs
+11 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_inputs/source_inputs.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/table/indices.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs
 4 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/copying/items.rs
