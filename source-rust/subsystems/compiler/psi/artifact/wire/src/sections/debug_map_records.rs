@@ -53,7 +53,7 @@ pub struct DebugSourceFile {
     pub origin: DebugSourceOrigin,
     pub byte_len: u64,
     pub digest: DebugSourceDigest,
-    pub path: String,
+    pub path: std::sync::Arc<str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

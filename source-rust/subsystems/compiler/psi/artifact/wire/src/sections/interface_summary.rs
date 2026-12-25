@@ -185,7 +185,7 @@ pub struct InterfaceSummarySection {
     pub semantic: TerminalPsiIdentity, // `program_fingerprint` must be nonzero.
     pub abi_hash: InterfaceAbiDigest,  // Nonzero; must match `compute_interface_abi_hash`.
     pub content_sha256: InterfaceContentDigest, // Nonzero.
-    pub identities: Vec<String>, // Index 0 is always `""`; entries `1..` are unique, non-empty, <= 1 MiB.
+    pub identities: Vec<std::sync::Arc<str>>, // Index 0 is always `""`; entries `1..` are unique, non-empty, <= 1 MiB.
     pub public_decls: Vec<PublicDeclSummary>, // Strictly increasing by `decl_id`.
     pub public_types: Vec<PublicTypeSummary>, // Strictly increasing by `type_id`.
     pub public_fields: Vec<PublicFieldSummary>,
@@ -195,7 +195,7 @@ pub struct InterfaceSummarySection {
 
 impl InterfaceSummarySection {
     pub fn identity_text(&self, index: u32) -> Option<&str> {
-        self.identities.get(index as usize).map(String::as_str)
+        self.identities.get(index as usize).map(AsRef::as_ref)
     }
 
     pub fn lookup_machine(
@@ -367,7 +367,7 @@ impl From<CodecError> for InterfaceSummaryError {
 
 /// Computes the canonical section-level `abi_hash` over the public interface tables.
 pub fn compute_interface_abi_hash(
-    identities: &[String],
+    identities: &[std::sync::Arc<str>],
     public_decls: &[PublicDeclSummary],
     public_types: &[PublicTypeSummary],
     public_fields: &[PublicFieldSummary],
@@ -429,9 +429,14 @@ pub fn derive_interface_summary_from_encoded(
 ) -> Result<InterfaceSummarySection, InterfaceSummaryError> {
     let content_sha256 = hash_content(CONTENT_DIGEST_DOMAIN, module_bytes);
 
-    let mut identities = module.identities.entries().to_vec();
+    let mut identities: Vec<std::sync::Arc<str>> = module
+        .identities
+        .entries()
+        .iter()
+        .map(|entry| std::sync::Arc::from(entry.as_str()))
+        .collect();
     if identities.is_empty() {
-        identities.push(String::new());
+        identities.push("".into());
     }
 
     let mut public_types = Vec::with_capacity(module.types.structural_types.len());
@@ -900,8 +905,8 @@ pub fn decode_interface_summary_within(
     if extra_identities.saturating_mul(5) > reader.remaining() {
         return Err(InterfaceSummaryError::UnexpectedEnd);
     }
-    let mut identities = Vec::with_capacity(identity_count_u32 as usize);
-    identities.push(String::new());
+    let mut identities: Vec<std::sync::Arc<str>> = Vec::with_capacity(identity_count_u32 as usize);
+    identities.push("".into());
     for _ in 0..extra_identities {
         let text = reader.string("interface summary identity")?;
         if text.is_empty() || text.len() > MAX_IDENTITY_BYTES {
@@ -909,7 +914,7 @@ pub fn decode_interface_summary_within(
                 "identity entry must be non-empty and <= 1 MiB",
             ));
         }
-        identities.push(text);
+        identities.push(text.into());
     }
 
     let decl_count = bounded_count(&mut reader, PUBLIC_DECL_WIRE_BYTES)?;
@@ -1655,8 +1660,8 @@ fn encode_raw_summary(summary: &InterfaceSummarySection) -> Result<Vec<u8>, Inte
     Ok(writer.finish())
 }
 
-fn validate_identities(identities: &[String]) -> Result<(), InterfaceSummaryError> {
-    if identities.first().map(String::as_str) != Some("") {
+fn validate_identities(identities: &[std::sync::Arc<str>]) -> Result<(), InterfaceSummaryError> {
+    if identities.first().map(AsRef::as_ref) != Some("") {
         return Err(InterfaceSummaryError::InvalidIdentityTable(
             "identity table entry 0 must be empty",
         ));
@@ -1671,7 +1676,7 @@ fn validate_identities(identities: &[String]) -> Result<(), InterfaceSummaryErro
     }
     // Check uniqueness without HashMap/BTreeMap; skip allocating when already sorted.
     if non_empty.len() > 1 && !non_empty.windows(2).all(|pair| pair[0] < pair[1]) {
-        let mut sorted_refs: Vec<&[u8]> = non_empty.iter().map(String::as_bytes).collect();
+        let mut sorted_refs: Vec<&[u8]> = non_empty.iter().map(|entry| entry.as_bytes()).collect();
         sorted_refs.sort_unstable();
         for pair in sorted_refs.windows(2) {
             if pair[0] == pair[1] {
@@ -1684,20 +1689,23 @@ fn validate_identities(identities: &[String]) -> Result<(), InterfaceSummaryErro
     Ok(())
 }
 
-fn ensure_identity(identities: &mut Vec<String>, candidate: u32) -> u32 {
+fn ensure_identity(identities: &mut Vec<std::sync::Arc<str>>, candidate: u32) -> u32 {
     if candidate != 0 && (candidate as usize) < identities.len() {
         return candidate;
     }
     let mut suffix = identities.len();
     let fallback = loop {
         let name = format!("__anon_{suffix}");
-        if !identities.iter().any(|existing| existing == &name) {
+        if !identities
+            .iter()
+            .any(|existing| existing.as_ref() == name.as_str())
+        {
             break name;
         }
         suffix += 1;
     };
     let index = u32::try_from(identities.len()).unwrap_or(u32::MAX);
-    identities.push(fallback);
+    identities.push(fallback.into());
     index
 }
 
@@ -2224,10 +2232,10 @@ mod tests {
             Err(InterfaceSummaryError::ContentDigestMismatch { .. })
         ));
 
-        let mut identities = vec![String::new(), "__anon_2".to_owned()];
+        let mut identities: Vec<std::sync::Arc<str>> = vec!["".into(), "__anon_2".into()];
         let generated = ensure_identity(&mut identities, 0);
         assert_eq!(generated, 2);
-        assert_eq!(identities[2], "__anon_3");
+        assert_eq!(identities[2].as_ref(), "__anon_3");
         validate_identities(&identities).expect("generated fallback identity must stay unique");
     }
 
