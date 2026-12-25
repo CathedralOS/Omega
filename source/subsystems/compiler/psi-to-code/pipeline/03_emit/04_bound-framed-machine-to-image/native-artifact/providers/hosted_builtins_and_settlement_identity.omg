@@ -360,6 +360,61 @@ machine text_relocation_intersects_loop(
     }
 }
 
+machine hosted_builtin_result(
+    status: u8,
+    bound_scalar_kind: u8
+) -> HostedBuiltinValidationResult {
+    HostedBuiltinValidationResult { status: status, bound_scalar_kind: bound_scalar_kind }
+}
+
+machine validate_hosted_builtin_span(
+    input: HostedBuiltinChildInput,
+    bound: u8,
+    function_bytes: @[u8],
+    object_text_bytes: @[u8],
+    final_image_bytes: @[u8],
+    text_relocations: @[TextRelocationSpan]
+) -> HostedBuiltinValidationResult
+    requires input.settlement_code_offset <= 18446744073709551615u64 - input.function_text_offset {
+    let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
+    let in_bounds: bool8 = input.settlement_code_offset <= function_bytes.length && input.byte_count <= function_bytes.length - input.settlement_code_offset
+        && input.installed_text_offset <= object_text_bytes.length && input.byte_count <= object_text_bytes.length - input.installed_text_offset
+        && input.installed_text_offset <= final_image_bytes.length && input.byte_count <= final_image_bytes.length - input.installed_text_offset;
+    match {
+        input.installed_text_offset != expected_obj_off -> hosted_builtin_result(HOSTED_CHILD_ERR_DETACHED_OBJECT_SPAN, bound),
+        !in_bounds -> hosted_builtin_result(HOSTED_CHILD_ERR_BYTES_OUT_OF_BOUNDS, bound),
+        _ -> {
+            let fn_eq_obj: bool8 = bytes_range_eq_loop(
+                function_bytes,
+                input.settlement_code_offset,
+                object_text_bytes,
+                input.installed_text_offset,
+                input.byte_count,
+                0u64
+            );
+            let obj_eq_img: bool8 = bytes_range_eq_loop(
+                object_text_bytes,
+                input.installed_text_offset,
+                final_image_bytes,
+                input.installed_text_offset,
+                input.byte_count,
+                0u64
+            );
+            match {
+                !(fn_eq_obj && obj_eq_img) -> hosted_builtin_result(HOSTED_CHILD_ERR_BYTES_MISMATCH, bound),
+                input.byte_count > 18446744073709551615u64 - input.installed_text_offset -> hosted_builtin_result(HOSTED_CHILD_ERR_SPAN_OVERFLOW, bound),
+                _ -> {
+                    let obj_end: u64 = input.installed_text_offset + input.byte_count;
+                    match text_relocation_intersects_loop(text_relocations, input.installed_text_offset, obj_end, 0u64) {
+                        true -> hosted_builtin_result(HOSTED_CHILD_ERR_RELOCATION_CONFLICT, bound),
+                        false -> hosted_builtin_result(HOSTED_CHILD_OK, bound)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `derive_hosted_builtin_child` validation gates 1:1.
 public machine validate_hosted_builtin_child(
     input: HostedBuiltinChildInput,
@@ -369,132 +424,20 @@ public machine validate_hosted_builtin_child(
     text_relocations: @[TextRelocationSpan]
 ) -> HostedBuiltinValidationResult {
     match !hosted_builtin_supports_target(input.target) {
-        true -> HostedBuiltinValidationResult {
-                status: HOSTED_CHILD_ERR_TARGET_UNSUPPORTED,
-                bound_scalar_kind: BOUND_SCALAR_NONE
-            },
+        true -> hosted_builtin_result(HOSTED_CHILD_ERR_TARGET_UNSUPPORTED, BOUND_SCALAR_NONE),
         false -> {
             let bound: u8 = bind_hosted_scalar_form(input.builtin_kind, input.target.architecture, input.scalar_input);
-            match bound == BOUND_SCALAR_NONE {
-                true -> HostedBuiltinValidationResult {
-                        status: HOSTED_CHILD_ERR_SCALAR_CUSTODY,
-                        bound_scalar_kind: BOUND_SCALAR_NONE
-                    },
-                false -> {
-                    let has_extra: bool8 = input.extra_argument_count != 0u64 || input.byte_seq_argument_count != 0u64 || input.completion_claim_source_count != 0u64
-                        || input.completion_receipt_count != 0u64 || input.completion_provider_custody_count != 0u64;
-                    match has_extra {
-                        true -> HostedBuiltinValidationResult {
-                                status: HOSTED_CHILD_ERR_EXTRA_CUSTODY,
-                                bound_scalar_kind: bound
-                            },
-                        false ->
-                            match !input.result_is_unit {
-                                true -> HostedBuiltinValidationResult {
-                                        status: HOSTED_CHILD_ERR_NON_UNIT_RESULT,
-                                        bound_scalar_kind: bound
-                                    },
-                                false ->
-                                    match input.byte_count == 0u64 {
-                                        true -> HostedBuiltinValidationResult {
-                                                status: HOSTED_CHILD_ERR_EMPTY_SPAN,
-                                                bound_scalar_kind: bound
-                                            },
-                                        false ->
-                                            match !input.has_object_function {
-                                                true -> HostedBuiltinValidationResult {
-                                                        status: HOSTED_CHILD_ERR_ABSENT_FUNCTION,
-                                                        bound_scalar_kind: bound
-                                                    },
-                                                false ->
-                                                    match input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset {
-                                                        true ->
-                                                            HostedBuiltinValidationResult {
-                                                                status: HOSTED_CHILD_ERR_SPAN_OVERFLOW,
-                                                                bound_scalar_kind: bound
-                                                            },
-                                                        false -> {
-                                                            let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
-                                                            match input.installed_text_offset != expected_obj_off {
-                                                                true ->
-                                                                    HostedBuiltinValidationResult {
-                                                                        status: HOSTED_CHILD_ERR_DETACHED_OBJECT_SPAN,
-                                                                        bound_scalar_kind: bound
-                                                                    },
-                                                                false -> {
-                                                                    let in_bounds: bool8 = input.settlement_code_offset <= function_bytes.length
-                                                                        && input.byte_count <= function_bytes.length - input.settlement_code_offset
-                                                                        && input.installed_text_offset <= object_text_bytes.length && input.byte_count <= object_text_bytes.length - input.installed_text_offset
-                                                                        && input.installed_text_offset <= final_image_bytes.length && input.byte_count <= final_image_bytes.length - input.installed_text_offset;
-                                                                    match !in_bounds {
-                                                                        true ->
-                                                                            HostedBuiltinValidationResult {
-                                                                                status: HOSTED_CHILD_ERR_BYTES_OUT_OF_BOUNDS,
-                                                                                bound_scalar_kind: bound
-                                                                            },
-                                                                        false -> {
-                                                                            let fn_eq_obj: bool8 = bytes_range_eq_loop(
-                                                                                function_bytes,
-                                                                                input.settlement_code_offset,
-                                                                                object_text_bytes,
-                                                                                input.installed_text_offset,
-                                                                                input.byte_count,
-                                                                                0u64
-                                                                            );
-                                                                            let obj_eq_img: bool8 = bytes_range_eq_loop(
-                                                                                object_text_bytes,
-                                                                                input.installed_text_offset,
-                                                                                final_image_bytes,
-                                                                                input.installed_text_offset,
-                                                                                input.byte_count,
-                                                                                0u64
-                                                                            );
-                                                                            match !(fn_eq_obj && obj_eq_img) {
-                                                                                true ->
-                                                                                    HostedBuiltinValidationResult {
-                                                                                        status: HOSTED_CHILD_ERR_BYTES_MISMATCH,
-                                                                                        bound_scalar_kind: bound
-                                                                                    },
-                                                                                false ->
-                                                                                    match input.byte_count > 18446744073709551615u64 - input.installed_text_offset {
-                                                                                        true ->
-                                                                                            HostedBuiltinValidationResult {
-                                                                                                status: HOSTED_CHILD_ERR_SPAN_OVERFLOW,
-                                                                                                bound_scalar_kind: bound
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let obj_end: u64 = input.installed_text_offset + input.byte_count;
-                                                                                            match text_relocation_intersects_loop(
-                                                                                                    text_relocations,
-                                                                                                    input.installed_text_offset,
-                                                                                                    obj_end,
-                                                                                                    0u64
-                                                                                                ) {
-                                                                                                true ->
-                                                                                                    HostedBuiltinValidationResult {
-                                                                                                        status: HOSTED_CHILD_ERR_RELOCATION_CONFLICT,
-                                                                                                        bound_scalar_kind: bound
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    HostedBuiltinValidationResult {
-                                                                                                        status: HOSTED_CHILD_OK,
-                                                                                                        bound_scalar_kind: bound
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-                }
+            let has_extra: bool8 = input.extra_argument_count != 0u64 || input.byte_seq_argument_count != 0u64 || input.completion_claim_source_count != 0u64
+                || input.completion_receipt_count != 0u64 || input.completion_provider_custody_count != 0u64;
+            match {
+                bound == BOUND_SCALAR_NONE -> hosted_builtin_result(HOSTED_CHILD_ERR_SCALAR_CUSTODY, BOUND_SCALAR_NONE),
+                has_extra -> hosted_builtin_result(HOSTED_CHILD_ERR_EXTRA_CUSTODY, bound),
+                !input.result_is_unit -> hosted_builtin_result(HOSTED_CHILD_ERR_NON_UNIT_RESULT, bound),
+                input.byte_count == 0u64 -> hosted_builtin_result(HOSTED_CHILD_ERR_EMPTY_SPAN, bound),
+                !input.has_object_function -> hosted_builtin_result(HOSTED_CHILD_ERR_ABSENT_FUNCTION, bound),
+                input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset ->
+                    hosted_builtin_result(HOSTED_CHILD_ERR_SPAN_OVERFLOW, bound),
+                _ -> validate_hosted_builtin_span(input, bound, function_bytes, object_text_bytes, final_image_bytes, text_relocations)
             }
         }
     }
@@ -640,38 +583,8 @@ public machine hosted_builtin_settlement_identity(
     scalar_argument: BuiltinScalarArgumentInput
 ) -> SettlementIdentityResult {
     let zero_id: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let domain: [u8; 46] = "omega.d41-boundary-trait-settlement.blake3.v1\0";
     |de|::dde_init(enc, @domain[..]);
