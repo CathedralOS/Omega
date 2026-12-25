@@ -175,6 +175,7 @@ machine build(
     _ = builder.tests.group::<|queries|::QueryResultTests::run>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|catalog|::GroupCatalogTests::run>();
+    _ = builder.tests.group::<|groups|::SuspendedStorageTests::run, |groups|::with_state>();
     _ = builder.tests.group::<|groups|::GroupRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|layouts|::ReturnedLayoutTests::run, |receiver|::with_buffers>();

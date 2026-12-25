@@ -1184,3 +1184,110 @@ public machine test_executed_group_selects_the_issuing_pages_requirement_and_fix
 
     |selection|::verify(@mutable b.session)
 }
+
+public trait SuspendedStorageTests {
+    machine run(
+        state: @mutable |storage|::InterpreterState
+    )
+        reaches |os_vm|::OsPageMemory
+        crashes? Trap;
+}
+
+public data StorageTest = machine(state: @mutable |storage|::InterpreterState) reaches |os_vm|::OsPageMemory crashes? Trap;
+
+public machine with_state<const Test: StorageTest>()
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    transition |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm } -> {
+            mutable state: |storage|::InterpreterState = move vm;
+            Test(@mutable state);
+            |storage|::release_interpreter_state(move state);
+        }
+    }
+}
+
+public machine test_record_field_must_be_unique_on_its_owner(
+    state: @mutable |storage|::InterpreterState
+)
+    satisfies SuspendedStorageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    check(!|storage|::unique_record_field(state, 2, 7, 3));
+    check(|storage|::register_field_map(state, 2, 1, 7, 3, |storage|::plain_layout()));
+    check(|storage|::register_field_map(state, 4, 2, 7, 5, |storage|::plain_layout()));
+    check(|storage|::unique_record_field(state, 2, 7, 3));
+    check(!|storage|::unique_record_field(state, 2, 7, 5));
+    check(|storage|::register_field_map(state, 2, 3, 7, 3, |storage|::plain_layout()));
+    check(!|storage|::unique_record_field(state, 2, 7, 3));
+}
+
+public machine test_vacant_home_rejects_invalid_or_occupied_roots(
+    state: @mutable |storage|::InterpreterState
+)
+    satisfies SuspendedStorageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable home: |storage|::PlaceBinding = |storage|::empty_place();
+    home.kind = |storage|::PLACE_HOME;
+    home.root_id = 1;
+    home.type_id = 2;
+    state.next_root_id = 0;
+    check(!|storage|::vacant_home(state, home));
+    state.next_root_id = 1;
+    check(|storage|::vacant_home(state, home));
+    state.cell_count = 18446744073709551615u64;
+    check(!|storage|::vacant_home(state, home));
+    state.cell_count = 0;
+    check(|storage|::cell_set(state, 1, |storage|::empty_path(), |values|::u8_val(0)));
+    check(!|storage|::vacant_home(state, home));
+}
+
+public machine test_only_committed_arena_bytes_are_visible(
+    state: @mutable |storage|::InterpreterState
+)
+    satisfies SuspendedStorageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    let allocation: |storage|::ArenaAllocResult = |storage|::arena_alloc(state, 3);
+    match allocation.ok && state.byte_arena_used <= state.byte_arena.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let committed: @[u8] = |storage|::committed_arena(state);
+            check(committed.length == 3);
+        }
+    };
+}
+
+public machine test_invalid_snapshot_preserves_binary_fixture(
+    state: @mutable |storage|::InterpreterState
+)
+    satisfies SuspendedStorageTests::run
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |streams|::allocate(1, 1) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable output: |streams|::Expectations = move expectations;
+            mutable view: |storage|::PlaceBinding = |storage|::empty_place();
+            view.access = |tags|::ACCESS_SHARED_BORROW;
+            view.kind = |storage|::PLACE_BYTES_SEMANTIC;
+            |fixtures|::set_tmp_scalar(state, 0, |values|::u64_val(|streams|::STDOUT));
+            |fixtures|::set_tmp_place(state, 1, view);
+            view.len = 3;
+            |fixtures|::set_tmp_place(state, 2, view);
+            let binary: [u8; 3] = [255, 0, 128];
+            check(|adapter|::retain_fixture(@mutable output, 0, @binary[..], state));
+            check(!|adapter|::retain_fixture(@mutable output, 0, "ab", state));
+            check(|streams|::matches(@output, 0, |streams|::STDOUT, @binary[..]));
+            |streams|::release(move output);
+        }
+    };
+}

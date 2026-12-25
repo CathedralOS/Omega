@@ -1,7 +1,6 @@
 // Host checks for BuildBindingOperations.prepare_tests and register_test_group.
 // The publication supplies the sites. The inspected artifact supplies
 // the tests facet and the settings layout for this invocation.
-use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use activation/returned_tests.omg as tests;
 use host/bindings/binding_requests.omg as bindings;
@@ -15,7 +14,6 @@ use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/memory/storage.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/boundaries.omg;
@@ -314,29 +312,6 @@ machine install_pair(
     }
 }
 
-// The VM indexes fields by owner and identity. A local field ID can be
-// reused across records. Reject an ambiguous projection even on one owner.
-machine unique_facet(
-    vm: @|storage|::InterpreterState,
-    owner: u64,
-    layout: |tickets|::GroupLayout,
-    end: u64,
-    found: bool8
-) -> bool8
-    terminates by end {
-    let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
-    let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
-    let idents: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
-    let targets: @[u64] = |dyn|::as_slice::<u64>(@vm.field_target_types);
-    transition {
-        end == 0 -> found,
-        end > owners.length || end > case_ids.length || end > idents.length || end > targets.length -> false,
-        owners[end - 1] != owner || case_ids[end - 1] != 0 || idents[end - 1] != layout.tests_field -> unique_facet(vm, owner, layout, end - 1, found),
-        found || targets[end - 1] != layout.tests_type -> false,
-        _ -> unique_facet(vm, owner, layout, end - 1, true)
-    }
-}
-
 public machine arguments(
     host: @|tickets|::Activation,
     vm: @|storage|::InterpreterState
@@ -353,7 +328,7 @@ public machine arguments(
             transition {
                 place.kind != |storage|::PLACE_HOME || place.access != |tags|::ACCESS_SHARED_BORROW || place.root_id != call.receiver_root -> invalid,
                 place.type_id != layout.tests_type || !|storage|::path_equal(place.path, facet) -> invalid,
-                !unique_facet(vm, host.original.record_type, layout, vm.field_map_count, false) -> invalid,
+                !|storage|::unique_record_field(vm, host.original.record_type, layout.tests_field, layout.tests_type) -> invalid,
                 _ -> |tickets|::Arguments::Tests {
                         root: place.root_id,
                         field: layout.tests_field,
@@ -510,25 +485,17 @@ machine retain_fixture(
         !|request_text|::equals(semantic, vm, |storage|::tmp_place_at(vm, 1).binding, "") -> false,
         payload.len == 0u64 -> |streams|::set(output, registration, selector.lo, ""),
         _ ->
-            match |dynamic_buffer|::allocate::<u8>(payload.len) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
-                    mutable snapshot: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
-                    transition |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable snapshot, payload.len) {
-                        false -> {
-                            |dynamic_buffer|::release::<u8>(move snapshot);
-                            false
-                        },
-                        true -> {
-                            let view: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable snapshot);
-                            let ok: bool8 = match |request_text|::snapshot(semantic, vm, payload, view) {
-                                false -> false,
-                                true -> |streams|::set(output, registration, selector.lo, @view[..])
-                            };
-                            |dynamic_buffer|::release::<u8>(move snapshot);
-                            ok
-                        }
-                    }
+            match |streams|::allocate_snapshot(payload.len) {
+                |streams|::PayloadOutcome::Failed -> false,
+                |streams|::PayloadOutcome::Ok { payload as storage } -> {
+                    mutable snapshot: |streams|::Payload = move storage;
+                    let view: @mutable [u8] = |streams|::mutable_bytes(@mutable snapshot);
+                    let ok: bool8 = match |request_text|::snapshot(semantic, vm, payload, view) {
+                        false -> false,
+                        true -> |streams|::set(output, registration, selector.lo, @view[..])
+                    };
+                    |streams|::release_payload(move snapshot);
+                    ok
                 }
             }
     }

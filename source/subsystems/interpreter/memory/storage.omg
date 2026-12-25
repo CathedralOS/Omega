@@ -3216,6 +3216,27 @@ machine cell_probe_loop(
     }
 }
 
+machine cell_storage(
+    vm: @InterpreterState
+) -> @[LeafCell]
+    ensures result.length == vm.cells.length {
+    |dyn|::as_slice::<LeafCell>(@vm.cells)
+}
+
+// An opaque cell occupies its place even when it has no readable scalar.
+// Check the live rows directly when admitting an unissued handle.
+public machine vacant_home(
+    vm: @InterpreterState,
+    place: PlaceBinding
+) -> bool8 {
+    let cells: @[LeafCell] = cell_storage(vm);
+    transition {
+        place.kind != PLACE_HOME || place.type_id == 0 || place.root_id == 0 || place.root_id > vm.next_root_id -> false,
+        (place.path.len as u64) > MAX_PATH_DEPTH || vm.cell_count > cells.length -> false,
+        _ -> !cell_find_loop(cells, place.root_id, @place.path, 0u64, vm.cell_count).found
+    }
+}
+
 machine cell_find_loop(
     cells: @[LeafCell],
     root_id: u64,
@@ -3241,7 +3262,7 @@ machine cell_lookup_fast(
     path: @PathKey,
     count: u64
 ) -> IndexLookupResult {
-    let cells: @[LeafCell] = |dyn|::as_slice::<LeafCell>(@vm.cells);
+    let cells: @[LeafCell] = cell_storage(vm);
     let slots: @[u32] = |dyn|::as_slice::<u32>(@vm.cell_slots);
     transition count <= cells.length {
         false -> IndexLookupResult { found: false, index: 0u64 },
@@ -3263,7 +3284,7 @@ public machine cell_get(
     path: PathKey
 ) -> ScalarLookupResult {
     let count: u64 = vm.cell_count;
-    let cells: @[LeafCell] = |dyn|::as_slice::<LeafCell>(@vm.cells);
+    let cells: @[LeafCell] = cell_storage(vm);
     transition count <= cells.length {
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
@@ -3421,7 +3442,7 @@ public machine opaque_identity(
     binding: PlaceBinding
 ) -> u64 {
     let count: u64 = vm.cell_count;
-    let cells: @[LeafCell] = |dyn|::as_slice::<LeafCell>(@vm.cells);
+    let cells: @[LeafCell] = cell_storage(vm);
     transition {
         binding.kind != PLACE_HOME || binding.root_id == 0 || binding.root_id > vm.next_root_id || binding.type_id == 0 -> 0,
         count > cells.length || (binding.path.len as u64) > MAX_PATH_DEPTH -> 0,
@@ -3789,6 +3810,24 @@ public machine copy_slice_to_out(
         true -> copy_region_words(destination, dst_pos, source, index, remaining),
         false -> {}
     }
+}
+
+// This includes reserved bytes. A suspended Build can only read the
+// committed prefix, so it must check byte_arena_used before taking a view.
+machine arena_storage(
+    vm: @InterpreterState
+) -> @[u8]
+    ensures result.length == vm.byte_arena.length {
+    |dyn|::as_slice::<u8>(@vm.byte_arena)
+}
+
+public machine committed_arena(
+    vm: @InterpreterState
+) -> @[u8]
+    requires vm.byte_arena_used <= vm.byte_arena.length
+    ensures result.length == vm.byte_arena_used {
+    let bytes: @[u8] = arena_storage(vm);
+    @bytes[..vm.byte_arena_used]
 }
 
 public machine copy_arena_to_out(
@@ -4875,7 +4914,7 @@ public machine read_place_byte_at(
                     }
                 },
                 binding.kind == PLACE_BYTES_ARENA -> {
-                    let arena: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
+                    let arena: @[u8] = arena_storage(vm);
                     transition binding.offset <= arena.length && index < arena.length - binding.offset {
                         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
                         true -> ScalarLookupResult {
@@ -5516,7 +5555,27 @@ public machine lookup_field_target_type(
     parent: PathKey,
     identity: u32
 ) -> u64 {
-    let case_id: u64 = parent_case_id(parent);
+    field_target(vm, owner_type_id, parent_case_id(parent), identity, false)
+}
+
+// The ordinary index returns a matching target. At a Build boundary we
+// must also reject a second row for the same record field.
+public machine unique_record_field(
+    vm: @InterpreterState,
+    owner_type_id: u64,
+    identity: u32,
+    expected: u64
+) -> bool8 {
+    expected != 0 && field_target(vm, owner_type_id, 0, identity, true) == expected
+}
+
+machine field_target(
+    vm: @InterpreterState,
+    owner_type_id: u64,
+    case_id: u64,
+    identity: u32,
+    require_unique: bool8
+) -> u64 {
     let count: u64 = vm.field_map_count;
     let owners: @[u64] = |dyn|::as_slice::<u64>(@vm.field_owner_types);
     let case_ids: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
@@ -5526,30 +5585,57 @@ public machine lookup_field_target_type(
     transition count <= owners.length && count <= case_ids.length && count <= identities.length && count <= targets.length {
         false -> 0u64,
         true ->
-            match count > SMALL_INDEX_THRESHOLD && !vm.field_target_index_dirty && vm.field_target_indexed_count == count && slots.length >= MIN_HASH_SLOTS
-                    && is_power_of_two(slots.length) {
-                true ->
-                    field_target_probe_loop(
-                        owners,
-                        case_ids,
-                        identities,
-                        targets,
-                        slots,
-                        owner_type_id,
-                        case_id,
-                        identity,
-                        count,
-                        hash_field_target(owner_type_id, case_id, identity, slots.length - 1u64),
-                        0u64
-                    ),
-                false -> {
-                    let range: FieldRange = field_scan_range(vm, owner_type_id);
-                    transition range.end <= count {
-                        true -> lookup_field_target_loop(owners, case_ids, identities, targets, owner_type_id, case_id, identity, range.start, range.end),
-                        false -> 0u64
+            match require_unique {
+                true -> unique_target(owners, case_ids, identities, targets, owner_type_id, case_id, identity, count, 0),
+                false ->
+                    match count > SMALL_INDEX_THRESHOLD && !vm.field_target_index_dirty && vm.field_target_indexed_count == count && slots.length >= MIN_HASH_SLOTS
+                            && is_power_of_two(slots.length) {
+                        true ->
+                            field_target_probe_loop(
+                                owners,
+                                case_ids,
+                                identities,
+                                targets,
+                                slots,
+                                owner_type_id,
+                                case_id,
+                                identity,
+                                count,
+                                hash_field_target(owner_type_id, case_id, identity, slots.length - 1u64),
+                                0u64
+                            ),
+                        false -> {
+                            let range: FieldRange = field_scan_range(vm, owner_type_id);
+                            transition range.end <= count {
+                                true ->
+                                    lookup_field_target_loop(owners, case_ids, identities, targets, owner_type_id, case_id, identity, range.start, range.end),
+                                false -> 0u64
+                            }
+                        }
                     }
-                }
             }
+    }
+}
+
+machine unique_target(
+    owners: @[u64],
+    case_ids: @[u64],
+    identities: @[u32],
+    targets: @[u64],
+    owner_type_id: u64,
+    case_id: u64,
+    identity: u32,
+    remaining: u64,
+    selected: u64
+) -> u64
+    requires remaining <= owners.length && remaining <= case_ids.length && remaining <= identities.length && remaining <= targets.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> selected,
+        owners[remaining - 1] != owner_type_id || case_ids[remaining - 1] != case_id || identities[remaining - 1] != identity ->
+            unique_target(owners, case_ids, identities, targets, owner_type_id, case_id, identity, remaining - 1, selected),
+        selected != 0 || targets[remaining - 1] == 0 -> 0,
+        _ -> unique_target(owners, case_ids, identities, targets, owner_type_id, case_id, identity, remaining - 1, targets[remaining - 1])
     }
 }
 
@@ -6102,7 +6188,7 @@ public machine place_bytes_equal(
         false -> {
             let left_semantic: bool8 = left.kind == PLACE_BYTES_SEMANTIC && left.offset <= semantic.length && a_len <= semantic.length - left.offset;
             let right_semantic: bool8 = right.kind == PLACE_BYTES_SEMANTIC && right.offset <= semantic.length && b_len <= semantic.length - right.offset;
-            let arena: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
+            let arena: @[u8] = arena_storage(vm);
             let left_arena: bool8 = left.kind == PLACE_BYTES_ARENA && left.offset <= arena.length && a_len <= arena.length - left.offset;
             let right_arena: bool8 = right.kind == PLACE_BYTES_ARENA && right.offset <= arena.length && b_len <= arena.length - right.offset;
             transition {
@@ -6180,7 +6266,7 @@ public machine eval_place_byte_predicate(
                     }
                 },
                 binding.kind == PLACE_BYTES_ARENA -> {
-                    let arena: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
+                    let arena: @[u8] = arena_storage(vm);
                     transition binding.offset <= arena.length && byte_length <= arena.length - binding.offset {
                         false -> |bs_pred|::ByteSequencePredicateOutcome {
                                 status: |bs_pred|::PREDICATE_LENGTH_OUT_OF_RANGE,
