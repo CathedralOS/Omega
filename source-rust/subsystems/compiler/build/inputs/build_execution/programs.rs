@@ -1,7 +1,7 @@
 // Program launch permissions, sorted launch tables, logical path remapping,
 // and forwarded file views for Builds.
 use std::{
-    path::{Component, Path, PathBuf},
+    path::{Component, Path},
     sync::Arc,
     time::Duration,
 };
@@ -42,23 +42,25 @@ pub fn validate_logical_directory_path(path: &str) -> Result<(), String> {
 /// Remaps a logical program path using the longest matching `(from, to)` prefix.
 pub fn remap_logical_program_path(
     path: &str,
-    remaps: &[(String, String)],
+    remaps: &[(Arc<str>, Arc<str>)],
 ) -> Result<String, String> {
     validate_logical_program_path(path)?;
     let mut best: Option<(usize, &str, &str)> = None;
     for (from, to) in remaps {
+        let from = from.as_ref();
+        let to = to.as_ref();
         validate_logical_directory_path(from)?;
         validate_logical_directory_path(to)?;
         let matched_suffix = if from == "/" {
             path.strip_prefix('/')
         } else {
-            path.strip_prefix(from.as_str())
+            path.strip_prefix(from)
                 .and_then(|rest| rest.strip_prefix('/'))
         };
         if let Some(suffix) = matched_suffix
             && best.is_none_or(|(best_len, _, _)| from.len() > best_len)
         {
-            best = Some((from.len(), to.as_str(), suffix));
+            best = Some((from.len(), to, suffix));
         }
     }
     let Some((_, to, suffix)) = best else {
@@ -92,7 +94,7 @@ fn valid_logical_segments(tail: &str) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct BuildProgramInvocation {
     pub allow: bool, // Explicit `--allow ProgramLaunch` ceiling or parent-delegated permission.
-    pub worker: Option<PathBuf>, // Optional helper worker binary path for isolated launches.
+    pub worker: Option<Arc<Path>>, // Optional helper worker binary path for isolated launches.
     /// Pinned launch table from an embedding host or parent Build.
     pub table: ProgramLaunchTable,
 }
@@ -120,7 +122,7 @@ impl ProgramGrant {
         let image = build_program_launch::ReviewedProgram::capture(executable)
             .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
         let meaning = build_consent::RestrictedProgramLaunch {
-            logical_path,
+            logical_path: logical_path.into(),
             image_sha256: image.image_sha256(),
             readable,
             writable,
@@ -146,7 +148,7 @@ impl ProgramGrant {
     ) -> Result<Self, String> {
         validate_logical_program_path(&child_logical_path)?;
         let mut meaning = self.meaning.clone();
-        meaning.logical_path = child_logical_path;
+        meaning.logical_path = child_logical_path.into();
         Ok(Self {
             image: self.image.clone(),
             meaning,

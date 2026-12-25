@@ -26,12 +26,12 @@ enum ExecutionArtifacts {
 }
 
 pub struct PreparedBuildExecution {
-    arguments: Arc<[String]>,
+    arguments: Arc<[Arc<str>]>,
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
     pub(crate) programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
     artifacts: ExecutionArtifacts,
     account: build_model::accounting::EvaluationInvocationAccount, // 100,000-work invocation account; must match `ReturnedBuild.account` on completion.
-    entry_name: String,
+    entry_name: Arc<str>,
     entry_span: source_text::SourceSpan,
     filesystem_reachable: bool,
     filesystem_scope: package_compilation::BuildMachineFilesystemScope,
@@ -52,7 +52,7 @@ impl PreparedBuildExecution {
         default_source: bool,
         default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
         original_sources: Option<Arc<super::OriginalBuildSources>>,
-        arguments: Arc<[String]>,
+        arguments: Arc<[Arc<str>]>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let account = begin_invocation_account(&invocation.entry_name, evaluation_sponsor)?;
         let filesystem_reachable = invocation
@@ -73,7 +73,7 @@ impl PreparedBuildExecution {
                 resolved_provider_backings: invocation.resolved_provider_backings,
             },
             account,
-            entry_name: invocation.entry_name,
+            entry_name: invocation.entry_name.into(),
             entry_span: invocation.entry_span,
             filesystem_reachable,
             filesystem_scope,
@@ -188,8 +188,8 @@ impl PreparedBuildExecution {
             })
             .and_then(|body| body.declaration.as_ref())
             .and_then(|decl| module.identities.text(decl.callable))
-            .map(str::to_owned)
-            .unwrap_or_else(|| self.entry_name.clone());
+            .map(Arc::from)
+            .unwrap_or_else(|| Arc::clone(&self.entry_name));
         let retained_code = produced.retain_code();
         drop(resolved_provider_backings);
         drop(default_sources);

@@ -102,7 +102,7 @@ fn collect_mapped_directory_executables(
             continue;
         }
         let meaning = build_consent::RestrictedProgramLaunch {
-            logical_path,
+            logical_path: logical_path.into(),
             image_sha256: image.image_sha256(),
             readable: Vec::new(),
             writable: Vec::new(),
@@ -248,7 +248,7 @@ impl ProgramInstallation {
             build_program_launch::require_host(worker).map_err(|e| refused(e.to_string()))?;
         }
         Ok(Arc::new(Self {
-            entry_name: entry.to_owned(),
+            entry_name: Arc::from(entry),
             worker: invocation.worker.clone(),
             table,
             runtime_cases: result,

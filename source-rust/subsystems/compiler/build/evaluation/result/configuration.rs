@@ -5,7 +5,7 @@ use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutedBuildEntry {
     pub declaration: source_admission::RetainedDeclaration,
-    pub callable_identity: String,
+    pub callable_identity: std::sync::Arc<str>,
 }
 
 impl ExecutedBuildEntry {
@@ -283,7 +283,7 @@ mod tests {
                 span,
                 symbols::SymbolKind::Machine,
             ),
-            callable_identity: "build".to_owned(),
+            callable_identity: "build".into(),
         };
 
         // Anonymous capture promotes cleanly to a named package owner.
@@ -325,7 +325,7 @@ mod tests {
                 span,
                 symbols::SymbolKind::Machine,
             ),
-            callable_identity: "pkg::build".to_owned(),
+            callable_identity: "pkg::build".into(),
         };
         let other_owner = semantic_vocabulary::PackageKeyIdentity::from_digest([9; 32]).unwrap();
         let wrong_owned = make_source_file(

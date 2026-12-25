@@ -9,7 +9,7 @@ use terminal_psi::StructuralTypeShape;
 pub(super) fn initial_values(
     program: &TerminalProgram<'_>,
     receiver: StructuralTypeId,
-    arguments: &[String],
+    arguments: &[std::sync::Arc<str>],
 ) -> Result<Option<TerminalStructuralContents>, String> {
     if arguments.is_empty() {
         return Ok(None);

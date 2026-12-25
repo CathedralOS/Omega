@@ -221,7 +221,7 @@ impl crate::ProductStage<'_> {
             policy,
             unsafe_authority,
             native_execution,
-            selected_build_machine_identity: selected_build_machine_identity.into(),
+            selected_build_machine_identity,
             preparations: product.reviewed_preparations()?,
             restricted_build_requests: input.restricted_build_requests,
             sources,
@@ -381,7 +381,7 @@ pub fn review_package_from_accepted_summary(
                 inputs.build_machine_candidates.iter().cloned(),
                 |source_id| source_map.is_none_or(|map| map.source_is_selected(source_id)),
             )?;
-            Ok::<_, Vec<Diagnostic>>(Arc::from(entry.callable_identity.as_str()))
+            Ok::<_, Vec<Diagnostic>>(Arc::clone(&entry.callable_identity))
         })
         .transpose()?;
     Ok(SourceFreePackageReviewReport {

@@ -16,7 +16,7 @@ use terminal_interpreter::{
 
 pub(super) struct RegisteredTestGroup {
     selection: ExecutedProductSelection,
-    tags: Vec<(String, Option<EvaluationStorageLease>)>,
+    tags: Vec<(std::sync::Arc<str>, Option<EvaluationStorageLease>)>,
     providers: Vec<ExecutedProductSelection>,
     engines: Vec<(
         TestTargetEngines,
@@ -79,7 +79,11 @@ impl RegisteredTestGroup {
             }
         }
         self.selection.test_group = Some(TestGroupConfiguration {
-            tags: self.tags.into_iter().map(|(tag, _lease)| tag).collect(),
+            tags: self
+                .tags
+                .into_iter()
+                .map(|(tag, _lease)| tag.to_string())
+                .collect(),
             engines: self.engines.into_iter().map(|(row, _lease)| row).collect(),
             expected,
             disabled: boolean(&self.disabled)?,
@@ -302,7 +306,7 @@ impl TerminalBuildBindingAdapter {
         else {
             return Err(refuse("test tag configuration lost its registered group"));
         };
-        if !group.tags.iter().any(|(existing, _)| existing == tag) {
+        if !group.tags.iter().any(|(existing, _)| &**existing == tag) {
             let storage = self
                 .host
                 .account
@@ -321,7 +325,7 @@ impl TerminalBuildBindingAdapter {
                 .try_reserve_exact(tag.len())
                 .map_err(|_| refuse("cannot retain test tag bytes"))?;
             retained.push_str(tag);
-            group.tags.push((retained, storage));
+            group.tags.push((retained.into(), storage));
         }
         Ok(TerminalEffectResult::Unit)
     }

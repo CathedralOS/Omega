@@ -91,7 +91,7 @@ pub(crate) struct TerminalBuildFilesystemHost {
     )>, // Sorted ascending by `BoundaryMachineId` for binary search on dispatch.
     incoming_directories: BuildDirectoryMappings,
     account: EvaluationInvocationAccount,
-    machine_name: String,
+    machine_name: Arc<str>,
     activation: Mutex<Option<FilesystemActivation>>, // `None` if no filesystem ops exist or after `take_effects` settles.
 }
 
@@ -166,7 +166,7 @@ impl TerminalBuildFilesystemHost {
             },
             incoming_directories: scope.directories().clone(),
             account: account.clone(),
-            machine_name: machine_name.to_owned(),
+            machine_name: Arc::from(machine_name),
             activation: Mutex::new(activation),
         }))
     }

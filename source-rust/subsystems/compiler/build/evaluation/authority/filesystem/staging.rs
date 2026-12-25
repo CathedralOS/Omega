@@ -36,7 +36,7 @@ impl Default for FilesystemSponsorLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesystemSponsorPath {
     pub(crate) account_id: u64,
-    pub(crate) relative: PathBuf,
+    pub(crate) relative: Arc<Path>,
 }
 
 impl FilesystemSponsorPath {
@@ -61,7 +61,7 @@ pub enum FilesystemSponsorEntry {
 #[derive(Debug)]
 pub(crate) struct FilesystemAccount {
     pub(crate) id: u64,
-    pub(crate) session_root: PathBuf,
+    pub(crate) session_root: Arc<Path>,
     pub(crate) limits: FilesystemSponsorLimits,
     pub(crate) entries: u64,
     pub(crate) logical_bytes: u64,
@@ -118,9 +118,7 @@ pub(crate) fn check_account_path(
 
 pub(crate) fn normalize_absolute(path: &Path) -> Result<PathBuf, FilesystemSponsorError> {
     if !path.is_absolute() {
-        return Err(FilesystemSponsorError::PathMustBeAbsolute(
-            path.to_path_buf(),
-        ));
+        return Err(FilesystemSponsorError::PathMustBeAbsolute(Arc::from(path)));
     }
     let mut normalized = PathBuf::with_capacity(path.as_os_str().len());
     for component in path.components() {
@@ -131,7 +129,7 @@ pub(crate) fn normalize_absolute(path: &Path) -> Result<PathBuf, FilesystemSpons
             Component::ParentDir => {
                 if !normalized.pop() {
                     return Err(FilesystemSponsorError::PathEscapesFilesystemRoot(
-                        path.to_path_buf(),
+                        Arc::from(path),
                     ));
                 }
             }
@@ -274,7 +272,7 @@ impl Drop for PreparedAccountTransaction {
 
 #[derive(Debug)]
 struct PrivateStaging {
-    root: PathBuf,
+    root: Arc<Path>,
     state: Mutex<StagingState>,
 }
 
@@ -342,7 +340,7 @@ impl FilesystemSponsor {
             private_staging: None,
             account: Arc::new(Mutex::new(FilesystemAccount {
                 id,
-                session_root,
+                session_root: Arc::from(session_root),
                 limits,
                 entries: 0,
                 logical_bytes: 0,
@@ -379,7 +377,7 @@ impl FilesystemSponsor {
         }
         builder.create(&root)?;
         let owner = Arc::new(PrivateStaging {
-            root: root.clone(),
+            root: Arc::from(root.as_path()),
             state: Mutex::new(StagingState {
                 live: true,
                 removed: false,
@@ -407,7 +405,7 @@ impl FilesystemSponsor {
         owner
             .state
             .lock()
-            .is_ok_and(|state| state.live && root != owner.root && root.starts_with(&owner.root))
+            .is_ok_and(|state| state.live && root != *owner.root && root.starts_with(&owner.root))
     }
 
     /// Whether `path` names a direct child of the private staging root this
@@ -438,7 +436,7 @@ impl FilesystemSponsor {
     }
 
     pub fn session_root(&self) -> Result<PathBuf, FilesystemSponsorError> {
-        Ok(self.lock_account()?.session_root.clone())
+        Ok(self.lock_account()?.session_root.to_path_buf())
     }
 
     pub fn bind_path(
@@ -449,13 +447,15 @@ impl FilesystemSponsor {
         let account = self.lock_account()?;
         let relative = normalized
             .strip_prefix(&account.session_root)
-            .map_err(|_| FilesystemSponsorError::PathOutsideSessionRoot(normalized.clone()))?;
+            .map_err(|_| {
+                FilesystemSponsorError::PathOutsideSessionRoot(Arc::from(normalized.as_path()))
+            })?;
         if relative.as_os_str().is_empty() {
             return Err(FilesystemSponsorError::SessionRootIsNotAnEntry);
         }
         Ok(FilesystemSponsorPath {
             account_id: account.id,
-            relative: relative.to_path_buf(),
+            relative: Arc::from(relative),
         })
     }
 
@@ -600,17 +600,19 @@ impl FilesystemSponsor {
     fn host_path(&self, path: &FilesystemSponsorPath) -> Result<PathBuf, FilesystemSponsorError> {
         let account = self.lock_account()?;
         check_account_path(account.id, path)?;
-        let mut absolute = account.session_root.clone();
+        let mut absolute = account.session_root.to_path_buf();
         drop(account);
         let root = std::fs::symlink_metadata(&absolute).map_err(backing_error)?;
         if !root.is_dir() || root.file_type().is_symlink() {
-            return Err(FilesystemSponsorError::ParentIsNotDirectory(absolute));
+            return Err(FilesystemSponsorError::ParentIsNotDirectory(Arc::from(
+                absolute,
+            )));
         }
         let mut components = path.relative.components().peekable();
         while let Some(component) = components.next() {
             let Component::Normal(name) = component else {
                 return Err(FilesystemSponsorError::PathEscapesFilesystemRoot(
-                    path.relative.clone(),
+                    Arc::clone(&path.relative),
                 ));
             };
             absolute.push(name);
@@ -619,9 +621,15 @@ impl FilesystemSponsor {
             }
             match std::fs::symlink_metadata(&absolute) {
                 Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-                Ok(_) => return Err(FilesystemSponsorError::ParentIsNotDirectory(absolute)),
+                Ok(_) => {
+                    return Err(FilesystemSponsorError::ParentIsNotDirectory(Arc::from(
+                        absolute,
+                    )));
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(FilesystemSponsorError::ParentEntryMissing(absolute));
+                    return Err(FilesystemSponsorError::ParentEntryMissing(Arc::from(
+                        absolute,
+                    )));
                 }
                 Err(error) => return Err(backing_error(error)),
             }
@@ -649,22 +657,22 @@ impl FilesystemSponsor {
 }
 
 fn backing_error(error: std::io::Error) -> FilesystemSponsorError {
-    FilesystemSponsorError::BackingStore(error.to_string())
+    FilesystemSponsorError::BackingStore(error.to_string().into())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilesystemSponsorError {
-    PathMustBeAbsolute(PathBuf),
-    PathEscapesFilesystemRoot(PathBuf),
-    PathOutsideSessionRoot(PathBuf),
+    PathMustBeAbsolute(Arc<Path>),
+    PathEscapesFilesystemRoot(Arc<Path>),
+    PathOutsideSessionRoot(Arc<Path>),
     SessionRootIsNotAnEntry,
     CrossAccountOperation,
-    ParentEntryMissing(PathBuf),
-    ParentIsNotDirectory(PathBuf),
-    EntryAlreadyExists(PathBuf),
-    EntryIsNotRegularObject(PathBuf),
+    ParentEntryMissing(Arc<Path>),
+    ParentIsNotDirectory(Arc<Path>),
+    EntryAlreadyExists(Arc<Path>),
+    EntryIsNotRegularObject(Arc<Path>),
     UnsupportedStagingOperation(&'static str),
-    BackingStore(String),
+    BackingStore(Arc<str>),
     OpenDescriptorNotFound,
     TransactionAlreadyPrepared,
     TransactionNoLongerCurrent,

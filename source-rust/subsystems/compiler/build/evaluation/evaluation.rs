@@ -445,7 +445,7 @@ pub(crate) fn prepare_build_evaluation(
             subject: restricted_build_grants
                 .as_ref()
                 .and_then(|grants| grants.subject()),
-            entry: invocation.entry_name.clone(),
+            entry: Arc::from(invocation.entry_name.as_str()),
             program: *program.view().identity().program_fingerprint.as_bytes(),
         };
         let mut pending = Vec::new();
@@ -512,8 +512,15 @@ pub(crate) fn prepare_build_evaluation(
     let default_sources = package_inputs
         .filter(|_| default_source)
         .map(PackageCompilationInputs::source_inputs);
-    let arguments = snapshot
-        .map(|request| request.arguments())
+    let arguments: Arc<[Arc<str>]> = snapshot
+        .map(|request| {
+            request
+                .arguments()
+                .iter()
+                .map(|arg| Arc::from(arg.as_str()))
+                .collect::<Vec<_>>()
+                .into()
+        })
         .unwrap_or_default();
     let evaluated_constants = std::mem::take(&mut invocation.evaluated_constants);
     let declaration_usage = judgment.declaration_usage;

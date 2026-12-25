@@ -601,7 +601,7 @@ fn a_network_review_records_host_and_off_machine_network_authority() {
     let request_at = |path: &str| {
         RestrictedBuildRequest::for_udp(
             DatagramAccess::Send,
-            path.to_owned(),
+            path.into(),
             RestrictedBuildBounds::from_retained(None, None, vec![], false),
             Some(policy.target),
         )

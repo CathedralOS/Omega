@@ -78,7 +78,7 @@ impl ReviewedPreparation {
         }
         Ok(Self {
             file,
-            callable: Arc::from(selected.callable_identity.as_str()),
+            callable: Arc::clone(&selected.callable_identity),
             successor: successor.clone(),
             observation: observation.clone(),
             concrete_reach: services(&reach.concrete)?,
@@ -106,7 +106,7 @@ pub(super) fn checked_program<'a>(
         .machine(entry)
         .and_then(|machine| machine.contract.declaration.as_ref())
         .ok_or_else(|| unavailable("the selected Build's public callable contract"))?;
-    if module.identities.text(declaration.callable) != Some(selected.callable_identity.as_str()) {
+    if module.identities.text(declaration.callable) != Some(selected.callable_identity.as_ref()) {
         return Err(unavailable("the exact selected Build/source association"));
     }
     Ok((module, entry))

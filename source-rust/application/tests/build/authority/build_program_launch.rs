@@ -348,7 +348,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
             snapshot: Some(BuildSnapshotRequest::scoped(Vec::new(), capture)),
             programs: BuildProgramInvocation {
                 allow: true,
-                worker: Some(omega_bin()),
+                worker: Some(omega_bin().into()),
                 table,
             },
             ..Default::default()
@@ -439,7 +439,7 @@ fn ungranted_literal_and_computed_paths_fail_at_call_preserve_writes_and_skip_un
                 snapshot: Some(BuildSnapshotRequest::for_activation(false).with_directories(dirs)),
                 programs: BuildProgramInvocation {
                     allow: true,
-                    worker: Some(omega_bin()),
+                    worker: Some(omega_bin().into()),
                     table,
                 },
                 ..Default::default()
@@ -902,7 +902,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
             .unwrap();
         BuildProgramInvocation {
             allow: true,
-            worker: Some(omega_bin()),
+            worker: Some(omega_bin().into()),
             table,
         }
     };
@@ -936,7 +936,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
     };
     assert!(matches!(
         request.operation(),
-        RestrictedBuildOperation::ProgramLaunch(row) if row.logical_path == "/tools/packer"
+        RestrictedBuildOperation::ProgramLaunch(row) if &*row.logical_path == "/tools/packer"
     ));
     let approved = prepare_with(make_programs(), Some(request.clone())).unwrap();
     let result = interpret(approved, &mut ()).unwrap();

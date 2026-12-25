@@ -20,6 +20,7 @@ pub mod source_acquisition;
 
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use build_output::BuildCapturedSourceInventory;
+use std::sync::Arc;
 
 /// The source occurrence identified by the host asking for a package decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +28,7 @@ pub enum RestrictedBuildSubject {
     Root,
     Dependency {
         digest: [u8; 32],
-        description: String,
+        description: Arc<str>,
     },
 }
 
@@ -37,7 +38,7 @@ pub enum RestrictedBuildSubject {
 pub struct RestrictedBuildSite {
     pub subject: Option<RestrictedBuildSubject>,
     pub program: [u8; 32],
-    pub entry: String,
+    pub entry: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -164,7 +165,7 @@ impl RestrictedBuildBounds {
 /// digest pins its bytes at grant creation.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct RestrictedProgramLaunch {
-    pub logical_path: String,
+    pub logical_path: Arc<str>,
     pub image_sha256: [u8; 32], // SHA-256 of the executable image pinned when the grant was created.
     pub readable: Vec<Vec<u8>>, // Canonical relative input paths granted read-only.
     pub writable: Vec<Vec<u8>>, // Canonical relative output paths granted for staging.
@@ -175,7 +176,7 @@ pub struct RestrictedProgramLaunch {
 pub struct RestrictedBuildRequest {
     /// The checked path is evidence for the current proposal. Persistent
     /// approval compares the operation, resources, bounds and profiles.
-    call_path: Option<String>,
+    call_path: Option<Arc<str>>,
     operation: RestrictedBuildOperation,
     read_grants: Vec<RestrictedBuildGrant>,
     write_grants: Vec<RestrictedBuildGrant>,
@@ -203,7 +204,7 @@ impl RestrictedBuildRequest {
 
     pub fn for_udp(
         access: DatagramAccess,
-        call_path: String,
+        call_path: Arc<str>,
         bounds: RestrictedBuildBounds,
         profile: Option<target::TargetProfile>,
     ) -> Self {
