@@ -9871,4 +9871,31 @@ fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
         eval_selected(&sel.code, &[(v(1), 0x00u64)], v(2)).unwrap(),
         8
     );
+
+    // 4. CountOnes (Popcnt64) emits and links the Popcnt64 runtime helper and executes bit-exact.
+    let mut popcnt_sel = selector();
+    popcnt_sel
+        .bit_op(
+            semantic_vocabulary::ScalarBitOperation::CountOnes,
+            u64_int,
+            v(2),
+            v(1),
+        )
+        .unwrap();
+    for &(input, expected) in &[
+        (0u64, 0u64),
+        (1u64, 1u64),
+        (1u64 << 63, 1u64),
+        (0x5555_5555_5555_5555u64, 32u64),
+        (
+            0xf00d_cafe_babe_1234u64,
+            u64::from(0xf00d_cafe_babe_1234u64.count_ones()),
+        ),
+        (u64::MAX, 64u64),
+    ] {
+        assert_eq!(
+            eval_selected(&popcnt_sel.code, &[(v(1), input)], v(2)).unwrap(),
+            expected
+        );
+    }
 }
