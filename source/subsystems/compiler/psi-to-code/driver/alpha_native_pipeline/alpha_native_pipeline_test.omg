@@ -1,0 +1,85 @@
+use alpha_native_pipeline.omg as driver;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publication;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+
+public trait AlphaDriverTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Publish a closed machine with one constant and no imports. Keep publisher
+// scratch out of the call to the driver, as the application does.
+machine publish_constant(
+    output: @mutable [u8]
+) -> |publication|::CanonicalPublishResult {
+    mutable input: |publication|::CanonicalPublishInput;
+    mutable scratch: |publication|::CanonicalPublishScratch;
+    |publication|::reset_publish_input(@mutable input);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let name: u64 = |publication|::push_name_bytes(@mutable input, "root::main");
+    let word: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) };
+    input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: word,
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 42u64,
+        ..
+    };
+    input.op_count = 1u64;
+    input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 }
+    };
+    input.blocks.count = 1u64;
+    mutable package_key: [u8; 32];
+    package_key[0] = 3u8;
+    input.machines[0] = |publication|::PublishedMachineSpec {
+        package_key: package_key,
+        promises: |publication|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: name,
+        name_len: 10u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: word,
+        ..
+    };
+    input.machine_count = 1u64;
+    |publication|::publish_canonical_psiart_v4(@input, @mutable scratch, output)
+}
+
+public machine test_workspace_after_refusals()
+    satisfies AlphaDriverTests::run
+    crashes? Trap {
+    mutable workspace: |driver|::AlphaNativeWorkspace;
+    mutable artifact: [u8; 65536];
+    mutable tape: [u8; 4096];
+    let publication_result: |publication|::CanonicalPublishResult = publish_constant(@mutable artifact[..]);
+    check(publication_result.ok && publication_result.written > 0 && publication_result.written <= artifact.length);
+    let bytes: @[u8] = @artifact[..publication_result.written];
+    let invalid: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(@bytes[..0], @mutable workspace, @mutable tape[..]);
+    check(!invalid.admitted && invalid.failed_stage == |driver|::STAGE_DECODE && invalid.image_byte_length == 0);
+    let short: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(bytes, @mutable workspace, @mutable tape[..0]);
+    check(!short.admitted && short.failed_stage == |driver|::STAGE_EMIT && short.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL && short.required_tape_bytes > 0);
+    let emitted: |driver|::AlphaNativeResult = |driver|::compile_psiart_v4_to_alpha(bytes, @mutable workspace, @mutable tape[..]);
+    check(emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == 1 && emitted.entry_machine_id == 1);
+    check(emitted.image_byte_length >= short.required_tape_bytes && emitted.image_byte_length <= tape.length && tape[0] == 1);
+}
