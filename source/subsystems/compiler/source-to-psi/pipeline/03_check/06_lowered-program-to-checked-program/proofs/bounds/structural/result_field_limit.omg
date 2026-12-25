@@ -1892,6 +1892,49 @@ public machine proves_lower(
                                     false -> false
                                 }
                             },
+                            inst.op == |ir|::OP_CALL -> {
+                                let cid: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                let lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                    true -> program.ensures_field_bound_count,
+                                    false -> program.ensures_field_bounds.length
+                                };
+                                let forwarded: u32 = match cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length
+                                        && cid <= program.residual_ensures.length && !program.residual_ensures[cid - 1u64] {
+                                    true -> find_callee_lower_field_arg(program, cid - 1u64, goal.prefix_offsets[0], inst, goal.strict, 0u64, lim),
+                                    false -> 0u32
+                                };
+                                let owner_id: u32 = match goal.owner < 4294967295u64 {
+                                    true -> (goal.owner + 1u64) as u32,
+                                    false -> 0u32
+                                };
+                                let by_call: bool8 = forwarded != 0u32 && owner_id != 0u32 && scalar_lower_holds(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    owner,
+                                    owner_id,
+                                    goal.value_param,
+                                    forwarded,
+                                    item_block,
+                                    goal.strict
+                                );
+                                let ret_local: u32 = |bounds|::stable_local(program, item.id);
+                                transition by_call || lower_edge(
+                                        program,
+                                        workspace,
+                                        @workspace.dominators[item_block],
+                                        id as u32,
+                                        ret_local,
+                                        goal.prefix_offsets[0],
+                                        goal.value_param,
+                                        goal.strict,
+                                        0u64
+                                    ) {
+                                    true -> visit_lower(program, facts, workspace, verdict, owner, goal, pending, slot, remaining - 1u64),
+                                    false -> false
+                                }
+                            },
                             _ -> {
                                 let ret_local: u32 = |bounds|::stable_local(program, item.id);
                                 transition lower_edge(
@@ -1911,6 +1954,37 @@ public machine proves_lower(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    machine find_callee_lower_field_arg(
+        program: @|ir|::LoweredProgram,
+        callee_slot: u64,
+        field_offset: u32,
+        call: |ir|::LoweredInst,
+        require_strict: bool8,
+        index: u64,
+        limit: u64
+    ) -> u32
+        requires callee_slot < program.machines.length && index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> 0u32,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+                let p_slot: u64 = (row.value_param as u64) -| 1u64;
+                let p_start: u64 = callee.param_start as u64;
+                let pos: u64 = (call.arg_b as u64) +| (p_slot -| p_start);
+                let matched: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.result_peer == 0u32 && row.prefix_depth == 1u64
+                    && !row.has_index && row.suffix_depth == 0u64 && row.prefix_offsets[0] == field_offset && row.lower && !row.upper && row.guard_field == 0u32
+                    && row.guard_variant == 0u32 && !row.value_param_is_length && row.value_param != 0u32 && (!require_strict || row.strict) && p_slot >= p_start
+                    && p_slot -| p_start < (callee.param_count as u64) && pos < (program.arg_count as u64) && pos < program.args.length;
+                transition matched {
+                    true -> program.args[pos],
+                    false -> find_callee_lower_field_arg(program, callee_slot, field_offset, call, require_strict, index + 1u64, limit)
                 }
             }
         }
@@ -2064,6 +2138,32 @@ public machine proves_lower(
                                             drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
                                         },
                                         _ -> false
+                                    }
+                                },
+                                inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b < 4294967295u32 -> {
+                                    let recv_id: u64 = |bounds|::unique_immutable_init(program, inst.arg_a) as u64;
+                                    let lim: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                                        true -> program.ensures_field_bound_count,
+                                        false -> program.ensures_field_bounds.length
+                                    };
+                                    let forwarded: u32 = match recv_id > 0u64 && recv_id <= program.insts.length && program.insts[recv_id - 1u64].op == |ir|::OP_CALL {
+                                        false -> 0u32,
+                                        true -> {
+                                            let call_row: |ir|::LoweredInst = program.insts[recv_id - 1u64];
+                                            let cid: u64 = |ir|::find_machine_by_spec(program, call_row.arg_a) as u64;
+                                            match cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+                                                    && !program.residual_ensures[cid - 1u64] {
+                                                true -> find_callee_lower_field_arg(program, cid - 1u64, inst.arg_b, call_row, item.strict, 0u64, lim),
+                                                false -> 0u32
+                                            }
+                                        }
+                                    };
+                                    transition forwarded != 0u32 {
+                                        true -> {
+                                            work[slot] = LowerScalarWork { id: forwarded, block: block_local, strict: item.strict };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        false -> false
                                     }
                                 },
                                 inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && inst.imm_u64 == 0u64 && !item.strict && (id - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1u64] -> {
