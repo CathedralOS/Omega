@@ -48,10 +48,96 @@ public machine encode_semantic_module_with_extensions(
     opaque_bytes: @[u8],
     disposals: @[|mod_wire|::AssemblyLinearDisposalRow]
 ) -> |codec_bytes|::WriteResult {
+    let any_legacy_unsupported: bool8 = unsupported.prelude != 0u64 || unsupported.folded_target || unsupported.scalar_applications != 0u64 || unsupported.mid_sections != 0u64
+        || unsupported.structural_qualification_changes != 0u64 || unsupported.access_sections != 0u64 || unsupported.boundary_bindings != 0u64;
+    transition any_legacy_unsupported {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
+        _ -> {
+            let empty_u32: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+            let empty_u32x4: [u8; 16] = [
+                0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+            ];
+            encode_semantic_module_core(
+                input,
+                scratch,
+                semantic_out,
+                unsupported,
+                false,
+                @empty_u32[..],
+                @empty_u32x4[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                package_schemas,
+                package_witnesses,
+                opaque_rows,
+                opaque_bytes,
+                disposals
+            )
+        }
+    }
+}
+
+// Writes all 17 newly supported extension sections (qualification changes, 4 access
+// sections, calling signatures, provider exports + opaque representations, and all
+// 9 tail sections) produced by `semantic_extension_tables{,_tail,_access}.omg`.
+// Fails closed if any still-unported prelude/mid count is non-zero or if any
+// section buffer is smaller than its minimum `u32` list-count header.
+public machine encode_semantic_module_with_encoded_extensions(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
+    unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    qual_changes_bytes: @[u8],
+    access_four_bytes: @[u8],
+    calling_sigs_bytes: @[u8],
+    exports_opaque_bytes: @[u8],
+    tail_nine_bytes: @[u8]
+) -> |codec_bytes|::WriteResult {
+    let empty_schemas: [|ext_tables|::PackageSchemaRow; 0] = [];
+    let empty_witnesses: [u64; 0] = [];
+    let empty_opaque: [|ext_tables|::OpaqueRepresentationRow; 0] = [];
+    let empty_opaque_bytes: [u8; 0] = [];
+    let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
+    encode_semantic_module_core(
+        input,
+        scratch,
+        semantic_out,
+        unsupported,
+        true,
+        qual_changes_bytes,
+        access_four_bytes,
+        calling_sigs_bytes,
+        exports_opaque_bytes,
+        tail_nine_bytes,
+        @empty_schemas[..],
+        @empty_witnesses[..],
+        @empty_opaque[..],
+        @empty_opaque_bytes[..],
+        @empty_disposals[..]
+    )
+}
+
+machine encode_semantic_module_core(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
+    unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    use_encoded_sections: bool8,
+    qual_changes_bytes: @[u8],
+    access_four_bytes: @[u8],
+    calling_sigs_bytes: @[u8],
+    exports_opaque_bytes: @[u8],
+    tail_nine_bytes: @[u8],
+    package_schemas: @[|ext_tables|::PackageSchemaRow],
+    package_witnesses: @[u64],
+    opaque_rows: @[|ext_tables|::OpaqueRepresentationRow],
+    opaque_bytes: @[u8],
+    disposals: @[|mod_wire|::AssemblyLinearDisposalRow]
+) -> |codec_bytes|::WriteResult {
     let id_count: u64 = scratch.identity_count;
     let id_text_len: u64 = scratch.identity_text_len;
-    let any_early_unsupported: bool8 = unsupported.prelude != 0u64 || unsupported.folded_target || unsupported.scalar_applications != 0u64 || unsupported.mid_sections != 0u64
-        || unsupported.structural_qualification_changes != 0u64 || unsupported.access_sections != 0u64 || unsupported.boundary_bindings != 0u64;
+    let any_early_unsupported: bool8 = unsupported.prelude != 0u64 || unsupported.folded_target || unsupported.scalar_applications != 0u64 || unsupported.mid_sections != 0u64;
     transition any_early_unsupported || id_count > |canon|::CANONICAL_MAX_IDENTITIES || id_text_len > |canon|::CANONICAL_MAX_ID_TEXT || input.machine_count > |canon|::CANONICAL_MAX_MACHINES {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
@@ -70,6 +156,12 @@ public machine encode_semantic_module_with_extensions(
                         semantic_out,
                         w_prefix.next_pos,
                         unsupported,
+                        use_encoded_sections,
+                        qual_changes_bytes,
+                        access_four_bytes,
+                        calling_sigs_bytes,
+                        exports_opaque_bytes,
+                        tail_nine_bytes,
                         package_schemas,
                         package_witnesses,
                         opaque_rows,
@@ -87,6 +179,12 @@ machine write_after_prefix(
     semantic_out: @mutable [u8],
     offset: u64,
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    use_encoded_sections: bool8,
+    qual_changes_bytes: @[u8],
+    access_four_bytes: @[u8],
+    calling_sigs_bytes: @[u8],
+    exports_opaque_bytes: @[u8],
+    tail_nine_bytes: @[u8],
     package_schemas: @[|ext_tables|::PackageSchemaRow],
     package_witnesses: @[u64],
     opaque_rows: @[|ext_tables|::OpaqueRepresentationRow],
@@ -144,6 +242,12 @@ machine write_after_prefix(
                         semantic_out,
                         w8.next_pos,
                         unsupported,
+                        use_encoded_sections,
+                        qual_changes_bytes,
+                        access_four_bytes,
+                        calling_sigs_bytes,
+                        exports_opaque_bytes,
+                        tail_nine_bytes,
                         package_schemas,
                         package_witnesses,
                         opaque_rows,
@@ -162,6 +266,12 @@ machine write_scope_rest(
     semantic_out: @mutable [u8],
     offset: u64,
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    use_encoded_sections: bool8,
+    qual_changes_bytes: @[u8],
+    access_four_bytes: @[u8],
+    calling_sigs_bytes: @[u8],
+    exports_opaque_bytes: @[u8],
+    tail_nine_bytes: @[u8],
     package_schemas: @[|ext_tables|::PackageSchemaRow],
     package_witnesses: @[u64],
     opaque_rows: @[|ext_tables|::OpaqueRepresentationRow],
@@ -226,7 +336,21 @@ machine write_scope_rest(
         _ -> w8a
     };
     let w8c: |codec_bytes|::WriteResult = match w8b.ok {
-        true -> write_scope_declarations(input, scratch, semantic_out, w8b.next_pos, unsupported, opaque_rows, opaque_bytes),
+        true ->
+            write_scope_declarations(
+                input,
+                scratch,
+                semantic_out,
+                w8b.next_pos,
+                unsupported,
+                use_encoded_sections,
+                qual_changes_bytes,
+                access_four_bytes,
+                calling_sigs_bytes,
+                exports_opaque_bytes,
+                opaque_rows,
+                opaque_bytes
+            ),
         _ -> w8b
     };
     let w10: |codec_bytes|::WriteResult = match w8c.ok {
@@ -278,14 +402,10 @@ machine write_scope_rest(
     match w19.ok {
         false -> w19,
         true -> {
-            let tail: |ext_tables|::ExtensionWriteStatus = |ext_tables|::write_tail_extension_sections(
-                semantic_out,
-                w19.next_pos,
-                unsupported,
-                package_schemas,
-                package_witnesses,
-                disposals
-            );
+            let tail: |ext_tables|::ExtensionWriteStatus = match use_encoded_sections {
+                true -> |ext_tables|::copy_encoded_sections(semantic_out, w19.next_pos, tail_nine_bytes, 36u64),
+                false -> |ext_tables|::write_tail_extension_sections(semantic_out, w19.next_pos, unsupported, package_schemas, package_witnesses, disposals)
+            };
             |codec_bytes|::WriteResult {
                 ok: tail.code == |ext_tables|::EXT_OK,
                 next_pos: tail.next_pos
@@ -300,6 +420,11 @@ machine write_scope_declarations(
     semantic_out: @mutable [u8],
     offset: u64,
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    use_encoded_sections: bool8,
+    qual_changes_bytes: @[u8],
+    access_four_bytes: @[u8],
+    calling_sigs_bytes: @[u8],
+    exports_opaque_bytes: @[u8],
     opaque_rows: @[|ext_tables|::OpaqueRepresentationRow],
     opaque_bytes: @[u8]
 ) -> |codec_bytes|::WriteResult {
@@ -309,8 +434,15 @@ machine write_scope_declarations(
         _ -> w0
     };
     let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |publication_lists|::write_zero_u32s(semantic_out, w1.next_pos, 1u64),
-        _ -> w1
+        false -> w1,
+        true ->
+            match use_encoded_sections {
+                true -> {
+                    let qc: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(semantic_out, w1.next_pos, qual_changes_bytes, 4u64);
+                    |codec_bytes|::WriteResult { ok: qc.code == |ext_tables|::EXT_OK, next_pos: qc.next_pos }
+                },
+                false -> |publication_lists|::write_zero_u32s(semantic_out, w1.next_pos, 1u64)
+            }
     };
     let w3: |codec_bytes|::WriteResult = match w2.ok {
         true -> |service_sections|::write_services(input, scratch, semantic_out, w2.next_pos),
@@ -321,18 +453,31 @@ machine write_scope_declarations(
         _ -> w3
     };
     let w5: |codec_bytes|::WriteResult = match w4.ok {
-        true -> |publication_lists|::write_zero_u32s(semantic_out, w4.next_pos, 4u64),
-        _ -> w4
+        false -> w4,
+        true ->
+            match use_encoded_sections {
+                true -> {
+                    let acc: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(semantic_out, w4.next_pos, access_four_bytes, 16u64);
+                    |codec_bytes|::WriteResult { ok: acc.code == |ext_tables|::EXT_OK, next_pos: acc.next_pos }
+                },
+                false -> |publication_lists|::write_zero_u32s(semantic_out, w4.next_pos, 4u64)
+            }
     };
     let w6: |codec_bytes|::WriteResult = match w5.ok {
         true -> |service_sections|::write_boundary_machines(input, scratch, semantic_out, w5.next_pos),
         _ -> w5
     };
-    // Boundary signature bindings are separate from the declaration
-    // ABI applications retained by a policy instance.
+    // Calling signature declarations (`calling_signatures`), separate from ABI applications.
     let bindings: |codec_bytes|::WriteResult = match w6.ok {
-        true -> |codec_bytes|::write_u32(semantic_out, w6.next_pos, 0u32),
-        false -> w6
+        false -> w6,
+        true ->
+            match use_encoded_sections {
+                true -> {
+                    let cs: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(semantic_out, w6.next_pos, calling_sigs_bytes, 4u64);
+                    |codec_bytes|::WriteResult { ok: cs.code == |ext_tables|::EXT_OK, next_pos: cs.next_pos }
+                },
+                false -> |codec_bytes|::write_u32(semantic_out, w6.next_pos, 0u32)
+            }
     };
     let calling: |codec_bytes|::WriteResult = match bindings.ok && input.name_len <= input.name_pool.length {
         true ->
@@ -357,17 +502,14 @@ machine write_scope_declarations(
                 @scratch.schema_keys,
                 input.machine_count
             );
-            // Provider exports (must be empty) and real opaque representations.
+            // Provider exports and opaque representations.
             match rows.ok {
                 false -> rows,
                 true -> {
-                    let tail: |ext_tables|::ExtensionWriteStatus = |ext_tables|::write_exports_and_opaque(
-                        semantic_out,
-                        rows.next_pos,
-                        unsupported,
-                        opaque_rows,
-                        opaque_bytes
-                    );
+                    let tail: |ext_tables|::ExtensionWriteStatus = match use_encoded_sections {
+                        true -> |ext_tables|::copy_encoded_sections(semantic_out, rows.next_pos, exports_opaque_bytes, 8u64),
+                        false -> |ext_tables|::write_exports_and_opaque(semantic_out, rows.next_pos, unsupported, opaque_rows, opaque_bytes)
+                    };
                     |codec_bytes|::WriteResult {
                         ok: tail.code == |ext_tables|::EXT_OK,
                         next_pos: tail.next_pos

@@ -1,0 +1,467 @@
+// Round-trip tests against `{psi_artifact_wire}` decoders and fail-closed
+// negative tests for `semantic_extension_tables_tail.omg` and
+// `semantic_extension_tables_access.omg`.
+
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acc_cat;
+use {psi_artifact_wire}/codecs/sections/calling/tail_application_catalog.omg as tail_cat;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as prov_cat;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as reach_cat;
+use {psi_callable_encoding}/machine_declarations.omg as machine_decls;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables_access.omg as ext_acc;
+use publication/sections/tables/semantic_extension_tables_tail.omg as ext_tail;
+
+public trait SemanticExtensionAccessAndTailTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine nonzero_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill(@mutable out[..], seed, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        seed: u8,
+        index: u64
+    )
+        requires dst.length == 32u64
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
+            true -> {},
+            false -> {
+                dst[index] = (seed +% (index as u8)) | 1u8;
+                fill(dst, seed, index + 1u64)
+            }
+        }
+    }
+}
+
+machine make_valid_machine_decl(
+    contract: [u8; 32]
+) -> |machine_decls|::CheckedMachineDeclaration {
+    let zero_digest: [u8; 32] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
+    ];
+    |machine_decls|::CheckedMachineDeclaration {
+        machine: 1u32,
+        state: 2u32,
+        semantic_declaration: 3u32,
+        parameter_count: 0u64,
+        callable: 4u32,
+        result_type: 5u32,
+        contract: contract,
+        published_may_suspend: false,
+        published_may_block: false,
+        has_specialization: false,
+        specialization: |machine_decls|::CheckedMachineSpecialization {
+            template: 0u32,
+            template_entry: 0u32,
+            template_callable: 0u32,
+            template_semantic_declaration: 0u32,
+            commitment: zero_digest,
+            has_capture: false,
+            capture: |machine_decls|::CheckedMachineCapture {
+                template_identity: 0u32,
+                template_commitment: zero_digest,
+                specialization_commitment: zero_digest
+            }
+        },
+        crypto_round: |machine_decls|::CRYPTO_ROUND_NONE
+    }
+}
+
+public machine test_provider_exports_and_packages_roundtrip()
+    satisfies SemanticExtensionAccessAndTailTests::run
+    crashes? Trap {
+    mutable buf: [u8; 512];
+
+    // 1. provider_exports round-trip through provider_and_schema_catalog + ordering refusal.
+    let members: [|ext_tail|::ProviderExportMemberRow; 2] = [
+        |ext_tail|::ProviderExportMemberRow { boundary_id: 2u64, machine_id: 10u64 },
+        |ext_tail|::ProviderExportMemberRow { boundary_id: 5u64, machine_id: 11u64 }
+    ];
+    let exports: [|ext_tail|::ProviderExportEntry; 1] = [|ext_tail|::ProviderExportEntry { schema_declaration: 1u32, schema_application: 2u32, provider_declaration: 3u32, provider_identity: 4u32, member_start: 0u64, member_len: 2u64 }];
+    let exp_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_provider_exports_section(@mutable buf[..], 0u64, @exports[..], @members[..]);
+    // 4 (count) + 16 (4 x u32) + 4 (member count) + 32 (2 x (u64 + u64)) = 56 bytes.
+    require_true(exp_w.code == |ext|::EXT_OK && exp_w.next_pos == 56u64);
+    mutable dec_exports: [|prov_cat|::ProviderExportRow; 2];
+    let exp_d: |prov_cat|::CatalogResult = |prov_cat|::decode_provider_export_catalog(@buf[..], 0u64, @mutable dec_exports[..]);
+    require_true(exp_d.status == |decl_err|::CODEC_OK && exp_d.count == 1u64 && exp_d.next == 56u64 && dec_exports[0u64].schema_declaration == 1u32
+        && dec_exports[0u64].member_count == 2u64);
+    let truncated_exp: |prov_cat|::CatalogResult = |prov_cat|::decode_provider_export_catalog(@buf[..55u64], 0u64, @mutable dec_exports[..]);
+    require_true(truncated_exp.status != |decl_err|::CODEC_OK);
+    let bad_members: [|ext_tail|::ProviderExportMemberRow; 2] = [
+        |ext_tail|::ProviderExportMemberRow { boundary_id: 5u64, machine_id: 10u64 },
+        |ext_tail|::ProviderExportMemberRow { boundary_id: 2u64, machine_id: 11u64 }
+    ];
+    require_true(|ext_tail|::encode_provider_exports_section(@mutable buf[..], 0u64, @exports[..], @bad_members[..]).code == |ext|::EXT_ERR_NON_CANONICAL_ORDER);
+
+    // 2. packages.{schemas,openings,sites} round-trip through decode_package_catalog.
+    let schemas: [|ext|::PackageSchemaRow; 1] = [|ext|::PackageSchemaRow { record_id: 1u64, witness_start: 0u64, witness_len: 1u64 }];
+    let witnesses: [u64; 1] = [9u64];
+    // One SEG_FIELD(3) segment: tag 1u8 + u32 LE 3.
+    let path_bytes: [u8; 5] = [1u8, 3u8, 0u8, 0u8, 0u8];
+    let openings: [|ext_tail|::PackageOpeningEntry; 1] = [|ext_tail|::PackageOpeningEntry { machine_id: 2u64, record_id: 1u64, subject_place: 3u64, subject_access: |ext_tail|::ACCESS_SHARED_BORROW, subject_path_count: 1u64, subject_path_bytes: |ext|::ExtensionByteSpan { start: 0u64, len: 5u64 }, witness_start: 0u64, witness_len: 1u64 }];
+    let sites: [|ext_tail|::PackageSiteEntry; 2] = [
+        |ext_tail|::PackageSiteEntry {
+            machine_id: 2u64,
+            operation_id: 1u64,
+            event_tag: |ext_tail|::PACKAGE_EVENT_CONSTRUCT,
+            opening_ordinal: 0u32,
+            field_id: 0u64,
+            witness_start: 0u64,
+            witness_len: 1u64
+        },
+        |ext_tail|::PackageSiteEntry {
+            machine_id: 2u64,
+            operation_id: 2u64,
+            event_tag: |ext_tail|::PACKAGE_EVENT_INVOKE,
+            opening_ordinal: 0u32,
+            field_id: 0u64,
+            witness_start: 0u64,
+            witness_len: 0u64
+        }
+    ];
+    let ps_w: |ext|::ExtensionWriteStatus = |ext|::encode_package_schemas_section(@mutable buf[..], 0u64, @schemas[..], @witnesses[..]);
+    let po_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_package_openings_section(
+        @mutable buf[..],
+        ps_w.next_pos,
+        @openings[..],
+        @path_bytes[..],
+        @witnesses[..]
+    );
+    let pt_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_package_sites_section(@mutable buf[..], po_w.next_pos, @sites[..], @witnesses[..]);
+    require_true(ps_w.code == |ext|::EXT_OK && po_w.code == |ext|::EXT_OK && pt_w.code == |ext|::EXT_OK);
+    mutable dec_schemas: [|tail_cat|::PackageSchemaRow; 2];
+    mutable dec_openings: [|tail_cat|::PackageOpeningRow; 2];
+    mutable dec_sites: [|tail_cat|::PackageSiteRow; 4];
+    let pkg_d: |tail_cat|::PackageCatalogResult = |tail_cat|::decode_package_catalog(
+        @buf[..],
+        0u64,
+        @mutable dec_schemas[..],
+        @mutable dec_openings[..],
+        @mutable dec_sites[..]
+    );
+    require_true(pkg_d.status == |decl_err|::CODEC_OK && pkg_d.schema_count == 1u64 && pkg_d.opening_count == 1u64 && pkg_d.site_count == 2u64
+        && pkg_d.next == pt_w.next_pos && dec_openings[0u64].subject_path_length == 1u64);
+
+    // Negative: disallowed SEG_ALL_ELEMENTS path segment and out-of-order sites fail closed.
+    let bad_path: [u8; 1] = [10u8];
+    let bad_opening: [|ext_tail|::PackageOpeningEntry; 1] = [|ext_tail|::PackageOpeningEntry { machine_id: 2u64, record_id: 1u64, subject_place: 3u64, subject_access: |ext_tail|::ACCESS_SHARED_BORROW, subject_path_count: 1u64, subject_path_bytes: |ext|::ExtensionByteSpan { start: 0u64, len: 1u64 }, witness_start: 0u64, witness_len: 0u64 }];
+    require_true(|ext_tail|::encode_package_openings_section(@mutable buf[..], 0u64, @bad_opening[..], @bad_path[..], @witnesses[..]).code == |ext|::EXT_ERR_INVALID_TAG);
+    let bad_sites: [|ext_tail|::PackageSiteEntry; 2] = [sites[1u64], sites[0u64]];
+    require_true(|ext_tail|::encode_package_sites_section(@mutable buf[..], 0u64, @bad_sites[..], @witnesses[..]).code == |ext|::EXT_ERR_NON_CANONICAL_ORDER);
+}
+
+public machine test_tail_demands_callbacks_interrupts_candidates_and_tasks()
+    satisfies SemanticExtensionAccessAndTailTests::run
+    crashes? Trap {
+    mutable buf: [u8; 1024];
+    mutable param_scratch: [u32; 8];
+    let text_bytes: [u8; 10] = [
+        111u8, 118u8, 104u8, 111u8, 111u8, 107u8, 116u8, 103u8, 116u8, 1u8
+    ];
+    let span_ov: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 2u64 };
+    let span_req: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 2u64, len: 4u64 };
+    let span_tgt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 6u64, len: 3u64 };
+    let digest: [u8; 32] = nonzero_digest(7u8);
+    let empty_u32: [u32; 0] = [];
+    let empty_spans: [|ext|::ExtensionByteSpan; 0] = [];
+
+    // 1. boundary_application_demands round-trip + bad binder ordinal refusal.
+    let req: |ext_tail|::BoundaryRequirementSpec = |ext_tail|::BoundaryRequirementSpec {
+        declaration: 3u32,
+        overload: span_ov,
+        has_package: false,
+        package_commitment: digest
+    };
+    let bargs: [|ext_tail|::BoundaryArgumentEntry; 1] = [|ext_tail|::BoundaryArgumentEntry { kind: |ext_tail|::BOUNDARY_ARG_TYPE, binder_ordinal: 0u32, identity: 9u32, value_type: span_ov, value_encoding: span_ov }];
+    let demands: [|ext_tail|::BoundaryDemandEntry; 1] = [|ext_tail|::BoundaryDemandEntry { terminal_operation: 4u64, requirement: req, arg_start: 0u64, arg_len: 1u64 }];
+    let bd_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_boundary_application_demands_section(
+        @mutable buf[..],
+        0u64,
+        @demands[..],
+        @bargs[..],
+        @text_bytes[..]
+    );
+    require_true(bd_w.code == |ext|::EXT_OK);
+    mutable dec_bd: [|tail_cat|::BoundaryDemandRow; 2];
+    let bd_d: |tail_cat|::BoundaryDemandCatalogResult = |tail_cat|::decode_boundary_application_demands(@buf[..], 0u64, @mutable dec_bd[..]);
+    require_true(bd_d.status == |decl_err|::CODEC_OK && bd_d.demand_count == 1u64 && bd_d.next == bd_w.next_pos);
+    let bad_bargs: [|ext_tail|::BoundaryArgumentEntry; 1] = [|ext_tail|::BoundaryArgumentEntry { kind: |ext_tail|::BOUNDARY_ARG_TYPE, binder_ordinal: 1u32, identity: 9u32, value_type: span_ov, value_encoding: span_ov }];
+    require_true(|ext_tail|::encode_boundary_application_demands_section(@mutable buf[..], 0u64, @demands[..], @bad_bargs[..], @text_bytes[..]).code == |ext|::EXT_ERR_NON_CANONICAL_ORDER);
+
+    // 2. callback_applications round-trip + unadmitted-with-absent-boundary refusal.
+    let cbs: [|ext_tail|::CallbackApplicationEntry; 1] = [|ext_tail|::CallbackApplicationEntry { application_index: 7u32, registrar_machine: 3u64, registrar_operation: 42u64, static_machine_ordinal: 1u32, requirement: span_req, calling_owner_application: span_tgt, has_boundary: false, boundary_id: 0u64, published_contract: digest, entry_admitted: false, body: make_valid_machine_decl(digest), param_type_start: 0u64, param_type_len: 0u64 }];
+    let cb_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_callback_applications_section(@mutable buf[..], 0u64, @cbs[..], @empty_u32[..], @text_bytes[..]);
+    require_true(cb_w.code == |ext|::EXT_OK);
+    mutable dec_cb: [|tail_cat|::CallbackApplicationRow; 2];
+    let cb_d: |tail_cat|::CallbackApplicationCatalogResult = |tail_cat|::decode_callback_applications(
+        @buf[..],
+        0u64,
+        @mutable dec_cb[..],
+        @mutable param_scratch[..]
+    );
+    require_true(cb_d.status == |decl_err|::CODEC_OK && cb_d.application_count == 1u64 && cb_d.next == cb_w.next_pos);
+    let bad_cb: [|ext_tail|::CallbackApplicationEntry; 1] = [|ext_tail|::CallbackApplicationEntry { application_index: 7u32, registrar_machine: 3u64, registrar_operation: 42u64, static_machine_ordinal: 1u32, requirement: span_req, calling_owner_application: span_tgt, has_boundary: false, boundary_id: 0u64, published_contract: digest, entry_admitted: true, body: make_valid_machine_decl(digest), param_type_start: 0u64, param_type_len: 0u64 }];
+    require_true(|ext_tail|::encode_callback_applications_section(@mutable buf[..], 0u64, @bad_cb[..], @empty_u32[..], @text_bytes[..]).code == |ext|::EXT_ERR_INVALID_TAG);
+
+    // 3. installed_interrupt_registrations round-trip (with 1 nested callback).
+    let irqs: [|ext_tail|::InstalledInterruptEntry; 1] = [|ext_tail|::InstalledInterruptEntry { machine_id: 3u64, operation_id: 7u64, installer_boundary: 1u64, service_id: 1u64, registrar_boundary: 2u64, registrar: 1u32, registrar_owner: 1u32, registrar_application: span_req, registrar_declaring_application: span_req, argument_start: 0u64, argument_len: 0u64, lifetime_start: 0u64, lifetime_len: 0u64, registrar_requirement: span_req, slot_declaration: 1u32, slot_commitment: digest, slot_encoding: |ext|::ExtensionByteSpan { start: 9u64, len: 1u64 }, callback_start: 0u64, callback_len: 1u64 }];
+    let irq_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_installed_interrupt_registrations_section(
+        @mutable buf[..],
+        0u64,
+        @irqs[..],
+        @cbs[..],
+        @empty_u32[..],
+        @empty_spans[..],
+        @text_bytes[..]
+    );
+    require_true(irq_w.code == |ext|::EXT_OK);
+    mutable dec_irq: [|tail_cat|::InstalledInterruptRow; 2];
+    let irq_d: |tail_cat|::InstalledInterruptCatalogResult = |tail_cat|::decode_installed_interrupt_registrations(
+        @buf[..],
+        0u64,
+        @mutable dec_irq[..],
+        @mutable param_scratch[..]
+    );
+    require_true(irq_d.status == |decl_err|::CODEC_OK && irq_d.registration_count == 1u64 && irq_d.callback_count == 1u64 && irq_d.next == irq_w.next_pos);
+
+    // 4. boundary_application_candidates round-trip + zero selection identity refusal.
+    let cands: [|ext_tail|::BoundaryCandidateEntry; 1] = [|ext_tail|::BoundaryCandidateEntry { requirement: req, arg_start: 0u64, arg_len: 1u64, selection_identity: 5u32, has_selection_package: true, selection_package: digest, has_target: true, target: span_tgt, body: make_valid_machine_decl(digest), param_type_start: 0u64, param_type_len: 0u64 }];
+    let bc_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_boundary_application_candidates_section(
+        @mutable buf[..],
+        0u64,
+        @cands[..],
+        @bargs[..],
+        @empty_u32[..],
+        @text_bytes[..]
+    );
+    require_true(bc_w.code == |ext|::EXT_OK);
+    mutable dec_bc: [|tail_cat|::BoundaryCandidateRow; 2];
+    let bc_d: |tail_cat|::BoundaryCandidateCatalogResult = |tail_cat|::decode_boundary_application_candidates(
+        @buf[..],
+        0u64,
+        @mutable dec_bc[..],
+        @mutable param_scratch[..]
+    );
+    require_true(bc_d.status == |decl_err|::CODEC_OK && bc_d.candidate_count == 1u64 && bc_d.next == bc_w.next_pos);
+
+    // 5. task_activation_demands round-trip (SCALAR_BOOLEAN = [1u8]) + bad scalar refusal.
+    let scalar_bytes: [u8; 1] = [1u8];
+    let scalar_vt: |ext_tail|::TaskValueTypeSpec = |ext_tail|::TaskValueTypeSpec {
+        kind: |ext_tail|::TASK_VALUE_SCALAR,
+        scalar_bytes: |ext|::ExtensionByteSpan { start: 0u64, len: 1u64 },
+        structural_id: 0u64
+    };
+    let sig_args: [|ext_tail|::TaskSignatureValueEntry; 1] = [|ext_tail|::TaskSignatureValueEntry { value_type: scalar_vt, normalized_identity: 1u32, is_mutable: false }];
+    let frames: [|ext_tail|::TaskFrameEntry; 1] = [|ext_tail|::TaskFrameEntry { identity: 1u64, machine_callable_identity: 2u32, entry: 0u32, may_suspend: true, state_start: 0u64, state_len: 0u64, call_start: 0u64, call_len: 0u64, unresolved_start: 0u64, unresolved_len: 0u64 }];
+    let claims: [u64; 2] = [2u64, 5u64];
+    let carries: [|ext_tail|::TaskLiveCarryEntry; 1] = [|ext_tail|::TaskLiveCarryEntry { place: 1u64, value_type: 2u64, storage: |ext_tail|::TASK_CARRY_LOCAL, claim_start: 0u64, claim_len: 2u64 }];
+    let crossings: [|ext_tail|::TaskCrossingEntry; 1] = [|ext_tail|::TaskCrossingEntry { identity: 3u64, live_carry_start: 0u64, live_carry_len: 1u64 }];
+    let tdemands: [|ext_tail|::TaskActivationDemandEntry; 1] = [|ext_tail|::TaskActivationDemandEntry { origin_tag: |ext_tail|::TASK_ORIGIN_CALLER, start_operation: 0u8, requirement_callable_identity: 0u32, requirement_owner_path: 0u32, has_owner_package: false, owner_package: digest, requirement_in_scope: false, authored_requirement_identity: 0u32, preparation_id: 11u64, entry_machine_id: 12u64, storage_tag: |ext_tail|::TASK_STORAGE_FIXED, report_fingerprint: 13u64, machine_callable_identity: 14u32, entry: 0u32, entry_report_fingerprint: 15u64, contract_report_fingerprint: 16u64, specialization_commitment: digest, specialization_report_fingerprint: 17u64, may_suspend: true, may_block: false, cancellation_required: false, signature_arg_start: 0u64, signature_arg_len: 1u64, signature_outcome: sig_args[0u64], root_frame: 1u64, frame_start: 0u64, frame_len: 1u64, crossing_start: 0u64, crossing_len: 1u64 }];
+    let empty_states: [|ext_tail|::TaskFrameStateEntry; 0] = [];
+    let empty_res: [|ext_tail|::TaskResidentEntry; 0] = [];
+    let empty_groups: [|ext_tail|::TaskCrossingArgGroup; 0] = [];
+    let empty_calls: [u64; 0] = [];
+    let empty_unres: [|ext_tail|::TaskUnresolvedCallEntry; 0] = [];
+    let tk_w: |ext|::ExtensionWriteStatus = |ext_tail|::encode_task_activation_demands_section(
+        @mutable buf[..],
+        0u64,
+        @tdemands[..],
+        @sig_args[..],
+        @frames[..],
+        @empty_states[..],
+        @empty_res[..],
+        @empty_groups[..],
+        @empty_calls[..],
+        @empty_unres[..],
+        @crossings[..],
+        @carries[..],
+        @claims[..],
+        @scalar_bytes[..]
+    );
+    require_true(tk_w.code == |ext|::EXT_OK);
+    mutable dec_tk: [|tail_cat|::TaskActivationDemandRow; 2];
+    let tk_d: |tail_cat|::TaskActivationCatalogResult = |tail_cat|::decode_task_activation_demands(@buf[..], 0u64, @mutable dec_tk[..]);
+    require_true(tk_d.status == |decl_err|::CODEC_OK && tk_d.demand_count == 1u64 && tk_d.frame_count == 1u64 && tk_d.crossing_count == 1u64 && tk_d.next == tk_w.next_pos);
+    let bad_claims: [u64; 2] = [5u64, 2u64];
+    let bad_tk: |ext|::ExtensionWriteStatus = |ext_tail|::encode_task_activation_demands_section(
+        @mutable buf[..],
+        0u64,
+        @tdemands[..],
+        @sig_args[..],
+        @frames[..],
+        @empty_states[..],
+        @empty_res[..],
+        @empty_groups[..],
+        @empty_calls[..],
+        @empty_unres[..],
+        @crossings[..],
+        @carries[..],
+        @bad_claims[..],
+        @scalar_bytes[..]
+    );
+    require_true(bad_tk.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER);
+}
+
+public machine test_access_qualification_and_calling_roundtrip()
+    satisfies SemanticExtensionAccessAndTailTests::run
+    crashes? Trap {
+    mutable buf: [u8; 1024];
+    let text_bytes: [u8; 4] = [102u8, 108u8, 101u8, 114u8];
+    let f_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 2u64 };
+    let digest: [u8; 32] = nonzero_digest(21u8);
+
+    // 1. structural_qualification_changes round-trip + ordering refusal.
+    let ests: [|ext_acc|::QualificationEstablishmentEntry; 2] = [
+        |ext_acc|::QualificationEstablishmentEntry { domain_id: 2u64, route_index: 1u32 },
+        |ext_acc|::QualificationEstablishmentEntry { domain_id: 7u64, route_index: 3u32 }
+    ];
+    let qchanges: [|ext_acc|::QualificationChangeEntry; 1] = [|ext_acc|::QualificationChangeEntry { machine_id: 1u64, edge_id: 2u64, argument_ordinal: 0u32, source_id: 3u64, destination_id: 4u64, establishment_start: 0u64, establishment_len: 2u64 }];
+    let qc_w: |ext|::ExtensionWriteStatus = |ext_acc|::encode_structural_qualification_changes_section(@mutable buf[..], 0u64, @qchanges[..], @ests[..]);
+    require_true(qc_w.code == |ext|::EXT_OK);
+    mutable dec_qc: [|reach_cat|::StructuralQualificationChangeRow; 2];
+    mutable dec_est: [|reach_cat|::QualificationEstablishmentRow; 4];
+    let qc_d: |reach_cat|::QualificationChangeCatalogResult = |reach_cat|::decode_structural_qualification_changes(
+        @buf[..],
+        0u64,
+        @mutable dec_qc[..],
+        @mutable dec_est[..]
+    );
+    require_true(qc_d.status == |decl_err|::CODEC_OK && qc_d.change_count == 1u64 && qc_d.establishment_count == 2u64 && qc_d.next == qc_w.next_pos);
+    let bad_ests: [|ext_acc|::QualificationEstablishmentEntry; 2] = [ests[1u64], ests[0u64]];
+    require_true(|ext_acc|::encode_structural_qualification_changes_section(@mutable buf[..], 0u64, @qchanges[..], @bad_ests[..]).code == |ext|::EXT_ERR_NON_CANONICAL_ORDER);
+
+    // 2. calling_signatures round-trip + ordering refusal.
+    let csigs: [|ext_acc|::CallingSignatureEntry; 2] = [
+        |ext_acc|::CallingSignatureEntry {
+            boundary_id: 2u64,
+            is_ok: true,
+            application_id: 9u64,
+            error_text: f_span
+        },
+        |ext_acc|::CallingSignatureEntry {
+            boundary_id: 5u64,
+            is_ok: false,
+            application_id: 0u64,
+            error_text: f_span
+        }
+    ];
+    let cs_w: |ext|::ExtensionWriteStatus = |ext_acc|::encode_calling_signatures_section(@mutable buf[..], 0u64, @csigs[..], @text_bytes[..]);
+    require_true(cs_w.code == |ext|::EXT_OK);
+    mutable dec_cs: [|acc_cat|::CallingSignatureRow; 4];
+    let cs_d: |acc_cat|::SectionCatalogResult = |acc_cat|::decode_calling_signatures_catalog(@buf[..], 0u64, @mutable dec_cs[..]);
+    require_true(cs_d.status == |decl_err|::CODEC_OK && cs_d.row_count == 2u64 && cs_d.next == cs_w.next_pos);
+    let bad_csigs: [|ext_acc|::CallingSignatureEntry; 2] = [csigs[1u64], csigs[0u64]];
+    require_true(|ext_acc|::encode_calling_signatures_section(@mutable buf[..], 0u64, @bad_csigs[..], @text_bytes[..]).code == |ext|::EXT_ERR_NON_CANONICAL_ORDER);
+
+    // 3. access_view_plans, access_lifecycle_plans, access_view_inputs, and reborrow_restored_call_uses.
+    let lentries: [|ext_acc|::LayoutEntrySpec; 1] = [|ext_acc|::LayoutEntrySpec { field: f_span, has_member_identity: true, member_identity: 1u64, slot_tag: |ext_acc|::LAYOUT_SLOT_AT, offset: 0u64, container: 0u64, container_width: 0u64, destination_lsb: 0u64, source_lsb: 0u64, width: 0u64 }];
+    let loffsets: [u64; 1] = [0u64];
+    let facc: [|ext_acc|::FieldAccessSpec; 1] = [|ext_acc|::FieldAccessSpec { kind: |ext_acc|::FIELD_ACCESS_STABLE, byte_length: 0u64, byte_alignment: 0u64, transfer_width_bits: 32u16, observation: 0u8, external_read: 0u8, exposure: |ext_acc|::EXPOSURE_EXPORTED, flag0: true, flag1: false, flag2: true, flag3: false, flag4: false, flag5: false, flag6: false, flag7: false, flag8: false, flag9: false, flag10: false, flag11: false }];
+    let reach_ids: [u64; 0] = [];
+    let placement: |ext_acc|::ValidatedPlacementSpec = |ext_acc|::ValidatedPlacementSpec {
+        schema_report_fingerprint: 77u64,
+        has_size: true,
+        size: 4u64,
+        align: 4u64,
+        has_offsets: true,
+        offset_start: 0u64,
+        offset_len: 1u64,
+        entry_start: 0u64,
+        entry_len: 1u64,
+        access_start: 0u64,
+        access_len: 1u64,
+        reach_start: 0u64,
+        reach_len: 0u64
+    };
+    let accs: [|ext_acc|::AccessorEntry; 1] = [|ext_acc|::AccessorEntry { boundary_id: 3u64, kind: |ext_acc|::ACCESSOR_KIND_READ }];
+    let fps: [|ext_acc|::AccessFieldPlanEntry; 1] = [|ext_acc|::AccessFieldPlanEntry { access_slot: 0u32, view_field: 1u32, schema_field: 2u32, accessor_id: 4u64, operation_start: 0u64, operation_len: 1u64 }];
+    let vplans: [|ext_acc|::AccessViewPlanEntry; 1] = [|ext_acc|::AccessViewPlanEntry { carrier_id: 1u64, schema_id: 2u64, view_identity: 3u32, policy_identity: 4u32, policy_plan_machine_identity: 5u32, schema_identity: 6u32, placement: placement, field_start: 0u64, field_len: 1u64 }];
+    let preqs: [|ext_acc|::AccessProfileRequirementEntry; 0] = [];
+    let img_fields: [u64; 1] = [8u64];
+    let lplans: [|ext_acc|::AccessLifecyclePlanEntry; 1] = [|ext_acc|::AccessLifecyclePlanEntry { boundary_id: 1u64, has_target: false, target_name: f_span, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 1u64, case_tag_alignment: 1u64, little_endian: true, operation: |ext_acc|::LIFECYCLE_OP_VIEW, execution: |ext_acc|::LIFECYCLE_EXEC_SELECTED_PROVIDER, has_profile_type: false, profile_type_id: 0u64, profile_req_start: 0u64, profile_req_len: 0u64, schema_id: 2u64, image_field_start: 0u64, image_field_len: 1u64, carrier_id: 3u64, owner: |ext_acc|::LIFECYCLE_OWNER_EXTENT, base_id: 4u64, length_id: 5u64, granted_id: 6u64, policy_identity: 7u32, policy_plan_machine_identity: 8u32, schema_identity: 9u32, placement: placement }];
+    let vinputs: [|decl_tags|::AccessViewInputRecord; 1] = [|decl_tags|::AccessViewInputRecord { machine_id: 2u64, position: 0u32, runtime_position: 0u32, carrier_identity: 1u32, source_machine_identity: 2u32, source_state_identity: 3u32, source_parameter_identity: 4u32, access: |ext_acc|::ACCESS_SHARED_BORROW, binding_is_const: false, binding_is_mutable: false, view_identity: 5u32, policy_identity: 6u32, policy_plan_machine_identity: 7u32, schema_identity: 8u32, placement_report_fingerprint: 99u64, placement_commitment: digest }];
+    let b_stmt: |ext_acc|::BorrowBoundarySpec = |ext_acc|::BorrowBoundarySpec {
+        kind: |ext_acc|::BORROW_BOUNDARY_STATEMENT,
+        statement_index: 1u64,
+        call_ordinal: 0u64,
+        target_identity: 0u32
+    };
+    let o_segs: [|ext_acc|::BorrowOwnerSegmentSpec; 1] = [|ext_acc|::BorrowOwnerSegmentSpec { kind: |ext_acc|::BORROW_OWNER_FIELD, identity: 2u32, index: 0u64 }];
+    let p_segs: [|ext_acc|::BorrowPlaceSegmentSpec; 1] = [|ext_acc|::BorrowPlaceSegmentSpec { kind: |ext_acc|::BORROW_PLACE_FIXED_INDEX, identity: 0u32, index: 0u64, range_start: 0u64, range_end: 0u64 }];
+    let b_place: |ext_acc|::BorrowPlaceSpec = |ext_acc|::BorrowPlaceSpec { root_identity: 1u32, path_start: 0u64, path_len: 1u64 };
+    let cohorts: [|ext_acc|::BorrowCohortMemberEntry; 0] = [];
+    let reborrows: [|ext_acc|::ReborrowRestoredCallUseEntry; 1] = [|ext_acc|::ReborrowRestoredCallUseEntry { machine_id: 1u64, operation_id: 2u64, restoration_class: |ext_acc|::RESTORATION_EXCLUSIVE_REACTIVATION, call_boundary: b_stmt, call_target_machine: 3u64, source_machine_identity: 4u32, source_state_identity: 5u32, direct_root_owner_identity: 6u32, direct_root_owner_path_start: 0u64, direct_root_owner_path_len: 1u64, direct_root_place: b_place, direct_root_activation: b_stmt, direct_root_weakening: b_stmt, direct_root_lifetime_identity: 7u32, child_owner_identity: 8u32, child_owner_path_start: 0u64, child_owner_path_len: 1u64, child_place: b_place, projection_remainder_start: 0u64, projection_remainder_len: 0u64, child_access: |ext_acc|::ACCESS_MUTABLE_BORROW, child_activation: b_stmt, formation_boundary: b_stmt, child_weakening: b_stmt, cohort_start: 0u64, cohort_len: 0u64 }];
+
+    let acc_w: |ext|::ExtensionWriteStatus = |ext_acc|::write_access_sections_full(
+        @mutable buf[..],
+        0u64,
+        @vplans[..],
+        @fps[..],
+        @accs[..],
+        @lplans[..],
+        @preqs[..],
+        @img_fields[..],
+        @lentries[..],
+        @loffsets[..],
+        @facc[..],
+        @reach_ids[..],
+        @text_bytes[..],
+        @vinputs[..],
+        @reborrows[..],
+        @o_segs[..],
+        @p_segs[..],
+        @cohorts[..]
+    );
+    require_true(acc_w.code == |ext|::EXT_OK);
+    mutable dec_vp: [|acc_cat|::AccessViewPlanRow; 2];
+    mutable dec_lp: [|acc_cat|::AccessLifecyclePlanRow; 2];
+    mutable dec_vi: [|acc_cat|::AccessViewInputRow; 2];
+    mutable dec_rb: [|acc_cat|::ReborrowRestoredCallUseRow; 2];
+    let r_vp: |acc_cat|::SectionCatalogResult = |acc_cat|::decode_access_view_plans_catalog(@buf[..], 0u64, @mutable dec_vp[..]);
+    let r_lp: |acc_cat|::SectionCatalogResult = |acc_cat|::decode_access_lifecycle_plans_catalog(@buf[..], r_vp.next, @mutable dec_lp[..]);
+    let r_vi: |acc_cat|::SectionCatalogResult = |acc_cat|::decode_access_view_inputs_catalog(@buf[..], r_lp.next, @mutable dec_vi[..]);
+    let r_rb: |acc_cat|::SectionCatalogResult = |acc_cat|::decode_reborrow_restored_call_uses_catalog(@buf[..], r_vi.next, @mutable dec_rb[..]);
+    require_true(r_vp.status == |decl_err|::CODEC_OK && r_vp.row_count == 1u64 && r_lp.status == |decl_err|::CODEC_OK && r_lp.row_count == 1u64
+        && r_vi.status == |decl_err|::CODEC_OK && r_vi.row_count == 1u64 && r_rb.status == |decl_err|::CODEC_OK && r_rb.row_count == 1u64 && r_rb.next == acc_w.next_pos);
+
+    // Negative: retired FieldAccess tag 4 and short section buffer fail closed.
+    let bad_facc: [|ext_acc|::FieldAccessSpec; 1] = [|ext_acc|::FieldAccessSpec { kind: 4u8, byte_length: 0u64, byte_alignment: 0u64, transfer_width_bits: 0u16, observation: 0u8, external_read: 0u8, exposure: 0u8, flag0: false, flag1: false, flag2: false, flag3: false, flag4: false, flag5: false, flag6: false, flag7: false, flag8: false, flag9: false, flag10: false, flag11: false }];
+    let bad_vp: |ext|::ExtensionWriteStatus = |ext_acc|::encode_access_view_plans_section(
+        @mutable buf[..],
+        0u64,
+        @vplans[..],
+        @fps[..],
+        @accs[..],
+        @lentries[..],
+        @loffsets[..],
+        @bad_facc[..],
+        @reach_ids[..],
+        @text_bytes[..]
+    );
+    require_true(bad_vp.code == |ext|::EXT_ERR_INVALID_TAG);
+    let short_buf: [u8; 3] = [0u8, 0u8, 0u8];
+    require_true(|ext|::copy_encoded_sections(@mutable buf[..], 0u64, @short_buf[..], 4u64).code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED);
+}

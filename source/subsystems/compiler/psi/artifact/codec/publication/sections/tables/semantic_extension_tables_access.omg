@@ -1,0 +1,1955 @@
+// Dynamic-slice encoders for `structural_qualification_changes`,
+// `access_view_plans`, `access_lifecycle_plans`, `access_view_inputs`,
+// `reborrow_restored_call_uses`, and `calling_signatures` in `PSITERM\0`.
+// Mirrors `structural_result_wire.rs`, `declaration-encoding/src/access/{views,lifecycles,inputs}.rs`,
+// `borrow_wire.rs`, and `calling_signature_wire.rs`.
+
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED_BORROW: u8 = 2u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 3u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
+
+public const ACCESSOR_KIND_READ: u8 = 0u8;
+public const ACCESSOR_KIND_TAKE: u8 = 1u8;
+public const ACCESSOR_KIND_WRITE: u8 = 2u8;
+public const ACCESSOR_KIND_SWAP: u8 = 3u8;
+
+public const LAYOUT_SLOT_AT: u8 = 0u8;
+public const LAYOUT_SLOT_BITS: u8 = 2u8;
+
+public const EXPOSURE_EXPORTED: u8 = 0u8;
+public const EXPOSURE_BINDING_PRIVATE: u8 = 1u8;
+
+public const EXTERNAL_READ_NONE: u8 = 0u8;
+public const EXTERNAL_READ_READ: u8 = 1u8;
+public const EXTERNAL_READ_TAKE: u8 = 2u8;
+
+public const REGION_OBSERVATION_STABLE: u8 = 0u8;
+public const REGION_OBSERVATION_EXTERNAL: u8 = 1u8;
+
+public const FIELD_ACCESS_INACCESSIBLE: u8 = 0u8;
+public const FIELD_ACCESS_STABLE: u8 = 1u8;
+public const FIELD_ACCESS_EXTERNAL: u8 = 2u8;
+public const FIELD_ACCESS_ATOMIC: u8 = 3u8;
+public const FIELD_ACCESS_REGION: u8 = 5u8;
+
+public const LIFECYCLE_OP_VIEW: u8 = 2u8;
+public const LIFECYCLE_EXEC_SELECTED_PROVIDER: u8 = 0u8;
+public const LIFECYCLE_EXEC_COMPILER_PRIMITIVE: u8 = 1u8;
+public const LIFECYCLE_OWNER_EXTENT: u8 = 0u8;
+
+public const BORROW_BOUNDARY_STATEMENT: u8 = 1u8;
+public const BORROW_BOUNDARY_CALL: u8 = 2u8;
+public const BORROW_OWNER_FIELD: u8 = 1u8;
+public const BORROW_OWNER_CASE: u8 = 2u8;
+public const BORROW_OWNER_FIXED_INDEX: u8 = 3u8;
+public const BORROW_OWNER_DYNAMIC_INDEX: u8 = 4u8;
+public const BORROW_PLACE_FIELD: u8 = 1u8;
+public const BORROW_PLACE_CASE: u8 = 2u8;
+public const BORROW_PLACE_FIXED_INDEX: u8 = 3u8;
+public const BORROW_PLACE_FIXED_RANGE: u8 = 4u8;
+public const BORROW_PLACE_CAPTURED_SELECTOR: u8 = 5u8;
+public const RESTORATION_EXCLUSIVE_REACTIVATION: u8 = 1u8;
+public const RESTORATION_SHARED_FREEZE: u8 = 2u8;
+
+public data QualificationEstablishmentEntry [copy] {
+    domain_id: u64;
+    route_index: u32;
+}
+
+public data QualificationChangeEntry [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    argument_ordinal: u32;
+    source_id: u64;
+    destination_id: u64;
+    establishment_start: u64;
+    establishment_len: u64;
+}
+
+public data CallingSignatureEntry [copy] {
+    boundary_id: u64;
+    is_ok: bool8;
+    application_id: u64;
+    error_text: |ext|::ExtensionByteSpan;
+}
+
+public data LayoutEntrySpec [copy] {
+    field: |ext|::ExtensionByteSpan;
+    has_member_identity: bool8;
+    member_identity: u64;
+    slot_tag: u8;
+    offset: u64;
+    container: u64;
+    container_width: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    width: u64;
+}
+
+public data FieldAccessSpec [copy] {
+    kind: u8;
+    byte_length: u64;
+    byte_alignment: u64;
+    transfer_width_bits: u16;
+    observation: u8;
+    external_read: u8;
+    exposure: u8;
+    flag0: bool8;
+    flag1: bool8;
+    flag2: bool8;
+    flag3: bool8;
+    flag4: bool8;
+    flag5: bool8;
+    flag6: bool8;
+    flag7: bool8;
+    flag8: bool8;
+    flag9: bool8;
+    flag10: bool8;
+    flag11: bool8;
+}
+
+public data ValidatedPlacementSpec [copy] {
+    schema_report_fingerprint: u64;
+    has_size: bool8;
+    size: u64;
+    align: u64;
+    has_offsets: bool8;
+    offset_start: u64;
+    offset_len: u64;
+    entry_start: u64;
+    entry_len: u64;
+    access_start: u64;
+    access_len: u64;
+    reach_start: u64;
+    reach_len: u64;
+}
+
+public data AccessorEntry [copy] {
+    boundary_id: u64;
+    kind: u8;
+}
+
+public data AccessFieldPlanEntry [copy] {
+    access_slot: u32;
+    view_field: u32;
+    schema_field: u32;
+    accessor_id: u64;
+    operation_start: u64;
+    operation_len: u64;
+}
+
+public data AccessViewPlanEntry [copy] {
+    carrier_id: u64;
+    schema_id: u64;
+    view_identity: u32;
+    policy_identity: u32;
+    policy_plan_machine_identity: u32;
+    schema_identity: u32;
+    placement: ValidatedPlacementSpec;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data AccessProfileRequirementEntry [copy] {
+    boundary_id: u64;
+    owner_identity: u32;
+    callable_identity: u32;
+}
+
+public data AccessLifecyclePlanEntry [copy] {
+    boundary_id: u64;
+    has_target: bool8;
+    target_name: |ext|::ExtensionByteSpan;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool8;
+    operation: u8;
+    execution: u8;
+    has_profile_type: bool8;
+    profile_type_id: u64;
+    profile_req_start: u64;
+    profile_req_len: u64;
+    schema_id: u64;
+    image_field_start: u64;
+    image_field_len: u64;
+    carrier_id: u64;
+    owner: u8;
+    base_id: u64;
+    length_id: u64;
+    granted_id: u64;
+    policy_identity: u32;
+    policy_plan_machine_identity: u32;
+    schema_identity: u32;
+    placement: ValidatedPlacementSpec;
+}
+
+public data BorrowBoundarySpec [copy] {
+    kind: u8;
+    statement_index: u64;
+    call_ordinal: u64;
+    target_identity: u32;
+}
+
+public data BorrowOwnerSegmentSpec [copy] {
+    kind: u8;
+    identity: u32;
+    index: u64;
+}
+
+public data BorrowPlaceSegmentSpec [copy] {
+    kind: u8;
+    identity: u32;
+    index: u64;
+    range_start: u64;
+    range_end: u64;
+}
+
+public data BorrowPlaceSpec [copy] {
+    root_identity: u32;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data BorrowCohortMemberEntry [copy] {
+    child_owner_identity: u32;
+    child_owner_path_start: u64;
+    child_owner_path_len: u64;
+    child_place: BorrowPlaceSpec;
+    child_access: u8;
+    child_activation: BorrowBoundarySpec;
+    child_weakening: BorrowBoundarySpec;
+}
+
+public data ReborrowRestoredCallUseEntry [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    restoration_class: u8;
+    call_boundary: BorrowBoundarySpec;
+    call_target_machine: u64;
+    source_machine_identity: u32;
+    source_state_identity: u32;
+    direct_root_owner_identity: u32;
+    direct_root_owner_path_start: u64;
+    direct_root_owner_path_len: u64;
+    direct_root_place: BorrowPlaceSpec;
+    direct_root_activation: BorrowBoundarySpec;
+    direct_root_weakening: BorrowBoundarySpec;
+    direct_root_lifetime_identity: u32;
+    child_owner_identity: u32;
+    child_owner_path_start: u64;
+    child_owner_path_len: u64;
+    child_place: BorrowPlaceSpec;
+    projection_remainder_start: u64;
+    projection_remainder_len: u64;
+    child_access: u8;
+    child_activation: BorrowBoundarySpec;
+    formation_boundary: BorrowBoundarySpec;
+    child_weakening: BorrowBoundarySpec;
+    cohort_start: u64;
+    cohort_len: u64;
+}
+
+machine ok_status(
+    next_pos: u64
+) -> |ext|::ExtensionWriteStatus {
+    |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: next_pos }
+}
+
+machine err_status(
+    code: u8,
+    offset: u64
+) -> |ext|::ExtensionWriteStatus {
+    |ext|::ExtensionWriteStatus { code: code, next_pos: offset }
+}
+
+machine write_optional_u64(
+    out: @mutable [u8],
+    offset: u64,
+    present: bool8,
+    value: u64
+) -> |ext|::ExtensionWriteStatus {
+    match present {
+        false -> |ext|::write_byte_checked(out, offset, 0u8),
+        true -> {
+            let tag: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
+            match tag.code == |ext|::EXT_OK {
+                true -> |ext|::write_u64_checked(out, tag.next_pos, value),
+                false -> tag
+            }
+        }
+    }
+}
+
+machine write_u64_slice(
+    out: @mutable [u8],
+    offset: u64,
+    values: @[u64],
+    start: u64,
+    count: u64
+) -> |ext|::ExtensionWriteStatus {
+    match start <= values.length {
+        false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+        true ->
+            match count <= values.length - start {
+                false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+                true ->
+                    match count <= 4294967295u64 {
+                        false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+                        true -> {
+                            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, count as u32);
+                            match hdr.code == |ext|::EXT_OK {
+                                true -> write_items(out, hdr.next_pos, values, start, count, 0u64),
+                                false -> hdr
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine write_items(
+        out: @mutable [u8],
+        cursor: u64,
+        values: @[u64],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= values.length
+        requires count <= values.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let res: |ext|::ExtensionWriteStatus = |ext|::write_u64_checked(out, cursor, values[start + index]);
+                match res.code == |ext|::EXT_OK {
+                    true -> write_items(out, res.next_pos, values, start, count, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+}
+
+// Encodes `structural_qualification_changes` (`structural_result_wire.rs:128-149`),
+// enforcing strict outer `(machine_id, edge_id, argument_ordinal)` and inner `domain_id` order.
+public machine encode_structural_qualification_changes_section(
+    out: @mutable [u8],
+    offset: u64,
+    changes: @[QualificationChangeEntry],
+    establishments: @[QualificationEstablishmentEntry]
+) -> |ext|::ExtensionWriteStatus {
+    match changes.length > 4294967295u64 {
+        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, changes.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true -> write_rows(out, hdr.next_pos, changes, establishments, 0u64, 0u64, 0u64, 0u32),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_establishments(
+        out: @mutable [u8],
+        cursor: u64,
+        establishments: @[QualificationEstablishmentEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= establishments.length {
+            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+            true ->
+                match count <= establishments.length - start {
+                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_est_loop(out, hdr.next_pos, establishments, start, count, 0u64, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_est_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        establishments: @[QualificationEstablishmentEntry],
+        start: u64,
+        count: u64,
+        index: u64,
+        prev_domain: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= establishments.length
+        requires count <= establishments.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let est: QualificationEstablishmentEntry = establishments[start + index];
+                match index > 0u64 && est.domain_id <= prev_domain {
+                    true -> err_status(|ext|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
+                    false -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, est.domain_id);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u64_checked(out, s0.next_pos, est.route_index as u64),
+                            false -> s0
+                        };
+                        match s1.code == |ext|::EXT_OK {
+                            true -> write_est_loop(out, s1.next_pos, establishments, start, count, index + 1u64, est.domain_id),
+                            false -> s1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        changes: @[QualificationChangeEntry],
+        establishments: @[QualificationEstablishmentEntry],
+        index: u64,
+        prev_machine: u64,
+        prev_edge: u64,
+        prev_ordinal: u32
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= changes.length
+        terminates by changes.length - index {
+        transition index >= changes.length {
+            true -> ok_status(cursor),
+            false -> {
+                let row: QualificationChangeEntry = changes[index];
+                let ordered: bool8 = index == 0u64 || prev_machine < row.machine_id || (prev_machine == row.machine_id && (prev_edge < row.edge_id
+                    || (prev_edge == row.edge_id && prev_ordinal < row.argument_ordinal)));
+                match ordered {
+                    false -> err_status(|ext|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
+                    true -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.machine_id);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s0.next_pos, row.edge_id),
+                            false -> s0
+                        };
+                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s1.next_pos, row.argument_ordinal),
+                            false -> s1
+                        };
+                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s2.next_pos, row.source_id),
+                            false -> s2
+                        };
+                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s3.next_pos, row.destination_id),
+                            false -> s3
+                        };
+                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+                            true -> write_establishments(out, s4.next_pos, establishments, row.establishment_start, row.establishment_len),
+                            false -> s4
+                        };
+                        match s5.code == |ext|::EXT_OK {
+                            true -> write_rows(out, s5.next_pos, changes, establishments, index + 1u64, row.machine_id, row.edge_id, row.argument_ordinal),
+                            false -> s5
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `calling_signatures` (`calling_signature_wire.rs:45-48`), enforcing
+// strictly increasing nonzero `boundary_id`.
+public machine encode_calling_signatures_section(
+    out: @mutable [u8],
+    offset: u64,
+    signatures: @[CallingSignatureEntry],
+    text_bytes: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    match signatures.length > 4294967295u64 {
+        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, signatures.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true -> write_rows(out, hdr.next_pos, signatures, text_bytes, 0u64, 0u64),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        signatures: @[CallingSignatureEntry],
+        text_bytes: @[u8],
+        index: u64,
+        prev_boundary: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= signatures.length
+        terminates by signatures.length - index {
+        transition index >= signatures.length {
+            true -> ok_status(cursor),
+            false -> {
+                let row: CallingSignatureEntry = signatures[index];
+                match index > 0u64 && row.boundary_id <= prev_boundary {
+                    true -> err_status(|ext|::EXT_ERR_NON_CANONICAL_ORDER, cursor),
+                    false -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.boundary_id);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_bool_checked(out, s0.next_pos, row.is_ok),
+                            false -> s0
+                        };
+                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                            false -> s1,
+                            true ->
+                                match row.is_ok {
+                                    true -> |ext|::write_id_checked(out, s1.next_pos, row.application_id),
+                                    false -> |ext|::write_length_prefixed_bytes(out, s1.next_pos, text_bytes, row.error_text)
+                                }
+                        };
+                        match s2.code == |ext|::EXT_OK {
+                            true -> write_rows(out, s2.next_pos, signatures, text_bytes, index + 1u64, row.boundary_id),
+                            false -> s2
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `access_view_inputs` by delegating directly to `{psi_declaration_encoding}/tags.omg`.
+public machine encode_access_view_inputs_section(
+    out: @mutable [u8],
+    offset: u64,
+    inputs: @[|decl_tags|::AccessViewInputRecord]
+) -> |ext|::ExtensionWriteStatus {
+    match inputs.length > 4294967295u64 {
+        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, inputs.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true -> write_rows(out, hdr.next_pos, inputs, 0u64),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        inputs: @[|decl_tags|::AccessViewInputRecord],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= inputs.length
+        terminates by inputs.length - index {
+        transition index >= inputs.length {
+            true -> ok_status(cursor),
+            false -> {
+                mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: cursor, role: 0u8 };
+                let status: u8 = |decl_tags|::encode_access_view_input(@mutable writer, out, @inputs[index]);
+                match status == |decl_err|::CODEC_OK {
+                    true -> write_rows(out, writer.offset, inputs, index + 1u64),
+                    false -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+                }
+            }
+        }
+    }
+}
+
+machine write_field_access_spec(
+    out: @mutable [u8],
+    offset: u64,
+    entry: FieldAccessSpec
+) -> |ext|::ExtensionWriteStatus {
+    match {
+        entry.kind == FIELD_ACCESS_INACCESSIBLE -> |ext|::write_byte_checked(out, offset, FIELD_ACCESS_INACCESSIBLE),
+        entry.kind == FIELD_ACCESS_STABLE -> {
+            match entry.exposure > EXPOSURE_BINDING_PRIVATE {
+                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                false -> write_stable_entry(out, offset, entry)
+            }
+        },
+        entry.kind == FIELD_ACCESS_EXTERNAL -> {
+            match entry.external_read > EXTERNAL_READ_TAKE || entry.exposure > EXPOSURE_BINDING_PRIVATE {
+                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                false -> write_external_entry(out, offset, entry)
+            }
+        },
+        entry.kind == FIELD_ACCESS_ATOMIC -> {
+            match entry.exposure > EXPOSURE_BINDING_PRIVATE {
+                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                false -> write_atomic_entry(out, offset, entry)
+            }
+        },
+        entry.kind == FIELD_ACCESS_REGION -> {
+            match entry.observation > REGION_OBSERVATION_EXTERNAL || entry.exposure > EXPOSURE_BINDING_PRIVATE {
+                true -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset),
+                false -> write_region_entry(out, offset, entry)
+            }
+        },
+        _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset)
+    }
+
+    machine write_ordinary_and_exposure(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: FieldAccessSpec
+    ) -> |ext|::ExtensionWriteStatus {
+        let s0: |ext|::ExtensionWriteStatus = |ext|::write_bool_checked(out, cursor, entry.flag0);
+        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s0.next_pos, entry.flag1),
+            false -> s0
+        };
+        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s1.next_pos, entry.flag2),
+            false -> s1
+        };
+        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s2.next_pos, entry.flag3),
+            false -> s2
+        };
+        match s3.code == |ext|::EXT_OK {
+            true -> |ext|::write_byte_checked(out, s3.next_pos, entry.exposure),
+            false -> s3
+        }
+    }
+
+    machine write_stable_entry(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: FieldAccessSpec
+    ) -> |ext|::ExtensionWriteStatus {
+        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_STABLE);
+        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+            true -> |ext|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
+            false -> s0
+        };
+        match s1.code == |ext|::EXT_OK {
+            true -> write_ordinary_and_exposure(out, s1.next_pos, entry),
+            false -> s1
+        }
+    }
+
+    machine write_external_entry(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: FieldAccessSpec
+    ) -> |ext|::ExtensionWriteStatus {
+        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_EXTERNAL);
+        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+            true -> |ext|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
+            false -> s0
+        };
+        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+            true -> |ext|::write_byte_checked(out, s1.next_pos, entry.external_read),
+            false -> s1
+        };
+        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s2.next_pos, entry.flag0),
+            false -> s2
+        };
+        match s3.code == |ext|::EXT_OK {
+            true -> |ext|::write_byte_checked(out, s3.next_pos, entry.exposure),
+            false -> s3
+        }
+    }
+
+    machine write_atomic_entry(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: FieldAccessSpec
+    ) -> |ext|::ExtensionWriteStatus {
+        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_ATOMIC);
+        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+            true -> |ext|::write_u16_le(out, s0.next_pos, entry.transfer_width_bits),
+            false -> s0
+        };
+        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s1.next_pos, entry.flag0),
+            false -> s1
+        };
+        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s2.next_pos, entry.flag1),
+            false -> s2
+        };
+        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s3.next_pos, entry.flag2),
+            false -> s3
+        };
+        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s4.next_pos, entry.flag3),
+            false -> s4
+        };
+        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s5.next_pos, entry.flag4),
+            false -> s5
+        };
+        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s6.next_pos, entry.flag5),
+            false -> s6
+        };
+        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s7.next_pos, entry.flag6),
+            false -> s7
+        };
+        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s8.next_pos, entry.flag7),
+            false -> s8
+        };
+        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s9.next_pos, entry.flag8),
+            false -> s9
+        };
+        let s11: |ext|::ExtensionWriteStatus = match s10.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s10.next_pos, entry.flag9),
+            false -> s10
+        };
+        let s12: |ext|::ExtensionWriteStatus = match s11.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s11.next_pos, entry.flag10),
+            false -> s11
+        };
+        let s13: |ext|::ExtensionWriteStatus = match s12.code == |ext|::EXT_OK {
+            true -> |ext|::write_bool_checked(out, s12.next_pos, entry.flag11),
+            false -> s12
+        };
+        match s13.code == |ext|::EXT_OK {
+            true -> |ext|::write_byte_checked(out, s13.next_pos, entry.exposure),
+            false -> s13
+        }
+    }
+
+    machine write_region_entry(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: FieldAccessSpec
+    ) -> |ext|::ExtensionWriteStatus {
+        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, FIELD_ACCESS_REGION);
+        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+            true -> |ext|::write_u64_checked(out, s0.next_pos, entry.byte_length),
+            false -> s0
+        };
+        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+            true -> |ext|::write_u64_checked(out, s1.next_pos, entry.byte_alignment),
+            false -> s1
+        };
+        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+            true -> |ext|::write_u16_le(out, s2.next_pos, entry.transfer_width_bits),
+            false -> s2
+        };
+        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+            true -> |ext|::write_byte_checked(out, s3.next_pos, entry.observation),
+            false -> s3
+        };
+        match s4.code == |ext|::EXT_OK {
+            true -> write_ordinary_and_exposure(out, s4.next_pos, entry),
+            false -> s4
+        }
+    }
+}
+
+machine write_validated_placement(
+    out: @mutable [u8],
+    offset: u64,
+    spec: ValidatedPlacementSpec,
+    layout_entries: @[LayoutEntrySpec],
+    layout_offsets: @[u64],
+    field_accesses: @[FieldAccessSpec],
+    reach_services: @[u64],
+    text_bytes: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    let s0: |ext|::ExtensionWriteStatus = |ext|::write_u64_checked(out, offset, spec.schema_report_fingerprint);
+    let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+        true -> write_optional_u64(out, s0.next_pos, spec.has_size, spec.size),
+        false -> s0
+    };
+    let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+        true -> |ext|::write_u64_checked(out, s1.next_pos, spec.align),
+        false -> s1
+    };
+    let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+        false -> s2,
+        true ->
+            match spec.has_offsets {
+                false -> |ext|::write_byte_checked(out, s2.next_pos, 0u8),
+                true -> {
+                    let tag: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, s2.next_pos, 1u8);
+                    match tag.code == |ext|::EXT_OK {
+                        true -> write_u64_slice(out, tag.next_pos, layout_offsets, spec.offset_start, spec.offset_len),
+                        false -> tag
+                    }
+                }
+            }
+    };
+    let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+        true -> write_layout_entries(out, s3.next_pos, layout_entries, spec.entry_start, spec.entry_len, text_bytes),
+        false -> s3
+    };
+    let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+        true -> write_field_access_list(out, s4.next_pos, field_accesses, spec.access_start, spec.access_len),
+        false -> s4
+    };
+    match s5.code == |ext|::EXT_OK {
+        true -> write_u64_slice(out, s5.next_pos, reach_services, spec.reach_start, spec.reach_len),
+        false -> s5
+    }
+
+    machine write_layout_entries(
+        out: @mutable [u8],
+        cursor: u64,
+        entries: @[LayoutEntrySpec],
+        start: u64,
+        count: u64,
+        text_bytes: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= entries.length {
+            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+            true ->
+                match count <= entries.length - start {
+                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_entry_loop(out, hdr.next_pos, entries, start, count, text_bytes, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_entry_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        entries: @[LayoutEntrySpec],
+        start: u64,
+        count: u64,
+        text_bytes: @[u8],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= entries.length
+        requires count <= entries.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let entry: LayoutEntrySpec = entries[start + index];
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_length_prefixed_bytes(out, cursor, text_bytes, entry.field);
+                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                    true -> write_optional_u64(out, s0.next_pos, entry.has_member_identity, entry.member_identity),
+                    false -> s0
+                };
+                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                    true -> write_slot(out, s1.next_pos, entry),
+                    false -> s1
+                };
+                match s2.code == |ext|::EXT_OK {
+                    true -> write_entry_loop(out, s2.next_pos, entries, start, count, text_bytes, index + 1u64),
+                    false -> s2
+                }
+            }
+        }
+    }
+
+    machine write_slot(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: LayoutEntrySpec
+    ) -> |ext|::ExtensionWriteStatus {
+        match {
+            entry.slot_tag == LAYOUT_SLOT_AT -> {
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, LAYOUT_SLOT_AT);
+                match s0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s0.next_pos, entry.offset),
+                    false -> s0
+                }
+            },
+            entry.slot_tag == LAYOUT_SLOT_BITS -> {
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, LAYOUT_SLOT_BITS);
+                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s0.next_pos, entry.container),
+                    false -> s0
+                };
+                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s1.next_pos, entry.container_width),
+                    false -> s1
+                };
+                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s2.next_pos, entry.destination_lsb),
+                    false -> s2
+                };
+                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s3.next_pos, entry.source_lsb),
+                    false -> s3
+                };
+                match s4.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s4.next_pos, entry.width),
+                    false -> s4
+                }
+            },
+            _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+        }
+    }
+
+    machine write_field_access_list(
+        out: @mutable [u8],
+        cursor: u64,
+        entries: @[FieldAccessSpec],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= entries.length {
+            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+            true ->
+                match count <= entries.length - start {
+                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_access_loop(out, hdr.next_pos, entries, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_access_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        entries: @[FieldAccessSpec],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= entries.length
+        requires count <= entries.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let res: |ext|::ExtensionWriteStatus = write_field_access_spec(out, cursor, entries[start + index]);
+                match res.code == |ext|::EXT_OK {
+                    true -> write_access_loop(out, res.next_pos, entries, start, count, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+}
+
+// Encodes `access_view_plans` (`declaration-encoding/src/access/views.rs`).
+public machine encode_access_view_plans_section(
+    out: @mutable [u8],
+    offset: u64,
+    plans: @[AccessViewPlanEntry],
+    field_plans: @[AccessFieldPlanEntry],
+    accessors: @[AccessorEntry],
+    layout_entries: @[LayoutEntrySpec],
+    layout_offsets: @[u64],
+    field_accesses: @[FieldAccessSpec],
+    reach_services: @[u64],
+    text_bytes: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    match plans.length > 4294967295u64 {
+        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, plans.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true ->
+                    write_rows(
+                        out,
+                        hdr.next_pos,
+                        plans,
+                        field_plans,
+                        accessors,
+                        layout_entries,
+                        layout_offsets,
+                        field_accesses,
+                        reach_services,
+                        text_bytes,
+                        0u64
+                    ),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_accessors(
+        out: @mutable [u8],
+        cursor: u64,
+        accessors: @[AccessorEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= accessors.length {
+            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+            true ->
+                match count <= accessors.length - start {
+                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_acc_loop(out, hdr.next_pos, accessors, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_acc_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        accessors: @[AccessorEntry],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= accessors.length
+        requires count <= accessors.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let acc: AccessorEntry = accessors[start + index];
+                match acc.kind > ACCESSOR_KIND_SWAP {
+                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                    false -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, acc.boundary_id);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_byte_checked(out, s0.next_pos, acc.kind),
+                            false -> s0
+                        };
+                        match s1.code == |ext|::EXT_OK {
+                            true -> write_acc_loop(out, s1.next_pos, accessors, start, count, index + 1u64),
+                            false -> s1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_fields(
+        out: @mutable [u8],
+        cursor: u64,
+        fields: @[AccessFieldPlanEntry],
+        start: u64,
+        count: u64,
+        accessors: @[AccessorEntry]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= fields.length {
+            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+            true ->
+                match count <= fields.length - start {
+                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_field_loop(out, hdr.next_pos, fields, start, count, accessors, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_field_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        fields: @[AccessFieldPlanEntry],
+        start: u64,
+        count: u64,
+        accessors: @[AccessorEntry],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= fields.length
+        requires count <= fields.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let fp: AccessFieldPlanEntry = fields[start + index];
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, fp.access_slot);
+                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s0.next_pos, fp.view_field),
+                    false -> s0
+                };
+                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s1.next_pos, fp.schema_field),
+                    false -> s1
+                };
+                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, s2.next_pos, fp.accessor_id),
+                    false -> s2
+                };
+                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                    true -> write_accessors(out, s3.next_pos, accessors, fp.operation_start, fp.operation_len),
+                    false -> s3
+                };
+                match s4.code == |ext|::EXT_OK {
+                    true -> write_field_loop(out, s4.next_pos, fields, start, count, accessors, index + 1u64),
+                    false -> s4
+                }
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        plans: @[AccessViewPlanEntry],
+        field_plans: @[AccessFieldPlanEntry],
+        accessors: @[AccessorEntry],
+        layout_entries: @[LayoutEntrySpec],
+        layout_offsets: @[u64],
+        field_accesses: @[FieldAccessSpec],
+        reach_services: @[u64],
+        text_bytes: @[u8],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= plans.length
+        terminates by plans.length - index {
+        transition index >= plans.length {
+            true -> ok_status(cursor),
+            false -> {
+                let row: AccessViewPlanEntry = plans[index];
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.carrier_id);
+                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, s0.next_pos, row.schema_id),
+                    false -> s0
+                };
+                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s1.next_pos, row.view_identity),
+                    false -> s1
+                };
+                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s2.next_pos, row.policy_identity),
+                    false -> s2
+                };
+                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s3.next_pos, row.policy_plan_machine_identity),
+                    false -> s3
+                };
+                let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s4.next_pos, row.schema_identity),
+                    false -> s4
+                };
+                let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
+                    true ->
+                        write_validated_placement(out, s5.next_pos, row.placement, layout_entries, layout_offsets, field_accesses, reach_services, text_bytes),
+                    false -> s5
+                };
+                let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
+                    true -> write_fields(out, s6.next_pos, field_plans, row.field_start, row.field_len, accessors),
+                    false -> s6
+                };
+                match s7.code == |ext|::EXT_OK {
+                    true ->
+                        write_rows(
+                            out,
+                            s7.next_pos,
+                            plans,
+                            field_plans,
+                            accessors,
+                            layout_entries,
+                            layout_offsets,
+                            field_accesses,
+                            reach_services,
+                            text_bytes,
+                            index + 1u64
+                        ),
+                    false -> s7
+                }
+            }
+        }
+    }
+}
+
+// Encodes `access_lifecycle_plans` (`declaration-encoding/src/access/lifecycles.rs`).
+public machine encode_access_lifecycle_plans_section(
+    out: @mutable [u8],
+    offset: u64,
+    plans: @[AccessLifecyclePlanEntry],
+    profile_reqs: @[AccessProfileRequirementEntry],
+    image_fields: @[u64],
+    layout_entries: @[LayoutEntrySpec],
+    layout_offsets: @[u64],
+    field_accesses: @[FieldAccessSpec],
+    reach_services: @[u64],
+    text_bytes: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    match plans.length > 4294967295u64 {
+        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, plans.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true ->
+                    write_rows(
+                        out,
+                        hdr.next_pos,
+                        plans,
+                        profile_reqs,
+                        image_fields,
+                        layout_entries,
+                        layout_offsets,
+                        field_accesses,
+                        reach_services,
+                        text_bytes,
+                        0u64
+                    ),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_target(
+        out: @mutable [u8],
+        cursor: u64,
+        row: AccessLifecyclePlanEntry,
+        text_bytes: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match row.has_target {
+            false -> |ext|::write_byte_checked(out, cursor, 0u8),
+            true -> {
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
+                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_length_prefixed_bytes(out, s0.next_pos, text_bytes, row.target_name),
+                    false -> s0
+                };
+                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s1.next_pos, row.pointer_size),
+                    false -> s1
+                };
+                let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s2.next_pos, row.pointer_alignment),
+                    false -> s2
+                };
+                let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s3.next_pos, row.case_tag_size),
+                    false -> s3
+                };
+                let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u64_checked(out, s4.next_pos, row.case_tag_alignment),
+                    false -> s4
+                };
+                match s5.code == |ext|::EXT_OK {
+                    true -> |ext|::write_bool_checked(out, s5.next_pos, row.little_endian),
+                    false -> s5
+                }
+            }
+        }
+    }
+
+    machine write_profile_reqs(
+        out: @mutable [u8],
+        cursor: u64,
+        reqs: @[AccessProfileRequirementEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= reqs.length {
+            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+            true ->
+                match count <= reqs.length - start {
+                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_req_loop(out, hdr.next_pos, reqs, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_req_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        reqs: @[AccessProfileRequirementEntry],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= reqs.length
+        requires count <= reqs.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let req: AccessProfileRequirementEntry = reqs[start + index];
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, req.boundary_id);
+                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s0.next_pos, req.owner_identity),
+                    false -> s0
+                };
+                let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, s1.next_pos, req.callable_identity),
+                    false -> s1
+                };
+                match s2.code == |ext|::EXT_OK {
+                    true -> write_req_loop(out, s2.next_pos, reqs, start, count, index + 1u64),
+                    false -> s2
+                }
+            }
+        }
+    }
+
+    machine write_execution(
+        out: @mutable [u8],
+        cursor: u64,
+        row: AccessLifecyclePlanEntry,
+        profile_reqs: @[AccessProfileRequirementEntry]
+    ) -> |ext|::ExtensionWriteStatus {
+        match {
+            row.execution == LIFECYCLE_EXEC_SELECTED_PROVIDER -> |ext|::write_byte_checked(out, cursor, LIFECYCLE_EXEC_SELECTED_PROVIDER),
+            row.execution == LIFECYCLE_EXEC_COMPILER_PRIMITIVE -> {
+                let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, LIFECYCLE_EXEC_COMPILER_PRIMITIVE);
+                let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_optional_id_checked(out, s0.next_pos, row.has_profile_type, row.profile_type_id),
+                    false -> s0
+                };
+                match s1.code == |ext|::EXT_OK {
+                    true -> write_profile_reqs(out, s1.next_pos, profile_reqs, row.profile_req_start, row.profile_req_len),
+                    false -> s1
+                }
+            },
+            _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        plans: @[AccessLifecyclePlanEntry],
+        profile_reqs: @[AccessProfileRequirementEntry],
+        image_fields: @[u64],
+        layout_entries: @[LayoutEntrySpec],
+        layout_offsets: @[u64],
+        field_accesses: @[FieldAccessSpec],
+        reach_services: @[u64],
+        text_bytes: @[u8],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= plans.length
+        terminates by plans.length - index {
+        transition index >= plans.length {
+            true -> ok_status(cursor),
+            false -> {
+                let row: AccessLifecyclePlanEntry = plans[index];
+                match row.operation != LIFECYCLE_OP_VIEW || row.owner != LIFECYCLE_OWNER_EXTENT {
+                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                    false -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.boundary_id);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> write_target(out, s0.next_pos, row, text_bytes),
+                            false -> s0
+                        };
+                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                            true -> |ext|::write_byte_checked(out, s1.next_pos, LIFECYCLE_OP_VIEW),
+                            false -> s1
+                        };
+                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                            true -> write_execution(out, s2.next_pos, row, profile_reqs),
+                            false -> s2
+                        };
+                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s3.next_pos, row.schema_id),
+                            false -> s3
+                        };
+                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+                            true -> |ext|::write_nonzero_ids(out, s4.next_pos, image_fields, row.image_field_start, row.image_field_len),
+                            false -> s4
+                        };
+                        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s5.next_pos, row.carrier_id),
+                            false -> s5
+                        };
+                        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
+                            true -> |ext|::write_byte_checked(out, s6.next_pos, LIFECYCLE_OWNER_EXTENT),
+                            false -> s6
+                        };
+                        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s7.next_pos, row.base_id),
+                            false -> s7
+                        };
+                        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s8.next_pos, row.length_id),
+                            false -> s8
+                        };
+                        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, s9.next_pos, row.granted_id),
+                            false -> s9
+                        };
+                        let s11: |ext|::ExtensionWriteStatus = match s10.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s10.next_pos, row.policy_identity),
+                            false -> s10
+                        };
+                        let s12: |ext|::ExtensionWriteStatus = match s11.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s11.next_pos, row.policy_plan_machine_identity),
+                            false -> s11
+                        };
+                        let s13: |ext|::ExtensionWriteStatus = match s12.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s12.next_pos, row.schema_identity),
+                            false -> s12
+                        };
+                        let s14: |ext|::ExtensionWriteStatus = match s13.code == |ext|::EXT_OK {
+                            true ->
+                                write_validated_placement(
+                                    out,
+                                    s13.next_pos,
+                                    row.placement,
+                                    layout_entries,
+                                    layout_offsets,
+                                    field_accesses,
+                                    reach_services,
+                                    text_bytes
+                                ),
+                            false -> s13
+                        };
+                        match s14.code == |ext|::EXT_OK {
+                            true ->
+                                write_rows(
+                                    out,
+                                    s14.next_pos,
+                                    plans,
+                                    profile_reqs,
+                                    image_fields,
+                                    layout_entries,
+                                    layout_offsets,
+                                    field_accesses,
+                                    reach_services,
+                                    text_bytes,
+                                    index + 1u64
+                                ),
+                            false -> s14
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_borrow_boundary(
+    out: @mutable [u8],
+    offset: u64,
+    boundary: BorrowBoundarySpec
+) -> |ext|::ExtensionWriteStatus {
+    match {
+        boundary.kind == BORROW_BOUNDARY_STATEMENT -> {
+            let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, BORROW_BOUNDARY_STATEMENT);
+            match s0.code == |ext|::EXT_OK {
+                true -> |ext|::write_u64_checked(out, s0.next_pos, boundary.statement_index),
+                false -> s0
+            }
+        },
+        boundary.kind == BORROW_BOUNDARY_CALL -> {
+            let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, BORROW_BOUNDARY_CALL);
+            let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                true -> |ext|::write_u64_checked(out, s0.next_pos, boundary.statement_index),
+                false -> s0
+            };
+            let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                true -> |ext|::write_u64_checked(out, s1.next_pos, boundary.call_ordinal),
+                false -> s1
+            };
+            match s2.code == |ext|::EXT_OK {
+                true -> |ext|::write_u32_checked(out, s2.next_pos, boundary.target_identity),
+                false -> s2
+            }
+        },
+        _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, offset)
+    }
+}
+
+machine write_borrow_owner_path(
+    out: @mutable [u8],
+    offset: u64,
+    segments: @[BorrowOwnerSegmentSpec],
+    start: u64,
+    count: u64
+) -> |ext|::ExtensionWriteStatus {
+    match start <= segments.length {
+        false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+        true ->
+            match count <= segments.length - start {
+                false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+                true ->
+                    match count <= 4294967295u64 {
+                        false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+                        true -> {
+                            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, count as u32);
+                            match hdr.code == |ext|::EXT_OK {
+                                true -> write_segs(out, hdr.next_pos, segments, start, count, 0u64),
+                                false -> hdr
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine write_segs(
+        out: @mutable [u8],
+        cursor: u64,
+        segments: @[BorrowOwnerSegmentSpec],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= segments.length
+        requires count <= segments.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let seg: BorrowOwnerSegmentSpec = segments[start + index];
+                let res: |ext|::ExtensionWriteStatus = match {
+                    seg.kind == BORROW_OWNER_FIELD || seg.kind == BORROW_OWNER_CASE -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, seg.kind);
+                        match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s0.next_pos, seg.identity),
+                            false -> s0
+                        }
+                    },
+                    seg.kind == BORROW_OWNER_FIXED_INDEX -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, BORROW_OWNER_FIXED_INDEX);
+                        match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u64_checked(out, s0.next_pos, seg.index),
+                            false -> s0
+                        }
+                    },
+                    seg.kind == BORROW_OWNER_DYNAMIC_INDEX -> |ext|::write_byte_checked(out, cursor, BORROW_OWNER_DYNAMIC_INDEX),
+                    _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+                };
+                match res.code == |ext|::EXT_OK {
+                    true -> write_segs(out, res.next_pos, segments, start, count, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+}
+
+machine write_borrow_place_path(
+    out: @mutable [u8],
+    offset: u64,
+    segments: @[BorrowPlaceSegmentSpec],
+    start: u64,
+    count: u64
+) -> |ext|::ExtensionWriteStatus {
+    match start <= segments.length {
+        false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+        true ->
+            match count <= segments.length - start {
+                false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, offset),
+                true ->
+                    match count <= 4294967295u64 {
+                        false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+                        true -> {
+                            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, count as u32);
+                            match hdr.code == |ext|::EXT_OK {
+                                true -> write_segs(out, hdr.next_pos, segments, start, count, 0u64),
+                                false -> hdr
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine write_segs(
+        out: @mutable [u8],
+        cursor: u64,
+        segments: @[BorrowPlaceSegmentSpec],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= segments.length
+        requires count <= segments.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let seg: BorrowPlaceSegmentSpec = segments[start + index];
+                let res: |ext|::ExtensionWriteStatus = match {
+                    seg.kind == BORROW_PLACE_FIELD || seg.kind == BORROW_PLACE_CASE || seg.kind == BORROW_PLACE_CAPTURED_SELECTOR -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, seg.kind);
+                        match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s0.next_pos, seg.identity),
+                            false -> s0
+                        }
+                    },
+                    seg.kind == BORROW_PLACE_FIXED_INDEX -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, BORROW_PLACE_FIXED_INDEX);
+                        match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u64_checked(out, s0.next_pos, seg.index),
+                            false -> s0
+                        }
+                    },
+                    seg.kind == BORROW_PLACE_FIXED_RANGE -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, BORROW_PLACE_FIXED_RANGE);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u64_checked(out, s0.next_pos, seg.range_start),
+                            false -> s0
+                        };
+                        match s1.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u64_checked(out, s1.next_pos, seg.range_end),
+                            false -> s1
+                        }
+                    },
+                    _ -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor)
+                };
+                match res.code == |ext|::EXT_OK {
+                    true -> write_segs(out, res.next_pos, segments, start, count, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+}
+
+machine write_borrow_place(
+    out: @mutable [u8],
+    offset: u64,
+    place: BorrowPlaceSpec,
+    place_segs: @[BorrowPlaceSegmentSpec]
+) -> |ext|::ExtensionWriteStatus {
+    let s0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, place.root_identity);
+    match s0.code == |ext|::EXT_OK {
+        true -> write_borrow_place_path(out, s0.next_pos, place_segs, place.path_start, place.path_len),
+        false -> s0
+    }
+}
+
+// Encodes `reborrow_restored_call_uses` (`borrow_wire.rs`).
+public machine encode_reborrow_restored_call_uses_section(
+    out: @mutable [u8],
+    offset: u64,
+    uses: @[ReborrowRestoredCallUseEntry],
+    owner_segs: @[BorrowOwnerSegmentSpec],
+    place_segs: @[BorrowPlaceSegmentSpec],
+    cohorts: @[BorrowCohortMemberEntry]
+) -> |ext|::ExtensionWriteStatus {
+    match uses.length > 4294967295u64 {
+        true -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, offset),
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, uses.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true -> write_rows(out, hdr.next_pos, uses, owner_segs, place_segs, cohorts, 0u64),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_cohorts(
+        out: @mutable [u8],
+        cursor: u64,
+        cohorts: @[BorrowCohortMemberEntry],
+        start: u64,
+        count: u64,
+        owner_segs: @[BorrowOwnerSegmentSpec],
+        place_segs: @[BorrowPlaceSegmentSpec]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= cohorts.length {
+            false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+            true ->
+                match count <= cohorts.length - start {
+                    false -> err_status(|ext|::EXT_ERR_INVALID_SPAN, cursor),
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> err_status(|ext|::EXT_ERR_COUNT_OVERFLOW, cursor),
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_cohort_loop(out, hdr.next_pos, cohorts, start, count, owner_segs, place_segs, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_cohort_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        cohorts: @[BorrowCohortMemberEntry],
+        start: u64,
+        count: u64,
+        owner_segs: @[BorrowOwnerSegmentSpec],
+        place_segs: @[BorrowPlaceSegmentSpec],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= cohorts.length
+        requires count <= cohorts.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ok_status(cursor),
+            false -> {
+                let m: BorrowCohortMemberEntry = cohorts[start + index];
+                match m.child_access < ACCESS_OWNED || m.child_access > ACCESS_WRITE_ONLY_BORROW {
+                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                    false -> {
+                        let s0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, m.child_owner_identity);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> write_borrow_owner_path(out, s0.next_pos, owner_segs, m.child_owner_path_start, m.child_owner_path_len),
+                            false -> s0
+                        };
+                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                            true -> write_borrow_place(out, s1.next_pos, m.child_place, place_segs),
+                            false -> s1
+                        };
+                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                            true -> |ext|::write_byte_checked(out, s2.next_pos, m.child_access),
+                            false -> s2
+                        };
+                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                            true -> write_borrow_boundary(out, s3.next_pos, m.child_activation),
+                            false -> s3
+                        };
+                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+                            true -> write_borrow_boundary(out, s4.next_pos, m.child_weakening),
+                            false -> s4
+                        };
+                        match s5.code == |ext|::EXT_OK {
+                            true -> write_cohort_loop(out, s5.next_pos, cohorts, start, count, owner_segs, place_segs, index + 1u64),
+                            false -> s5
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_one_head(
+        out: @mutable [u8],
+        cursor: u64,
+        row: ReborrowRestoredCallUseEntry,
+        owner_segs: @[BorrowOwnerSegmentSpec],
+        place_segs: @[BorrowPlaceSegmentSpec]
+    ) -> |ext|::ExtensionWriteStatus {
+        let s0: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, row.machine_id);
+        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+            true -> |ext|::write_id_checked(out, s0.next_pos, row.operation_id),
+            false -> s0
+        };
+        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+            true -> |ext|::write_byte_checked(out, s1.next_pos, row.restoration_class),
+            false -> s1
+        };
+        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+            true -> write_borrow_boundary(out, s2.next_pos, row.call_boundary),
+            false -> s2
+        };
+        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+            true -> |ext|::write_id_checked(out, s3.next_pos, row.call_target_machine),
+            false -> s3
+        };
+        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+            true -> |ext|::write_u32_checked(out, s4.next_pos, row.source_machine_identity),
+            false -> s4
+        };
+        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
+            true -> |ext|::write_u32_checked(out, s5.next_pos, row.source_state_identity),
+            false -> s5
+        };
+        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
+            true -> |ext|::write_u32_checked(out, s6.next_pos, row.direct_root_owner_identity),
+            false -> s6
+        };
+        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
+            true -> write_borrow_owner_path(out, s7.next_pos, owner_segs, row.direct_root_owner_path_start, row.direct_root_owner_path_len),
+            false -> s7
+        };
+        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
+            true -> write_borrow_place(out, s8.next_pos, row.direct_root_place, place_segs),
+            false -> s8
+        };
+        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
+            true -> write_borrow_boundary(out, s9.next_pos, row.direct_root_activation),
+            false -> s9
+        };
+        match s10.code == |ext|::EXT_OK {
+            true -> write_borrow_boundary(out, s10.next_pos, row.direct_root_weakening),
+            false -> s10
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        uses: @[ReborrowRestoredCallUseEntry],
+        owner_segs: @[BorrowOwnerSegmentSpec],
+        place_segs: @[BorrowPlaceSegmentSpec],
+        cohorts: @[BorrowCohortMemberEntry],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= uses.length
+        terminates by uses.length - index {
+        transition index >= uses.length {
+            true -> ok_status(cursor),
+            false -> {
+                let row: ReborrowRestoredCallUseEntry = uses[index];
+                let class_ok: bool8 = row.restoration_class == RESTORATION_EXCLUSIVE_REACTIVATION || row.restoration_class == RESTORATION_SHARED_FREEZE;
+                let access_ok: bool8 = row.child_access >= ACCESS_OWNED && row.child_access <= ACCESS_WRITE_ONLY_BORROW;
+                match !class_ok || !access_ok {
+                    true -> err_status(|ext|::EXT_ERR_INVALID_TAG, cursor),
+                    false -> {
+                        let s0: |ext|::ExtensionWriteStatus = write_one_head(out, cursor, row, owner_segs, place_segs);
+                        let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s0.next_pos, row.direct_root_lifetime_identity),
+                            false -> s0
+                        };
+                        let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, s1.next_pos, row.child_owner_identity),
+                            false -> s1
+                        };
+                        let s3: |ext|::ExtensionWriteStatus = match s2.code == |ext|::EXT_OK {
+                            true -> write_borrow_owner_path(out, s2.next_pos, owner_segs, row.child_owner_path_start, row.child_owner_path_len),
+                            false -> s2
+                        };
+                        let s4: |ext|::ExtensionWriteStatus = match s3.code == |ext|::EXT_OK {
+                            true -> write_borrow_place(out, s3.next_pos, row.child_place, place_segs),
+                            false -> s3
+                        };
+                        let s5: |ext|::ExtensionWriteStatus = match s4.code == |ext|::EXT_OK {
+                            true -> write_borrow_place_path(out, s4.next_pos, place_segs, row.projection_remainder_start, row.projection_remainder_len),
+                            false -> s4
+                        };
+                        let s6: |ext|::ExtensionWriteStatus = match s5.code == |ext|::EXT_OK {
+                            true -> |ext|::write_byte_checked(out, s5.next_pos, row.child_access),
+                            false -> s5
+                        };
+                        let s7: |ext|::ExtensionWriteStatus = match s6.code == |ext|::EXT_OK {
+                            true -> write_borrow_boundary(out, s6.next_pos, row.child_activation),
+                            false -> s6
+                        };
+                        let s8: |ext|::ExtensionWriteStatus = match s7.code == |ext|::EXT_OK {
+                            true -> write_borrow_boundary(out, s7.next_pos, row.formation_boundary),
+                            false -> s7
+                        };
+                        let s9: |ext|::ExtensionWriteStatus = match s8.code == |ext|::EXT_OK {
+                            true -> write_borrow_boundary(out, s8.next_pos, row.child_weakening),
+                            false -> s8
+                        };
+                        let s10: |ext|::ExtensionWriteStatus = match s9.code == |ext|::EXT_OK {
+                            true -> write_cohorts(out, s9.next_pos, cohorts, row.cohort_start, row.cohort_len, owner_segs, place_segs),
+                            false -> s9
+                        };
+                        match s10.code == |ext|::EXT_OK {
+                            true -> write_rows(out, s10.next_pos, uses, owner_segs, place_segs, cohorts, index + 1u64),
+                            false -> s10
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Writes the 4 access sections in exact `module_wire.rs:225-228` order:
+// `access_view_plans`, `access_lifecycle_plans`, `access_view_inputs`,
+// and `reborrow_restored_call_uses`.
+public machine write_access_sections_full(
+    out: @mutable [u8],
+    offset: u64,
+    view_plans: @[AccessViewPlanEntry],
+    field_plans: @[AccessFieldPlanEntry],
+    accessors: @[AccessorEntry],
+    lifecycle_plans: @[AccessLifecyclePlanEntry],
+    profile_reqs: @[AccessProfileRequirementEntry],
+    image_fields: @[u64],
+    layout_entries: @[LayoutEntrySpec],
+    layout_offsets: @[u64],
+    field_accesses: @[FieldAccessSpec],
+    reach_services: @[u64],
+    text_bytes: @[u8],
+    view_inputs: @[|decl_tags|::AccessViewInputRecord],
+    reborrow_uses: @[ReborrowRestoredCallUseEntry],
+    owner_segs: @[BorrowOwnerSegmentSpec],
+    place_segs: @[BorrowPlaceSegmentSpec],
+    cohorts: @[BorrowCohortMemberEntry]
+) -> |ext|::ExtensionWriteStatus {
+    let s0: |ext|::ExtensionWriteStatus = encode_access_view_plans_section(
+        out,
+        offset,
+        view_plans,
+        field_plans,
+        accessors,
+        layout_entries,
+        layout_offsets,
+        field_accesses,
+        reach_services,
+        text_bytes
+    );
+    let s1: |ext|::ExtensionWriteStatus = match s0.code == |ext|::EXT_OK {
+        true ->
+            encode_access_lifecycle_plans_section(
+                out,
+                s0.next_pos,
+                lifecycle_plans,
+                profile_reqs,
+                image_fields,
+                layout_entries,
+                layout_offsets,
+                field_accesses,
+                reach_services,
+                text_bytes
+            ),
+        false -> s0
+    };
+    let s2: |ext|::ExtensionWriteStatus = match s1.code == |ext|::EXT_OK {
+        true -> encode_access_view_inputs_section(out, s1.next_pos, view_inputs),
+        false -> s1
+    };
+    match s2.code == |ext|::EXT_OK {
+        true -> encode_reborrow_restored_call_uses_section(out, s2.next_pos, reborrow_uses, owner_segs, place_segs, cohorts),
+        false -> s2
+    }
+}
