@@ -176,23 +176,51 @@ public machine assemble_register_environments(
     force_overlay: @[bool8],
     rows: @mutable [RegisterEnvironmentRow]
 )
-    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 && targets.length == rows.length && targets.length == force_overlay.length {
+    requires digest_scratch.length == 16384u64
+        && flags_scratch.length == 128u64
+        && covered_scratch.length == 128u64
+        && units.length == 128u64
+        && views.length == 176u64
+        && name_pool.length == 4096u64
+        && unit_pool.length == 1536u64
+        && view_pool.length == 256u64
+        && pres_names.length == 256u64
+        && targets.length == rows.length
+        && targets.length == force_overlay.length {
     mutable x86_model: ValidatedModel;
     mutable arm_model: ValidatedModel;
-    assemble(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, targets, force_overlay, rows, @mutable x86_model, @mutable arm_model, 0)
+    assemble(
+        encoder,
+        scratch,
+        digest_scratch,
+        flags_scratch,
+        covered_scratch,
+        units,
+        views,
+        name_pool,
+        unit_pool,
+        view_pool,
+        pres_names,
+        targets,
+        force_overlay,
+        rows,
+        @mutable x86_model,
+        @mutable arm_model,
+        0
+    )
 
     machine assemble(
         encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         scratch: @mutable RegisterScratch,
-    digest_scratch: @mutable [u8],
-    flags_scratch: @mutable [bool8],
-    covered_scratch: @mutable [bool8],
-    units: @mutable [|register_vocabulary|::RegisterUnit],
-    views: @mutable [|register_vocabulary|::RegisterView],
-    name_pool: @mutable [u8],
-    unit_pool: @mutable [u16],
-    view_pool: @mutable [u16],
-    pres_names: @mutable [u8],
+        digest_scratch: @mutable [u8],
+        flags_scratch: @mutable [bool8],
+        covered_scratch: @mutable [bool8],
+        units: @mutable [|register_vocabulary|::RegisterUnit],
+        views: @mutable [|register_vocabulary|::RegisterView],
+        name_pool: @mutable [u8],
+        unit_pool: @mutable [u16],
+        view_pool: @mutable [u16],
+        pres_names: @mutable [u8],
         targets: @[|target_profile|::NativeTarget],
         force_overlay: @[bool8],
         rows: @mutable [RegisterEnvironmentRow],
@@ -200,21 +228,81 @@ public machine assemble_register_environments(
         arm_model: @mutable ValidatedModel,
         index: u64
     )
-        requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 && targets.length == rows.length && targets.length == force_overlay.length && index <= targets.length
+        requires digest_scratch.length == 16384u64
+            && flags_scratch.length == 128u64
+            && covered_scratch.length == 128u64
+            && units.length == 128u64
+            && views.length == 176u64
+            && name_pool.length == 4096u64
+            && unit_pool.length == 1536u64
+            && view_pool.length == 256u64
+            && pres_names.length == 256u64
+            && targets.length == rows.length
+            && targets.length == force_overlay.length
+            && index <= targets.length
         terminates by targets.length - index {
         transition index < targets.length {
             true -> {
                 let target: |target_profile|::NativeTarget = targets[index];
                 let plan: RegisterEnvironmentPlan = match target.architecture {
-                    |target_profile|::ARCH_X86_64 -> assemble_x86_64_environment(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, x86_model, target),
-                    |target_profile|::ARCH_AARCH64 -> assemble_aarch64_environment(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, arm_model, target, force_overlay[index]),
+                    |target_profile|::ARCH_X86_64 ->
+                        assemble_x86_64_environment(
+                            encoder,
+                            scratch,
+                            digest_scratch,
+                            flags_scratch,
+                            covered_scratch,
+                            units,
+                            views,
+                            name_pool,
+                            unit_pool,
+                            view_pool,
+                            pres_names,
+                            x86_model,
+                            target
+                        ),
+                    |target_profile|::ARCH_AARCH64 ->
+                        assemble_aarch64_environment(
+                            encoder,
+                            scratch,
+                            digest_scratch,
+                            flags_scratch,
+                            covered_scratch,
+                            units,
+                            views,
+                            name_pool,
+                            unit_pool,
+                            view_pool,
+                            pres_names,
+                            arm_model,
+                            target,
+                            force_overlay[index]
+                        ),
                     _ -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, target.architecture)
                 };
                 rows[index].target = target;
                 rows[index].force_overlay = force_overlay[index];
                 rows[index].plan = plan;
                 rows[index].reserved_units = scratch.reserved_units;
-                assemble(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, targets, force_overlay, rows, x86_model, arm_model, index + 1)
+                assemble(
+                    encoder,
+                    scratch,
+                    digest_scratch,
+                    flags_scratch,
+                    covered_scratch,
+                    units,
+                    views,
+                    name_pool,
+                    unit_pool,
+                    view_pool,
+                    pres_names,
+                    targets,
+                    force_overlay,
+                    rows,
+                    x86_model,
+                    arm_model,
+                    index + 1
+                )
             },
             false -> {}
         }
@@ -269,11 +357,34 @@ public machine assemble_and_verify_register_environment(
     check_allocatable_unit: bool8,
     requested_unit_id: u16
 ) -> RegisterEnvironmentPlan
-    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 {
+    requires digest_scratch.length == 16384u64
+        && flags_scratch.length == 128u64
+        && covered_scratch.length == 128u64
+        && units.length == 128u64
+        && views.length == 176u64
+        && name_pool.length == 4096u64
+        && unit_pool.length == 1536u64
+        && view_pool.length == 256u64
+        && pres_names.length == 256u64 {
     let targets: [|target_profile|::NativeTarget; 1] = [native_target];
     let overlays: [bool8; 1] = [force_darwin_platform_overlay];
     mutable rows: [RegisterEnvironmentRow; 1];
-    assemble_register_environments(encoder, scratch, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, @targets[..], @overlays[..], @mutable rows[..]);
+    assemble_register_environments(
+        encoder,
+        scratch,
+        digest_scratch,
+        flags_scratch,
+        covered_scratch,
+        units,
+        views,
+        name_pool,
+        unit_pool,
+        view_pool,
+        pres_names,
+        @targets[..],
+        @overlays[..],
+        @mutable rows[..]
+    );
     check_register_request(@rows[0], check_allocatable_unit, requested_unit_id)
 }
 
@@ -292,7 +403,15 @@ machine assemble_x86_64_environment(
     model: @mutable ValidatedModel,
     native_target: |target_profile|::NativeTarget
 ) -> RegisterEnvironmentPlan
-    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 {
+    requires digest_scratch.length == 16384u64
+        && flags_scratch.length == 128u64
+        && covered_scratch.length == 128u64
+        && units.length == 128u64
+        && views.length == 176u64
+        && name_pool.length == 4096u64
+        && unit_pool.length == 1536u64
+        && view_pool.length == 256u64
+        && pres_names.length == 256u64 {
     let layout: |x86_physical_model|::X86PhysicalModelLayout = |x86_physical_model|::build_x86_64_physical_register_model(
         @mutable units[0u64..116u64],
         @mutable views[0u64..121u64],
@@ -457,7 +576,15 @@ machine assemble_aarch64_environment(
     native_target: |target_profile|::NativeTarget,
     force_darwin_platform_overlay: bool8
 ) -> RegisterEnvironmentPlan
-    requires digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 {
+    requires digest_scratch.length == 16384u64
+        && flags_scratch.length == 128u64
+        && covered_scratch.length == 128u64
+        && units.length == 128u64
+        && views.length == 176u64
+        && name_pool.length == 4096u64
+        && unit_pool.length == 1536u64
+        && view_pool.length == 256u64
+        && pres_names.length == 256u64 {
     let layout: |aarch64_physical_model|::A64PhysicalModelLayout = |aarch64_physical_model|::build_aarch64_physical_register_model(
         @mutable units[0u64..101u64],
         @mutable views[0u64..166u64],

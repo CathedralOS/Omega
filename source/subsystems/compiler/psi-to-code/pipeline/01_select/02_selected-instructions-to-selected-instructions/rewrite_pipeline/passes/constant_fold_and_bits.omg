@@ -304,7 +304,8 @@ machine try_fold_constant_or_self_cancel_flag_free(
                                 rhs_known && rhs_val == |ctrack|::ALL_ONES_U64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
                                 lhs_known && lhs_val == |ctrack|::ALL_ONES_U64 -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: right_v },
                                 left_v == right_v -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
-                                is_bitwise_complement_pair(constants, tracks, bv_defined, left_v, right_v) -> ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+                                is_bitwise_complement_pair(constants, tracks, bv_defined, left_v, right_v) ->
+                                    ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
                                 _ -> none_res
                             }
                         },

@@ -94,26 +94,13 @@ machine encode(
     mutable cursor: |leb|::EncodeResult = |module_codec|::encode_wasm_header(out_bytes, 0);
     match cursor.status == |leb|::CODEC_OK {
         true -> {
-            cursor = |module_codec|::encode_type_section(
-                out_bytes,
-                cursor.next_cursor,
-                section_scratch,
-                func_types,
-                function_count,
-                val_type_pool
-            );
+            cursor = |module_codec|::encode_type_section(out_bytes, cursor.next_cursor, section_scratch, func_types, function_count, val_type_pool);
         },
         false -> {}
     };
     match cursor.status == |leb|::CODEC_OK {
         true -> {
-            cursor = |module_codec|::encode_function_section(
-                out_bytes,
-                cursor.next_cursor,
-                section_scratch,
-                functions,
-                function_count
-            );
+            cursor = |module_codec|::encode_function_section(out_bytes, cursor.next_cursor, section_scratch, functions, function_count);
         },
         false -> {}
     };
@@ -134,29 +121,13 @@ machine encode(
     };
     match cursor.status == |leb|::CODEC_OK {
         true -> {
-            cursor = |module_codec|::encode_export_section(
-                out_bytes,
-                cursor.next_cursor,
-                section_scratch,
-                @state.exports[..],
-                export_count,
-                name_pool
-            );
+            cursor = |module_codec|::encode_export_section(out_bytes, cursor.next_cursor, section_scratch, @state.exports[..], export_count, name_pool);
         },
         false -> {}
     };
     transition cursor.status == |leb|::CODEC_OK {
         true ->
-            |module_codec|::encode_code_section(
-                out_bytes,
-                cursor.next_cursor,
-                section_scratch,
-                body_scratch,
-                functions,
-                function_count,
-                locals_pool,
-                ops_pool
-            ),
+            |module_codec|::encode_code_section(out_bytes, cursor.next_cursor, section_scratch, body_scratch, functions, function_count, locals_pool, ops_pool),
         false -> cursor
     }
 }

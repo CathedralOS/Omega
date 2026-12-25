@@ -62,10 +62,57 @@ public machine emit_slice(
         edges.taken.count == 0 && edges.other.count == 0 -> true,
         end == 0 || end > si_blocks.length -> false,
         original.terminator_kind == |ir|::ADMIT_TERM_BRANCH ->
-            transfer(binding_rows, binding_count, edges.taken, targets.true_target_block, original.true_target_block, temp, defined, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits)
-                && transfer(binding_rows, binding_count, edges.other, targets.false_target_block, original.false_target_block, temp, defined, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits),
+            transfer(
+                binding_rows,
+                binding_count,
+                edges.taken,
+                targets.true_target_block,
+                original.true_target_block,
+                temp,
+                defined,
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits
+            ) && transfer(
+                binding_rows,
+                binding_count,
+                edges.other,
+                targets.false_target_block,
+                original.false_target_block,
+                temp,
+                defined,
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits
+            ),
         original.terminator_kind == |ir|::ADMIT_TERM_JUMP && edges.other.count == 0 ->
-            transfer(binding_rows, binding_count, edges.taken, 0, original.true_target_block, temp, defined, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits),
+            transfer(
+                binding_rows,
+                binding_count,
+                edges.taken,
+                0,
+                original.true_target_block,
+                temp,
+                defined,
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits
+            ),
         _ -> false
     }
 }
@@ -105,7 +152,8 @@ machine transfer(
         end > binding_rows.length || edge_start > end || edge_count > end - edge_start || edge_start > binding_rows.length || edge_count > binding_rows.length - edge_start ->
             false,
         slot == 0 || slot > si_blocks.length || (bridge != 0 && slot == si_blocks.length) -> false,
-        !parallel_copy(@binding_rows[edge_start..edge_start + edge_count], temp, defined, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) -> false,
+        !parallel_copy(@binding_rows[edge_start..edge_start + edge_count], temp, defined, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) ->
+            false,
         program.instruction_count < before -> false,
         bridge == 0 -> {
             let start: u64 = si_blocks[slot - 1].instructions_start;
@@ -186,7 +234,22 @@ machine parallel_copy(
                                     let sv_s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable sv_buf);
                                     let ok: bool8 = match lr_s.length == |selected|::MAX_SELECTED_VREGS && sv_s.length == |selected|::MAX_SELECTED_VREGS {
                                         false -> false,
-                                        true -> last_reads(pairs, 0, temp, defined, lr_s) && copies(pairs, 0, temp, lr_s, sv_s, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits)
+                                        true ->
+                                            last_reads(pairs, 0, temp, defined, lr_s) && copies(
+                                                pairs,
+                                                0,
+                                                temp,
+                                                lr_s,
+                                                sv_s,
+                                                program,
+                                                si_functions,
+                                                si_blocks,
+                                                si_instructions,
+                                                si_terminators,
+                                                si_trapping,
+                                                si_arg_vregs,
+                                                si_arg_param_bits
+                                            )
                                     };
                                     |dyn|::release::<u64>(move sv_buf);
                                     |dyn|::release::<u64>(move lr_buf);
@@ -230,23 +293,23 @@ machine parallel_copy(
         last_read: @[u64],
         saved_slots: @mutable [u64],
         out: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16]
+        si_functions: @mutable [|selected|::SelectedFunctionEntry],
+        si_blocks: @mutable [|selected|::SelectedBlockEntry],
+        si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+        si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+        si_trapping: @mutable [|selected|::TrappingInteger],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16]
     ) -> bool8
         requires last_read.length == |selected|::MAX_SELECTED_VREGS && saved_slots.length == |selected|::MAX_SELECTED_VREGS && i <= rows.length
         requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    terminates by rows.length - i {
+        requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+        requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+        requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+        requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
+        requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+        requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
             true -> {
@@ -254,7 +317,22 @@ machine parallel_copy(
                 let dst: u64 = rows[i].parameter as u64;
                 transition {
                     src >= |selected|::MAX_SELECTED_VREGS || dst >= |selected|::MAX_SELECTED_VREGS -> false,
-                    src == dst -> copies(rows, i + 1, next, last_read, saved_slots, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits),
+                    src == dst ->
+                        copies(
+                            rows,
+                            i + 1,
+                            next,
+                            last_read,
+                            saved_slots,
+                            out,
+                            si_functions,
+                            si_blocks,
+                            si_instructions,
+                            si_terminators,
+                            si_trapping,
+                            si_arg_vregs,
+                            si_arg_param_bits
+                        ),
                     _ -> {
                         let saved: u64 = saved_slots[src];
                         let from: u64 = match saved == 0 {
@@ -263,15 +341,56 @@ machine parallel_copy(
                         };
                         transition {
                             last_read[dst] <= i -> {
-                                transition emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, from, dst) {
+                                transition emit_copy(
+                                        out,
+                                        si_functions,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_trapping,
+                                        si_arg_vregs,
+                                        si_arg_param_bits,
+                                        from,
+                                        dst
+                                    ) {
                                     false -> false,
-                                    true -> copies(rows, i + 1, next, last_read, saved_slots, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits)
+                                    true ->
+                                        copies(
+                                            rows,
+                                            i + 1,
+                                            next,
+                                            last_read,
+                                            saved_slots,
+                                            out,
+                                            si_functions,
+                                            si_blocks,
+                                            si_instructions,
+                                            si_terminators,
+                                            si_trapping,
+                                            si_arg_vregs,
+                                            si_arg_param_bits
+                                        )
                                 }
                             },
-                            next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, dst, next) || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, from, dst) -> false,
+                            next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, dst, next) || !emit_copy(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, from, dst) ->
+                                false,
                             _ -> {
                                 saved_slots[dst] = next;
-                                copies(rows, i + 1, next + 1, last_read, saved_slots, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits)
+                                copies(
+                                    rows,
+                                    i + 1,
+                                    next + 1,
+                                    last_read,
+                                    saved_slots,
+                                    out,
+                                    si_functions,
+                                    si_blocks,
+                                    si_instructions,
+                                    si_terminators,
+                                    si_trapping,
+                                    si_arg_vregs,
+                                    si_arg_param_bits
+                                )
                             }
                         }
                     }

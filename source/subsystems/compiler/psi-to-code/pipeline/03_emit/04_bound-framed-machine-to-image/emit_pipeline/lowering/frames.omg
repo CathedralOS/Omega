@@ -366,7 +366,18 @@ machine emit_parameter_moves(
                     }
                 }
             };
-            emit_parameter_moves(text_store, program, bf_functions, bf_parameter_moves, function_index, index + 1u64, mask >> 1u64, frame_bytes, next, workspace)
+            emit_parameter_moves(
+                text_store,
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                function_index,
+                index + 1u64,
+                mask >> 1u64,
+                frame_bytes,
+                next,
+                workspace
+            )
         }
     }
 }

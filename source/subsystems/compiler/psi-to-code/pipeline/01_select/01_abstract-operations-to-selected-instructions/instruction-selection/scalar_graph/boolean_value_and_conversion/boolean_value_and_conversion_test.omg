@@ -568,5 +568,16 @@ public machine test_wired_all_boolean_value_and_conversion_entrypoints()
     mutable si_tr: [|selected|::TrappingInteger; |selected|::MAX_SELECTED_TRAPPING];
     mutable si_av: [u64; |selected|::MAX_SELECTED_INSTRUCTIONS];
     mutable si_ap: [u16; |selected|::MAX_SELECTED_INSTRUCTIONS];
-    assert_true(|cmp|::select_comparison(@op, 1u64, @mutable prog, @mutable si_f[..], @mutable si_b[..], @mutable si_i[..], @mutable si_t[..], @mutable si_tr[..], @mutable si_av[..], @mutable si_ap[..]) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
+    assert_true(|cmp|::select_comparison(
+        @op,
+        1u64,
+        @mutable prog,
+        @mutable si_f[..],
+        @mutable si_b[..],
+        @mutable si_i[..],
+        @mutable si_t[..],
+        @mutable si_tr[..],
+        @mutable si_av[..],
+        @mutable si_ap[..]
+    ) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
 }

@@ -60,7 +60,13 @@ public machine append(
             let empty: [|alpha|::AlphaPackageSymbol; 0] = [];
             let encoded: |alpha|::RelocatablePackageOutcome = |alpha|::encode_package_relocatable(
                 bound,
-                bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
                 base,
                 @empty[..],
                 @mutable output[base..],

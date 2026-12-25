@@ -121,7 +121,23 @@ public machine forward_load(
     let load: @|ir|::SelectedInstructionEntry = @si_instructions[cursor];
     let base: u64 = (load.source_left_vreg as u64);
     match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && (bv_accesses[base] as u64) <= cursor {
-        true -> search(index, bv_defined, bv_previous, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor, reuse_loads, bv_accesses[base] as u64),
+        true ->
+            search(
+                index,
+                bv_defined,
+                bv_previous,
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                cursor,
+                reuse_loads,
+                bv_accesses[base] as u64
+            ),
         false -> false
     }
 
@@ -130,26 +146,26 @@ public machine forward_load(
         defined: @[u16],
         previous: @[u16],
         selected: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+        si_functions: @mutable [|ir|::SelectedFunctionEntry],
+        si_blocks: @mutable [|ir|::SelectedBlockEntry],
+        si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+        si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+        si_trapping: @mutable [|ir|::TrappingInteger],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16],
         target: u64,
         reuse: bool8,
         link: u64
     ) -> bool8
         requires defined.length == REGISTERS && previous.length == INSTRUCTIONS && link <= target && target < INSTRUCTIONS
         requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by link {
+        requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+        requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+        requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+        requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by link {
         transition link == 0 || link < (facts.barrier as u64) {
             true -> false,
             false -> {
@@ -176,7 +192,23 @@ public machine forward_load(
                         si_instructions[target].memory_direct_offset_required = false;
                         true
                     },
-                    next < link -> search(facts, defined, previous, selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, target, reuse, next),
+                    next < link ->
+                        search(
+                            facts,
+                            defined,
+                            previous,
+                            selected,
+                            si_functions,
+                            si_blocks,
+                            si_instructions,
+                            si_terminators,
+                            si_trapping,
+                            si_arg_vregs,
+                            si_arg_param_bits,
+                            target,
+                            reuse,
+                            next
+                        ),
                     _ -> false
                 }
             }
@@ -331,7 +363,22 @@ public machine reuse_expression(
             transition {
                 !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
                 (bv_expressions[args.left] as u64) > cursor -> false,
-                _ -> search(bv_defined, bv_previous, program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor, args, bv_expressions[args.left] as u64)
+                _ ->
+                    search(
+                        bv_defined,
+                        bv_previous,
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        cursor,
+                        args,
+                        bv_expressions[args.left] as u64
+                    )
             }
         }
     }
@@ -340,26 +387,26 @@ public machine reuse_expression(
         defined: @[u16],
         previous: @[u16],
         selected: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+        si_functions: @mutable [|ir|::SelectedFunctionEntry],
+        si_blocks: @mutable [|ir|::SelectedBlockEntry],
+        si_instructions: @mutable [|ir|::SelectedInstructionEntry],
+        si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
+        si_trapping: @mutable [|ir|::TrappingInteger],
+        si_arg_vregs: @mutable [u64],
+        si_arg_param_bits: @mutable [u16],
         target: u64,
         key: Inputs,
         link: u64
     ) -> bool8
         requires defined.length == REGISTERS && previous.length == INSTRUCTIONS && link <= target && target < INSTRUCTIONS && key.right < REGISTERS
         requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by link {
+        requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
+        requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
+        requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
+        requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+        requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by link {
         // A definition of the left operand resets this chain. Once the
         // right operand has changed, every older match is stale as well.
         transition link == 0 || (key.binary && (defined[key.right] as u64) >= link) {
@@ -383,7 +430,22 @@ public machine reuse_expression(
                         };
                         true
                     },
-                    next < link -> search(defined, previous, selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, target, key, next),
+                    next < link ->
+                        search(
+                            defined,
+                            previous,
+                            selected,
+                            si_functions,
+                            si_blocks,
+                            si_instructions,
+                            si_terminators,
+                            si_trapping,
+                            si_arg_vregs,
+                            si_arg_param_bits,
+                            target,
+                            key,
+                            next
+                        ),
                     _ -> false
                 }
             }

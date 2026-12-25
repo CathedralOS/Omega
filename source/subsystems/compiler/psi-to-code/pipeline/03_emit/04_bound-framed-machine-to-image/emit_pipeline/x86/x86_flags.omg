@@ -102,21 +102,34 @@ public machine dead_after(
     count: u64,
     slot: u64
 ) -> bool8
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
-    first <= bf_blocks.length && count <= bf_blocks.length - first && walk(program, bf_blocks, bf_instructions, bf_terminators, @bf_blocks[first..first + count], first, slot, count)
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
+    first <= bf_blocks.length && count <= bf_blocks.length - first && walk(
+        program,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        @bf_blocks[first..first + count],
+        first,
+        slot,
+        count
+    )
 
     machine walk(
         program: @|bound|::BoundFramedMachineProgram,
-    bf_blocks: @[|bound|::BoundBlockEntry],
-    bf_instructions: @[|bound|::BoundInstructionEntry],
-    bf_terminators: @[|bound|::BoundTerminatorEntry],
+        bf_blocks: @[|bound|::BoundBlockEntry],
+        bf_instructions: @[|bound|::BoundInstructionEntry],
+        bf_terminators: @[|bound|::BoundTerminatorEntry],
         blocks: @[|bound|::BoundBlockEntry],
         first: u64,
         slot: u64,
         remaining: u64
     ) -> bool8
-        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    terminates by remaining {
+        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+        terminates by remaining {
         transition {
             remaining == 0 || slot >= bf_terminators.length -> false,
             _ -> {
@@ -138,7 +151,8 @@ public machine dead_after(
                                     _ -> {
                                         let effect: u8 = first_event(@bf_instructions[start..start + len], 0);
                                         transition {
-                                            effect == |flags|::FLAG_EVENT_NONE -> walk(program, bf_blocks, bf_instructions, bf_terminators, blocks, first, first +| target, remaining - 1),
+                                            effect == |flags|::FLAG_EVENT_NONE ->
+                                                walk(program, bf_blocks, bf_instructions, bf_terminators, blocks, first, first +| target, remaining - 1),
                                             _ -> effect == |flags|::FLAG_EVENT_WRITE
                                         }
                                     }
@@ -163,7 +177,9 @@ public machine dead_after_cached(
     cache: @mutable [u8]
 ) -> bool8
     requires cache.length == count
-    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
+    requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
     transition first <= bf_blocks.length && count <= bf_blocks.length - first {
         false -> false,
         true -> {
@@ -179,9 +195,9 @@ public machine dead_after_cached(
 
     machine walk_cached(
         program: @|bound|::BoundFramedMachineProgram,
-    bf_blocks: @[|bound|::BoundBlockEntry],
-    bf_instructions: @[|bound|::BoundInstructionEntry],
-    bf_terminators: @[|bound|::BoundTerminatorEntry],
+        bf_blocks: @[|bound|::BoundBlockEntry],
+        bf_instructions: @[|bound|::BoundInstructionEntry],
+        bf_terminators: @[|bound|::BoundTerminatorEntry],
         blocks: @[|bound|::BoundBlockEntry],
         first: u64,
         slot: u64,
@@ -190,8 +206,10 @@ public machine dead_after_cached(
     ) -> bool8
         requires cache.length ==
         blocks.length
-        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    terminates by remaining {
+        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+        terminates by remaining {
         transition {
             remaining == 0 || slot < first || slot - first >= blocks.length || slot >= bf_terminators.length -> false,
             _ -> {
@@ -221,7 +239,17 @@ public machine dead_after_cached(
                                                 let effect: u8 = first_event(@bf_instructions[start..start + len], 0);
                                                 transition {
                                                     effect == |flags|::FLAG_EVENT_NONE ->
-                                                        walk_cached(program, bf_blocks, bf_instructions, bf_terminators, blocks, first, first +| target, remaining - 1, cache),
+                                                        walk_cached(
+                                                            program,
+                                                            bf_blocks,
+                                                            bf_instructions,
+                                                            bf_terminators,
+                                                            blocks,
+                                                            first,
+                                                            first +| target,
+                                                            remaining - 1,
+                                                            cache
+                                                        ),
                                                     _ -> effect == |flags|::FLAG_EVENT_WRITE
                                                 }
                                             }
@@ -238,9 +266,9 @@ public machine dead_after_cached(
 
     machine fill_cached(
         program: @|bound|::BoundFramedMachineProgram,
-    bf_blocks: @[|bound|::BoundBlockEntry],
-    bf_instructions: @[|bound|::BoundInstructionEntry],
-    bf_terminators: @[|bound|::BoundTerminatorEntry],
+        bf_blocks: @[|bound|::BoundBlockEntry],
+        bf_instructions: @[|bound|::BoundInstructionEntry],
+        bf_terminators: @[|bound|::BoundTerminatorEntry],
         blocks: @[|bound|::BoundBlockEntry],
         first: u64,
         slot: u64,
@@ -250,8 +278,10 @@ public machine dead_after_cached(
     )
         requires cache.length ==
         blocks.length
-        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-    terminates by remaining {
+        requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+            && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+            && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+        terminates by remaining {
         transition {
             remaining == 0 || slot < first || slot - first >= blocks.length || slot >= bf_terminators.length -> {},
             _ -> {
@@ -267,7 +297,19 @@ public machine dead_after_cached(
                                 let target: u64 = find_block_slot(blocks, term.taken_target_block);
                                 transition target < blocks.length {
                                     false -> {},
-                                    true -> fill_cached(program, bf_blocks, bf_instructions, bf_terminators, blocks, first, first +| target, remaining - 1, code, cache)
+                                    true ->
+                                        fill_cached(
+                                            program,
+                                            bf_blocks,
+                                            bf_instructions,
+                                            bf_terminators,
+                                            blocks,
+                                            first,
+                                            first +| target,
+                                            remaining - 1,
+                                            code,
+                                            cache
+                                        )
                                 }
                             }
                         }

@@ -106,7 +106,20 @@ public machine alpha_encode_package(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    |enc|::encode_package(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, base_address, imports, out, exported_symbols)
+    |enc|::encode_package(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        imports,
+        out,
+        exported_symbols
+    )
 }
 
 public machine alpha_encode_package_relocatable(
@@ -131,7 +144,21 @@ public machine alpha_encode_package_relocatable(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    |enc|::encode_package_relocatable(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, base_address, imports, out, exported_symbols, pending_patches)
+    |enc|::encode_package_relocatable(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        base_address,
+        imports,
+        out,
+        exported_symbols,
+        pending_patches
+    )
 }
 
 public machine alpha_patch_package_calls(

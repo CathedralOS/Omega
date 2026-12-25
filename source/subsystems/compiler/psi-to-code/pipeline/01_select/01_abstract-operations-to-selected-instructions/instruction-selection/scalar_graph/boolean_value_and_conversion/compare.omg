@@ -45,17 +45,87 @@ public machine select_comparison(
                 true -> |selected|::SEL_OP_CMP_ZERO,
                 false -> |selected|::SEL_OP_CMP_RI
             };
-            status(compare(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, opcode, result, op.left_value_id, 0, plan.effective_imm, plan.materialize_kind))
+            status(compare(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                opcode,
+                result,
+                op.left_value_id,
+                0,
+                plan.effective_imm,
+                plan.materialize_kind
+            ))
         },
         _ -> {
             mutable next: u64 = first_temp;
-            let left: u64 = |word|::normalize(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, op.left_value_id, pair.left_type, @mutable next);
-            let right: u64 = |word|::normalize(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, op.right_value_id, pair.right_type, @mutable next);
+            let left: u64 = |word|::normalize(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                op.left_value_id,
+                pair.left_type,
+                @mutable next
+            );
+            let right: u64 = |word|::normalize(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                op.right_value_id,
+                pair.right_type,
+                @mutable next
+            );
             transition {
                 left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> |selected|::SELECT_REFUSAL_CAPACITY,
-                left_signed == right_signed -> status(registers(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, result, left, right, pred, left_signed)),
+                left_signed == right_signed ->
+                    status(registers(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        result,
+                        left,
+                        right,
+                        pred,
+                        left_signed
+                    )),
                 next > |selected|::MAX_SELECTED_VREGS - 3 -> |selected|::SELECT_REFUSAL_CAPACITY,
-                _ -> status(mixed_integer(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, result, left, right, pred, left_signed, next))
+                _ ->
+                    status(mixed_integer(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        result,
+                        left,
+                        right,
+                        pred,
+                        left_signed,
+                        next
+                    ))
             }
         }
     }
@@ -121,19 +191,54 @@ machine mixed_integer(
         destination_vreg: (zero) as u16,
         ..
     };
-    |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @zero_inst) && registers(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, sign, first, second, combine, true) && registers(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, raw, left, right, predicate, false)
-        && registers(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, result, sign, raw, combine, false)
+    |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @zero_inst)
+        && registers(
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        sign,
+        first,
+        second,
+        combine,
+        true
+    ) && registers(
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        raw,
+        left,
+        right,
+        predicate,
+        false
+    ) && registers(
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        result,
+        sign,
+        raw,
+        combine,
+        false
+    )
 }
 
 public machine
-    registers(program: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16], result: u64, left: u64, right: u64, pred: u64, signed: bool8)
+    registers(program: @mutable |selected|::SelectedInstructionProgram, si_functions: @mutable [|selected|::SelectedFunctionEntry], si_blocks: @mutable [|selected|::SelectedBlockEntry], si_instructions: @mutable [|selected|::SelectedInstructionEntry], si_terminators: @mutable [|selected|::SelectedTerminatorEntry], si_trapping: @mutable [|selected|::TrappingInteger], si_arg_vregs: @mutable [u64], si_arg_param_bits: @mutable [u16], result: u64, left: u64, right: u64, pred: u64, signed: bool8)
     -> bool8
     requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
@@ -142,7 +247,22 @@ public machine
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    compare(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected|::SEL_OP_CMP_RR, result, left, right, 0, |boolean|::materialize_comparison(pred, signed))
+    compare(
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        |selected|::SEL_OP_CMP_RR,
+        result,
+        left,
+        right,
+        0,
+        |boolean|::materialize_comparison(pred, signed)
+    )
 }
 
 machine compare(
@@ -207,7 +327,18 @@ machine compare(
                         reads_flags: true,
                         ..
                     };
-                    |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @cmp_inst) && |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mat_inst)
+                    |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @cmp_inst)
+                        && |word|::append(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        @mat_inst
+                    )
                 }
             }
         }

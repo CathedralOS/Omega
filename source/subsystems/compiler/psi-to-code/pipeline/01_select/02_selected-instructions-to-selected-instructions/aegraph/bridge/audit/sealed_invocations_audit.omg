@@ -380,13 +380,7 @@ public machine record_sealed_chunk(
                             match byte_count > SEALED_MAX_PAYLOAD_BYTES || current_offset > SEALED_MAX_PAYLOAD_BYTES - byte_count {
                                 true -> SEALED_STATUS_CAPACITY_EXCEEDED,
                                 false -> {
-                                    let decode_status: u8 = decode_hex_chunk_loop(
-                                        chunk_hex,
-                                        0u64,
-                                        chunk_hex.length,
-                                        payload_bytes,
-                                        current_offset
-                                    );
+                                    let decode_status: u8 = decode_hex_chunk_loop(chunk_hex, 0u64, chunk_hex.length, payload_bytes, current_offset);
                                     match decode_status != SEALED_STATUS_OK {
                                         true -> decode_status,
                                         false -> {

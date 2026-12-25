@@ -286,7 +286,12 @@ machine invalidate_definition(
     written: u64,
     cursor: u64
 )
-    requires tracks.length == MAX_REWRITE_VREGS && dirty_vregs.length == MAX_REWRITE_VREGS && bv_expressions.length == MAX_REWRITE_VREGS && bv_accesses.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires tracks.length == MAX_REWRITE_VREGS
+        && dirty_vregs.length == MAX_REWRITE_VREGS
+        && bv_expressions.length == MAX_REWRITE_VREGS
+        && bv_accesses.length == MAX_REWRITE_VREGS
+        && bv_defined.length == MAX_REWRITE_VREGS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match written < MAX_REWRITE_VREGS {
         true -> {
             match constants.has_any_copy_alias {
@@ -390,7 +395,11 @@ machine clear_constant_track(
     bv_accesses: @mutable [u16],
     bv_defined: @mutable [u16]
 )
-    requires tracks.length == MAX_REWRITE_VREGS && dirty_vregs.length == MAX_REWRITE_VREGS && bv_expressions.length == MAX_REWRITE_VREGS && bv_accesses.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
+    requires tracks.length == MAX_REWRITE_VREGS
+        && dirty_vregs.length == MAX_REWRITE_VREGS
+        && bv_expressions.length == MAX_REWRITE_VREGS
+        && bv_accesses.length == MAX_REWRITE_VREGS
+        && bv_defined.length == MAX_REWRITE_VREGS {
     constants.block_values.barrier = 0u16;
     constants.block_values.has_any_expression = false;
 
@@ -418,18 +427,20 @@ machine clear_constant_track(
         dirty_cursor: u64,
         dirty_limit: u64
     )
-        requires rows.length == MAX_REWRITE_VREGS && dirty.length == MAX_REWRITE_VREGS && exprs.length == MAX_REWRITE_VREGS && accs.length == MAX_REWRITE_VREGS && defs.length == MAX_REWRITE_VREGS && dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
+        requires rows.length == MAX_REWRITE_VREGS
+            && dirty.length == MAX_REWRITE_VREGS
+            && exprs.length == MAX_REWRITE_VREGS
+            && accs.length == MAX_REWRITE_VREGS
+            && defs.length == MAX_REWRITE_VREGS
+            && dirty_cursor <= dirty_limit
+            && dirty_limit <= MAX_REWRITE_VREGS
         terminates by dirty_limit - dirty_cursor {
         transition dirty_cursor < dirty_limit {
             true -> {
                 let vreg_index: u64 = dirty[dirty_cursor] as u64;
                 match vreg_index < MAX_REWRITE_VREGS {
                     true -> {
-                        rows[vreg_index] = VregTrack {
-                            clean_bits: 64u8,
-                            signed_bits: 64u8,
-                            ..
-                        };
+                        rows[vreg_index] = VregTrack { clean_bits: 64u8, signed_bits: 64u8, .. };
                         |values|::define(exprs, accs, defs, vreg_index, 0);
                     },
                     false -> {}

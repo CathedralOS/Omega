@@ -142,7 +142,23 @@ machine seed(
                     };
                     transition {
                         (input in Input::Read || (forwarded && fused)) && !demand(flow, f_queue, local) -> false,
-                        _ -> seed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, local + 1, flow, f_blocks, f_queue)
+                        _ ->
+                            seed(
+                                program,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                start,
+                                count,
+                                local + 1,
+                                flow,
+                                f_blocks,
+                                f_queue
+                            )
                     }
                 }
             }
@@ -313,7 +329,19 @@ machine sweep_blocks(
                 false -> false,
                 true -> {
                     sweep(@mutable si_instructions[first..first + len], len, blocks[i].live_out);
-                    sweep_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, blocks, i + 1)
+                    sweep_blocks(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        start,
+                        blocks,
+                        i + 1
+                    )
                 }
             }
         }
@@ -337,7 +365,12 @@ public machine remove_dead(
     f_prev: @mutable [u64],
     f_queue: @mutable [u32]
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS && start <= BLOCKS && spans.length <= BLOCKS - start && spans.length <= BLOCKS
+    requires f_blocks.length == BLOCKS
+        && f_prev.length == EDGES
+        && f_queue.length == BLOCKS
+        && start <= BLOCKS
+        && spans.length <= BLOCKS - start
+        && spans.length <= BLOCKS
     requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
@@ -347,9 +380,23 @@ public machine remove_dead(
     requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
     flow.tail = 0;
     transition {
-        !seed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, 0, flow, f_blocks, f_queue) -> false,
+        !seed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, 0, flow, f_blocks, f_queue) ->
+            false,
         flow.tail > 0 && !reverse_edges(f_blocks, f_prev, spans, targets, 0) -> false,
         flow.tail > 0 && !solve(flow, f_blocks, f_prev, f_queue, 0) -> false,
-        _ -> sweep_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, @f_blocks[..spans.length], 0)
+        _ ->
+            sweep_blocks(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                start,
+                @f_blocks[..spans.length],
+                0
+            )
     }
 }

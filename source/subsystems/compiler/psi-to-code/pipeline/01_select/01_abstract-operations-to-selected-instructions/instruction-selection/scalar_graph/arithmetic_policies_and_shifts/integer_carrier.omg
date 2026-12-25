@@ -91,7 +91,14 @@ machine extend(
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS && append_transfer(
-        program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
         source,
         result,
         ty,
@@ -125,7 +132,8 @@ public machine normalize(
     let temp: u64 = $next;
     transition {
         bits == 0 || bits == 64 -> value,
-        temp >= |selected|::MAX_SELECTED_VREGS || !extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, temp, ty) -> |selected|::MAX_SELECTED_VREGS,
+        temp >= |selected|::MAX_SELECTED_VREGS || !extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, temp, ty) ->
+            |selected|::MAX_SELECTED_VREGS,
         _ -> {
             $next = temp + 1;
             temp
@@ -156,12 +164,25 @@ public machine normalized_result(
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
     let bits: u16 = |ir|::integer_bits(ty);
     transition {
-        !narrow || bits == 0 || bits == 64 -> append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, instruction),
+        !narrow || bits == 0 || bits == 64 ->
+            append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, instruction),
         temp >= |selected|::MAX_SELECTED_VREGS -> false,
         _ -> {
             mutable raw: |selected|::SelectedInstructionEntry = $instruction;
             raw.destination_vreg = (temp) as u16;
-            append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @raw) && extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, temp, (instruction.destination_vreg as u64), ty)
+            append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @raw) && extend(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                temp,
+                (instruction.destination_vreg as u64),
+                ty
+            )
         }
     }
 }

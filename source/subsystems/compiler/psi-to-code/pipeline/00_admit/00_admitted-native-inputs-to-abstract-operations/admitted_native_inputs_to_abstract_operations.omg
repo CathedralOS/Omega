@@ -161,8 +161,24 @@ public machine stage00_admit_native_inputs_to_abstract_operations(
 ) -> u32
     reaches |vm|::OsPageMemory {
     |admit_pipe|::admit_native_inputs_to_abstract_operations(
-        input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
-        out_program, out_functions, out_blocks, out_terminators, out_operations, out_arguments, out_bindings, out_facts, out_scalar_type_bytes
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        out_program,
+        out_functions,
+        out_blocks,
+        out_terminators,
+        out_operations,
+        out_arguments,
+        out_bindings,
+        out_facts,
+        out_scalar_type_bytes
     )
 }
 

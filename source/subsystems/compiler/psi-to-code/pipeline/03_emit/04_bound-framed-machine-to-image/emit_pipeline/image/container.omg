@@ -686,7 +686,12 @@ machine emit_container(
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
-    requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length && container_scratch.length >= 8192u64 && container_scratch.length <= 67108864u64 && signature_scratch.length >= 1024u64 {
+    requires text_length > 0u64
+        && text_length <= text_store.length
+        && entry_offset < text_length
+        && container_scratch.length >= 8192u64
+        && container_scratch.length <= 67108864u64
+        && signature_scratch.length >= 1024u64 {
     let empty_buffer: [u8; 1] = [0u8];
     let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
     let text_slice: @[u8] = @text_store[0u64..text_length];
@@ -1040,8 +1045,8 @@ machine emit_container(
                                                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                                                     };
                                                     let sym_str_base: u64 = sym_base + sym_nlist_cap;
-                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= container_scratch.length
-                                                        && sym_counts.nlist_len <= sym_nlist_cap && sym_counts.strtab_len <= container_scratch.length - sym_str_base;
+                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= container_scratch.length && sym_counts.nlist_len <= sym_nlist_cap
+                                                        && sym_counts.strtab_len <= container_scratch.length - sym_str_base;
                                                     let sym_n_end: u64 = match sym_ok {
                                                         true -> sym_base + sym_counts.nlist_len,
                                                         false -> sym_base
@@ -1145,8 +1150,14 @@ machine emit_container(
                             ),
                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                     };
-                    let sym_n_end: u64 = match sym_counts.nlist_len <= sym_nlist_cap && sym_counts.nlist_len <= container_scratch.length { true -> sym_counts.nlist_len, false -> 0u64 };
-                    let sym_s_end: u64 = match sym_counts.strtab_len <= sym_strtab_cap && sym_nlist_cap <= container_scratch.length - sym_counts.strtab_len { true -> sym_nlist_cap + sym_counts.strtab_len, false -> sym_nlist_cap };
+                    let sym_n_end: u64 = match sym_counts.nlist_len <= sym_nlist_cap && sym_counts.nlist_len <= container_scratch.length {
+                        true -> sym_counts.nlist_len,
+                        false -> 0u64
+                    };
+                    let sym_s_end: u64 = match sym_counts.strtab_len <= sym_strtab_cap && sym_nlist_cap <= container_scratch.length - sym_counts.strtab_len {
+                        true -> sym_nlist_cap + sym_counts.strtab_len,
+                        false -> sym_nlist_cap
+                    };
                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
                         imports.darwin,
                         @mutable workspace.sha_state,

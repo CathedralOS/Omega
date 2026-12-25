@@ -240,14 +240,14 @@ public machine enter(
         cursor: @mutable |tape|::Tape,
         bytes: @mutable [u8],
         source: @|bound|::BoundFramedMachineProgram,
-    bf_parameter_moves: @[|bound|::ParameterMove],
+        bf_parameter_moves: @[|bound|::ParameterMove],
         row: @|bound|::BoundFunctionEntry,
         fn_index: u64,
         arg: u64
     ) -> bool8
         requires fn_index < |bound|::MAX_BOUND_FUNCTIONS && arg <= |bound|::MAX_PARAMETERS
         requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
-    terminates by |bound|::MAX_PARAMETERS - arg {
+        terminates by |bound|::MAX_PARAMETERS - arg {
         transition {
             arg >= |bound|::MAX_PARAMETERS -> true,
             (row.parameter_move_mask & (1u64 << arg)) == 0 -> move_parameters(cursor, bytes, source, bf_parameter_moves, row, fn_index, arg + 1),

@@ -497,7 +497,17 @@ public machine test_rewrite_and_dead_code_elimination(
         ..
     };
     let all_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
-    let rewrite_status: u32 = |pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel);
+    let rewrite_status: u32 = |pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    );
     require_ok(rewrite_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.si_blocks[0u64].instructions_len == 3u64);
     require_ok((bufs.si_instructions[1u64].destination_vreg as u64) == 3u64);
@@ -519,18 +529,48 @@ public machine test_rewrite_and_dead_code_elimination(
         ..
     };
     bufs.si_terminators[0u64].condition_vreg = 1u64;
-    let dce_status: u32 = |pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel);
+    let dce_status: u32 = |pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    );
     require_ok(dce_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.si_blocks[0u64].instructions_len == 1u64);
 
     // Reject an unadmitted program and an oversized block count.
     bufs.selected_program.block_count = |selected_ir|::MAX_SELECTED_BLOCKS + 1u64;
-    let bad_span: u32 = |pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel);
+    let bad_span: u32 = |pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    );
     require_ok(bad_span == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
 
     bufs.selected_program.block_count = 1u64;
     bufs.selected_program.admitted = false;
-    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
+    require_ok(|pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    ) == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
 }
 
 public machine test_aegraph_dp_extract()
@@ -887,7 +927,17 @@ public machine test_dead_chains_and_return_dependencies(
         high_result_vreg: 16,
         ..
     };
-    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel) == |selected_ir|::REWRITE_OK);
+    require_ok(|pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    ) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.si_blocks[0].instructions_len == 8);
     require_ok((bufs.si_instructions[0].destination_vreg as u64) == 9);
     require_ok((bufs.si_instructions[7].destination_vreg as u64) == 16);
@@ -917,7 +967,17 @@ public machine test_dead_chains_and_return_dependencies(
         ..
     };
     bufs.si_terminators[2] = bufs.si_terminators[1];
-    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel) == |selected_ir|::REWRITE_OK);
+    require_ok(|pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    ) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.si_blocks[1].instructions_len == 8);
     require_ok(bufs.si_blocks[2].instructions_len == 8);
 
@@ -973,17 +1033,57 @@ public machine test_reject_missing_function_spans_before_rewriting(
         ..
     };
     bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
-    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(|pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    ) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
     require_ok(!bufs.selected_program.admitted && bufs.si_blocks[0].instructions_len == 1);
     bufs.selected_program.admitted = true;
     bufs.selected_program.function_count = 0;
-    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], empty) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(|pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        empty
+    ) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
     bufs.selected_program.admitted = true;
     bufs.selected_program.function_count = 2;
     bufs.si_functions[0].blocks_len = 1;
     bufs.si_functions[1] = bufs.si_functions[0];
-    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(|pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    ) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
     bufs.selected_program.admitted = true;
     bufs.selected_program.function_count = |selected_ir|::MAX_SELECTED_FUNCTIONS + 1;
-    require_ok(|pipeline|::rewrite_selected_instructions(@mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..], all_sel) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(|pipeline|::rewrite_selected_instructions(
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..],
+        all_sel
+    ) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
 }

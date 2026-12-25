@@ -113,7 +113,10 @@ machine record_def(
     vreg: u64,
     cursor: u64
 )
-    requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires dso_last.length == MAX_VREGS
+        && dso_dirty.length == MAX_VREGS
+        && dso_is_dirty.length == MAX_VREGS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match vreg < MAX_VREGS {
         true -> {
             dso_last[vreg] = (cursor + 1u64) as u32;
@@ -168,7 +171,11 @@ machine sweep_block_loop(
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS && cursor <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires dso_last.length == MAX_VREGS
+        && dso_dirty.length == MAX_VREGS
+        && dso_is_dirty.length == MAX_VREGS
+        && cursor <= end
+        && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -197,7 +204,23 @@ machine sweep_block_loop(
             let mem_barrier: bool8 = is_memory_or_call_barrier(op);
             let def_barrier: bool8 = is_full_def_barrier(op);
             transition op == |selected_ir|::SEL_OP_NOP {
-                true -> sweep_block_loop(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor + 1u64, end, state, dso_last, dso_dirty, dso_is_dirty),
+                true ->
+                    sweep_block_loop(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        cursor + 1u64,
+                        end,
+                        state,
+                        dso_last,
+                        dso_dirty,
+                        dso_is_dirty
+                    ),
                 false -> {
                     // 1. Invalidate any tracked dead-def candidates read by this instruction.
                     match def_barrier {
@@ -325,7 +348,22 @@ machine sweep_block_loop(
                         },
                         false -> {}
                     };
-                    sweep_block_loop(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor + 1u64, end, state, dso_last, dso_dirty, dso_is_dirty)
+                    sweep_block_loop(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        cursor + 1u64,
+                        end,
+                        state,
+                        dso_last,
+                        dso_dirty,
+                        dso_is_dirty
+                    )
                 }
             }
         }
@@ -348,7 +386,11 @@ public machine eliminate_in_range(
     dso_dirty: @mutable [u16],
     dso_is_dirty: @mutable [bool8]
 )
-    requires dso_last.length == MAX_VREGS && dso_dirty.length == MAX_VREGS && dso_is_dirty.length == MAX_VREGS && block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires dso_last.length == MAX_VREGS
+        && dso_dirty.length == MAX_VREGS
+        && dso_is_dirty.length == MAX_VREGS
+        && block_cursor <= block_end
+        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -365,11 +407,41 @@ public machine eliminate_in_range(
             match start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start {
                 true -> {
                     reset_block(state, dso_last, dso_dirty, dso_is_dirty);
-                    sweep_block_loop(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, start + len, state, dso_last, dso_dirty, dso_is_dirty);
+                    sweep_block_loop(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        start,
+                        start + len,
+                        state,
+                        dso_last,
+                        dso_dirty,
+                        dso_is_dirty
+                    );
                 },
                 false -> {}
             };
-            eliminate_in_range(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_cursor + 1u64, block_end, state, dso_last, dso_dirty, dso_is_dirty)
+            eliminate_in_range(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_cursor + 1u64,
+                block_end,
+                state,
+                dso_last,
+                dso_dirty,
+                dso_is_dirty
+            )
         }
     }
 }

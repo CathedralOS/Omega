@@ -53,7 +53,6 @@ data TargetProviderScratch {
     folded_preimages: [|si|::Digest32; 64];
 }
 
-
 // Shared identity constants for fixture scenarios (matching Rust `tests.rs` 1:1).
 const TGT_MACOS_ARM64: u64 = 10u64;
 const TGT_LINUX_X86_64: u64 = 11u64;

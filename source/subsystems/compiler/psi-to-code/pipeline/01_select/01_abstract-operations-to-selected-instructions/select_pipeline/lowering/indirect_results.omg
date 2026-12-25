@@ -30,7 +30,14 @@ public machine project(
     let empty: [u32; 0] = [];
     destination > 0 && destination <= pointer && plan.count <= pointer - destination && transfer(
         plan,
-        out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
+        out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
         pointer,
         @empty[..],
         destination,
@@ -61,7 +68,23 @@ public machine returned(
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    sources.length == plan.count && transfer(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, pointer, sources, 0, scratch, 0, plan.count)
+    sources.length == plan.count && transfer(
+        plan,
+        out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        pointer,
+        sources,
+        0,
+        scratch,
+        0,
+        plan.count
+    )
 }
 
 machine transfer(
@@ -103,7 +126,20 @@ machine transfer(
             let value: u64 = match {
                 loading -> scratch,
                 index >= sources.length -> |selected|::MAX_SELECTED_VREGS,
-                _ -> |word|::normalize(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, (sources[index] as u64), |ir|::integer_type(bits, false), @mutable next)
+                _ ->
+                    |word|::normalize(
+                        out,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        (sources[index] as u64),
+                        |ir|::integer_type(bits, false),
+                        @mutable next
+                    )
             };
             transition bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS {
                 true -> false,
@@ -132,10 +168,28 @@ machine transfer(
                         ..
                     };
                     transition {
-                        !|word|::append(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mem_inst) -> false,
+                        !|word|::append(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mem_inst) ->
+                            false,
                         loading && (destination +| index >= |selected|::MAX_SELECTED_VREGS || !|word|::append_transfer(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64)) ->
                             false,
-                        _ -> transfer(plan, out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, pointer, sources, destination, scratch, index + 1, remaining - 1)
+                        _ ->
+                            transfer(
+                                plan,
+                                out,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                pointer,
+                                sources,
+                                destination,
+                                scratch,
+                                index + 1,
+                                remaining - 1
+                            )
                     }
                 }
             }

@@ -20,7 +20,9 @@ machine cancel_double_not_cmp_rr_at(
     bv_defined: @[u16],
     simplify_scalar: bool8
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -128,7 +130,9 @@ machine fuse_aarch64_shifted_alu_arm(
     alu_aux: u8,
     shift_tag: u8
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires shifted_vreg < |ctrack|::MAX_REWRITE_VREGS
     requires shift_tag >= 1u8
     requires shift_tag <= 4u8
@@ -185,7 +189,9 @@ machine fuse_aarch64_extended_add_sub_at(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -300,7 +306,9 @@ machine fuse_aarch64_cmp_rr_at(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -427,7 +435,9 @@ machine fuse_aarch64_csel_at(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -515,7 +525,12 @@ machine rewrite_memory(
     bv_defined: @[u16],
     bv_previous: @mutable [u16]
 ) -> u32
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && dirty_vregs.length == |ctrack|::MAX_REWRITE_VREGS && bv_accesses.length == |ctrack|::MAX_REWRITE_VREGS && bv_previous.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && dirty_vregs.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_accesses.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_previous.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -558,7 +573,19 @@ machine rewrite_memory(
     let final_offset: u32 = si_instructions[cursor].memory_offset;
     let admitted: bool8 = |addr_mode|::offset_admitted(arch, final_offset, scale, form);
     match direct_required && !admitted {
-        true -> |ctrack|::record_rewrite_refusal(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET, cursor),
+        true ->
+            |ctrack|::record_rewrite_refusal(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET,
+                cursor
+            ),
         false -> {
             match constants.rules.addresses {
                 true -> {

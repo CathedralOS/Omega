@@ -83,7 +83,10 @@ machine seed_constant_add_input(
     ad_types: @mutable [u8],
     target_arch: u8
 )
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_types.length == 65536 {
+    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_types.length == 65536 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -199,7 +202,11 @@ machine seed_local_call(
     ad_args: @mutable [u32],
     arch: u8
 )
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_types.length == 65536 && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_types.length == 65536
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     seed_constant_add_input(input, ad_fns, ad_blks, ad_ops, ad_types, arch);
     let word: u8 = |abstract_ir|::SCALAR_TYPE_U64;
     input.function_count = 2;
@@ -287,7 +294,14 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
     bufs.ad_ops[0].local_storage_bytes = 0;
     let empty: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -302,10 +316,25 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         shadow: u32
     )
         crashes? Trap {
-        seed_local_call(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], @mutable bufs.ad_args[..], arch);
+        seed_local_call(
+            @mutable bufs.bridge_workspace.input_program,
+            @mutable bufs.ad_fns[..],
+            @mutable bufs.ad_blks[..],
+            @mutable bufs.ad_ops[..],
+            @mutable bufs.ad_types[..],
+            @mutable bufs.ad_args[..],
+            arch
+        );
         let result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
             @bufs.bridge_workspace.input_program,
-            @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
             profile,
             all_opt_selections(),
             @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -360,7 +389,14 @@ public machine test_full_operation_span_and_capacity_refusal(
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
     let blocks: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
     require_ok(count >= 8192u64 && blocks <= count && count <= blocks * 2u64);
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.bridge_workspace.input_program.scalar_types.count = 2u64;
     bufs.ad_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.ad_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
@@ -371,7 +407,14 @@ public machine test_full_operation_span_and_capacity_refusal(
     fill(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], 0u64, blocks, count);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -383,7 +426,14 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs.bridge_workspace.input_program.operation_count = count + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -402,7 +452,8 @@ public machine test_full_operation_span_and_capacity_refusal(
     )
         requires index <
         blocks &&
-        blocks == |abstract_ir|::MAX_ABSTRACT_BLOCKS && count == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == blocks && ad_ops.length == count &&
+        blocks == |abstract_ir|::MAX_ABSTRACT_BLOCKS && count == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length ==
+        blocks && ad_ops.length == count &&
         blocks <= count && count <=
         blocks * 2u64
         terminates by
@@ -469,7 +520,14 @@ public machine test_full_block_span_and_capacity_refusal(
     bufs.bridge_workspace.input_program.block_count = count + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -487,13 +545,27 @@ machine check_span(
     crashes? Trap {
     // Keep the entry sum live through a full page of forward edges. The
     // last target must survive selection, allocation and branch patching.
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.bridge_workspace.input_program.block_count = count;
     bufs.ad_fns[0].blocks_len = count;
     link(@mutable bufs.ad_blks[..count], 0u64);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -536,7 +608,14 @@ public machine test_linux_dying_copy_adds_no_code(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     // Use a signed shift so constant propagation leaves a copy for Stage 03.
     bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.ad_ops[0].immediate_magnitude = 84u64;
@@ -548,7 +627,14 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs.ad_ops[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     let plain: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -568,7 +654,14 @@ public machine test_linux_dying_copy_adds_no_code(
     };
     let copied: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -585,12 +678,26 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
 
     // 1. Linux x86-64 ELF64 through all 5 stages.
     let linux_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -609,7 +716,14 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     // 2. Windows x86-64 PE64 through all 5 stages.
     let win_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -620,7 +734,14 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
 
     let macos_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_MACOS_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -635,12 +756,26 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], |abstract_ir|::TARGET_ARCH_AARCH64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
 
     // 1. Linux ARM64 ELF64 through all 5 stages.
     let linux_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -652,7 +787,14 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     // 2. macOS ARM64 ad-hoc signed Mach-O through all 5 stages.
     let macos_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -663,7 +805,14 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
 
     let windows_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -678,10 +827,24 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     let bad_profile: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -701,7 +864,14 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     };
     let wrong_abi: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1376,7 +1546,14 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
     require_ok(|admission|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
-    seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.ad_types[..], |abstract_ir|::TARGET_ARCH_ALPHA);
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_ALPHA
+    );
     bufs.bridge_workspace.input_program.block_count = 3;
     bufs.ad_fns[0].blocks_len = 3;
     bufs.ad_fns[0].result_kind = 0;
@@ -1407,7 +1584,14 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     bufs.image_output[0] = 77;
     let short: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1417,7 +1601,14 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     require_ok(bufs.image_output[0] == 77);
     let tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1433,7 +1624,14 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     // Empty selections also compile cleanly end-to-end.
     let empty_tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
         |selections|::opt_selections_empty(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
@@ -1561,6 +1759,24 @@ public machine test_canonical_native_pipeline_entrypoints(
     locals.layout.first[0u64] = 0u16;
     locals.layout.fields[0u64] = |scalar_body|::unsigned_type(64u16);
     locals.layout.fields[1u64] = |scalar_body|::unsigned_type(64u16);
-    require_ok(|entry|::bind_zeroed_record(@mutable locals, @mutable zext[..], @mutable fields_buf[..], @mutable homes_buf[..], @mutable arrays_buf[..], 1u64, 1u64, 2u64));
-    require_ok(!|entry|::bind_zeroed_record(@mutable locals, @mutable zext[..], @mutable fields_buf[..], @mutable homes_buf[..], @mutable arrays_buf[..], 2u64, 0u64, 2u64));
+    require_ok(|entry|::bind_zeroed_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        1u64,
+        1u64,
+        2u64
+    ));
+    require_ok(!|entry|::bind_zeroed_record(
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buf[..],
+        @mutable homes_buf[..],
+        @mutable arrays_buf[..],
+        2u64,
+        0u64,
+        2u64
+    ));
 }

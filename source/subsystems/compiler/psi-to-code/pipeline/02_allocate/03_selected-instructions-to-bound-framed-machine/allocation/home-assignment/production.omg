@@ -39,8 +39,7 @@ machine alloc_zeroed<T [copy]>(
                     |dyn|::release::<T>(move back);
                     |dyn|::CreateOutcome::Failed
                 },
-                |dyn|::GrowOutcome::Ok { buffer as ready } ->
-                    |dyn|::CreateOutcome::Ok { buffer: move ready }
+                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
             }
     }
 }
@@ -49,7 +48,17 @@ machine release_placement_buffers(
     bufs: PlacementBuffers
 )
     reaches |vm|::OsPageMemory {
-    let PlacementBuffers { domains, neighbors, affinities, aliases, homes, colors, change_domain, change_old_view, membership_epoch } = move bufs;
+    let PlacementBuffers {
+        domains,
+        neighbors,
+        affinities,
+        aliases,
+        homes,
+        colors,
+        change_domain,
+        change_old_view,
+        membership_epoch
+    } = move bufs;
     |dyn|::release::<|recolor|::RecolorDomain>(move domains);
     |dyn|::release::<u32>(move neighbors);
     |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
@@ -73,8 +82,7 @@ machine with_placement_buffers(
     reaches |vm|::OsPageMemory {
     match alloc_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> false,
-        |dyn|::CreateOutcome::Ok { buffer as d } ->
-            alloc_rest_1(views, masks, interference, early, copies, use_incumbent, homes, move d)
+        |dyn|::CreateOutcome::Ok { buffer as d } -> alloc_rest_1(views, masks, interference, early, copies, use_incumbent, homes, move d)
     }
 }
 
@@ -90,9 +98,11 @@ machine alloc_rest_1(
 ) -> bool8
     reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u32>(8192u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<|recolor|::RecolorDomain>(move d); false },
-        |dyn|::CreateOutcome::Ok { buffer as n } ->
-            alloc_rest_2(views, masks, interference, early, copies, use_incumbent, homes, move d, move n)
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            false
+        },
+        |dyn|::CreateOutcome::Ok { buffer as n } -> alloc_rest_2(views, masks, interference, early, copies, use_incumbent, homes, move d, move n)
     }
 }
 
@@ -114,8 +124,7 @@ machine alloc_rest_2(
             |dyn|::release::<u32>(move n);
             false
         },
-        |dyn|::CreateOutcome::Ok { buffer as a } ->
-            alloc_rest_3(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a)
+        |dyn|::CreateOutcome::Ok { buffer as a } -> alloc_rest_3(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a)
     }
 }
 
@@ -463,7 +472,9 @@ machine index_edges(
                 false -> 0u32
             };
             transition left < count && right < count && endpoint(domains, neighbors, affinities, left, right, forward, copy, scatter) && endpoint(
-                    domains, neighbors, affinities,
+                    domains,
+                    neighbors,
+                    affinities,
                     right,
                     left,
                     reverse,
@@ -594,7 +605,13 @@ machine assign(
     domain: u64,
     missing: u64
 ) -> u64
-    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && aliases.length == 192u64 && p_homes.length == DOMAIN_LIMIT && domain <= homes.length && homes.length <= DOMAIN_LIMIT
+    requires domains.length == DOMAIN_LIMIT
+        && neighbors.length == 8192u64
+        && affinities.length == 2048u64
+        && aliases.length == 192u64
+        && p_homes.length == DOMAIN_LIMIT
+        && domain <= homes.length
+        && homes.length <= DOMAIN_LIMIT
     terminates by homes.length - domain {
     transition domain < homes.length {
         false -> missing,
@@ -649,7 +666,12 @@ machine verify(
     count: u64,
     domain: u64
 ) -> bool8
-    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && aliases.length == 192u64 && p_homes.length == DOMAIN_LIMIT && domain <= count && count <= DOMAIN_LIMIT
+    requires domains.length == DOMAIN_LIMIT
+        && neighbors.length == 8192u64
+        && aliases.length == 192u64
+        && p_homes.length == DOMAIN_LIMIT
+        && domain <= count
+        && count <= DOMAIN_LIMIT
     terminates by count - domain {
     transition domain < count {
         false -> true,
@@ -734,8 +756,8 @@ machine run_place_homes(
     let b_change_old_view: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.change_old_view);
     let b_membership_epoch: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.membership_epoch);
     transition b_domains.length == DOMAIN_LIMIT && b_neighbors.length == 8192u64 && b_affinities.length == 2048u64 && b_aliases.length == 192u64
-            && b_homes.length == DOMAIN_LIMIT && b_colors.length == DOMAIN_LIMIT && b_change_domain.length == 2048u64
-            && b_change_old_view.length == 2048u64 && b_membership_epoch.length == DOMAIN_LIMIT {
+            && b_homes.length == DOMAIN_LIMIT && b_colors.length == DOMAIN_LIMIT && b_change_domain.length == 2048u64 && b_change_old_view.length == 2048u64
+            && b_membership_epoch.length == DOMAIN_LIMIT {
         false -> false,
         true -> {
             mutable placement: Placement;
@@ -776,7 +798,18 @@ machine run_place_homes(
                         ) && index_edges(b_domains, b_neighbors, b_affinities, count, copies, false, true, true, 0u64) {
                         false -> false,
                         true -> {
-                            let missing: u64 = assign(placement.volatile_views, @b_domains[..], @b_neighbors[..], @b_affinities[..], @b_aliases[..], b_homes, @homes[..], use_incumbent, 0u64, DOMAIN_LIMIT);
+                            let missing: u64 = assign(
+                                placement.volatile_views,
+                                @b_domains[..],
+                                @b_neighbors[..],
+                                @b_affinities[..],
+                                @b_aliases[..],
+                                b_homes,
+                                @homes[..],
+                                use_incumbent,
+                                0u64,
+                                DOMAIN_LIMIT
+                            );
                             let members: [u32; 1] = [0u32];
                             let repaired: bool8 = missing == DOMAIN_LIMIT || (!use_incumbent && missing < count && |recolor|::recolor_repair(
                                 count,

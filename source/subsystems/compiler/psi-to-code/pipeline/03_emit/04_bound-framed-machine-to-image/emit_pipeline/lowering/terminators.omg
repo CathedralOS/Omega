@@ -45,7 +45,17 @@ machine emit_x86_jmp_target(
                     let jmp_seq: [u8; 5] = [233u8, 0u8, 0u8, 0u8, 0u8];
                     let patch_off: u64 = text_len +% 1u64;
                     let next_len: u64 = |text|::append_text_slice(@jmp_seq[..], 5u64, text_len, text_store);
-                    match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes, patch_off, target_block, |patches|::PATCH_X86_REL32, 0u8) {
+                    match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                            workspace,
+                            patch_text_offsets,
+                            patch_target_blocks,
+                            patch_kinds,
+                            patch_cond_codes,
+                            patch_off,
+                            target_block,
+                            |patches|::PATCH_X86_REL32,
+                            0u8
+                        ) {
                         true -> next_len,
                         false -> |text|::INVALID_OFFSET
                     }
@@ -88,7 +98,17 @@ machine emit_x86_jcc_target(
                     let jcc_seq: [u8; 6] = [15u8, jcc_opcode_0f, 0u8, 0u8, 0u8, 0u8];
                     let patch_off: u64 = text_len +% 2u64;
                     let next_len: u64 = |text|::append_text_slice(@jcc_seq[..], 6u64, text_len, text_store);
-                    match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes, patch_off, target_block, |patches|::PATCH_X86_REL32, 0u8) {
+                    match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                            workspace,
+                            patch_text_offsets,
+                            patch_target_blocks,
+                            patch_kinds,
+                            patch_cond_codes,
+                            patch_off,
+                            target_block,
+                            |patches|::PATCH_X86_REL32,
+                            0u8
+                        ) {
                         true -> next_len,
                         false -> |text|::INVALID_OFFSET
                     }
@@ -114,10 +134,33 @@ machine emit_jump_target(
 ) -> u64
     requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length {
     transition {
-        target_arch == |bound_ir|::BOUND_ARCH_X86_64 -> emit_x86_jmp_target(text_store, emitted_block_count, target_block, text_len, workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes),
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 ->
+            emit_x86_jmp_target(
+                text_store,
+                emitted_block_count,
+                target_block,
+                text_len,
+                workspace,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes
+            ),
         target_arch == |bound_ir|::BOUND_ARCH_AARCH64 -> {
             let next_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, text_len, text_store);
-            match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes, text_len, target_block, |patches|::PATCH_ARM64_B26, 0u8) {
+            match next_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                    workspace,
+                    patch_text_offsets,
+                    patch_target_blocks,
+                    patch_kinds,
+                    patch_cond_codes,
+                    text_len,
+                    target_block,
+                    |patches|::PATCH_ARM64_B26,
+                    0u8
+                ) {
                 true -> next_len,
                 false -> |text|::INVALID_OFFSET
             }
@@ -164,7 +207,20 @@ machine encode_terminator(
                         encoded_count: cursor.encoded_count +% 1u64
                     },
                 false -> {
-                    let next_len: u64 = emit_jump_target(text_store, target_arch, emitted_block_count, term.taken_target_block, cursor.text_len, workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes);
+                    let next_len: u64 = emit_jump_target(
+                        text_store,
+                        target_arch,
+                        emitted_block_count,
+                        term.taken_target_block,
+                        cursor.text_len,
+                        workspace,
+                        block_ids,
+                        block_offsets,
+                        patch_text_offsets,
+                        patch_target_blocks,
+                        patch_kinds,
+                        patch_cond_codes
+                    );
                     match next_len <= |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
@@ -236,7 +292,13 @@ machine encode_terminator(
                                                         emitted_block_count,
                                                         term.taken_target_block,
                                                         cursor.text_len,
-                                                        workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes
+                                                        workspace,
+                                                        block_ids,
+                                                        block_offsets,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes
                                                     );
                                                     match final_len <= |text|::REL32_SPAN {
                                                         true ->
@@ -277,12 +339,30 @@ machine encode_terminator(
                                                 jcc_op,
                                                 branch_target,
                                                 after_bt,
-                                                workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes
+                                                workspace,
+                                                block_ids,
+                                                block_offsets,
+                                                patch_text_offsets,
+                                                patch_target_blocks,
+                                                patch_kinds,
+                                                patch_cond_codes
                                             );
                                             let final_len: u64 = match needs_fallthrough_jmp {
                                                 false -> after_jcc,
                                                 true ->
-                                                    emit_x86_jmp_target(text_store, emitted_block_count, term.fallthrough_target_block, after_jcc, workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes)
+                                                    emit_x86_jmp_target(
+                                                        text_store,
+                                                        emitted_block_count,
+                                                        term.fallthrough_target_block,
+                                                        after_jcc,
+                                                        workspace,
+                                                        block_ids,
+                                                        block_offsets,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes
+                                                    )
                                             };
                                             match final_len <= |text|::REL32_SPAN {
                                                 true ->
@@ -326,7 +406,12 @@ machine encode_terminator(
                                                 false -> {
                                                     let b_patch: u64 = cursor.text_len;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, cursor.text_len, text_store);
-                                                    let ok_p: bool8 = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes,
+                                                    let ok_p: bool8 = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes,
                                                         b_patch,
                                                         term.taken_target_block,
                                                         |patches|::PATCH_ARM64_B26,
@@ -361,7 +446,12 @@ machine encode_terminator(
                                             let tb_word: u32 = tb_base | (b5 <<% 31u32) | (b40 <<% 19u32) | ((term.condition_preg & 31u8) as u32);
                                             let tb_patch: u64 = cursor.text_len;
                                             let after_tb: u64 = |text|::append_u32_le_text(tb_word, cursor.text_len, text_store);
-                                            let ok_tb: bool8 = after_tb <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes,
+                                            let ok_tb: bool8 = after_tb <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                workspace,
+                                                patch_text_offsets,
+                                                patch_target_blocks,
+                                                patch_kinds,
+                                                patch_cond_codes,
                                                 tb_patch,
                                                 branch_target,
                                                 |patches|::PATCH_ARM64_TB14,
@@ -388,7 +478,12 @@ machine encode_terminator(
                                                 true -> {
                                                     let b_patch: u64 = after_tb;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, after_tb, text_store);
-                                                    let ok_patches: bool8 = ok_tb && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes,
+                                                    let ok_patches: bool8 = ok_tb && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes,
                                                         b_patch,
                                                         term.fallthrough_target_block,
                                                         |patches|::PATCH_ARM64_B26,
@@ -479,7 +574,13 @@ machine encode_terminator(
                                                         emitted_block_count,
                                                         term.taken_target_block,
                                                         cursor.text_len,
-                                                        workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes
+                                                        workspace,
+                                                        block_ids,
+                                                        block_offsets,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes
                                                     );
                                                     match final_len <= |text|::REL32_SPAN {
                                                         true ->
@@ -521,12 +622,30 @@ machine encode_terminator(
                                                 |conditions|::x86_jcc_opcode(emit_cond),
                                                 branch_target,
                                                 after_test,
-                                                workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes
+                                                workspace,
+                                                block_ids,
+                                                block_offsets,
+                                                patch_text_offsets,
+                                                patch_target_blocks,
+                                                patch_kinds,
+                                                patch_cond_codes
                                             );
                                             let final_len: u64 = match needs_fallthrough_jmp {
                                                 false -> after_jcc,
                                                 true ->
-                                                    emit_x86_jmp_target(text_store, emitted_block_count, term.fallthrough_target_block, after_jcc, workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes)
+                                                    emit_x86_jmp_target(
+                                                        text_store,
+                                                        emitted_block_count,
+                                                        term.fallthrough_target_block,
+                                                        after_jcc,
+                                                        workspace,
+                                                        block_ids,
+                                                        block_offsets,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes
+                                                    )
                                             };
                                             match final_len <= |text|::REL32_SPAN {
                                                 true ->
@@ -572,7 +691,12 @@ machine encode_terminator(
                                                 false -> {
                                                     let b_patch: u64 = cursor.text_len;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, cursor.text_len, text_store);
-                                                    let ok_p: bool8 = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes,
+                                                    let ok_p: bool8 = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes,
                                                         b_patch,
                                                         term.taken_target_block,
                                                         |patches|::PATCH_ARM64_B26,
@@ -614,7 +738,12 @@ machine encode_terminator(
                                                 _ -> |opcodes|::ARM64_OPC_BCOND | (patch_aux as u32)
                                             };
                                             let after_bcond: u64 = |text|::append_u32_le_text(placeholder_word, cursor.text_len, text_store);
-                                            let ok_bcond: bool8 = after_bcond <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes,
+                                            let ok_bcond: bool8 = after_bcond <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                workspace,
+                                                patch_text_offsets,
+                                                patch_target_blocks,
+                                                patch_kinds,
+                                                patch_cond_codes,
                                                 bcond_patch,
                                                 branch_target,
                                                 patch_kind,
@@ -641,7 +770,12 @@ machine encode_terminator(
                                                 true -> {
                                                     let b_patch: u64 = after_bcond;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, after_bcond, text_store);
-                                                    let ok_patches: bool8 = ok_bcond && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(workspace, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes,
+                                                    let ok_patches: bool8 = ok_bcond && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                        workspace,
+                                                        patch_text_offsets,
+                                                        patch_target_blocks,
+                                                        patch_kinds,
+                                                        patch_cond_codes,
                                                         b_patch,
                                                         term.fallthrough_target_block,
                                                         |patches|::PATCH_ARM64_B26,

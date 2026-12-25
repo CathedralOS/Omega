@@ -166,7 +166,10 @@ data PlacementDynAlloc {
     case Ok(bufs: PlacementDynBufs);
 }
 
-machine release_placementdynbufs(bufs: PlacementDynBufs) reaches |vm|::OsPageMemory {
+machine release_placementdynbufs(
+    bufs: PlacementDynBufs
+)
+    reaches |vm|::OsPageMemory {
     |dyn|::release::<SearchFrame>(move bufs.search_frames);
     |dyn|::release::<u32>(move bufs.producer_list);
     |dyn|::release::<u8>(move bufs.producer_phase);
@@ -178,7 +181,9 @@ machine release_placementdynbufs(bufs: PlacementDynBufs) reaches |vm|::OsPageMem
     |dyn|::release::<u32>(move bufs.slots);
 }
 
-machine alloc_placementdynbufs() -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs(
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<u32>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             PlacementDynAlloc::Failed
@@ -189,13 +194,15 @@ machine alloc_placementdynbufs() -> PlacementDynAlloc reaches |vm|::OsPageMemory
                     |dyn|::release::<u32>(move kept_slots);
                     PlacementDynAlloc::Failed
                 },
-                |dyn|::GrowOutcome::Ok { buffer as ok_slots } ->
-                    alloc_placementdynbufs_1(move ok_slots)
+                |dyn|::GrowOutcome::Ok { buffer as ok_slots } -> alloc_placementdynbufs_1(move ok_slots)
             }
     }
 }
 
-machine alloc_placementdynbufs_1(slots: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_1(
+    slots: |dyn|::DynamicBuffer<u32>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<bool8>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move slots);
@@ -208,13 +215,16 @@ machine alloc_placementdynbufs_1(slots: |dyn|::DynamicBuffer<u32>) -> PlacementD
                     |dyn|::release::<u32>(move slots);
                     PlacementDynAlloc::Failed
                 },
-                |dyn|::GrowOutcome::Ok { buffer as ok_has_slot } ->
-                    alloc_placementdynbufs_2(move slots, move ok_has_slot)
+                |dyn|::GrowOutcome::Ok { buffer as ok_has_slot } -> alloc_placementdynbufs_2(move slots, move ok_has_slot)
             }
     }
 }
 
-machine alloc_placementdynbufs_2(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_2(
+    slots: |dyn|::DynamicBuffer<u32>,
+    has_slot: |dyn|::DynamicBuffer<bool8>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<u32>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move has_slot);
@@ -229,13 +239,17 @@ machine alloc_placementdynbufs_2(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dy
                     |dyn|::release::<u32>(move slots);
                     PlacementDynAlloc::Failed
                 },
-                |dyn|::GrowOutcome::Ok { buffer as ok_work_order } ->
-                    alloc_placementdynbufs_3(move slots, move has_slot, move ok_work_order)
+                |dyn|::GrowOutcome::Ok { buffer as ok_work_order } -> alloc_placementdynbufs_3(move slots, move has_slot, move ok_work_order)
             }
     }
 }
 
-machine alloc_placementdynbufs_3(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_3(
+    slots: |dyn|::DynamicBuffer<u32>,
+    has_slot: |dyn|::DynamicBuffer<bool8>,
+    work_order: |dyn|::DynamicBuffer<u32>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<PlacementAction>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move work_order);
@@ -252,13 +266,18 @@ machine alloc_placementdynbufs_3(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dy
                     |dyn|::release::<u32>(move slots);
                     PlacementDynAlloc::Failed
                 },
-                |dyn|::GrowOutcome::Ok { buffer as ok_actions } ->
-                    alloc_placementdynbufs_4(move slots, move has_slot, move work_order, move ok_actions)
+                |dyn|::GrowOutcome::Ok { buffer as ok_actions } -> alloc_placementdynbufs_4(move slots, move has_slot, move work_order, move ok_actions)
             }
     }
 }
 
-machine alloc_placementdynbufs_4(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_4(
+    slots: |dyn|::DynamicBuffer<u32>,
+    has_slot: |dyn|::DynamicBuffer<bool8>,
+    work_order: |dyn|::DynamicBuffer<u32>,
+    actions: |dyn|::DynamicBuffer<PlacementAction>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<bool8>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<PlacementAction>(move actions);
@@ -283,7 +302,14 @@ machine alloc_placementdynbufs_4(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dy
     }
 }
 
-machine alloc_placementdynbufs_5(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_5(
+    slots: |dyn|::DynamicBuffer<u32>,
+    has_slot: |dyn|::DynamicBuffer<bool8>,
+    work_order: |dyn|::DynamicBuffer<u32>,
+    actions: |dyn|::DynamicBuffer<PlacementAction>,
+    producer_visited: |dyn|::DynamicBuffer<bool8>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<u32>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move producer_visited);
@@ -310,7 +336,15 @@ machine alloc_placementdynbufs_5(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dy
     }
 }
 
-machine alloc_placementdynbufs_6(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>, producer_stack: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_6(
+    slots: |dyn|::DynamicBuffer<u32>,
+    has_slot: |dyn|::DynamicBuffer<bool8>,
+    work_order: |dyn|::DynamicBuffer<u32>,
+    actions: |dyn|::DynamicBuffer<PlacementAction>,
+    producer_visited: |dyn|::DynamicBuffer<bool8>,
+    producer_stack: |dyn|::DynamicBuffer<u32>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<u8>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move producer_stack);
@@ -334,12 +368,29 @@ machine alloc_placementdynbufs_6(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dy
                     PlacementDynAlloc::Failed
                 },
                 |dyn|::GrowOutcome::Ok { buffer as ok_producer_phase } ->
-                    alloc_placementdynbufs_7(move slots, move has_slot, move work_order, move actions, move producer_visited, move producer_stack, move ok_producer_phase)
+                    alloc_placementdynbufs_7(
+                        move slots,
+                        move has_slot,
+                        move work_order,
+                        move actions,
+                        move producer_visited,
+                        move producer_stack,
+                        move ok_producer_phase
+                    )
             }
     }
 }
 
-machine alloc_placementdynbufs_7(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>, producer_stack: |dyn|::DynamicBuffer<u32>, producer_phase: |dyn|::DynamicBuffer<u8>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_7(
+    slots: |dyn|::DynamicBuffer<u32>,
+    has_slot: |dyn|::DynamicBuffer<bool8>,
+    work_order: |dyn|::DynamicBuffer<u32>,
+    actions: |dyn|::DynamicBuffer<PlacementAction>,
+    producer_visited: |dyn|::DynamicBuffer<bool8>,
+    producer_stack: |dyn|::DynamicBuffer<u32>,
+    producer_phase: |dyn|::DynamicBuffer<u8>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<u32>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move producer_phase);
@@ -365,12 +416,31 @@ machine alloc_placementdynbufs_7(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dy
                     PlacementDynAlloc::Failed
                 },
                 |dyn|::GrowOutcome::Ok { buffer as ok_producer_list } ->
-                    alloc_placementdynbufs_8(move slots, move has_slot, move work_order, move actions, move producer_visited, move producer_stack, move producer_phase, move ok_producer_list)
+                    alloc_placementdynbufs_8(
+                        move slots,
+                        move has_slot,
+                        move work_order,
+                        move actions,
+                        move producer_visited,
+                        move producer_stack,
+                        move producer_phase,
+                        move ok_producer_list
+                    )
             }
     }
 }
 
-machine alloc_placementdynbufs_8(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dyn|::DynamicBuffer<bool8>, work_order: |dyn|::DynamicBuffer<u32>, actions: |dyn|::DynamicBuffer<PlacementAction>, producer_visited: |dyn|::DynamicBuffer<bool8>, producer_stack: |dyn|::DynamicBuffer<u32>, producer_phase: |dyn|::DynamicBuffer<u8>, producer_list: |dyn|::DynamicBuffer<u32>) -> PlacementDynAlloc reaches |vm|::OsPageMemory {
+machine alloc_placementdynbufs_8(
+    slots: |dyn|::DynamicBuffer<u32>,
+    has_slot: |dyn|::DynamicBuffer<bool8>,
+    work_order: |dyn|::DynamicBuffer<u32>,
+    actions: |dyn|::DynamicBuffer<PlacementAction>,
+    producer_visited: |dyn|::DynamicBuffer<bool8>,
+    producer_stack: |dyn|::DynamicBuffer<u32>,
+    producer_phase: |dyn|::DynamicBuffer<u8>,
+    producer_list: |dyn|::DynamicBuffer<u32>
+) -> PlacementDynAlloc
+    reaches |vm|::OsPageMemory {
     match |dyn|::allocate::<SearchFrame>(1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move producer_list);
@@ -398,11 +468,22 @@ machine alloc_placementdynbufs_8(slots: |dyn|::DynamicBuffer<u32>, has_slot: |dy
                     PlacementDynAlloc::Failed
                 },
                 |dyn|::GrowOutcome::Ok { buffer as ok_search_frames } ->
-                    PlacementDynAlloc::Ok { bufs: PlacementDynBufs { slots: move slots, has_slot: move has_slot, work_order: move work_order, actions: move actions, producer_visited: move producer_visited, producer_stack: move producer_stack, producer_phase: move producer_phase, producer_list: move producer_list, search_frames: move ok_search_frames } }
+                    PlacementDynAlloc::Ok {
+                        bufs: PlacementDynBufs {
+                            slots: move slots,
+                            has_slot: move has_slot,
+                            work_order: move work_order,
+                            actions: move actions,
+                            producer_visited: move producer_visited,
+                            producer_stack: move producer_stack,
+                            producer_phase: move producer_phase,
+                            producer_list: move producer_list,
+                            search_frames: move ok_search_frames
+                        }
+                    }
             }
     }
 }
-
 
 public machine slot_mask_zero(
 ) -> SlotMask128 {
@@ -1445,7 +1526,23 @@ machine init_workspace_loop(
             ws_deferred[slot_index] = false;
             ws_replacements[slot_index] = default_placement_replacement();
             ws_producer_visited[slot_index] = false;
-            init_workspace_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, slot_index + 1u64)
+            init_workspace_loop(
+                ws_slots,
+                ws_has_slot,
+                ws_work_order,
+                ws_actions,
+                ws_result_order,
+                ws_input_has_home,
+                ws_input_homes,
+                ws_deferred,
+                ws_replacements,
+                ws_producer_visited,
+                ws_producer_stack,
+                ws_producer_phase,
+                ws_producer_list,
+                ws_search_frames,
+                slot_index + 1u64
+            )
         },
         false -> {}
     }
@@ -1541,11 +1638,56 @@ machine populate_initial_slots_loop(
                                             ws_actions[slot_index].input_last_use = last_use;
                                             ws_input_has_home[class_idx] = true;
                                             ws_input_homes[class_idx] = home_vreg;
-                                            populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, vectors, slot_index + 1u64)
+                                            populate_initial_slots_loop(
+                                                order,
+                                                class_count,
+                                                classes,
+                                                nodes,
+                                                input_records,
+                                                ws_slots,
+                                                ws_has_slot,
+                                                ws_work_order,
+                                                ws_actions,
+                                                ws_result_order,
+                                                ws_input_has_home,
+                                                ws_input_homes,
+                                                ws_deferred,
+                                                ws_replacements,
+                                                ws_producer_visited,
+                                                ws_producer_stack,
+                                                ws_producer_phase,
+                                                ws_producer_list,
+                                                ws_search_frames,
+                                                vectors,
+                                                slot_index + 1u64
+                                            )
                                         }
                                     }
                                 },
-                                _ -> populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, vectors, slot_index + 1u64)
+                                _ ->
+                                    populate_initial_slots_loop(
+                                        order,
+                                        class_count,
+                                        classes,
+                                        nodes,
+                                        input_records,
+                                        ws_slots,
+                                        ws_has_slot,
+                                        ws_work_order,
+                                        ws_actions,
+                                        ws_result_order,
+                                        ws_input_has_home,
+                                        ws_input_homes,
+                                        ws_deferred,
+                                        ws_replacements,
+                                        ws_producer_visited,
+                                        ws_producer_stack,
+                                        ws_producer_phase,
+                                        ws_producer_list,
+                                        ws_search_frames,
+                                        vectors,
+                                        slot_index + 1u64
+                                    )
                             }
                         }
                     }
@@ -1597,7 +1739,25 @@ machine mark_root_destinations_loop(
                                 },
                                 false -> {}
                             };
-                            mark_root_destinations_loop(roots, outputs, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, root_index + 1u64)
+                            mark_root_destinations_loop(
+                                roots,
+                                outputs,
+                                ws_slots,
+                                ws_has_slot,
+                                ws_work_order,
+                                ws_actions,
+                                ws_result_order,
+                                ws_input_has_home,
+                                ws_input_homes,
+                                ws_deferred,
+                                ws_replacements,
+                                ws_producer_visited,
+                                ws_producer_stack,
+                                ws_producer_phase,
+                                ws_producer_list,
+                                ws_search_frames,
+                                root_index + 1u64
+                            )
                         },
                         _ -> false
                     }
@@ -1677,7 +1837,30 @@ machine populate_dependencies_loop(
                         },
                         false -> {}
                     };
-                    populate_dependencies_loop(order_len, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, result_len, pending, rematerializable, slot_index + 1u64)
+                    populate_dependencies_loop(
+                        order_len,
+                        class_count,
+                        classes,
+                        nodes,
+                        ws_slots,
+                        ws_has_slot,
+                        ws_work_order,
+                        ws_actions,
+                        ws_result_order,
+                        ws_input_has_home,
+                        ws_input_homes,
+                        ws_deferred,
+                        ws_replacements,
+                        ws_producer_visited,
+                        ws_producer_stack,
+                        ws_producer_phase,
+                        ws_producer_list,
+                        ws_search_frames,
+                        result_len,
+                        pending,
+                        rematerializable,
+                        slot_index + 1u64
+                    )
                 },
                 false -> {
                     $pending = slot_mask_or($pending, slot_mask_bit(slot_index));
@@ -1722,7 +1905,20 @@ machine populate_dependencies_loop(
                                                 class_count,
                                                 classes,
                                                 nodes,
-                                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
+                                                ws_slots,
+                                                ws_has_slot,
+                                                ws_work_order,
+                                                ws_actions,
+                                                ws_result_order,
+                                                ws_input_has_home,
+                                                ws_input_homes,
+                                                ws_deferred,
+                                                ws_replacements,
+                                                ws_producer_visited,
+                                                ws_producer_stack,
+                                                ws_producer_phase,
+                                                ws_producer_list,
+                                                ws_search_frames,
                                                 result_len,
                                                 pending,
                                                 rematerializable,
@@ -1809,7 +2005,28 @@ machine collect_producers_dfs(
             match class_idx >= class_count {
                 true -> {
                     $stack_len = top;
-                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
+                    collect_producers_dfs(
+                        class_count,
+                        classes,
+                        nodes,
+                        ws_slots,
+                        ws_has_slot,
+                        ws_work_order,
+                        ws_actions,
+                        ws_result_order,
+                        ws_input_has_home,
+                        ws_input_homes,
+                        ws_deferred,
+                        ws_replacements,
+                        ws_producer_visited,
+                        ws_producer_stack,
+                        ws_producer_phase,
+                        ws_producer_list,
+                        ws_search_frames,
+                        stack_len,
+                        out_len,
+                        steps_remaining - 1u64
+                    )
                 },
                 false ->
                     match phase == 0u8 {
@@ -1817,7 +2034,28 @@ machine collect_producers_dfs(
                             match ws_producer_visited[class_idx] {
                                 true -> {
                                     $stack_len = top;
-                                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
+                                    collect_producers_dfs(
+                                        class_count,
+                                        classes,
+                                        nodes,
+                                        ws_slots,
+                                        ws_has_slot,
+                                        ws_work_order,
+                                        ws_actions,
+                                        ws_result_order,
+                                        ws_input_has_home,
+                                        ws_input_homes,
+                                        ws_deferred,
+                                        ws_replacements,
+                                        ws_producer_visited,
+                                        ws_producer_stack,
+                                        ws_producer_phase,
+                                        ws_producer_list,
+                                        ws_search_frames,
+                                        stack_len,
+                                        out_len,
+                                        steps_remaining - 1u64
+                                    )
                                 },
                                 false -> {
                                     ws_producer_visited[class_idx] = true;
@@ -1874,7 +2112,28 @@ machine collect_producers_dfs(
                                         },
                                         false -> {}
                                     };
-                                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
+                                    collect_producers_dfs(
+                                        class_count,
+                                        classes,
+                                        nodes,
+                                        ws_slots,
+                                        ws_has_slot,
+                                        ws_work_order,
+                                        ws_actions,
+                                        ws_result_order,
+                                        ws_input_has_home,
+                                        ws_input_homes,
+                                        ws_deferred,
+                                        ws_replacements,
+                                        ws_producer_visited,
+                                        ws_producer_stack,
+                                        ws_producer_phase,
+                                        ws_producer_list,
+                                        ws_search_frames,
+                                        stack_len,
+                                        out_len,
+                                        steps_remaining - 1u64
+                                    )
                                 }
                             }
                         },
@@ -1887,7 +2146,28 @@ machine collect_producers_dfs(
                                 },
                                 false -> {}
                             };
-                            collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, stack_len, out_len, steps_remaining - 1u64)
+                            collect_producers_dfs(
+                                class_count,
+                                classes,
+                                nodes,
+                                ws_slots,
+                                ws_has_slot,
+                                ws_work_order,
+                                ws_actions,
+                                ws_result_order,
+                                ws_input_has_home,
+                                ws_input_homes,
+                                ws_deferred,
+                                ws_replacements,
+                                ws_producer_visited,
+                                ws_producer_stack,
+                                ws_producer_phase,
+                                ws_producer_list,
+                                ws_search_frames,
+                                stack_len,
+                                out_len,
+                                steps_remaining - 1u64
+                            )
                         }
                     }
             }
@@ -1934,7 +2214,29 @@ machine append_producers_loop(
                 true -> {},
                 _ ->
                     match ws_has_slot[producer_idx] {
-                        true -> append_producers_loop(producer_count, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, work_len, producer_index + 1u64),
+                        true ->
+                            append_producers_loop(
+                                producer_count,
+                                class_count,
+                                classes,
+                                nodes,
+                                ws_slots,
+                                ws_has_slot,
+                                ws_work_order,
+                                ws_actions,
+                                ws_result_order,
+                                ws_input_has_home,
+                                ws_input_homes,
+                                ws_deferred,
+                                ws_replacements,
+                                ws_producer_visited,
+                                ws_producer_stack,
+                                ws_producer_phase,
+                                ws_producer_list,
+                                ws_search_frames,
+                                work_len,
+                                producer_index + 1u64
+                            ),
                         _ -> {
                             let span: PlacementClassSpan = classes[producer_idx];
                             let best_idx: u64 = span.best_node as u64;
@@ -1966,7 +2268,28 @@ machine append_producers_loop(
                                                         false -> {}
                                                     };
                                                     $work_len = new_slot + 1u64;
-                                                    append_producers_loop(producer_count, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, work_len, producer_index + 1u64)
+                                                    append_producers_loop(
+                                                        producer_count,
+                                                        class_count,
+                                                        classes,
+                                                        nodes,
+                                                        ws_slots,
+                                                        ws_has_slot,
+                                                        ws_work_order,
+                                                        ws_actions,
+                                                        ws_result_order,
+                                                        ws_input_has_home,
+                                                        ws_input_homes,
+                                                        ws_deferred,
+                                                        ws_replacements,
+                                                        ws_producer_visited,
+                                                        ws_producer_stack,
+                                                        ws_producer_phase,
+                                                        ws_producer_list,
+                                                        ws_search_frames,
+                                                        work_len,
+                                                        producer_index + 1u64
+                                                    )
                                                 }
                                             }
                                         }
@@ -2020,7 +2343,25 @@ machine discard_added_producers_loop(
             };
             ws_actions[pop_slot] = default_placement_action();
             $work_len = pop_slot;
-            discard_added_producers_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, initial_len, work_len, steps_remaining - 1u64)
+            discard_added_producers_loop(
+                ws_slots,
+                ws_has_slot,
+                ws_work_order,
+                ws_actions,
+                ws_result_order,
+                ws_input_has_home,
+                ws_input_homes,
+                ws_deferred,
+                ws_replacements,
+                ws_producer_visited,
+                ws_producer_stack,
+                ws_producer_phase,
+                ws_producer_list,
+                ws_search_frames,
+                initial_len,
+                work_len,
+                steps_remaining - 1u64
+            )
         },
         false -> {}
     }
@@ -2175,10 +2516,52 @@ machine try_alternatives_for_slot(
                                         },
                                         false -> {}
                                     };
-                                    collect_producers_dfs(class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, @mutable p_stack_len, @mutable p_out_len, 512u64);
+                                    collect_producers_dfs(
+                                        class_count,
+                                        classes,
+                                        nodes,
+                                        ws_slots,
+                                        ws_has_slot,
+                                        ws_work_order,
+                                        ws_actions,
+                                        ws_result_order,
+                                        ws_input_has_home,
+                                        ws_input_homes,
+                                        ws_deferred,
+                                        ws_replacements,
+                                        ws_producer_visited,
+                                        ws_producer_stack,
+                                        ws_producer_phase,
+                                        ws_producer_list,
+                                        ws_search_frames,
+                                        @mutable p_stack_len,
+                                        @mutable p_out_len,
+                                        512u64
+                                    );
                                     match p_out_len <= 128u64 {
                                         true -> {
-                                            append_producers_loop(p_out_len, class_count, classes, nodes, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, work_len, 0u64);
+                                            append_producers_loop(
+                                                p_out_len,
+                                                class_count,
+                                                classes,
+                                                nodes,
+                                                ws_slots,
+                                                ws_has_slot,
+                                                ws_work_order,
+                                                ws_actions,
+                                                ws_result_order,
+                                                ws_input_has_home,
+                                                ws_input_homes,
+                                                ws_deferred,
+                                                ws_replacements,
+                                                ws_producer_visited,
+                                                ws_producer_stack,
+                                                ws_producer_phase,
+                                                ws_producer_list,
+                                                ws_search_frames,
+                                                work_len,
+                                                0u64
+                                            );
                                         },
                                         false -> {}
                                     };
@@ -2260,7 +2643,25 @@ machine try_alternatives_for_slot(
                                     ws_actions[slot_index] = saved_action;
                                     match initial_len <= 128u64 && $work_len <= 128u64 {
                                         true -> {
-                                            discard_added_producers_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, initial_len, work_len, 128u64);
+                                            discard_added_producers_loop(
+                                                ws_slots,
+                                                ws_has_slot,
+                                                ws_work_order,
+                                                ws_actions,
+                                                ws_result_order,
+                                                ws_input_has_home,
+                                                ws_input_homes,
+                                                ws_deferred,
+                                                ws_replacements,
+                                                ws_producer_visited,
+                                                ws_producer_stack,
+                                                ws_producer_phase,
+                                                ws_producer_list,
+                                                ws_search_frames,
+                                                initial_len,
+                                                work_len,
+                                                128u64
+                                            );
                                         },
                                         false -> {}
                                     };
@@ -2283,7 +2684,20 @@ machine try_alternatives_for_slot(
                         architecture,
                         rematerializable,
                         vectors,
-                        ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
+                        ws_slots,
+                        ws_has_slot,
+                        ws_work_order,
+                        ws_actions,
+                        ws_result_order,
+                        ws_input_has_home,
+                        ws_input_homes,
+                        ws_deferred,
+                        ws_replacements,
+                        ws_producer_visited,
+                        ws_producer_stack,
+                        ws_producer_phase,
+                        ws_producer_list,
+                        ws_search_frames,
                         work_len,
                         pending,
                         remaining,
@@ -2375,7 +2789,20 @@ machine repair_pass_loop(
                                                         architecture,
                                                         rematerializable,
                                                         vectors,
-                                                        ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
+                                                        ws_slots,
+                                                        ws_has_slot,
+                                                        ws_work_order,
+                                                        ws_actions,
+                                                        ws_result_order,
+                                                        ws_input_has_home,
+                                                        ws_input_homes,
+                                                        ws_deferred,
+                                                        ws_replacements,
+                                                        ws_producer_visited,
+                                                        ws_producer_stack,
+                                                        ws_producer_phase,
+                                                        ws_producer_list,
+                                                        ws_search_frames,
                                                         work_len,
                                                         pending,
                                                         remaining,
@@ -2401,7 +2828,20 @@ machine repair_pass_loop(
                                 architecture,
                                 rematerializable,
                                 vectors,
-                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
+                                ws_slots,
+                                ws_has_slot,
+                                ws_work_order,
+                                ws_actions,
+                                ws_result_order,
+                                ws_input_has_home,
+                                ws_input_homes,
+                                ws_deferred,
+                                ws_replacements,
+                                ws_producer_visited,
+                                ws_producer_stack,
+                                ws_producer_phase,
+                                ws_producer_list,
+                                ws_search_frames,
                                 work_len,
                                 pending,
                                 remaining,
@@ -2542,14 +2982,35 @@ public machine schedule_placement(
             let s_pp: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pb.producer_phase);
             let s_pl: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pb.producer_list);
             let s_sf: @mutable [SearchFrame] = |dyn|::as_mut_slice::<SearchFrame>(@mutable pb.search_frames);
-            let res: PlacementResult = match s_slots.length != 128u64 || s_has_slot.length != 128u64 || s_work_order.length != 128u64 || s_actions.length != 128u64 || s_pv.length != 128u64 || s_ps.length != 128u64 || s_pp.length != 128u64 || s_pl.length != 128u64 || s_sf.length != 129u64 {
+            let res: PlacementResult = match s_slots.length != 128u64 || s_has_slot.length != 128u64 || s_work_order.length != 128u64 || s_actions.length != 128u64
+                    || s_pv.length != 128u64 || s_ps.length != 128u64 || s_pp.length != 128u64 || s_pl.length != 128u64 || s_sf.length != 129u64 {
                 true -> PlacementResult { ok: false, order_len: 0u64, remaining_budget: 0u64 },
-                false -> schedule_placement_with_bufs(
-                    selected, class_count, classes, nodes, order, outputs, roots, architecture, input_records,
-                    s_slots, s_has_slot, s_work_order, s_actions,
-                    out_result_order, out_input_has_home, out_input_homes, out_deferred, out_replacements,
-                    s_pv, s_ps, s_pp, s_pl, s_sf
-                )
+                false ->
+                    schedule_placement_with_bufs(
+                        selected,
+                        class_count,
+                        classes,
+                        nodes,
+                        order,
+                        outputs,
+                        roots,
+                        architecture,
+                        input_records,
+                        s_slots,
+                        s_has_slot,
+                        s_work_order,
+                        s_actions,
+                        out_result_order,
+                        out_input_has_home,
+                        out_input_homes,
+                        out_deferred,
+                        out_replacements,
+                        s_pv,
+                        s_ps,
+                        s_pp,
+                        s_pl,
+                        s_sf
+                    )
             };
             release_placementdynbufs(move pb);
             res
@@ -2591,13 +3052,69 @@ machine schedule_placement_with_bufs(
     match order.length > 128u64 || outputs.length != roots.length || class_count > 128u64 || class_count > classes.length {
         true -> fail,
         false -> {
-            init_workspace_loop(ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, 0u64);
+            init_workspace_loop(
+                ws_slots,
+                ws_has_slot,
+                ws_work_order,
+                ws_actions,
+                ws_result_order,
+                ws_input_has_home,
+                ws_input_homes,
+                ws_deferred,
+                ws_replacements,
+                ws_producer_visited,
+                ws_producer_stack,
+                ws_producer_phase,
+                ws_producer_list,
+                ws_search_frames,
+                0u64
+            );
             mutable vectors: SlotMask128 = slot_mask_zero();
-            let slots_ok: bool8 = populate_initial_slots_loop(order, class_count, classes, nodes, input_records, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, @mutable vectors, 0u64);
+            let slots_ok: bool8 = populate_initial_slots_loop(
+                order,
+                class_count,
+                classes,
+                nodes,
+                input_records,
+                ws_slots,
+                ws_has_slot,
+                ws_work_order,
+                ws_actions,
+                ws_result_order,
+                ws_input_has_home,
+                ws_input_homes,
+                ws_deferred,
+                ws_replacements,
+                ws_producer_visited,
+                ws_producer_stack,
+                ws_producer_phase,
+                ws_producer_list,
+                ws_search_frames,
+                @mutable vectors,
+                0u64
+            );
             match !slots_ok {
                 true -> fail,
                 false -> {
-                    let roots_ok: bool8 = mark_root_destinations_loop(roots, outputs, ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames, 0u64);
+                    let roots_ok: bool8 = mark_root_destinations_loop(
+                        roots,
+                        outputs,
+                        ws_slots,
+                        ws_has_slot,
+                        ws_work_order,
+                        ws_actions,
+                        ws_result_order,
+                        ws_input_has_home,
+                        ws_input_homes,
+                        ws_deferred,
+                        ws_replacements,
+                        ws_producer_visited,
+                        ws_producer_stack,
+                        ws_producer_phase,
+                        ws_producer_list,
+                        ws_search_frames,
+                        0u64
+                    );
                     match !roots_ok {
                         true -> fail,
                         false -> {
@@ -2609,7 +3126,20 @@ machine schedule_placement_with_bufs(
                                 class_count,
                                 classes,
                                 nodes,
-                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
+                                ws_slots,
+                                ws_has_slot,
+                                ws_work_order,
+                                ws_actions,
+                                ws_result_order,
+                                ws_input_has_home,
+                                ws_input_homes,
+                                ws_deferred,
+                                ws_replacements,
+                                ws_producer_visited,
+                                ws_producer_stack,
+                                ws_producer_phase,
+                                ws_producer_list,
+                                ws_search_frames,
                                 @mutable result_len,
                                 @mutable pending,
                                 @mutable rematerializable,
@@ -2651,7 +3181,20 @@ machine schedule_placement_with_bufs(
                                                 architecture,
                                                 rematerializable,
                                                 vectors,
-                                                ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
+                                                ws_slots,
+                                                ws_has_slot,
+                                                ws_work_order,
+                                                ws_actions,
+                                                ws_result_order,
+                                                ws_input_has_home,
+                                                ws_input_homes,
+                                                ws_deferred,
+                                                ws_replacements,
+                                                ws_producer_visited,
+                                                ws_producer_stack,
+                                                ws_producer_phase,
+                                                ws_producer_list,
+                                                ws_search_frames,
                                                 @mutable work_len,
                                                 @mutable pending,
                                                 @mutable remaining,
@@ -2672,7 +3215,20 @@ machine schedule_placement_with_bufs(
                                                         architecture,
                                                         rematerializable,
                                                         vectors,
-                                                        ws_slots, ws_has_slot, ws_work_order, ws_actions, ws_result_order, ws_input_has_home, ws_input_homes, ws_deferred, ws_replacements, ws_producer_visited, ws_producer_stack, ws_producer_phase, ws_producer_list, ws_search_frames,
+                                                        ws_slots,
+                                                        ws_has_slot,
+                                                        ws_work_order,
+                                                        ws_actions,
+                                                        ws_result_order,
+                                                        ws_input_has_home,
+                                                        ws_input_homes,
+                                                        ws_deferred,
+                                                        ws_replacements,
+                                                        ws_producer_visited,
+                                                        ws_producer_stack,
+                                                        ws_producer_phase,
+                                                        ws_producer_list,
+                                                        ws_search_frames,
                                                         @mutable work_len,
                                                         @mutable pending,
                                                         @mutable remaining,

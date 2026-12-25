@@ -123,7 +123,20 @@ machine apply_branch_patches(
     let pcount: u64 = workspace.patch_count;
     transition pcount > patch_text_offsets.length || pcount > patch_target_blocks.length || pcount > patch_kinds.length || pcount > patch_cond_codes.length {
         true -> false,
-        false -> patch_loop(text_store, workspace, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes, 0u64, pcount, block_count)
+        false ->
+            patch_loop(
+                text_store,
+                workspace,
+                block_ids,
+                block_offsets,
+                patch_text_offsets,
+                patch_target_blocks,
+                patch_kinds,
+                patch_cond_codes,
+                0u64,
+                pcount,
+                block_count
+            )
     }
 
     machine patch_loop(
@@ -139,7 +152,13 @@ machine apply_branch_patches(
         limit: u64,
         bcount: u64
     ) -> bool8
-        requires idx <= limit && limit <= ptoffs.length && limit <= ptblks.length && limit <= pkinds.length && limit <= pconds.length && bcount <= bids.length && bcount <= boffs.length
+        requires idx <= limit
+            && limit <= ptoffs.length
+            && limit <= ptblks.length
+            && limit <= pkinds.length
+            && limit <= pconds.length
+            && bcount <= bids.length
+            && bcount <= boffs.length
         terminates by limit - idx {
         transition idx < limit {
             false -> true,
@@ -185,8 +204,10 @@ machine apply_branch_patches(
                                     true -> (((target_off - patch_off) >> 2u64) & 16383u64) as u32,
                                     false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 16383u64) as u32)) & 16383u32
                                 };
-                                let orig_word: u32 = match patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length && patch_off + 2u64 < text_store.length && patch_off + 3u64 < text_store.length {
-                                    true -> (text_store[patch_off] as u32) | ((text_store[patch_off + 1u64] as u32) <<% 8u32) | ((text_store[patch_off + 2u64] as u32) <<% 16u32) | ((text_store[patch_off + 3u64] as u32) <<% 24u32),
+                                let orig_word: u32 = match patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length
+                                        && patch_off + 2u64 < text_store.length && patch_off + 3u64 < text_store.length {
+                                    true ->
+                                        (text_store[patch_off] as u32) | ((text_store[patch_off + 1u64] as u32) <<% 8u32) | ((text_store[patch_off + 2u64] as u32) <<% 16u32) | ((text_store[patch_off + 3u64] as u32) <<% 24u32),
                                     false -> 0u32
                                 };
                                 orig_word | (delta_words <<% 5u32)
@@ -199,7 +220,8 @@ machine apply_branch_patches(
                                 |opcodes|::ARM64_OPC_BCOND | (delta_words << 5u32) | ((cond_code & 15u8) as u32)
                             }
                         };
-                        transition patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length && patch_off + 2u64 < text_store.length && patch_off + 3u64 < text_store.length {
+                        transition patch_off <= 18446744073709551611u64 && patch_off < text_store.length && patch_off + 1u64 < text_store.length
+                                && patch_off + 2u64 < text_store.length && patch_off + 3u64 < text_store.length {
                             false -> false,
                             true -> {
                                 text_store[patch_off] = (word & 255u32) as u8;

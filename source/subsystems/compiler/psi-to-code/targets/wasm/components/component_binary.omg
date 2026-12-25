@@ -183,7 +183,7 @@ machine encode(
 machine encode_function(
     signature: @|iface|::Signature,
     scratch: @mutable [u8]
-) -> |leb|::EncodeResult 
+) -> |leb|::EncodeResult
     requires scratch.length == 4096u64 {
     scratch[0] = 1;
     scratch[1] = |validator|::COMP_TYPE_TAG_FUNC;

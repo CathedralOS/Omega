@@ -129,7 +129,14 @@ machine seed_arithmetic_and_bitwise_program(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     target_arch: u8
 )
-    requires ad_types.length == 65536 && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    requires ad_types.length == 65536
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 1u64;
@@ -247,7 +254,14 @@ machine seed_shifted_alu_and_logical_imm_program(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     target_arch: u8
 )
-    requires ad_types.length == 65536 && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    requires ad_types.length == 65536
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 1u64;
@@ -326,7 +340,14 @@ machine seed_control_call_and_storage_program(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     target_arch: u8
 )
-    requires ad_types.length == 65536 && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+    requires ad_types.length == 65536
+        && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 3u64;
@@ -466,8 +487,47 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
-    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(x64_res.admitted);
     require_ok(x64_res.failed_stage == |driver|::FRONT_HALF_STAGE_NONE);
     // The rewrite folds the multiply by eight into the final x86 LEA.
@@ -479,8 +539,47 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
     require_ok(sum.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && sum.auxiliary_kind == 1 && sum.shift_amount == 3);
     require_ok((sum.source_left_vreg as u64) == 6 && (sum.source_right_vreg as u64) == 0 && (sum.destination_vreg as u64) == 7);
 
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
-    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
+    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(arm_res.admitted);
     require_ok(arm_res.strength_reductions == 3u64);
     require_ok(arm_res.redundant_copies_removed == 1u64);
@@ -495,7 +594,18 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
+    seed_shifted_alu_and_logical_imm_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
     mutable entry: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 2, .. };
     entry.terminal = |fi|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
     entry.terminal.program_fingerprint[31] = 91;
@@ -512,7 +622,9 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     bufs.ad_ev_idx[0] = 0u16;
     bufs.ad_ev_idx[1] = 0u16;
     require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
         0u64,
         |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift.identity }
     ));
@@ -520,11 +632,41 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     bufs.ad_ops[1].overflow_policy = |integer|::OVERFLOW_EXACT;
     bufs.ad_ops[1].obligation = add.obligation;
     require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
         1u64,
         |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity }
     ));
-    let result: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let result: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(result.admitted && result.shifted_alu_fusions == 1);
     require_ok(bufs.abstract_program.facts.count == 2);
     require_ok(|proof|::bytes32_eq(bufs.ab_facts[0].identity, add.identity));
@@ -532,16 +674,48 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_SHIFTED_ALU_RR));
 
     require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
         0u64,
         |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity }
     ));
     require_ok(|abstract_ir|::set_integer_evidence(
-        @mutable bufs.input_program, @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
         1u64,
         |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift.identity }
     ));
-    let swapped: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let swapped: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!swapped.admitted && swapped.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
     require_ok(swapped.status_code == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION && swapped.refusal_site == 0);
     require_ok(bufs.abstract_program.facts.count == 0 && !bufs.selected_program.admitted);
@@ -552,8 +726,47 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
-    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    seed_shifted_alu_and_logical_imm_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
+    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(arm_res.admitted);
     require_ok(arm_res.shifted_alu_fusions == 1u64);
     require_ok(arm_res.immediate_folds >= 1u64);
@@ -561,8 +774,47 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, @bufs.si_instructions[..], |selected_ir|::SEL_OP_AND_RI));
     require_ok(bufs.si_instructions[1u64].logical_imm_encoded);
 
-    seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
-    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    seed_shifted_alu_and_logical_imm_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(x64_res.admitted);
     require_ok(x64_res.shifted_alu_fusions == 0u64);
     require_ok(x64_res.immediate_folds == 0 && x64_res.strength_reductions == 1);
@@ -574,7 +826,35 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
 
     // A scale of sixteen cannot be encoded by LEA.
     bufs.ad_ops[0].immediate_magnitude = 4;
-    let separate: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let separate: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(separate.admitted && separate.shifted_alu_fusions == 0 && separate.immediate_folds == 0);
     require_ok(bufs.si_blocks[0].instructions_len == 3);
     require_ok(bufs.si_instructions[0].opcode == |selected_ir|::SEL_OP_SHL_RI && bufs.si_instructions[0].shift_amount == 4);
@@ -602,8 +882,47 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_control_call_and_storage_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
-    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    seed_control_call_and_storage_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    let x64_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(x64_res.admitted);
     require_ok(x64_res.branch_fusions == 1u64);
     require_ok(x64_res.address_mode_folds == 2u64);
@@ -612,8 +931,47 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
     require_ok(bufs.si_terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
     check_call_arguments(@bufs.selected_program, @bufs.si_instructions[..], @bufs.si_arg_vregs[..]);
 
-    seed_control_call_and_storage_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
-    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    seed_control_call_and_storage_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
+    let arm_res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(arm_res.admitted);
     require_ok(arm_res.branch_fusions == 1u64);
     require_ok(arm_res.address_mode_folds == 2u64);
@@ -626,14 +984,64 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.input_program.entry_machine_id = 99u64;
-    let missing_entry: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let missing_entry: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!missing_entry.admitted);
     require_ok(missing_entry.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
     require_ok(missing_entry.status_code == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
 
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     match bufs.input_program.entry {
         |abstract_ir|::EntryInput::Declared { custody, policy } -> {
             mutable next: |abstract_ir|::AdmittedCallingPolicyInput = policy;
@@ -643,7 +1051,35 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
             next.settled_owner_1 = 100u64;
             next.settled_app_1 = 701u64;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
-            let bad_policy: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+            let bad_policy: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+                @bufs.input_program,
+                @bufs.ad_types[..],
+                @bufs.ad_bindings[..],
+                @bufs.ad_args[..],
+                @bufs.ad_ev_idx[..],
+                @bufs.ad_ev_rows[..],
+                @bufs.ad_fns[..],
+                @bufs.ad_blks[..],
+                @bufs.ad_ops[..],
+                all_opt_selections(),
+                @mutable bufs.abstract_program,
+                @mutable bufs.ab_functions[..],
+                @mutable bufs.ab_blocks[..],
+                @mutable bufs.ab_terminators[..],
+                @mutable bufs.ab_operations[..],
+                @mutable bufs.ab_arguments[..],
+                @mutable bufs.ab_bindings[..],
+                @mutable bufs.ab_facts[..],
+                @mutable bufs.ab_types[..],
+                @mutable bufs.selected_program,
+                @mutable bufs.si_functions[..],
+                @mutable bufs.si_blocks[..],
+                @mutable bufs.si_instructions[..],
+                @mutable bufs.si_terminators[..],
+                @mutable bufs.si_trapping[..],
+                @mutable bufs.si_arg_vregs[..],
+                @mutable bufs.si_arg_param_bits[..]
+            );
             require_ok(!bad_policy.admitted);
             require_ok(bad_policy.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
             require_ok(bad_policy.status_code == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
@@ -652,9 +1088,48 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
             crash Trap;
         }
     };
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
     bufs.ad_fns[0u64].assembly_target_req = |abstract_ir|::TARGET_REQ_X86_64;
-    let target_mismatch: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let target_mismatch: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!target_mismatch.admitted);
     require_ok(target_mismatch.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
     require_ok(target_mismatch.status_code == |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH);
@@ -665,34 +1140,190 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.ad_ops[5u64].operation_kind = 250u8;
-    let bad_op: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let bad_op: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!bad_op.admitted);
     require_ok(!bufs.abstract_program.admitted);
     require_ok(!bufs.selected_program.admitted);
     require_ok(bad_op.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
     require_ok(bad_op.status_code == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
 
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.ad_ops[5u64].left_value_id = 60u64;
-    let bad_vreg: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let bad_vreg: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!bad_vreg.admitted);
     require_ok(!bufs.selected_program.admitted);
     require_ok(bad_vreg.failed_stage == |driver|::FRONT_HALF_STAGE_SELECT);
     require_ok(bad_vreg.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
     bufs.ad_ops[1u64].register_class = 77u8;
-    let bad_reg_class: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let bad_reg_class: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!bad_reg_class.admitted);
     require_ok(!bufs.selected_program.admitted);
     require_ok(bad_reg_class.failed_stage == |driver|::FRONT_HALF_STAGE_SELECT);
     require_ok(bad_reg_class.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS);
 
-    seed_control_call_and_storage_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_AARCH64);
+    seed_control_call_and_storage_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_AARCH64
+    );
     bufs.ad_ops[3u64].storage_byte_offset = 300u32;
-    let bad_offset: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let bad_offset: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!bad_offset.admitted);
     require_ok(!bufs.selected_program.admitted);
     require_ok(bad_offset.failed_stage == |driver|::FRONT_HALF_STAGE_REWRITE);
@@ -704,17 +1335,84 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_control_call_and_storage_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
+    seed_control_call_and_storage_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
     bufs.input_program.arguments.count = 66;
     bufs.ad_args[65] = 4;
     bufs.ad_ops[2].arguments.count = 64;
-    let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(outcome.admitted && bufs.abstract_program.admitted && bufs.abstract_program.arguments.count == 66);
     let call: |selected_ir|::SelectedInstructionEntry = bufs.si_instructions[2];
     require_ok(call.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL && call.arguments.start == 2 && call.arguments.count == 64);
     require_ok(bufs.selected_program.arguments.count == 66 && bufs.si_arg_vregs[65] == 4);
     bufs.input_program.arguments.count = 65;
-    let truncated: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], all_opt_selections(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    let truncated: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        all_opt_selections(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(!truncated.admitted && !bufs.selected_program.admitted);
 }
 
@@ -723,8 +1421,47 @@ public machine test_front_half_empty_selections_disables_optional_optimizations(
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap {
-    seed_arithmetic_and_bitwise_program(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], |abstract_ir|::TARGET_ARCH_X86_64);
-    let res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], |selections|::opt_selections_empty(), @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..], @mutable bufs.selected_program, @mutable bufs.si_functions[..], @mutable bufs.si_blocks[..], @mutable bufs.si_instructions[..], @mutable bufs.si_terminators[..], @mutable bufs.si_trapping[..], @mutable bufs.si_arg_vregs[..], @mutable bufs.si_arg_param_bits[..]);
+    seed_arithmetic_and_bitwise_program(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    let res: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |selections|::opt_selections_empty(),
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..],
+        @mutable bufs.selected_program,
+        @mutable bufs.si_functions[..],
+        @mutable bufs.si_blocks[..],
+        @mutable bufs.si_instructions[..],
+        @mutable bufs.si_terminators[..],
+        @mutable bufs.si_trapping[..],
+        @mutable bufs.si_arg_vregs[..],
+        @mutable bufs.si_arg_param_bits[..]
+    );
     require_ok(res.admitted && res.failed_stage == |driver|::FRONT_HALF_STAGE_NONE);
     require_ok(res.shifted_alu_fusions == 0u64 && res.branch_fusions == 0u64 && res.immediate_folds == 0u64);
     require_ok(res.strength_reductions == 0u64 && res.address_mode_folds == 0u64 && res.redundant_copies_removed == 0u64);
@@ -739,27 +1476,84 @@ public machine test_admission_finds_entry_after_first_128_functions(
     bufs.input_program.function_count = 129;
     bufs.input_program.block_count = 129;
     bufs.input_program.entry_machine_id = 129;
-    seed_functions(@mutable bufs.input_program, @mutable bufs.ad_types[..], @mutable bufs.ad_bindings[..], @mutable bufs.ad_args[..], @mutable bufs.ad_ev_idx[..], @mutable bufs.ad_ev_rows[..], @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], 0);
-    let status: u32 = |driver|::admit(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]);
+    seed_functions(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        0
+    );
+    let status: u32 = |driver|::admit(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    );
     require_ok(status == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
     require_ok(bufs.abstract_program.function_count == 129 && bufs.ab_functions[128].row.machine_id == 129);
     bufs.input_program.entry_machine_id = 130;
-    let missing: u32 = |driver|::admit(@bufs.input_program, @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..], @mutable bufs.abstract_program, @mutable bufs.ab_functions[..], @mutable bufs.ab_blocks[..], @mutable bufs.ab_terminators[..], @mutable bufs.ab_operations[..], @mutable bufs.ab_arguments[..], @mutable bufs.ab_bindings[..], @mutable bufs.ab_facts[..], @mutable bufs.ab_types[..]);
+    let missing: u32 = |driver|::admit(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    );
     require_ok(missing == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY && !bufs.abstract_program.admitted);
 
     machine seed_functions(
         input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
+        ad_types: @mutable [u8],
+        ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        ad_args: @mutable [u32],
+        ad_ev_idx: @mutable [u16],
+        ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
+        ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
+        ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
         index: u64
     )
-        requires index <= 129 && ad_types.length == 65536 && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+        requires index <= 129
+            && ad_types.length == 65536
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+            && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         terminates by 129 - index {
         transition index < 129 {
             true -> {

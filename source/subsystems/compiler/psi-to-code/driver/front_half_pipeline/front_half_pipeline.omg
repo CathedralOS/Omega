@@ -64,7 +64,26 @@ public machine admit(
     out_facts: @mutable [|proof|::AcceptedObligationFactRecord],
     out_scalar_type_bytes: @mutable [u8]
 ) -> u32 {
-    |stage00_admit|::admit_native_inputs_to_abstract_operations(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, abstract_out, out_functions, out_blocks, out_terminators, out_operations, out_arguments, out_bindings, out_facts, out_scalar_type_bytes)
+    |stage00_admit|::admit_native_inputs_to_abstract_operations(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        abstract_out,
+        out_functions,
+        out_blocks,
+        out_terminators,
+        out_operations,
+        out_arguments,
+        out_bindings,
+        out_facts,
+        out_scalar_type_bytes
+    )
 }
 
 public machine validate_input_for_batches(
@@ -126,7 +145,28 @@ public machine run_batch_with_workspace(
     selected_out.function_count = 0u64;
     selected_out.block_count = 0u64;
     selected_out.instruction_count = 0u64;
-    let admit_status: u32 = |stage00_admit|::admit_batch(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, first, limit, abstract_batch, out_functions, out_blocks, out_terminators, out_operations, out_arguments, out_bindings, out_facts, out_scalar_type_bytes);
+    let admit_status: u32 = |stage00_admit|::admit_batch(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        first,
+        limit,
+        abstract_batch,
+        out_functions,
+        out_blocks,
+        out_terminators,
+        out_operations,
+        out_arguments,
+        out_bindings,
+        out_facts,
+        out_scalar_type_bytes
+    );
     match admit_status != |abstract_ir|::ADMIT_OK {
         true -> {
             abstract_batch.admitted = false;
@@ -157,7 +197,14 @@ public machine run_batch_with_workspace(
                 @input.scalar_types,
                 ad_types,
                 selections,
-                selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
+                selected_out,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
                 @mutable workspace.selection
             );
             match select_status != |selected_ir|::SELECT_OK {
@@ -174,7 +221,18 @@ public machine run_batch_with_workspace(
                 },
                 false -> {
                     let selected_count: u64 = selected_out.instruction_count;
-                    let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_workspace(selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, selections, @mutable workspace.rewrite);
+                    let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_workspace(
+                        selected_out,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        selections,
+                        @mutable workspace.rewrite
+                    );
                     match rewrite_status != |selected_ir|::REWRITE_OK {
                         true -> {
                             selected_out.admitted = false;
@@ -255,7 +313,36 @@ public machine run_front_half_pipeline(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    run_first_batch(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, selections, abstract_out, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_arguments, ab_bindings, ab_facts, ab_types, selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, input.function_count)
+    run_first_batch(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        selections,
+        abstract_out,
+        ab_functions,
+        ab_blocks,
+        ab_terminators,
+        ab_operations,
+        ab_arguments,
+        ab_bindings,
+        ab_facts,
+        ab_types,
+        selected_out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        input.function_count
+    )
 }
 
 public machine run_first_batch(
@@ -296,7 +383,37 @@ public machine run_first_batch(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     mutable workspace: FrontHalfWorkspace;
-    run_first_batch_with_workspace(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, selections, abstract_out, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_arguments, ab_bindings, ab_facts, ab_types, selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, limit, @mutable workspace)
+    run_first_batch_with_workspace(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        selections,
+        abstract_out,
+        ab_functions,
+        ab_blocks,
+        ab_terminators,
+        ab_operations,
+        ab_arguments,
+        ab_bindings,
+        ab_facts,
+        ab_types,
+        selected_out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        limit,
+        @mutable workspace
+    )
 }
 
 public machine run_first_batch_with_workspace(
@@ -342,7 +459,26 @@ public machine run_first_batch_with_workspace(
     selected_out.function_count = 0u64;
     selected_out.block_count = 0u64;
     selected_out.instruction_count = 0u64;
-    let admit_status: u32 = admit(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, abstract_out, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_arguments, ab_bindings, ab_facts, ab_types);
+    let admit_status: u32 = admit(
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_ev_idx,
+        ad_ev_rows,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        abstract_out,
+        ab_functions,
+        ab_blocks,
+        ab_terminators,
+        ab_operations,
+        ab_arguments,
+        ab_bindings,
+        ab_facts,
+        ab_types
+    );
     match admit_status != |abstract_ir|::ADMIT_OK {
         true -> {
             abstract_out.admitted = false;
@@ -363,7 +499,30 @@ public machine run_first_batch_with_workspace(
                 published_flag_units: 0u64
             }
         },
-        false -> select_batch_with_workspace(abstract_out, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_facts, ab_types, selections, selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, 0, limit, workspace)
+        false ->
+            select_batch_with_workspace(
+                abstract_out,
+                ab_functions,
+                ab_blocks,
+                ab_terminators,
+                ab_operations,
+                ab_bindings,
+                ab_arguments,
+                ab_facts,
+                ab_types,
+                selections,
+                selected_out,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                0,
+                limit,
+                workspace
+            )
     }
 }
 
@@ -397,7 +556,29 @@ public machine select_batch(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     mutable workspace: FrontHalfWorkspace;
-    select_batch_with_workspace(abstract_out, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_facts, ab_types, selections, selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, first, limit, @mutable workspace)
+    select_batch_with_workspace(
+        abstract_out,
+        ab_functions,
+        ab_blocks,
+        ab_terminators,
+        ab_operations,
+        ab_bindings,
+        ab_arguments,
+        ab_facts,
+        ab_types,
+        selections,
+        selected_out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        first,
+        limit,
+        @mutable workspace
+    )
 }
 
 public machine select_batch_with_workspace(
@@ -430,7 +611,29 @@ public machine select_batch_with_workspace(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    let select_status: u32 = |stage01_select|::select_range_with_workspace(abstract_out, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_facts, ab_types, selections, selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, first, limit, @mutable workspace.selection);
+    let select_status: u32 = |stage01_select|::select_range_with_workspace(
+        abstract_out,
+        ab_functions,
+        ab_blocks,
+        ab_terminators,
+        ab_operations,
+        ab_bindings,
+        ab_arguments,
+        ab_facts,
+        ab_types,
+        selections,
+        selected_out,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        first,
+        limit,
+        @mutable workspace.selection
+    );
     match select_status != |selected_ir|::SELECT_OK {
         true -> {
             selected_out.admitted = false;
@@ -455,7 +658,18 @@ public machine select_batch_with_workspace(
             // Report the size produced by selection. The rewritten program
             // publishes its own live count for allocation.
             let selected_count: u64 = selected_out.instruction_count;
-            let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_workspace(selected_out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, selections, @mutable workspace.rewrite);
+            let rewrite_status: u32 = |stage02_rewrite|::rewrite_with_workspace(
+                selected_out,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                selections,
+                @mutable workspace.rewrite
+            );
             match rewrite_status != |selected_ir|::REWRITE_OK {
                 true -> {
                     selected_out.admitted = false;

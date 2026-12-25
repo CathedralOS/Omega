@@ -2117,28 +2117,101 @@ public machine test_component_allocator_uses_the_validated_private_memory(
     mutable stack_vals: [u8; 256];
     mutable ctrl_frames: [|vb|::ControlFrame; 2049];
     let cursor: |emit|::LowerFunctionResult = |emit|::LowerFunctionResult { .. };
-    let missing: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, 0, cursor, @mutable state, @mutable func_types[..], @mutable val_type_pool[..], @mutable functions[..], @mutable locals_pool[..], @mutable ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
+    let missing: |emit|::LowerFunctionResult = |emit|::lower_realloc(
+        0,
+        0,
+        cursor,
+        @mutable state,
+        @mutable func_types[..],
+        @mutable val_type_pool[..],
+        @mutable functions[..],
+        @mutable locals_pool[..],
+        @mutable ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    );
     require_ok(missing.status == |emit|::WASM_COMPILE_ERR_STACK_VALIDATION_FAILED);
     state.memory = |emit|::LinearMemory::Private {
         layout: |mav|::finalize_memory_layout(false, false, false, 0, 0)
     };
     state.val_type_count = 0;
-    let lowered: |emit|::LowerFunctionResult = |emit|::lower_realloc(0, 0, cursor, @mutable state, @mutable func_types[..], @mutable val_type_pool[..], @mutable functions[..], @mutable locals_pool[..], @mutable ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
+    let lowered: |emit|::LowerFunctionResult = |emit|::lower_realloc(
+        0,
+        0,
+        cursor,
+        @mutable state,
+        @mutable func_types[..],
+        @mutable val_type_pool[..],
+        @mutable functions[..],
+        @mutable locals_pool[..],
+        @mutable ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    );
     require_ok(lowered.status == |emit|::WASM_COMPILE_OK && lowered.ops_count == |cr|::CABI_REALLOC_OP_COUNT);
     let name: @[u8] = "work";
-    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, "memory", @mutable state, @mutable name_pool[..]) == 0);
-    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, "cabi_realloc", @mutable state, @mutable name_pool[..]) == 0);
-    require_ok(|core_module|::plan_exports(|emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function }, 1, 0, name, @mutable state, @mutable name_pool[..]) == 3);
+    require_ok(|core_module|::plan_exports(
+        |emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function },
+        1,
+        0,
+        "memory",
+        @mutable state,
+        @mutable name_pool[..]
+    ) == 0);
+    require_ok(|core_module|::plan_exports(
+        |emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function },
+        1,
+        0,
+        "cabi_realloc",
+        @mutable state,
+        @mutable name_pool[..]
+    ) == 0);
+    require_ok(|core_module|::plan_exports(
+        |emit|::CoreEntry::Component { surface: |emit|::ComponentExport::Function },
+        1,
+        0,
+        name,
+        @mutable state,
+        @mutable name_pool[..]
+    ) == 3);
     require_ok(state.exports[0].kind == |mc|::EXPORT_KIND_MEMORY && state.exports[1].item_index == 1 && state.exports[2].item_index == 0);
     let ty: |mc|::WasmFuncTypeSpan = func_types[0];
     // The heap cursor is an address global. An unknown global and a
     // reference to a second memory must both fail stack validation.
     ops_pool[31].imm_u32 = 2;
-    let bad_global: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, state.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
+    let bad_global: u8 = |emit|::validate_function_wasm_ops(
+        ty,
+        0,
+        |cr|::CABI_REALLOC_LOCAL_COUNT,
+        0,
+        |cr|::CABI_REALLOC_OP_COUNT,
+        0,
+        state.memory,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    );
     require_ok(bad_global == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
     ops_pool[31].imm_u32 = |am|::GLOBAL_HEAP_CURSOR;
     ops_pool[99].imm1 = 1;
-    let bad_copy: u8 = |emit|::validate_function_wasm_ops(ty, 0, |cr|::CABI_REALLOC_LOCAL_COUNT, 0, |cr|::CABI_REALLOC_OP_COUNT, 0, state.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
+    let bad_copy: u8 = |emit|::validate_function_wasm_ops(
+        ty,
+        0,
+        |cr|::CABI_REALLOC_LOCAL_COUNT,
+        0,
+        |cr|::CABI_REALLOC_OP_COUNT,
+        0,
+        state.memory,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    );
     require_ok(bad_copy == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
 }
 
@@ -2195,7 +2268,6 @@ public machine test_wasm_arithmetic_helper_range_pool_and_fail_closed(
     require_ok(!ovf.ok && ovf.next_pool_len == 3u64);
     require_ok(!|ia|::wasm_helper_ranges_lookup(@ranges[..], 3u64, 2u32, 5u32).found);
 }
-
 
 public machine test_scalar_bit_ops_and_rotate_encoding(
     bufs: @mutable WasmTestBufs
@@ -2348,15 +2420,20 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     let bit_bytes_ok: bool8 = match compiled.wasm_byte_length <= bufs.module_bytes.length {
         false -> false,
         true ->
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x67u8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x68u8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x69u8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x77u8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x78u8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x79u8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x7Au8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x7Bu8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x88u8)
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x67u8) && bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x68u8)
+                && bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x69u8) && bytes_contain(
+                @bufs.module_bytes[..],
+                compiled.wasm_byte_length,
+                0x77u8
+            ) && bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x78u8) && bytes_contain(
+                @bufs.module_bytes[..],
+                compiled.wasm_byte_length,
+                0x79u8
+            ) && bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x7Au8) && bytes_contain(
+                @bufs.module_bytes[..],
+                compiled.wasm_byte_length,
+                0x7Bu8
+            ) && bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0x88u8)
     };
     require_ok(bit_bytes_ok);
 
@@ -2494,8 +2571,7 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     let ext_bytes_ok: bool8 = match compiled.wasm_byte_length <= bufs.module_bytes.length {
         false -> false,
         true ->
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xADu8) &&
-            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xACu8)
+            bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xADu8) && bytes_contain(@bufs.module_bytes[..], compiled.wasm_byte_length, 0xACu8)
     };
     require_ok(ext_bytes_ok);
 
@@ -2530,11 +2606,39 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     let void_sig: |mc|::WasmFuncTypeSpan = |mc|::WasmFuncTypeSpan { .. };
     ops_pool[0] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 7u32);
     ops_pool[1] = |am|::wasm_op_simple(|am|::OP_DROP);
-    let drop_ok: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 2u64, 0u64, workspace.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
+    let drop_ok: u8 = |emit|::validate_function_wasm_ops(
+        void_sig,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        workspace.memory,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    );
     require_ok(drop_ok == |vb|::VALIDATE_OK);
 
     ops_pool[0] = |am|::wasm_op_simple(|am|::OP_DROP);
-    let drop_underflow: u8 = |emit|::validate_function_wasm_ops(void_sig, 0u64, 0u64, 0u64, 1u64, 0u64, workspace.memory, @func_types[..], @val_type_pool[..], @locals_pool[..], @ops_pool[..], @mutable stack_vals[..], @mutable ctrl_frames[..]);
+    let drop_underflow: u8 = |emit|::validate_function_wasm_ops(
+        void_sig,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        0u64,
+        workspace.memory,
+        @func_types[..],
+        @val_type_pool[..],
+        @locals_pool[..],
+        @ops_pool[..],
+        @mutable stack_vals[..],
+        @mutable ctrl_frames[..]
+    );
     require_ok(drop_underflow == |vb|::VALIDATE_ERR_STACK_UNDERFLOW);
 }
 
@@ -4653,7 +4757,7 @@ machine bytes_contain(
         match idx < limit {
             false -> false,
             true ->
-                match data[idx] == target {
+                match data [idx] == target {
                     true -> true,
                     false -> scan(data, limit, idx + 1u64, target)
                 }

@@ -396,7 +396,13 @@ machine solve(
     a_queue: @mutable [u32],
     head: u64
 ) -> bool8
-    requires a_defs.length == REGISTERS && a_reached.length == BLOCKS && a_input.length == BLOCKS && a_queue.length == 2 * BLOCKS && head <= 2 * BLOCKS && start <= BLOCKS && spans.length <= BLOCKS - start
+    requires a_defs.length == REGISTERS
+        && a_reached.length == BLOCKS
+        && a_input.length == BLOCKS
+        && a_queue.length == 2 * BLOCKS
+        && head <= 2 * BLOCKS
+        && start <= BLOCKS
+        && spans.length <= BLOCKS - start
     requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
@@ -425,9 +431,30 @@ machine solve(
                             mutable output: Condition = a_input[local];
                             transfer(state, a_defs, @mutable si_instructions[first..first + len], 0, local, @mutable output, false);
                             transition {
-                                arms >= 1 && slot < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot] as u64, spans.length, @output) -> false,
-                                arms == 2 && slot + 1 < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot + 1] as u64, spans.length, @output) -> false,
-                                _ -> solve(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans, targets, state, a_defs, a_reached, a_input, a_queue, head + 1)
+                                arms >= 1 && slot < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot] as u64, spans.length, @output) ->
+                                    false,
+                                arms == 2 && slot + 1 < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot + 1] as u64, spans.length, @output) ->
+                                    false,
+                                _ ->
+                                    solve(
+                                        program,
+                                        si_functions,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_trapping,
+                                        si_arg_vregs,
+                                        si_arg_param_bits,
+                                        start,
+                                        spans,
+                                        targets,
+                                        state,
+                                        a_defs,
+                                        a_reached,
+                                        a_input,
+                                        a_queue,
+                                        head + 1
+                                    )
                             }
                         }
                     }
@@ -455,7 +482,12 @@ machine visit_blocks(
     local: u64,
     publish: bool8
 ) -> bool8
-    requires a_defs.length == REGISTERS && a_reached.length == BLOCKS && a_input.length == BLOCKS && start <= BLOCKS && count <= BLOCKS - start && local <= count
+    requires a_defs.length == REGISTERS
+        && a_reached.length == BLOCKS
+        && a_input.length == BLOCKS
+        && start <= BLOCKS
+        && count <= BLOCKS - start
+        && local <= count
     requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
@@ -467,7 +499,25 @@ machine visit_blocks(
     transition {
         local == count -> true,
         local >= BLOCKS || start + local >= BLOCKS -> false,
-        publish && !a_reached[local] -> visit_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, state, a_defs, a_reached, a_input, local + 1, publish),
+        publish && !a_reached[local] ->
+            visit_blocks(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                start,
+                count,
+                state,
+                a_defs,
+                a_reached,
+                a_input,
+                local + 1,
+                publish
+            ),
         _ -> {
             let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
             let first: u64 = block.instructions_start;
@@ -486,7 +536,24 @@ machine visit_blocks(
                             transfer(state, a_defs, @mutable si_instructions[first..first + len], 0, local, @mutable facts, true);
                         }
                     };
-                    visit_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, state, a_defs, a_reached, a_input, local + 1, publish)
+                    visit_blocks(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        start,
+                        count,
+                        state,
+                        a_defs,
+                        a_reached,
+                        a_input,
+                        local + 1,
+                        publish
+                    )
                 }
             }
         }
@@ -552,7 +619,12 @@ machine begin(
     a_input: @mutable [Condition],
     previous: u32
 ) -> bool8
-    requires a_defs.length == REGISTERS && a_reached.length == BLOCKS && a_input.length == BLOCKS && start <= BLOCKS && count <= BLOCKS - start && previous < 4294967295u32
+    requires a_defs.length == REGISTERS
+        && a_reached.length == BLOCKS
+        && a_input.length == BLOCKS
+        && start <= BLOCKS
+        && count <= BLOCKS - start
+        && previous < 4294967295u32
     requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
@@ -561,7 +633,24 @@ machine begin(
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
     state.epoch = previous + 1u32;
-    visit_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, state, a_defs, a_reached, a_input, 0, false)
+    visit_blocks(
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        start,
+        count,
+        state,
+        a_defs,
+        a_reached,
+        a_input,
+        0,
+        false
+    )
 }
 
 public machine analyze(
@@ -586,7 +675,12 @@ public machine analyze(
     a_input: @mutable [Condition],
     a_queue: @mutable [u32]
 ) -> bool8
-    requires a_defs.length == REGISTERS && a_reached.length == BLOCKS && a_input.length == BLOCKS && a_queue.length == 2 * BLOCKS && start <= BLOCKS && spans.length <= BLOCKS - start
+    requires a_defs.length == REGISTERS
+        && a_reached.length == BLOCKS
+        && a_input.length == BLOCKS
+        && a_queue.length == 2 * BLOCKS
+        && start <= BLOCKS
+        && spans.length <= BLOCKS - start
     requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
@@ -603,14 +697,34 @@ public machine analyze(
     transition {
         epoch == 4294967295u32 -> false,
         (query in Query::Reaching) && incoming.length != spans.length -> false,
-        !begin(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, state, a_defs, a_reached, a_input, epoch) -> false,
+        !begin(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, state, a_defs, a_reached, a_input, epoch) ->
+            false,
         !can_answer(state, a_defs, @si_instructions[..]) ->
             // No block has been reached yet, so every incoming fact is unknown.
             !(query in Query::Reaching) || (incoming.length <= BLOCKS && clear_incoming(incoming, 0)),
         !offer(state, a_reached, a_input, a_queue, entry, spans.length, @Condition { .. }) -> false,
-        !solve(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans, targets, state, a_defs, a_reached, a_input, a_queue, 0) -> false,
+        !solve(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans, targets, state, a_defs, a_reached, a_input, a_queue, 0) ->
+            false,
         (query in Query::Reaching) && incoming.length <= BLOCKS -> save_incoming(a_reached, a_input, incoming, 0),
         !state.any_match -> true,
-        _ -> visit_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, state, a_defs, a_reached, a_input, 0, true)
+        _ ->
+            visit_blocks(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                start,
+                spans.length,
+                state,
+                a_defs,
+                a_reached,
+                a_input,
+                0,
+                true
+            )
     }
 }

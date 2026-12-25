@@ -88,7 +88,18 @@ public machine encode(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let empty_imports: [AlphaPackageSymbol; 0] = [];
-    encode_with_imports(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @empty_imports[..], out)
+    encode_with_imports(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        @empty_imports[..],
+        out
+    )
 }
 
 public machine encode_with_imports(
@@ -113,20 +124,47 @@ public machine encode_with_imports(
     let order: SymbolOrder = check_symbols(imports);
     mutable t: |tape|::Tape;
     transition {
-        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) -> Outcome::Unsupported,
+        !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
+            Outcome::Unsupported,
         _ -> {
             t.functions_sorted = match program.function_count > 1u64 {
-                true -> functions_are_sorted(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, 1u64, program.function_count),
+                true ->
+                    functions_are_sorted(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        1u64,
+                        program.function_count
+                    ),
                 false -> true
             };
             transition {
-                !generate(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order) -> Outcome::Unsupported,
+                !generate(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order) ->
+                    Outcome::Unsupported,
                 t.length > |tape|::MAX_BYTES || t.length > out.length -> Outcome::BufferTooSmall,
                 _ -> {
                     let length: u64 = t.length;
                     t.length = 0;
                     t.writing = true;
-                    transition generate(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order) && t.length == length {
+                    transition generate(
+                            @mutable t,
+                            out,
+                            program,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            imports,
+                            order
+                        ) && t.length == length {
                         true -> Outcome::Ready { length: length },
                         false -> Outcome::Unsupported
                     }
@@ -175,11 +213,24 @@ public machine encode_package(
             t.const_tracking = true;
             |tape|::reset_const_cache(@mutable t);
             t.functions_sorted = match program.function_count > 1u64 {
-                true -> functions_are_sorted(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, 1u64, program.function_count),
+                true ->
+                    functions_are_sorted(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        1u64,
+                        program.function_count
+                    ),
                 false -> true
             };
             transition {
-                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) -> PackageOutcome::Unsupported,
+                !functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64) ->
+                    PackageOutcome::Unsupported,
                 t.length < base_address || t.length > |tape|::MAX_BYTES || t.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
                 _ -> {
                     let end_address: u64 = t.length;
@@ -189,11 +240,39 @@ public machine encode_package(
                     t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
-                    transition functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64)
-                            && t.length == end_address {
+                    transition functions(
+                            @mutable t,
+                            out,
+                            program,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            imports,
+                            order,
+                            false,
+                            @mutable no_patches[..],
+                            @mutable patch_cursor,
+                            0u64
+                        ) && t.length == end_address {
                         false -> PackageOutcome::Unsupported,
                         true -> {
-                            match populate_exports(@t, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, exported_symbols, 0u64) {
+                            match populate_exports(
+                                    @t,
+                                    program,
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    exported_symbols,
+                                    0u64
+                                ) {
                                 true -> PackageOutcome::Ready { length: length, symbol_count: program.function_count },
                                 false -> PackageOutcome::Unsupported
                             }
@@ -245,7 +324,19 @@ public machine encode_package_relocatable(
             t.const_tracking = true;
             |tape|::reset_const_cache(@mutable t);
             t.functions_sorted = match program.function_count > 1u64 {
-                true -> functions_are_sorted(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, 1u64, program.function_count),
+                true ->
+                    functions_are_sorted(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        1u64,
+                        program.function_count
+                    ),
                 false -> true
             };
             transition {
@@ -263,11 +354,39 @@ public machine encode_package_relocatable(
                     t.const_tracking = true;
                     |tape|::reset_const_cache(@mutable t);
                     patch_cursor.count = 0u64;
-                    transition functions(@mutable t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64) && t.length == end_address
-                            && patch_cursor.count == expected_patches {
+                    transition functions(
+                            @mutable t,
+                            out,
+                            program,
+                            bf_functions,
+                            bf_parameter_moves,
+                            bf_blocks,
+                            bf_instructions,
+                            bf_terminators,
+                            bf_trapping,
+                            bf_arg_rows,
+                            imports,
+                            order,
+                            true,
+                            pending_patches,
+                            @mutable patch_cursor,
+                            0u64
+                        ) && t.length == end_address && patch_cursor.count == expected_patches {
                         false -> RelocatablePackageOutcome::Unsupported,
                         true -> {
-                            match populate_exports(@t, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, exported_symbols, 0u64) {
+                            match populate_exports(
+                                    @t,
+                                    program,
+                                    bf_functions,
+                                    bf_parameter_moves,
+                                    bf_blocks,
+                                    bf_instructions,
+                                    bf_terminators,
+                                    bf_trapping,
+                                    bf_arg_rows,
+                                    exported_symbols,
+                                    0u64
+                                ) {
                                 false -> RelocatablePackageOutcome::Unsupported,
                                 true -> RelocatablePackageOutcome::Ready {
                                         length: length,
@@ -435,7 +554,20 @@ machine imports_disjoint(
         index >= program.function_count || imports.length == 0u64 -> true,
         index >= bf_functions.length -> false,
         find_import(imports, order, bf_functions[index].machine_id).found -> false,
-        _ -> imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, index + 1u64)
+        _ ->
+            imports_disjoint(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                imports,
+                order,
+                index + 1u64
+            )
     }
 }
 
@@ -639,7 +771,19 @@ machine populate_exports(
                         indirect_result: func.indirect_result,
                         address: t.functions[index]
                     };
-                    populate_exports(t, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, exported_symbols, index + 1u64)
+                    populate_exports(
+                        t,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        exported_symbols,
+                        index + 1u64
+                    )
                 }
             }
         }
@@ -672,7 +816,19 @@ machine functions_are_sorted(
     transition {
         index >= count -> true,
         bf_functions[index - 1u64].machine_id >= bf_functions[index].machine_id -> false,
-        _ -> functions_are_sorted(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, index + 1u64, count)
+        _ ->
+            functions_are_sorted(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                index + 1u64,
+                count
+            )
     }
 }
 
@@ -733,8 +889,34 @@ machine target_bsearch(
             let mid_id: u64 = bf_functions[mid].machine_id;
             transition {
                 mid_id == id -> mid,
-                mid_id < id -> target_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, mid + 1u64, span - half - 1u64),
-                _ -> target_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, lo, half)
+                mid_id < id ->
+                    target_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        mid + 1u64,
+                        span - half - 1u64
+                    ),
+                _ ->
+                    target_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        lo,
+                        half
+                    )
             }
         }
     }
@@ -768,7 +950,20 @@ machine target(
             transition {
                 id < count && bf_functions[id].machine_id == id -> id,
                 id > 0u64 && id - 1u64 < count && bf_functions[id - 1u64].machine_id == id -> id - 1u64,
-                _ -> target_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, 0u64, count)
+                _ ->
+                    target_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        0u64,
+                        count
+                    )
             }
         },
         false -> target_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, 0u64)
@@ -801,7 +996,19 @@ machine blocks_are_sorted(
     transition {
         index >= end -> true,
         bf_blocks[index - 1u64].block_id >= bf_blocks[index].block_id -> false,
-        _ -> blocks_are_sorted(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, index + 1u64, end)
+        _ ->
+            blocks_are_sorted(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                index + 1u64,
+                end
+            )
     }
 }
 
@@ -829,7 +1036,20 @@ machine block_index_linear(
     transition {
         remaining == 0 || index >= bf_blocks.length -> bf_blocks.length,
         bf_blocks[index].block_id == id -> index,
-        _ -> block_index_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, index + 1, remaining - 1)
+        _ ->
+            block_index_linear(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                id,
+                index + 1,
+                remaining - 1
+            )
     }
 }
 
@@ -862,8 +1082,22 @@ machine block_bsearch(
             let mid_id: u64 = bf_blocks[mid].block_id;
             transition {
                 mid_id == id -> mid,
-                mid_id < id -> block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, mid + 1u64, span - half - 1u64),
-                _ -> block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, lo, half)
+                mid_id < id ->
+                    block_bsearch(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        mid + 1u64,
+                        span - half - 1u64
+                    ),
+                _ ->
+                    block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, lo, half)
             }
         }
     }
@@ -905,16 +1139,68 @@ machine block_index(
                                 true -> {
                                     transition bf_blocks[candidate].block_id == id {
                                         true -> candidate,
-                                        false -> block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, start, len)
+                                        false ->
+                                            block_bsearch(
+                                                program,
+                                                bf_functions,
+                                                bf_parameter_moves,
+                                                bf_blocks,
+                                                bf_instructions,
+                                                bf_terminators,
+                                                bf_trapping,
+                                                bf_arg_rows,
+                                                id,
+                                                start,
+                                                len
+                                            )
                                     }
                                 },
-                                false -> block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, start, len)
+                                false ->
+                                    block_bsearch(
+                                        program,
+                                        bf_functions,
+                                        bf_parameter_moves,
+                                        bf_blocks,
+                                        bf_instructions,
+                                        bf_terminators,
+                                        bf_trapping,
+                                        bf_arg_rows,
+                                        id,
+                                        start,
+                                        len
+                                    )
                             }
                         },
-                        false -> block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, start, len)
+                        false ->
+                            block_bsearch(
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                id,
+                                start,
+                                len
+                            )
                     }
                 },
-                false -> block_index_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, start, len)
+                false ->
+                    block_index_linear(
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        id,
+                        start,
+                        len
+                    )
             }
         }
     }
@@ -943,7 +1229,19 @@ machine jump(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    let index: u64 = block_index(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, id);
+    let index: u64 = block_index(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        func,
+        blocks_sorted,
+        id
+    );
     transition index < t.labels.length {
         false -> false,
         true -> {
@@ -985,8 +1283,32 @@ machine test_bit_branch(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
     let raw_cond: u64 = term.branch_condition_kind;
-    let taken_idx: u64 = block_index(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, term.taken_target_block);
-    let fall_idx: u64 = block_index(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, term.fallthrough_target_block);
+    let taken_idx: u64 = block_index(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        func,
+        blocks_sorted,
+        term.taken_target_block
+    );
+    let fall_idx: u64 = block_index(
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        func,
+        blocks_sorted,
+        term.fallthrough_target_block
+    );
     transition {
         raw_cond >= 128u64 || taken_idx >= t.labels.length || fall_idx >= t.labels.length -> false,
         !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
@@ -1079,7 +1401,19 @@ machine finish(
             true
         },
         |machine_forms|::TERM_JUMP -> {
-            let target_idx: u64 = block_index(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, term.taken_target_block);
+            let target_idx: u64 = block_index(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term.taken_target_block
+            );
             transition target_idx < t.labels.length {
                 false -> false,
                 true -> {
@@ -1095,8 +1429,32 @@ machine finish(
             }
         },
         |machine_forms|::TERM_COND_BRANCH -> {
-            let taken_idx: u64 = block_index(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, term.taken_target_block);
-            let fall_idx: u64 = block_index(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, term.fallthrough_target_block);
+            let taken_idx: u64 = block_index(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term.taken_target_block
+            );
+            let fall_idx: u64 = block_index(
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term.fallthrough_target_block
+            );
             let direct_cond: bool8 = term.condition_spill_slot == 0u16 && term.condition_preg >= 16u8 && term.condition_preg < 32u8;
             let cond_reg: u8 = match direct_cond {
                 true -> term.condition_preg,
@@ -1127,7 +1485,23 @@ machine finish(
                 }
             }
         },
-        |machine_forms|::TERM_TEST_BIT_BRANCH -> test_bit_branch(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, term, next_block_index),
+        |machine_forms|::TERM_TEST_BIT_BRANCH ->
+            test_bit_branch(
+                t,
+                out,
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term,
+                next_block_index
+            ),
         _ -> false
     }
 }
@@ -1401,7 +1775,23 @@ machine instructions(
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining {
     transition {
-        remaining == 0 -> finish(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, blocks_sorted, term, next_block_index),
+        remaining == 0 ->
+            finish(
+                t,
+                out,
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                func,
+                blocks_sorted,
+                term,
+                next_block_index
+            ),
         index >= program.instruction_count || index >= bf_instructions.length -> false,
         _ -> {
             let op: |bound|::BoundInstructionEntry = bf_instructions[index];
@@ -1409,7 +1799,20 @@ machine instructions(
                 op.opcode == |machine_forms|::OP_CALL_EXTERNAL -> {
                     let saved_tracking: bool8 = t.const_tracking;
                     t.const_tracking = false;
-                    let ok: bool8 = emit_external_service(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func, @op);
+                    let ok: bool8 = emit_external_service(
+                        t,
+                        out,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        func,
+                        @op
+                    );
                     t.const_tracking = saved_tracking;
                     match saved_tracking {
                         true -> |tape|::reset_const_cache(t),
@@ -1420,7 +1823,14 @@ machine instructions(
                             instructions(
                                 t,
                                 out,
-                                program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
                                 imports,
                                 order,
                                 allow_unresolved,
@@ -1442,7 +1852,14 @@ machine instructions(
                             instructions(
                                 t,
                                 out,
-                                program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
                                 imports,
                                 order,
                                 allow_unresolved,
@@ -1459,7 +1876,20 @@ machine instructions(
                     }
                 },
                 _ -> {
-                    let callee: ResolvedCallee = resolve_direct_callee(@$t, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, op.call_target_id);
+                    let callee: ResolvedCallee = resolve_direct_callee(
+                        @$t,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        imports,
+                        order,
+                        op.call_target_id
+                    );
                     let deferred: bool8 = !callee.found && allow_unresolved;
                     let indirect: bool8 = op.result_storage_bytes != 0u16;
                     let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
@@ -1572,7 +2002,14 @@ machine instructions(
                                             instructions(
                                                 t,
                                                 out,
-                                                program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
+                                                program,
+                                                bf_functions,
+                                                bf_parameter_moves,
+                                                bf_blocks,
+                                                bf_instructions,
+                                                bf_terminators,
+                                                bf_trapping,
+                                                bf_arg_rows,
                                                 imports,
                                                 order,
                                                 allow_unresolved,
@@ -1598,16 +2035,15 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram,
-    bf_functions: @[|bound|::BoundFunctionEntry],
-    bf_parameter_moves: @[|bound|::ParameterMove],
-    bf_blocks: @[|bound|::BoundBlockEntry],
-    bf_instructions: @[|bound|::BoundInstructionEntry],
-    bf_terminators: @[|bound|::BoundTerminatorEntry],
-    bf_trapping: @[|bound|::TrappingInteger],
-    bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
+    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, bf_functions: @[|bound|::BoundFunctionEntry], bf_parameter_moves: @[|bound|::ParameterMove], bf_blocks: @[|bound|::BoundBlockEntry], bf_instructions: @[|bound|::BoundInstructionEntry], bf_terminators: @[|bound|::BoundTerminatorEntry], bf_trapping: @[|bound|::TrappingInteger], bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
     -> bool8
-    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS && bf_blocks.length == |bound|::MAX_BOUND_BLOCKS && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS && bf_trapping.length == |bound|::MAX_BOUND_TRAPPING && bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+    requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
+        && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
+        && bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+        && bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
+        && bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -1626,7 +2062,14 @@ machine
             transition instructions(
                     t,
                     out,
-                    program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
+                    program,
+                    bf_functions,
+                    bf_parameter_moves,
+                    bf_blocks,
+                    bf_instructions,
+                    bf_terminators,
+                    bf_trapping,
+                    bf_arg_rows,
                     imports,
                     order,
                     allow_unresolved,
@@ -1639,7 +2082,28 @@ machine
                     block.instructions_start,
                     block.instructions_len
                 ) {
-                true -> blocks (t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, func, blocks_sorted, index + 1, remaining - 1),
+                true ->
+                    blocks (
+                        t,
+                        out,
+                        program,
+                        bf_functions,
+                        bf_parameter_moves,
+                        bf_blocks,
+                        bf_instructions,
+                        bf_terminators,
+                        bf_trapping,
+                        bf_arg_rows,
+                        imports,
+                        order,
+                        allow_unresolved,
+                        patches,
+                        patch_cursor,
+                        func,
+                        blocks_sorted,
+                        index + 1,
+                        remaining - 1
+                    ),
                 false -> false
             }
         }
@@ -1695,7 +2159,19 @@ machine functions(
                 !|frame|::enter(t, out, program, bf_functions, bf_parameter_moves, index) -> false,
                 _ -> {
                     let blocks_sorted: bool8 = match func.blocks_len > 1u64 && func.blocks_len <= bf_blocks.length - func.blocks_start {
-                        true -> blocks_are_sorted(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, func.blocks_start + 1u64, func.blocks_start + func.blocks_len),
+                        true ->
+                            blocks_are_sorted(
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                func.blocks_start + 1u64,
+                                func.blocks_start + func.blocks_len
+                            ),
                         false -> true
                     };
                     transition {
@@ -1703,7 +2179,25 @@ machine functions(
                             false,
                         !blocks (t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len) ->
                             false,
-                        _ -> functions(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, index + 1)
+                        _ ->
+                            functions(
+                                t,
+                                out,
+                                program,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                imports,
+                                order,
+                                allow_unresolved,
+                                patches,
+                                patch_cursor,
+                                index + 1
+                            )
                     }
                 }
             }
@@ -1732,7 +2226,18 @@ machine generate(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    let entry: u64 = target (t, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, program.entry_machine_id);
+    let entry: u64 = target (
+        t,
+        program,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        program.entry_machine_id
+    );
     transition entry < bf_functions.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
         false -> false,
         true -> {
@@ -1745,7 +2250,24 @@ machine generate(
             t.r2_is_eight = true;
             t.const_tracking = true;
             |tape|::reset_const_cache(t);
-            let ok: bool8 = functions(t, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0);
+            let ok: bool8 = functions(
+                t,
+                out,
+                program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                imports,
+                order,
+                false,
+                @mutable no_patches[..],
+                @mutable patch_cursor,
+                0
+            );
             t.const_tracking = false;
             ok
         }

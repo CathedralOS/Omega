@@ -16,8 +16,16 @@ machine build(
     _ = |dependency|::add(builder, system_dep, @vm_reach[..]);
     let canonical_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../canonical_native_pipeline" });
     _ = |dependency|::add(builder, canonical_dep, @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" }), @vm_reach[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-elf" }), @vm_reach[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-elf" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
     _ = builder.tests.group::<|saved_psi_tests|::SavedPsiToNativeTests::run, |saved_psi_tests|::with_saved_psi_bufs>();

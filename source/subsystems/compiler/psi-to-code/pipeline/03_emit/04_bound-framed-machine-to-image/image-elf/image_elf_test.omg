@@ -1731,7 +1731,8 @@ public machine test_linked_elf_shared_provider(
     require_ok(bufs.linker.plan.sections[6].info == 1 && bufs.linker.plan.sections[6].byte_size == 32);
     require_ok(bufs.linker.plan.sections[10].byte_size == 48 && bufs.linker.plan.sections[12].byte_size == 304);
     let vs_off: u64 = bufs.linker.plan.sections[5].file_offset;
-    require_ok(vs_off <= bufs.file_buf.length - 6u64 && bufs.file_buf[vs_off + 2u64] == 2u8 && bufs.file_buf[vs_off + 3u64] == 0u8 && bufs.file_buf[vs_off + 4u64] == 2u8 && bufs.file_buf[vs_off + 5u64] == 0u8);
+    require_ok(vs_off <= bufs.file_buf.length - 6u64 && bufs.file_buf[vs_off + 2u64] == 2u8 && bufs.file_buf[vs_off + 3u64] == 0u8 && bufs.file_buf[vs_off + 4u64] == 2u8
+        && bufs.file_buf[vs_off + 5u64] == 0u8);
     require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
 
     // Both orders force the heap to promote a child. The same text and

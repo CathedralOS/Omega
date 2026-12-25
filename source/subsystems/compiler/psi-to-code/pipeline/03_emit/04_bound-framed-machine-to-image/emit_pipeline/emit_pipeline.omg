@@ -192,7 +192,14 @@ public machine emit_batch(
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             |hosted_image|::emit_hosted_image(
                 @mutable text_store[..hosted_capacity],
-                bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
                 selected_profile,
                 workspace,
                 functions,
@@ -294,7 +301,14 @@ public machine emit_single_function(
         _ ->
             |hosted_image|::emit_single_function_raw(
                 @mutable text_store[..hosted_capacity],
-                bound, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows,
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
                 selected_profile,
                 workspace,
                 functions,

@@ -63,8 +63,7 @@ machine alloc_zeroed<T [copy]>(
                     |dyn|::release::<T>(move back);
                     |dyn|::CreateOutcome::Failed
                 },
-                |dyn|::GrowOutcome::Ok { buffer as ready } ->
-                    |dyn|::CreateOutcome::Ok { buffer: move ready }
+                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
             }
     }
 }
@@ -73,7 +72,21 @@ machine release_abi_buffers(
     bufs: AbiDriverBuffers
 )
     reaches |vm|::OsPageMemory {
-    let AbiDriverBuffers { borrowed_seal_buffer, borrowed_reencode_buffer, prologue_bytes, epilogue_bytes, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names } = move bufs;
+    let AbiDriverBuffers {
+        borrowed_seal_buffer,
+        borrowed_reencode_buffer,
+        prologue_bytes,
+        epilogue_bytes,
+        digest_scratch,
+        flags_scratch,
+        covered_scratch,
+        units,
+        views,
+        name_pool,
+        unit_pool,
+        view_pool,
+        pres_names
+    } = move bufs;
     |dyn|::release::<u8>(move borrowed_seal_buffer);
     |dyn|::release::<u8>(move borrowed_reencode_buffer);
     |dyn|::release::<u8>(move prologue_bytes);
@@ -94,82 +107,300 @@ data AbiDriverBuffersOutcome {
     case Ok(bufs: AbiDriverBuffers);
 }
 
-machine alloc_abi_buffers() -> AbiDriverBuffersOutcome
+machine alloc_abi_buffers(
+) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u8>(512u64) {
         |dyn|::CreateOutcome::Failed -> AbiDriverBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bs } -> a1(move bs)
     }
 }
-machine a1(bs: |dyn|::DynamicBuffer<u8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a1(
+    bs: |dyn|::DynamicBuffer<u8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u8>(512u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as br } -> a2(move bs, move br)
     }
 }
-machine a2(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a2(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as pb } -> a3(move bs, move br, move pb)
     }
 }
-machine a3(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a3(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as eb } -> a4(move bs, move br, move pb, move eb)
     }
 }
-machine a4(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a4(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u8>(16384u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as dg } -> a5(move bs, move br, move pb, move eb, move dg)
     }
 }
-machine a5(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a5(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as fl } -> a6(move bs, move br, move pb, move eb, move dg, move fl)
     }
 }
-machine a6(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>, fl: |dyn|::DynamicBuffer<bool8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a6(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>,
+    fl: |dyn|::DynamicBuffer<bool8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); |dyn|::release::<bool8>(move fl); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            |dyn|::release::<bool8>(move fl);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as cv } -> a7(move bs, move br, move pb, move eb, move dg, move fl, move cv)
     }
 }
-machine a7(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>, fl: |dyn|::DynamicBuffer<bool8>, cv: |dyn|::DynamicBuffer<bool8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a7(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>,
+    fl: |dyn|::DynamicBuffer<bool8>,
+    cv: |dyn|::DynamicBuffer<bool8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<|register_vocabulary|::RegisterUnit>(128u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); |dyn|::release::<bool8>(move fl); |dyn|::release::<bool8>(move cv); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            |dyn|::release::<bool8>(move fl);
+            |dyn|::release::<bool8>(move cv);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as un } -> a8(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un)
     }
 }
-machine a8(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>, fl: |dyn|::DynamicBuffer<bool8>, cv: |dyn|::DynamicBuffer<bool8>, un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a8(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>,
+    fl: |dyn|::DynamicBuffer<bool8>,
+    cv: |dyn|::DynamicBuffer<bool8>,
+    un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<|register_vocabulary|::RegisterView>(176u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); |dyn|::release::<bool8>(move fl); |dyn|::release::<bool8>(move cv); |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            |dyn|::release::<bool8>(move fl);
+            |dyn|::release::<bool8>(move cv);
+            |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as vw } -> a9(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw)
     }
 }
-machine a9(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>, fl: |dyn|::DynamicBuffer<bool8>, cv: |dyn|::DynamicBuffer<bool8>, un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>, vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a9(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>,
+    fl: |dyn|::DynamicBuffer<bool8>,
+    cv: |dyn|::DynamicBuffer<bool8>,
+    un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
+    vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u8>(4096u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); |dyn|::release::<bool8>(move fl); |dyn|::release::<bool8>(move cv); |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un); |dyn|::release::<|register_vocabulary|::RegisterView>(move vw); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            |dyn|::release::<bool8>(move fl);
+            |dyn|::release::<bool8>(move cv);
+            |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
+            |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as np } -> a10(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move np)
     }
 }
-machine a10(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>, fl: |dyn|::DynamicBuffer<bool8>, cv: |dyn|::DynamicBuffer<bool8>, un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>, vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>, np: |dyn|::DynamicBuffer<u8>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a10(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>,
+    fl: |dyn|::DynamicBuffer<bool8>,
+    cv: |dyn|::DynamicBuffer<bool8>,
+    un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
+    vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>,
+    np: |dyn|::DynamicBuffer<u8>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u16>(1536u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); |dyn|::release::<bool8>(move fl); |dyn|::release::<bool8>(move cv); |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un); |dyn|::release::<|register_vocabulary|::RegisterView>(move vw); |dyn|::release::<u8>(move np); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            |dyn|::release::<bool8>(move fl);
+            |dyn|::release::<bool8>(move cv);
+            |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
+            |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
+            |dyn|::release::<u8>(move np);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as up } -> a11(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move np, move up)
     }
 }
-machine a11(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>, fl: |dyn|::DynamicBuffer<bool8>, cv: |dyn|::DynamicBuffer<bool8>, un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>, vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>, np: |dyn|::DynamicBuffer<u8>, up: |dyn|::DynamicBuffer<u16>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a11(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>,
+    fl: |dyn|::DynamicBuffer<bool8>,
+    cv: |dyn|::DynamicBuffer<bool8>,
+    un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
+    vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>,
+    np: |dyn|::DynamicBuffer<u8>,
+    up: |dyn|::DynamicBuffer<u16>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u16>(256u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); |dyn|::release::<bool8>(move fl); |dyn|::release::<bool8>(move cv); |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un); |dyn|::release::<|register_vocabulary|::RegisterView>(move vw); |dyn|::release::<u8>(move np); |dyn|::release::<u16>(move up); AbiDriverBuffersOutcome::Failed },
-        |dyn|::CreateOutcome::Ok { buffer as vp } -> a12(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move np, move up, move vp)
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            |dyn|::release::<bool8>(move fl);
+            |dyn|::release::<bool8>(move cv);
+            |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
+            |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
+            |dyn|::release::<u8>(move np);
+            |dyn|::release::<u16>(move up);
+            AbiDriverBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as vp } ->
+            a12(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move np, move up, move vp)
     }
 }
-machine a12(bs: |dyn|::DynamicBuffer<u8>, br: |dyn|::DynamicBuffer<u8>, pb: |dyn|::DynamicBuffer<u8>, eb: |dyn|::DynamicBuffer<u8>, dg: |dyn|::DynamicBuffer<u8>, fl: |dyn|::DynamicBuffer<bool8>, cv: |dyn|::DynamicBuffer<bool8>, un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>, vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>, np: |dyn|::DynamicBuffer<u8>, up: |dyn|::DynamicBuffer<u16>, vp: |dyn|::DynamicBuffer<u16>) -> AbiDriverBuffersOutcome reaches |vm|::OsPageMemory {
+
+machine a12(
+    bs: |dyn|::DynamicBuffer<u8>,
+    br: |dyn|::DynamicBuffer<u8>,
+    pb: |dyn|::DynamicBuffer<u8>,
+    eb: |dyn|::DynamicBuffer<u8>,
+    dg: |dyn|::DynamicBuffer<u8>,
+    fl: |dyn|::DynamicBuffer<bool8>,
+    cv: |dyn|::DynamicBuffer<bool8>,
+    un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
+    vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>,
+    np: |dyn|::DynamicBuffer<u8>,
+    up: |dyn|::DynamicBuffer<u16>,
+    vp: |dyn|::DynamicBuffer<u16>
+) -> AbiDriverBuffersOutcome
+    reaches |vm|::OsPageMemory {
     match alloc_zeroed::<u8>(256u64) {
-        |dyn|::CreateOutcome::Failed -> { |dyn|::release::<u8>(move bs); |dyn|::release::<u8>(move br); |dyn|::release::<u8>(move pb); |dyn|::release::<u8>(move eb); |dyn|::release::<u8>(move dg); |dyn|::release::<bool8>(move fl); |dyn|::release::<bool8>(move cv); |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un); |dyn|::release::<|register_vocabulary|::RegisterView>(move vw); |dyn|::release::<u8>(move np); |dyn|::release::<u16>(move up); |dyn|::release::<u16>(move vp); AbiDriverBuffersOutcome::Failed },
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move bs);
+            |dyn|::release::<u8>(move br);
+            |dyn|::release::<u8>(move pb);
+            |dyn|::release::<u8>(move eb);
+            |dyn|::release::<u8>(move dg);
+            |dyn|::release::<bool8>(move fl);
+            |dyn|::release::<bool8>(move cv);
+            |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
+            |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
+            |dyn|::release::<u8>(move np);
+            |dyn|::release::<u16>(move up);
+            |dyn|::release::<u16>(move vp);
+            AbiDriverBuffersOutcome::Failed
+        },
         |dyn|::CreateOutcome::Ok { buffer as pn } ->
             AbiDriverBuffersOutcome::Ok {
                 bufs: AbiDriverBuffers {
@@ -361,8 +592,8 @@ public machine plan_and_verify_target_abi(
             let b_vp: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.view_pool);
             let b_pn: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.pres_names);
             let report: TargetAbiDriverReport = match b_bs.length == 512u64 && b_br.length == 512u64 && b_pb.length == 128u64 && b_eb.length == 128u64
-                    && b_dg.length == 16384u64 && b_fl.length == 128u64 && b_cv.length == 128u64 && b_un.length == 128u64
-                    && b_vw.length == 176u64 && b_np.length == 4096u64 && b_up.length == 1536u64 && b_vp.length == 256u64 && b_pn.length == 256u64 {
+                    && b_dg.length == 16384u64 && b_fl.length == 128u64 && b_cv.length == 128u64 && b_un.length == 128u64 && b_vw.length == 176u64
+                    && b_np.length == 4096u64 && b_up.length == 1536u64 && b_vp.length == 256u64 && b_pn.length == 256u64 {
                 false -> fail_driver_report(request.profile, |refusals|::ABI_DRIVER_ERR_BUFFER_TOO_SMALL, 0u8),
                 true -> {
                     mutable empty: [|register_and_call_abi|::RegisterEnvironmentRow; 0];
@@ -413,7 +644,19 @@ machine plan_request(
     request: TargetAbiDriverRequest,
     environments: @[|register_and_call_abi|::RegisterEnvironmentRow]
 ) -> TargetAbiDriverReport
-    requires borrowed_seal_buffer.length == 512u64 && borrowed_reencode_buffer.length == 512u64 && prologue_bytes.length == 128u64 && epilogue_bytes.length == 128u64 && digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 {
+    requires borrowed_seal_buffer.length == 512u64
+        && borrowed_reencode_buffer.length == 512u64
+        && prologue_bytes.length == 128u64
+        && epilogue_bytes.length == 128u64
+        && digest_scratch.length == 16384u64
+        && flags_scratch.length == 128u64
+        && covered_scratch.length == 128u64
+        && units.length == 128u64
+        && views.length == 176u64
+        && name_pool.length == 4096u64
+        && unit_pool.length == 1536u64
+        && view_pool.length == 256u64
+        && pres_names.length == 256u64 {
     // Stage 1A: Hosted target profile, pointer/word geometry, and calling policy.
     let target_plan: |abi_and_layout|::HostedTargetPlan = |abi_and_layout|::plan_hosted_target_profile(
         request.profile,
@@ -477,7 +720,15 @@ machine plan_request(
                                             |register_and_call_abi|::assemble_and_verify_register_environment(
                                                 @mutable workspace.encoder,
                                                 @mutable workspace.register_scratch,
-                                                digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names,
+                                                digest_scratch,
+                                                flags_scratch,
+                                                covered_scratch,
+                                                units,
+                                                views,
+                                                name_pool,
+                                                unit_pool,
+                                                view_pool,
+                                                pres_names,
                                                 target_plan.native_target,
                                                 request.force_darwin_platform_overlay,
                                                 request.check_allocatable_unit,
@@ -579,7 +830,11 @@ public machine verify_hosted_matrix_with_requests(
     reaches |vm|::OsPageMemory
     requires requests.length == results.length {
     match alloc_abi_buffers() {
-        AbiDriverBuffersOutcome::Failed -> SixTargetMatrixReport { ok: false, refusal: |refusals|::ABI_DRIVER_ERR_BUFFER_TOO_SMALL, .. },
+        AbiDriverBuffersOutcome::Failed -> SixTargetMatrixReport {
+                ok: false,
+                refusal: |refusals|::ABI_DRIVER_ERR_BUFFER_TOO_SMALL,
+                ..
+            },
         AbiDriverBuffersOutcome::Ok { bufs as raw } -> {
             mutable bufs: AbiDriverBuffers = move raw;
             let b_bs: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.borrowed_seal_buffer);
@@ -596,10 +851,15 @@ public machine verify_hosted_matrix_with_requests(
             let b_vp: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable bufs.view_pool);
             let b_pn: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable bufs.pres_names);
             let report: SixTargetMatrixReport = match b_bs.length == 512u64 && b_br.length == 512u64 && b_pb.length == 128u64 && b_eb.length == 128u64
-                    && b_dg.length == 16384u64 && b_fl.length == 128u64 && b_cv.length == 128u64 && b_un.length == 128u64
-                    && b_vw.length == 176u64 && b_np.length == 4096u64 && b_up.length == 1536u64 && b_vp.length == 256u64 && b_pn.length == 256u64 {
-                false -> SixTargetMatrixReport { ok: false, refusal: |refusals|::ABI_DRIVER_ERR_BUFFER_TOO_SMALL, .. },
-                true -> run_hosted_matrix_with_requests(workspace, b_bs, b_br, b_pb, b_eb, b_dg, b_fl, b_cv, b_un, b_vw, b_np, b_up, b_vp, b_pn, requests, results)
+                    && b_dg.length == 16384u64 && b_fl.length == 128u64 && b_cv.length == 128u64 && b_un.length == 128u64 && b_vw.length == 176u64
+                    && b_np.length == 4096u64 && b_up.length == 1536u64 && b_vp.length == 256u64 && b_pn.length == 256u64 {
+                false -> SixTargetMatrixReport {
+                        ok: false,
+                        refusal: |refusals|::ABI_DRIVER_ERR_BUFFER_TOO_SMALL,
+                        ..
+                    },
+                true ->
+                    run_hosted_matrix_with_requests(workspace, b_bs, b_br, b_pb, b_eb, b_dg, b_fl, b_cv, b_un, b_vw, b_np, b_up, b_vp, b_pn, requests, results)
             };
             release_abi_buffers(move bufs);
             report
@@ -621,10 +881,24 @@ machine run_hosted_matrix_with_requests(
     name_pool: @mutable [u8],
     unit_pool: @mutable [u16],
     view_pool: @mutable [u16],
-    pres_names: @mutable [u8],    requests: @[TargetAbiDriverRequest],
+    pres_names: @mutable [u8],
+    requests: @[TargetAbiDriverRequest],
     results: @mutable [TargetAbiDriverReport]
 ) -> SixTargetMatrixReport
-    requires borrowed_seal_buffer.length == 512u64 && borrowed_reencode_buffer.length == 512u64 && prologue_bytes.length == 128u64 && epilogue_bytes.length == 128u64 && digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 && requests.length == results.length {
+    requires borrowed_seal_buffer.length == 512u64
+        && borrowed_reencode_buffer.length == 512u64
+        && prologue_bytes.length == 128u64
+        && epilogue_bytes.length == 128u64
+        && digest_scratch.length == 16384u64
+        && flags_scratch.length == 128u64
+        && covered_scratch.length == 128u64
+        && units.length == 128u64
+        && views.length == 176u64
+        && name_pool.length == 4096u64
+        && unit_pool.length == 1536u64
+        && view_pool.length == 256u64
+        && pres_names.length == 256u64
+        && requests.length == results.length {
     let targets: [|target_profile|::NativeTarget; 9] = [
         |target_profile|::target_linux_x64(),
         |target_profile|::target_windows_x64(),
@@ -646,12 +920,39 @@ machine run_hosted_matrix_with_requests(
     |register_and_call_abi|::assemble_register_environments(
         @mutable workspace.encoder,
         @mutable workspace.register_scratch,
-        digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names,
+        digest_scratch,
+        flags_scratch,
+        covered_scratch,
+        units,
+        views,
+        name_pool,
+        unit_pool,
+        view_pool,
+        pres_names,
         @targets[0..count],
         @overlays[0..count],
         @mutable rows[0..count]
     );
-    run_requests(workspace, borrowed_seal_buffer, borrowed_reencode_buffer, prologue_bytes, epilogue_bytes, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, requests, results, @rows[0..count], 0);
+    run_requests(
+        workspace,
+        borrowed_seal_buffer,
+        borrowed_reencode_buffer,
+        prologue_bytes,
+        epilogue_bytes,
+        digest_scratch,
+        flags_scratch,
+        covered_scratch,
+        units,
+        views,
+        name_pool,
+        unit_pool,
+        view_pool,
+        pres_names,
+        requests,
+        results,
+        @rows[0..count],
+        0
+    );
     let empty_report: TargetAbiDriverReport = fail_driver_report(0u8, |refusals|::ABI_DRIVER_OK, 0u8);
     mutable reports: [TargetAbiDriverReport; 6] = [
         empty_report,
@@ -661,34 +962,102 @@ machine run_hosted_matrix_with_requests(
         empty_report,
         empty_report
     ];
-    run_target(workspace, borrowed_seal_buffer, borrowed_reencode_buffer, prologue_bytes, epilogue_bytes, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, @mutable reports[..], @rows[0..count], 0u64)
+    run_target(
+        workspace,
+        borrowed_seal_buffer,
+        borrowed_reencode_buffer,
+        prologue_bytes,
+        epilogue_bytes,
+        digest_scratch,
+        flags_scratch,
+        covered_scratch,
+        units,
+        views,
+        name_pool,
+        unit_pool,
+        view_pool,
+        pres_names,
+        @mutable reports[..],
+        @rows[0..count],
+        0u64
+    )
 
     machine run_requests(
         workspace: @mutable TargetAbiDriverWorkspace,
-    borrowed_seal_buffer: @mutable [u8],
-    borrowed_reencode_buffer: @mutable [u8],
-    prologue_bytes: @mutable [u8],
-    epilogue_bytes: @mutable [u8],
-    digest_scratch: @mutable [u8],
-    flags_scratch: @mutable [bool8],
-    covered_scratch: @mutable [bool8],
-    units: @mutable [|register_vocabulary|::RegisterUnit],
-    views: @mutable [|register_vocabulary|::RegisterView],
-    name_pool: @mutable [u8],
-    unit_pool: @mutable [u16],
-    view_pool: @mutable [u16],
-    pres_names: @mutable [u8],
+        borrowed_seal_buffer: @mutable [u8],
+        borrowed_reencode_buffer: @mutable [u8],
+        prologue_bytes: @mutable [u8],
+        epilogue_bytes: @mutable [u8],
+        digest_scratch: @mutable [u8],
+        flags_scratch: @mutable [bool8],
+        covered_scratch: @mutable [bool8],
+        units: @mutable [|register_vocabulary|::RegisterUnit],
+        views: @mutable [|register_vocabulary|::RegisterView],
+        name_pool: @mutable [u8],
+        unit_pool: @mutable [u16],
+        view_pool: @mutable [u16],
+        pres_names: @mutable [u8],
         requests: @[TargetAbiDriverRequest],
         results: @mutable [TargetAbiDriverReport],
         environments: @[|register_and_call_abi|::RegisterEnvironmentRow],
         index: u64
     )
-        requires borrowed_seal_buffer.length == 512u64 && borrowed_reencode_buffer.length == 512u64 && prologue_bytes.length == 128u64 && epilogue_bytes.length == 128u64 && digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 && requests.length == results.length && index <= requests.length
+        requires borrowed_seal_buffer.length == 512u64
+            && borrowed_reencode_buffer.length == 512u64
+            && prologue_bytes.length == 128u64
+            && epilogue_bytes.length == 128u64
+            && digest_scratch.length == 16384u64
+            && flags_scratch.length == 128u64
+            && covered_scratch.length == 128u64
+            && units.length == 128u64
+            && views.length == 176u64
+            && name_pool.length == 4096u64
+            && unit_pool.length == 1536u64
+            && view_pool.length == 256u64
+            && pres_names.length == 256u64
+            && requests.length == results.length
+            && index <= requests.length
         terminates by requests.length - index {
         transition index < requests.length {
             true -> {
-                results[index] = plan_request(workspace, borrowed_seal_buffer, borrowed_reencode_buffer, prologue_bytes, epilogue_bytes, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, requests[index], environments);
-                run_requests(workspace, borrowed_seal_buffer, borrowed_reencode_buffer, prologue_bytes, epilogue_bytes, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, requests, results, environments, index + 1)
+                results[index] = plan_request(
+                    workspace,
+                    borrowed_seal_buffer,
+                    borrowed_reencode_buffer,
+                    prologue_bytes,
+                    epilogue_bytes,
+                    digest_scratch,
+                    flags_scratch,
+                    covered_scratch,
+                    units,
+                    views,
+                    name_pool,
+                    unit_pool,
+                    view_pool,
+                    pres_names,
+                    requests[index],
+                    environments
+                );
+                run_requests(
+                    workspace,
+                    borrowed_seal_buffer,
+                    borrowed_reencode_buffer,
+                    prologue_bytes,
+                    epilogue_bytes,
+                    digest_scratch,
+                    flags_scratch,
+                    covered_scratch,
+                    units,
+                    views,
+                    name_pool,
+                    unit_pool,
+                    view_pool,
+                    pres_names,
+                    requests,
+                    results,
+                    environments,
+                    index + 1
+                )
             },
             false -> {}
         }
@@ -696,30 +1065,61 @@ machine run_hosted_matrix_with_requests(
 
     machine run_target(
         workspace: @mutable TargetAbiDriverWorkspace,
-    borrowed_seal_buffer: @mutable [u8],
-    borrowed_reencode_buffer: @mutable [u8],
-    prologue_bytes: @mutable [u8],
-    epilogue_bytes: @mutable [u8],
-    digest_scratch: @mutable [u8],
-    flags_scratch: @mutable [bool8],
-    covered_scratch: @mutable [bool8],
-    units: @mutable [|register_vocabulary|::RegisterUnit],
-    views: @mutable [|register_vocabulary|::RegisterView],
-    name_pool: @mutable [u8],
-    unit_pool: @mutable [u16],
-    view_pool: @mutable [u16],
-    pres_names: @mutable [u8],
+        borrowed_seal_buffer: @mutable [u8],
+        borrowed_reencode_buffer: @mutable [u8],
+        prologue_bytes: @mutable [u8],
+        epilogue_bytes: @mutable [u8],
+        digest_scratch: @mutable [u8],
+        flags_scratch: @mutable [bool8],
+        covered_scratch: @mutable [bool8],
+        units: @mutable [|register_vocabulary|::RegisterUnit],
+        views: @mutable [|register_vocabulary|::RegisterView],
+        name_pool: @mutable [u8],
+        unit_pool: @mutable [u16],
+        view_pool: @mutable [u16],
+        pres_names: @mutable [u8],
         reports: @mutable [TargetAbiDriverReport],
         environments: @[|register_and_call_abi|::RegisterEnvironmentRow],
         target_index: u64
     ) -> SixTargetMatrixReport
-        requires borrowed_seal_buffer.length == 512u64 && borrowed_reencode_buffer.length == 512u64 && prologue_bytes.length == 128u64 && epilogue_bytes.length == 128u64 && digest_scratch.length == 16384u64 && flags_scratch.length == 128u64 && covered_scratch.length == 128u64 && units.length == 128u64 && views.length == 176u64 && name_pool.length == 4096u64 && unit_pool.length == 1536u64 && view_pool.length == 256u64 && pres_names.length == 256u64 && reports.length == 6u64 && target_index <= 6u64
+        requires borrowed_seal_buffer.length == 512u64
+            && borrowed_reencode_buffer.length == 512u64
+            && prologue_bytes.length == 128u64
+            && epilogue_bytes.length == 128u64
+            && digest_scratch.length == 16384u64
+            && flags_scratch.length == 128u64
+            && covered_scratch.length == 128u64
+            && units.length == 128u64
+            && views.length == 176u64
+            && name_pool.length == 4096u64
+            && unit_pool.length == 1536u64
+            && view_pool.length == 256u64
+            && pres_names.length == 256u64
+            && reports.length == 6u64
+            && target_index <= 6u64
         terminates by 6u64 - target_index {
         transition target_index < 6u64 {
             true -> {
                 let profile: u8 = ALL_SIX_HOSTED_PROFILES[target_index];
                 let request: TargetAbiDriverRequest = default_driver_request_for_profile(profile);
-                let report: TargetAbiDriverReport = plan_request(workspace, borrowed_seal_buffer, borrowed_reencode_buffer, prologue_bytes, epilogue_bytes, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, request, environments);
+                let report: TargetAbiDriverReport = plan_request(
+                    workspace,
+                    borrowed_seal_buffer,
+                    borrowed_reencode_buffer,
+                    prologue_bytes,
+                    epilogue_bytes,
+                    digest_scratch,
+                    flags_scratch,
+                    covered_scratch,
+                    units,
+                    views,
+                    name_pool,
+                    unit_pool,
+                    view_pool,
+                    pres_names,
+                    request,
+                    environments
+                );
                 reports[target_index] = report;
                 transition !report.ok {
                     true ->
@@ -738,7 +1138,26 @@ machine run_hosted_matrix_with_requests(
                                 reports[5u64]
                             ]
                         },
-                    false -> run_target(workspace, borrowed_seal_buffer, borrowed_reencode_buffer, prologue_bytes, epilogue_bytes, digest_scratch, flags_scratch, covered_scratch, units, views, name_pool, unit_pool, view_pool, pres_names, reports, environments, target_index + 1u64)
+                    false ->
+                        run_target(
+                            workspace,
+                            borrowed_seal_buffer,
+                            borrowed_reencode_buffer,
+                            prologue_bytes,
+                            epilogue_bytes,
+                            digest_scratch,
+                            flags_scratch,
+                            covered_scratch,
+                            units,
+                            views,
+                            name_pool,
+                            unit_pool,
+                            view_pool,
+                            pres_names,
+                            reports,
+                            environments,
+                            target_index + 1u64
+                        )
                 }
             },
             false -> {

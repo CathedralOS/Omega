@@ -158,7 +158,9 @@ machine seed_24_machine_program(
     dirty: @mutable [bool8; TEST_MACHINES],
     edited_leaf_val: u64
 )
-    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    requires ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     input.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -217,7 +219,10 @@ machine seed_24_machine_program(
         leaf_val: u64,
         idx: u64
     )
-        requires idx <= TEST_MACHINES && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+        requires idx <= TEST_MACHINES
+            && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+            && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         terminates by TEST_MACHINES - idx {
         transition idx >= TEST_MACHINES {
             true -> {},
@@ -352,10 +357,26 @@ public machine test_tier6b_cold_compile(
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -384,10 +405,26 @@ public machine test_tier6b_reuse_all(
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -405,7 +442,14 @@ public machine test_tier6b_reuse_all(
     let snap_len: u64 = cold.snapshot.written_bytes;
     let reuse: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -435,10 +479,26 @@ public machine test_tier6b_leaf_edit_skips_95_pct(
     let opts: |selections|::OptimizationSelections = all_opts();
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -455,10 +515,26 @@ public machine test_tier6b_leaf_edit_skips_95_pct(
     let cold_sha: [u8; 32] = image_sha256(@mutable bufs.digest_enc, @bufs.image_cold[..], cold.native.image_byte_length);
     let snap_len: u64 = cold.snapshot.written_bytes;
 
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 20u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        20u64
+    );
     let edited_cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -477,7 +553,14 @@ public machine test_tier6b_leaf_edit_skips_95_pct(
 
     let edited_inc: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
@@ -508,10 +591,26 @@ public machine test_tier6b_fail_closed_twins(
     let comp_a: [u8; 32] = compiler_id(0x11u8);
     let comp_b: [u8; 32] = compiler_id(0x22u8);
     let empty: [u8; 0] = [];
-    seed_24_machine_program(@mutable bufs.input, @mutable bufs.ad_fns[..], @mutable bufs.ad_blks[..], @mutable bufs.ad_ops[..], @mutable bufs.summaries, @mutable bufs.content_digests, @mutable bufs.caller_dirty, 19u64);
+    seed_24_machine_program(
+        @mutable bufs.input,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.summaries,
+        @mutable bufs.content_digests,
+        @mutable bufs.caller_dirty,
+        19u64
+    );
     let cold: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
         @bufs.input,
-        @bufs.ad_types[..], @bufs.ad_bindings[..], @bufs.ad_args[..], @bufs.ad_ev_idx[..], @bufs.ad_ev_rows[..], @bufs.ad_fns[..], @bufs.ad_blks[..], @bufs.ad_ops[..],
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
         profile,
         opts,
         comp_a,
