@@ -14,6 +14,7 @@
 //   `call_results_and_build_selections`)
 // - `items_and_atomics` (`atomic_calls`, `items`, `machine_and_data_lowering`)
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_applied_callable_signatures}/applied_callable_signatures.omg as app_sigs;
 use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
@@ -275,7 +276,8 @@ public machine validate_constructor_and_overload_selection(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     let duplicate_check: |call_sel|::DuplicateOverloadResult = |call_sel|::check_duplicate_result_overloads(overload_group);
     transition duplicate_check.found {

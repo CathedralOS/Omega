@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use operand_unification_and_inference.omg;
 use package_construction_and_cohort.omg;
 use construction_destinations.omg;
@@ -7,6 +8,7 @@ use constructor_applications.omg as ca_ep;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -764,6 +766,7 @@ public machine test_call_overload_selection_and_ambiguity()
 // 10. Duplicate result-domain overload check finds earliest colliding ordinal, and visible trait closure handles cycles.
 public machine test_duplicate_result_overloads_and_visible_trait_closure()
     satisfies Stage03ConstructorApplicationsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let entries: [|call_selection|::OverloadGroupEntry; 4] = [
         |call_selection|::OverloadGroupEntry { bucket_key: 1u32, ordinal: 2u32, callable_identity: 900u32 },
@@ -1034,4 +1037,48 @@ public machine test_wired_all_constructor_applications_entrypoints()
     // 5. package_construction_and_cohort
     let empty_exprs: [|package_construction_and_cohort|::CohortExpressionRow; 0] = [];
     assert_equal_u32(|ca_ep|::ca_peel_recast_storage_root(@empty_exprs[..], 7u32, 4u32), 7u32);
+}
+
+machine fill_overload_entries_130(
+    entries: @mutable [|call_selection|::OverloadGroupEntry],
+    index: u64
+)
+    requires entries.length == 130u64 && index <= 130u64
+    terminates by 130u64 - index {
+    transition index == 130u64 {
+        true -> {},
+        false -> {
+            let bucket: u32 = match index < 65u64 {
+                true -> 1u32,
+                false -> 2u32
+            };
+            entries[index] = |call_selection|::OverloadGroupEntry {
+                bucket_key: bucket,
+                ordinal: (1000u64 - index) as u32,
+                callable_identity: (index % 65u64) as u32
+            };
+            fill_overload_entries_130(entries, index + 1u64)
+        }
+    }
+}
+
+public machine test_duplicate_result_overloads_hashed_buckets()
+    satisfies Stage03ConstructorApplicationsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // 2 buckets of 65 distinct IDs (0..64): generation bump isolates buckets so no false collision.
+    mutable entries: [|call_selection|::OverloadGroupEntry; 130];
+    fill_overload_entries_130(@mutable entries[..], 0u64);
+    let clean: |call_selection|::DuplicateOverloadResult = |call_selection|::check_duplicate_result_overloads(@entries[..]);
+    assert_equal_bool(clean.found, false);
+
+    // Negative twin: duplicate ID 12 with a smaller ordinal than an earlier duplicate in bucket 1.
+    entries[64u64].callable_identity = 12u32;
+    entries[64u64].ordinal = 100u32;
+    entries[129u64].callable_identity = 12u32;
+    entries[129u64].ordinal = 50u32;
+    let dup: |call_selection|::DuplicateOverloadResult = |call_selection|::check_duplicate_result_overloads(@entries[..]);
+    assert_equal_bool(dup.found, true);
+    assert_equal_u32(dup.earliest_ordinal, 50u32);
+    assert_equal_u32(dup.callable_identity, 12u32);
 }
