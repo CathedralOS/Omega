@@ -436,6 +436,7 @@ impl<'input> SideTableTyper<'input> {
             self.operator_machines.push(OperatorMachine {
                 private_declaration: (!machine.is_public).then(|| machine.name.source_span()),
                 spelling,
+                symbol,
                 machine_type,
                 domains,
             });

@@ -3,15 +3,14 @@
 use super::*;
 
 impl<'input> SideTableTyper<'input> {
-    pub(super) fn declared_operator_result(
+    fn lookup_declared_operator(
         &mut self,
         operator: BinaryOperator,
         left_type: TypeId,
         right_type: TypeId,
         operands: [ExpressionHandle; 2],
         span: SourceSpan,
-        missing: MissingOperator,
-    ) -> Option<TypeId> {
+    ) -> Result<Option<(TypeId, Option<SymbolId>)>, ()> {
         use language_core::OperatorSpelling;
         let expected_spelling = match operator {
             BinaryOperator::Add => OperatorSpelling::Add,
@@ -30,7 +29,7 @@ impl<'input> SideTableTyper<'input> {
             BinaryOperator::BitwiseXor => OperatorSpelling::BitXor,
             BinaryOperator::ShiftLeft => OperatorSpelling::ShiftLeft,
             BinaryOperator::ShiftRight => OperatorSpelling::ShiftRight,
-            BinaryOperator::And | BinaryOperator::Or => return None,
+            BinaryOperator::And | BinaryOperator::Or => return Ok(None),
         };
         let pool = &self.typed.type_pool;
         let source = self.ast.expressions.source_span(operands[0]).source_id;
@@ -84,13 +83,55 @@ impl<'input> SideTableTyper<'input> {
                         expected_spelling.symbol()
                     ),
                 );
-                return None;
+                return Err(());
             }
-            selected = Some(row.data_third);
+            selected = TypeId::new(row.data_third).map(|ty| (ty, candidate.symbol));
         }
-        if let Some(result) = selected {
-            return TypeId::new(result);
+        Ok(selected)
+    }
+
+    pub(super) fn declared_operator_result(
+        &mut self,
+        expression: ExpressionHandle,
+        operator: BinaryOperator,
+        left_type: TypeId,
+        right_type: TypeId,
+        operands: [ExpressionHandle; 2],
+        span: SourceSpan,
+        missing: MissingOperator,
+    ) -> Option<TypeId> {
+        let selected =
+            match self.lookup_declared_operator(operator, left_type, right_type, operands, span) {
+                Ok(selected) => selected,
+                Err(()) => return None,
+            };
+        if let Some((result, symbol)) = selected {
+            if let Some(symbol) = symbol
+                && let Some(slot) = self.dense_index.expression_slot(expression)
+            {
+                self.typed.record_call_target(slot, symbol.raw());
+            }
+            return Some(result);
         }
+        let op_text = match operator {
+            BinaryOperator::Add => "+",
+            BinaryOperator::Subtract => "-",
+            BinaryOperator::Multiply => "*",
+            BinaryOperator::Divide => "/",
+            BinaryOperator::Modulo => "%",
+            BinaryOperator::Equal => "==",
+            BinaryOperator::NotEqual => "!=",
+            BinaryOperator::Less => "<",
+            BinaryOperator::LessOrEqual => "<=",
+            BinaryOperator::Greater => ">",
+            BinaryOperator::GreaterOrEqual => ">=",
+            BinaryOperator::BitwiseAnd => "&",
+            BinaryOperator::BitwiseOr => "|",
+            BinaryOperator::BitwiseXor => "^",
+            BinaryOperator::ShiftLeft => "<<",
+            BinaryOperator::ShiftRight => ">>",
+            BinaryOperator::And | BinaryOperator::Or => return None,
+        };
         let message = match missing {
             MissingOperator::Builtin(reason) => {
                 self.record_refusal(reason, span, Some(left_type), Some(right_type));
@@ -100,7 +141,6 @@ impl<'input> SideTableTyper<'input> {
                 "cannot apply builtin comparison operator to domain-qualified operands with no declared overload".to_owned()
             }
             MissingOperator::QualifiedArithmetic => {
-                let op_text = expected_spelling.symbol();
                 format!(
                     "cannot apply operator `{op_text}` to domain-qualified operands with no declared `{op_text}` overload"
                 )
@@ -143,6 +183,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn comparison_argument(
         &mut self,
+        expression: ExpressionHandle,
         left_handle: ExpressionHandle,
         operator: BinaryOperator,
         right_handle: ExpressionHandle,
@@ -165,18 +206,34 @@ impl<'input> SideTableTyper<'input> {
                     ExpressionNode::Integer(_)
                 )
             });
-        if self.needs_declared_operator(operator, left_handle, right_handle) && !literal_comparison
-        {
-            return self
-                .declared_operator_result(
-                    operator,
-                    left_type,
-                    right_type,
-                    [left_handle, right_handle],
-                    span,
-                    MissingOperator::QualifiedComparison,
-                )
-                .map(OverloadArgument::Fixed);
+        if self.needs_declared_operator(operator, left_handle, right_handle) {
+            if !literal_comparison {
+                return self
+                    .declared_operator_result(
+                        expression,
+                        operator,
+                        left_type,
+                        right_type,
+                        [left_handle, right_handle],
+                        span,
+                        MissingOperator::QualifiedComparison,
+                    )
+                    .map(OverloadArgument::Fixed);
+            }
+            if let Ok(Some((result, symbol))) = self.lookup_declared_operator(
+                operator,
+                left_type,
+                right_type,
+                [left_handle, right_handle],
+                span,
+            ) {
+                if let Some(symbol) = symbol
+                    && let Some(slot) = self.dense_index.expression_slot(expression)
+                {
+                    self.typed.record_call_target(slot, symbol.raw());
+                }
+                return Some(OverloadArgument::Fixed(result));
+            }
         }
         // Only a fresh truth can take its peer's width. The comparison
         // result has its own destination, independent of both operands.
@@ -210,6 +267,7 @@ impl<'input> SideTableTyper<'input> {
             Some(OverloadArgument::Truth)
         } else {
             self.declared_operator_result(
+                expression,
                 operator,
                 left_type,
                 right_type,
@@ -260,6 +318,7 @@ impl<'input> SideTableTyper<'input> {
             )
         {
             let result = self.comparison_argument(
+                handle,
                 binary.left,
                 binary.operator,
                 binary.right,
@@ -299,7 +358,13 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::LessOrEqual
             | BinaryOperator::Greater
             | BinaryOperator::GreaterOrEqual => {
-                match self.comparison_argument(left_handle, operator, right_handle, span)? {
+                match self.comparison_argument(
+                    expression,
+                    left_handle,
+                    operator,
+                    right_handle,
+                    span,
+                )? {
                     OverloadArgument::Fixed(ty) => Some(ty),
                     OverloadArgument::Truth => {
                         if expected_type.is_none() {
@@ -346,6 +411,7 @@ impl<'input> SideTableTyper<'input> {
                     spine.into_iter().rev().enumerate()
                 {
                     let step_type = self.type_arithmetic_binary(
+                        node_handle,
                         node_left,
                         node_op,
                         node_right,
@@ -364,6 +430,7 @@ impl<'input> SideTableTyper<'input> {
 
     fn type_arithmetic_binary(
         &mut self,
+        expression: ExpressionHandle,
         left_handle: ExpressionHandle,
         operator: BinaryOperator,
         right_handle: ExpressionHandle,
@@ -375,6 +442,7 @@ impl<'input> SideTableTyper<'input> {
             // Built-in operand unification and shift rules do not
             // determine the result of a selected operator machine.
             return self.declared_operator_result(
+                expression,
                 operator,
                 left_type,
                 right_type,
@@ -408,6 +476,7 @@ impl<'input> SideTableTyper<'input> {
         };
         if !valid_operand(left_type) || !valid_operand(right_type) {
             return self.declared_operator_result(
+                expression,
                 operator,
                 left_type,
                 right_type,

@@ -432,10 +432,13 @@ pub(in super::super) fn compile_product_for_extent_target(
     layout_targets.dedup_by(|left, right| left.profile == right.profile);
     if let Some(usage) = declaration_usage {
         usage.observe_side_tables(
-            &typed.ast,
-            &typed.dense_index,
-            &typed.resolved,
-            &prepared_side_table,
+            crate::driver::declaration_usage::UsageSideTables {
+                syntax: &typed.ast,
+                dense_index: &typed.dense_index,
+                resolved: &typed.resolved,
+                typed: &typed.typed,
+                prepared: &prepared_side_table,
+            },
             &source.parsed.files,
             crate::driver::declaration_usage::AdvisoryRoots::Product {
                 entry: entry_machine_name.as_deref(),

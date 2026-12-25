@@ -465,10 +465,13 @@ impl SideTableBuildInterval {
 
         let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
         declaration_usage.observe_side_tables(
-            &program.ast,
-            &program.dense_index,
-            &program.resolved,
-            &prepared,
+            crate::driver::declaration_usage::UsageSideTables {
+                syntax: &program.ast,
+                dense_index: &program.dense_index,
+                resolved: &program.resolved,
+                typed: &program.typed,
+                prepared: &prepared,
+            },
             files.as_ref(),
             crate::driver::declaration_usage::AdvisoryRoots::Build(entry_span.source_id),
         );
@@ -896,10 +899,13 @@ impl SideTableBuildInterval {
         );
         let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
         declaration_usage.observe_side_tables(
-            &program.ast,
-            &program.dense_index,
-            &program.resolved,
-            prepared,
+            crate::driver::declaration_usage::UsageSideTables {
+                syntax: &program.ast,
+                dense_index: &program.dense_index,
+                resolved: &program.resolved,
+                typed: &program.typed,
+                prepared,
+            },
             files.as_ref(),
             crate::driver::declaration_usage::AdvisoryRoots::Build(entry.source_id),
         );
