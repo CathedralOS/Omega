@@ -329,6 +329,7 @@ impl<'a> StructuralTypeIndex<'a> {
                         declaration.shape,
                         StructuralTypeShape::PrimitiveScalar(_)
                             | StructuralTypeShape::ByteSequence(_)
+                            | StructuralTypeShape::AtomicCell(_)
                     )
                     .then_some(index)
                 })

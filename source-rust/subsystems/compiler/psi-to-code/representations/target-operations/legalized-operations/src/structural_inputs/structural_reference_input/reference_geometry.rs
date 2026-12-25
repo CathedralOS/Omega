@@ -216,12 +216,13 @@ pub fn reference_source_geometry(
     path: &[StructuralPathSegment],
     declarations: &NativeGeometry<'_>,
 ) -> Option<ReferenceSourceGeometry> {
-    reference_source_geometry_with_leaf_type(
-        root,
-        path,
-        declarations,
-        StructuralFieldType::canonical_leaf_type,
-    )
+    reference_source_geometry_with_leaf_type(root, path, declarations, |field| {
+        if field.atomic_cell_type().is_some() {
+            Some(field.clone())
+        } else {
+            field.canonical_leaf_type()
+        }
+    })
 }
 
 pub fn storage_address_geometry_at(
