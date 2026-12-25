@@ -5,7 +5,7 @@
 use citations.omg as cit;
 use judgment.omg as judg;
 use laws.omg as entrypoints;
-use proving_and_family.omg as pf;
+use arena.omg as ar;
 
 public trait LawsTests {
     machine run()
@@ -473,10 +473,10 @@ public machine test_wired_laws_entrypoints()
     assert_true(|entrypoints|::refusal_kind_for_cause(|judg|::CAUSE_BUDGET_EXHAUSTED) == |judg|::REFUSAL_INCOMPLETE_LAW_PROOF);
     assert_true(|entrypoints|::refusal_kind_for_cause(|judg|::CAUSE_NO_DERIVATION) == |judg|::REFUSAL_UNPROVED_LAW);
 
-    let v: |pf|::LawTermNode = |entrypoints|::make_variable_node(3u64);
-    let c: |pf|::LawTermNode = |entrypoints|::make_constant_node(9u64, 1u64);
-    assert_true(v.kind == |pf|::TERM_VAR && v.left == 3u64);
-    assert_true(c.kind == |pf|::TERM_CONST && c.left == 9u64 && c.right == 1u64);
+    let v: |ar|::LawTermNode = |entrypoints|::make_variable_node(3u64);
+    let c: |ar|::LawTermNode = |entrypoints|::make_constant_node(9u64, 1u64);
+    assert_true(v.kind == |ar|::TERM_VAR && v.left == 3u64);
+    assert_true(c.kind == |ar|::TERM_CONST && c.left == 9u64 && c.right == 1u64);
 }
 
 public machine test_internal_helper_law_exclusion_and_public_law_citation()

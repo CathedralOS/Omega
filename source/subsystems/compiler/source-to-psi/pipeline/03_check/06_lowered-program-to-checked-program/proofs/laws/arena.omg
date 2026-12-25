@@ -1,0 +1,1223 @@
+// Stage 06 kernel law term arena primitives, structural shifted equality,
+// and unified postorder shift / instantiate / abstract walker.
+
+public const NO_TERM: u64 = 18446744073709551615u64;
+public const NO_SYMBOL: u64 = 18446744073709551615u64;
+public const MAX_SAFE_COUNT: u64 = 1048576u64;
+public const DEFAULT_CONVERSION_STEPS: u64 = 4096u64;
+
+// Kernel term node tags.
+public const TERM_VAR: u8 = 0u8;
+public const TERM_CONST: u8 = 1u8;
+public const TERM_APPLY: u8 = 2u8;
+public const TERM_LAMBDA: u8 = 3u8;
+public const TERM_PI: u8 = 4u8;
+public const TERM_SIGMA: u8 = 5u8;
+public const TERM_ID: u8 = 6u8;
+public const TERM_REFL: u8 = 7u8;
+public const TERM_FST: u8 = 8u8;
+public const TERM_SND: u8 = 9u8;
+public const TERM_BOX: u8 = 10u8;
+public const TERM_BOX_INTRO: u8 = 11u8;
+public const TERM_BOX_ELIM: u8 = 12u8;
+public const TERM_SQUASH: u8 = 13u8;
+public const TERM_SQUASH_INTRO: u8 = 14u8;
+public const TERM_SQUASH_ELIM: u8 = 15u8;
+public const TERM_SORT_TYPE: u8 = 16u8;
+public const TERM_SORT_STRICT: u8 = 17u8;
+public const TERM_TWO: u8 = 18u8;
+public const TERM_TWO_ZERO: u8 = 19u8;
+public const TERM_DUMMY: u8 = 20u8;
+
+// Term walk modes for unified shift / instantiate / abstract postorder stack.
+const WALK_MODE_SHIFT: u8 = 0u8;
+const WALK_MODE_INSTANTIATE: u8 = 1u8;
+const WALK_MODE_ABSTRACT: u8 = 2u8;
+
+public data LawTermNode [copy] {
+    aux: u64;
+    left: u64;
+    right: u64;
+    kind: u8;
+}
+
+public data TermWriteResult [copy] {
+    handle: u64;
+    next_length: u64;
+    ok: bool8;
+}
+
+public data TermWalkFrame [copy] {
+    term_handle: u64;
+    cutoff: u64;
+    binder_depth: u64;
+    shift_delta: u64;
+    rebuilt_aux: u64;
+    rebuilt_left: u64;
+    rebuilt_right: u64;
+    mode: u8;
+    stage: u8;
+}
+
+public data EqWorkItem [copy] {
+    left_handle: u64;
+    right_handle: u64;
+    local_binders: u64;
+}
+
+public data SpineResult [copy] {
+    head_handle: u64;
+    argument_count: u64;
+    ok: bool8;
+}
+
+// ============================================================================
+// Section 1: Term Arena Primitives, Structural Equality, Shifting & Substitution
+// ============================================================================
+
+public machine make_variable_node(
+    variable_index: u64
+) -> LawTermNode {
+    LawTermNode { aux: 0u64, left: variable_index, right: 0u64, kind: TERM_VAR }
+}
+
+public machine make_constant_node(
+    declaration_id: u64,
+    universe_level: u64
+) -> LawTermNode {
+    LawTermNode {
+        aux: 0u64,
+        left: declaration_id,
+        right: universe_level,
+        kind: TERM_CONST
+    }
+}
+
+public machine make_apply_node(
+    function_handle: u64,
+    argument_handle: u64
+) -> LawTermNode {
+    LawTermNode {
+        aux: 0u64,
+        left: function_handle,
+        right: argument_handle,
+        kind: TERM_APPLY
+    }
+}
+
+public machine make_binder_node(
+    node_kind: u8,
+    domain_handle: u64,
+    body_handle: u64
+) -> LawTermNode {
+    LawTermNode {
+        aux: 0u64,
+        left: domain_handle,
+        right: body_handle,
+        kind: node_kind
+    }
+}
+
+public machine make_identity_node(
+    type_handle: u64,
+    left_handle: u64,
+    right_handle: u64
+) -> LawTermNode {
+    LawTermNode {
+        aux: type_handle,
+        left: left_handle,
+        right: right_handle,
+        kind: TERM_ID
+    }
+}
+
+public machine make_unary_node(
+    node_kind: u8,
+    inner_handle: u64
+) -> LawTermNode {
+    LawTermNode { aux: 0u64, left: inner_handle, right: 0u64, kind: node_kind }
+}
+
+public machine make_ternary_node(
+    node_kind: u8,
+    aux_handle: u64,
+    left_handle: u64,
+    right_handle: u64
+) -> LawTermNode {
+    LawTermNode {
+        aux: aux_handle,
+        left: left_handle,
+        right: right_handle,
+        kind: node_kind
+    }
+}
+
+public machine arena_push_node(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    node: LawTermNode
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length < nodes.length {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true -> {
+            nodes[arena_length] = node;
+            TermWriteResult {
+                handle: arena_length,
+                next_length: arena_length + 1u64,
+                ok: true
+            }
+        }
+    }
+}
+
+machine arena_apply_arguments_step(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    function_handle: u64,
+    arguments: @[u64],
+    argument_count: u64,
+    argument_index: u64
+) -> TermWriteResult
+    requires arena_length <= nodes.length
+    requires argument_count <= arguments.length
+    requires argument_index <= argument_count
+    ensures result.next_length <= nodes.length
+    terminates by argument_count - argument_index {
+    transition argument_index < argument_count {
+        false -> TermWriteResult { handle: function_handle, next_length: arena_length, ok: true },
+        true -> {
+            let argument_handle: u64 = arguments[argument_index];
+            let pushed: TermWriteResult = arena_push_node(nodes, arena_length, make_apply_node(function_handle, argument_handle));
+            transition pushed.ok {
+                false -> pushed,
+                true -> arena_apply_arguments_step(nodes, pushed.next_length, pushed.handle, arguments, argument_count, argument_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine arena_apply_arguments(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    function_handle: u64,
+    arguments: @[u64],
+    argument_count: u64
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && argument_count <= arguments.length {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true -> arena_apply_arguments_step(nodes, arena_length, function_handle, arguments, argument_count, 0u64)
+    }
+}
+
+machine arena_apply_snd_step(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    current_handle: u64,
+    remaining_projections: u64
+) -> TermWriteResult
+    requires arena_length <= nodes.length
+    ensures result.next_length <= nodes.length
+    terminates by remaining_projections {
+    transition remaining_projections == 0u64 {
+        true -> TermWriteResult { handle: current_handle, next_length: arena_length, ok: true },
+        false -> {
+            let pushed: TermWriteResult = arena_push_node(nodes, arena_length, make_unary_node(TERM_SND, current_handle));
+            transition pushed.ok {
+                false -> pushed,
+                true -> arena_apply_snd_step(nodes, pushed.next_length, pushed.handle, remaining_projections - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `TermArena::tuple_component(tuple, index, count)` for right-associated Sigma pairs.
+public machine arena_tuple_component(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    tuple_handle: u64,
+    component_index: u64,
+    component_count: u64
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && component_index < component_count {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true -> {
+            let shifted_pair: TermWriteResult = arena_apply_snd_step(nodes, arena_length, tuple_handle, component_index);
+            match shifted_pair.ok {
+                false -> shifted_pair,
+                true ->
+                    match component_index + 1u64 < component_count {
+                        true -> arena_push_node(nodes, shifted_pair.next_length, make_unary_node(TERM_FST, shifted_pair.handle)),
+                        false -> shifted_pair
+                    }
+            }
+        }
+    }
+}
+
+machine arena_wrap_binders_reverse_step(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    binder_kind: u8,
+    current_body: u64,
+    domains: @[u64],
+    remaining_domains: u64
+) -> TermWriteResult
+    requires arena_length <= nodes.length
+    requires remaining_domains <= domains.length
+    ensures result.next_length <= nodes.length
+    terminates by remaining_domains {
+    transition remaining_domains == 0u64 {
+        true -> TermWriteResult { handle: current_body, next_length: arena_length, ok: true },
+        false -> {
+            let domain_index: u64 = remaining_domains - 1u64;
+            let domain_handle: u64 = domains[domain_index];
+            let pushed: TermWriteResult = arena_push_node(nodes, arena_length, make_binder_node(binder_kind, domain_handle, current_body));
+            transition pushed.ok {
+                false -> pushed,
+                true -> arena_wrap_binders_reverse_step(nodes, pushed.next_length, binder_kind, pushed.handle, domains, domain_index)
+            }
+        }
+    }
+}
+
+public machine arena_wrap_lambdas_reverse(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    body_handle: u64,
+    domains: @[u64],
+    domain_count: u64
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && domain_count <= domains.length {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true -> arena_wrap_binders_reverse_step(nodes, arena_length, TERM_LAMBDA, body_handle, domains, domain_count)
+    }
+}
+
+public machine arena_wrap_pis_reverse(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    codomain_handle: u64,
+    domains: @[u64],
+    domain_count: u64
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && domain_count <= domains.length {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true -> arena_wrap_binders_reverse_step(nodes, arena_length, TERM_PI, codomain_handle, domains, domain_count)
+    }
+}
+
+// Right-associated Sigma over `items[0..item_count]` (`family.rs:221-233`).
+public machine arena_build_sigma_tuple(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    items: @[u64],
+    item_count: u64
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && item_count > 0u64 && item_count <= items.length {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true -> {
+            let last_index: u64 = item_count - 1u64;
+            let last_handle: u64 = items[last_index];
+            arena_wrap_binders_reverse_step(nodes, arena_length, TERM_SIGMA, last_handle, items, last_index)
+        }
+    }
+}
+
+machine reverse_u64_slice_step(
+    values: @mutable [u64],
+    left_index: u64,
+    right_index: u64
+) -> bool8
+    requires right_index < values.length
+    requires left_index <= right_index
+    terminates by right_index - left_index {
+    transition left_index < right_index {
+        false -> true,
+        true -> {
+            let left_value: u64 = values[left_index];
+            let right_value: u64 = values[right_index];
+            values[left_index] = right_value;
+            values[right_index] = left_value;
+            transition left_index + 1u64 < right_index {
+                true -> reverse_u64_slice_step(values, left_index + 1u64, right_index - 1u64),
+                false -> true
+            }
+        }
+    }
+}
+
+machine arena_spine_step(
+    nodes: @[LawTermNode],
+    arena_length: u64,
+    current_handle: u64,
+    arguments_out: @mutable [u64],
+    argument_count: u64,
+    remaining_steps: u64
+) -> SpineResult
+    requires arena_length <= nodes.length
+    requires argument_count <= arguments_out.length
+    terminates by remaining_steps {
+    transition remaining_steps == 0u64 {
+        true -> SpineResult {
+                head_handle: current_handle,
+                argument_count: argument_count,
+                ok: false
+            },
+        false ->
+            match current_handle < arena_length {
+                false -> SpineResult {
+                        head_handle: current_handle,
+                        argument_count: argument_count,
+                        ok: false
+                    },
+                true -> {
+                    let current_node: LawTermNode = nodes[current_handle];
+                    transition current_node.kind == TERM_APPLY {
+                        false -> SpineResult {
+                                head_handle: current_handle,
+                                argument_count: argument_count,
+                                ok: true
+                            },
+                        true ->
+                            match argument_count < arguments_out.length {
+                                false -> SpineResult {
+                                        head_handle: current_handle,
+                                        argument_count: argument_count,
+                                        ok: false
+                                    },
+                                true -> {
+                                    arguments_out[argument_count] = current_node.right;
+                                    arena_spine_step(nodes, arena_length, current_node.left, arguments_out, argument_count + 1u64, remaining_steps - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine arena_spine(
+    nodes: @[LawTermNode],
+    arena_length: u64,
+    term_handle: u64,
+    arguments_out: @mutable [u64]
+) -> SpineResult {
+    match arena_length <= nodes.length {
+        false -> SpineResult { head_handle: NO_TERM, argument_count: 0u64, ok: false },
+        true -> {
+            let unwound: SpineResult = arena_spine_step(nodes, arena_length, term_handle, arguments_out, 0u64, 128u64);
+            match unwound.ok && unwound.argument_count > 1u64 && unwound.argument_count <= arguments_out.length {
+                true -> {
+                    let _reversed: bool8 = reverse_u64_slice_step(arguments_out, 0u64, unwound.argument_count - 1u64);
+                    unwound
+                },
+                false -> unwound
+            }
+        }
+    }
+}
+
+public machine node_child_arity(
+    node_kind: u8
+) -> u8 {
+    match node_kind == TERM_FST || node_kind == TERM_SND || node_kind == TERM_BOX || node_kind == TERM_SQUASH {
+        true -> 1u8,
+        false ->
+            match node_kind == TERM_APPLY || node_kind == TERM_LAMBDA || node_kind == TERM_PI || node_kind == TERM_SIGMA || node_kind == TERM_REFL
+                    || node_kind == TERM_BOX_INTRO || node_kind == TERM_SQUASH_INTRO {
+                true -> 2u8,
+                false ->
+                    match node_kind == TERM_ID || node_kind == TERM_BOX_ELIM || node_kind == TERM_SQUASH_ELIM {
+                        true -> 3u8,
+                        false -> 0u8
+                    }
+            }
+    }
+}
+
+public machine node_binds_right_child(
+    node_kind: u8
+) -> bool8 {
+    match node_kind == TERM_LAMBDA || node_kind == TERM_PI {
+        true -> true,
+        false -> node_kind == TERM_SIGMA
+    }
+}
+
+machine leaf_nodes_equal_shifted(
+    left_node: LawTermNode,
+    right_node: LawTermNode,
+    shift_delta: u64,
+    local_binders: u64
+) -> bool8 {
+    match left_node.kind != right_node.kind {
+        true -> false,
+        false ->
+            match left_node.kind == TERM_VAR {
+                true ->
+                    match right_node.left < local_binders {
+                        true -> left_node.left == right_node.left,
+                        false -> right_node.left <= MAX_SAFE_COUNT && shift_delta <= MAX_SAFE_COUNT && left_node.left == right_node.left + shift_delta
+                    },
+                false ->
+                    match left_node.kind == TERM_CONST {
+                        true -> left_node.left == right_node.left && left_node.right == right_node.right,
+                        false ->
+                            match left_node.kind == TERM_SORT_TYPE || left_node.kind == TERM_SORT_STRICT {
+                                true -> left_node.left == right_node.left,
+                                false -> left_node.kind == TERM_TWO || left_node.kind == TERM_TWO_ZERO
+                            }
+                    }
+            }
+    }
+}
+
+// Compares `left_handle` structurally against `shift(right_handle, 0, shift_delta)`
+// without allocating shifted copies.
+machine arena_terms_equal_shifted_step(
+    nodes: @[LawTermNode],
+    arena_length: u64,
+    shift_delta: u64,
+    work_stack: @mutable [EqWorkItem],
+    stack_length: u64,
+    remaining_steps: u64
+) -> bool8
+    requires arena_length <= nodes.length
+    requires stack_length <= work_stack.length
+    terminates by remaining_steps {
+    match {
+        stack_length == 0u64 -> true,
+        remaining_steps == 0u64 -> false,
+        _ -> {
+            let top_index: u64 = stack_length - 1u64;
+            let item: EqWorkItem = work_stack[top_index];
+            match item.left_handle < arena_length && item.right_handle < arena_length {
+                false -> false,
+                true -> {
+                    let left_node: LawTermNode = nodes[item.left_handle];
+                    let right_node: LawTermNode = nodes[item.right_handle];
+                    match left_node.kind != right_node.kind {
+                        true -> false,
+                        false -> {
+                            let arity: u8 = node_child_arity(left_node.kind);
+                            match arity {
+                                0u8 ->
+                                    match leaf_nodes_equal_shifted(left_node, right_node, shift_delta, item.local_binders) {
+                                        false -> false,
+                                        true -> arena_terms_equal_shifted_step(nodes, arena_length, shift_delta, work_stack, top_index, remaining_steps - 1u64)
+                                    },
+                                1u8 -> {
+                                    work_stack[top_index] = EqWorkItem {
+                                        left_handle: left_node.left,
+                                        right_handle: right_node.left,
+                                        local_binders: item.local_binders
+                                    };
+                                    arena_terms_equal_shifted_step(nodes, arena_length, shift_delta, work_stack, stack_length, remaining_steps - 1u64)
+                                },
+                                2u8 ->
+                                    match stack_length < work_stack.length && item.local_binders < MAX_SAFE_COUNT {
+                                        false -> false,
+                                        true -> {
+                                            let right_binders: u64 = match node_binds_right_child(left_node.kind) {
+                                                true -> item.local_binders + 1u64,
+                                                false -> item.local_binders
+                                            };
+                                            work_stack[top_index] = EqWorkItem {
+                                                left_handle: left_node.left,
+                                                right_handle: right_node.left,
+                                                local_binders: item.local_binders
+                                            };
+                                            work_stack[stack_length] = EqWorkItem {
+                                                left_handle: left_node.right,
+                                                right_handle: right_node.right,
+                                                local_binders: right_binders
+                                            };
+                                            arena_terms_equal_shifted_step(
+                                                nodes,
+                                                arena_length,
+                                                shift_delta,
+                                                work_stack,
+                                                stack_length + 1u64,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
+                                    },
+                                _ ->
+                                    match stack_length < work_stack.length && stack_length + 1u64 < work_stack.length {
+                                        false -> false,
+                                        true -> {
+                                            let second_slot: u64 = stack_length + 1u64;
+                                            work_stack[top_index] = EqWorkItem {
+                                                left_handle: left_node.aux,
+                                                right_handle: right_node.aux,
+                                                local_binders: item.local_binders
+                                            };
+                                            work_stack[stack_length] = EqWorkItem {
+                                                left_handle: left_node.left,
+                                                right_handle: right_node.left,
+                                                local_binders: item.local_binders
+                                            };
+                                            work_stack[second_slot] = EqWorkItem {
+                                                left_handle: left_node.right,
+                                                right_handle: right_node.right,
+                                                local_binders: item.local_binders
+                                            };
+                                            arena_terms_equal_shifted_step(
+                                                nodes,
+                                                arena_length,
+                                                shift_delta,
+                                                work_stack,
+                                                second_slot + 1u64,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine arena_terms_equal_shifted(
+    nodes: @[LawTermNode],
+    arena_length: u64,
+    left_handle: u64,
+    right_handle: u64,
+    shift_delta: u64,
+    work_stack: @mutable [EqWorkItem]
+) -> bool8 {
+    match arena_length <= nodes.length && work_stack.length > 0u64 {
+        false -> false,
+        true -> {
+            work_stack[0u64] = EqWorkItem {
+                left_handle: left_handle,
+                right_handle: right_handle,
+                local_binders: 0u64
+            };
+            arena_terms_equal_shifted_step(nodes, arena_length, shift_delta, work_stack, 1u64, 512u64)
+        }
+    }
+}
+
+public machine arena_terms_equal(
+    nodes: @[LawTermNode],
+    arena_length: u64,
+    left_handle: u64,
+    right_handle: u64,
+    work_stack: @mutable [EqWorkItem]
+) -> bool8 {
+    arena_terms_equal_shifted(nodes, arena_length, left_handle, right_handle, 0u64, work_stack)
+}
+
+machine rebuild_child_node(
+    original_node: LawTermNode,
+    arity: u8,
+    rebuilt_aux: u64,
+    rebuilt_left: u64,
+    rebuilt_right: u64
+) -> LawTermNode {
+    match arity == 1u8 {
+        true -> make_unary_node(original_node.kind, rebuilt_left),
+        false ->
+            match arity == 2u8 {
+                true -> make_binder_node(original_node.kind, rebuilt_left, rebuilt_right),
+                false -> make_ternary_node(original_node.kind, rebuilt_aux, rebuilt_left, rebuilt_right)
+            }
+    }
+}
+
+machine children_unchanged(
+    original_node: LawTermNode,
+    arity: u8,
+    rebuilt_aux: u64,
+    rebuilt_left: u64,
+    rebuilt_right: u64
+) -> bool8 {
+    match arity == 1u8 {
+        true -> original_node.left == rebuilt_left,
+        false ->
+            match arity == 2u8 {
+                true -> original_node.left == rebuilt_left && original_node.right == rebuilt_right,
+                false -> original_node.aux == rebuilt_aux && original_node.left == rebuilt_left && original_node.right == rebuilt_right
+            }
+    }
+}
+
+machine make_child_walk_frame(
+    parent_frame: TermWalkFrame,
+    child_handle: u64,
+    next_binder_depth: u64
+) -> TermWalkFrame {
+    TermWalkFrame {
+        term_handle: child_handle,
+        cutoff: parent_frame.cutoff,
+        binder_depth: next_binder_depth,
+        shift_delta: parent_frame.shift_delta,
+        rebuilt_aux: NO_TERM,
+        rebuilt_left: NO_TERM,
+        rebuilt_right: NO_TERM,
+        mode: parent_frame.mode,
+        stage: 0u8
+    }
+}
+
+data WalkStepDelta [copy] {
+    next_length: u64;
+    next_stack_length: u64;
+    next_last_result: u64;
+    ok: bool8;
+}
+
+machine walk_fail(
+    arena_length: u64
+) -> WalkStepDelta
+    ensures result.next_length == arena_length
+    ensures result.next_stack_length == 0u64 {
+    WalkStepDelta {
+        next_length: arena_length,
+        next_stack_length: 0u64,
+        next_last_result: NO_TERM,
+        ok: false
+    }
+}
+
+machine walk_finish_push(
+    pushed: TermWriteResult,
+    top_index: u64
+) -> WalkStepDelta
+    ensures result.next_length == pushed.next_length
+    ensures result.next_stack_length <= top_index {
+    transition pushed.ok {
+        false -> walk_fail(pushed.next_length),
+        true -> WalkStepDelta {
+                next_length: pushed.next_length,
+                next_stack_length: top_index,
+                next_last_result: pushed.handle,
+                ok: true
+            }
+    }
+}
+
+machine walk_finish_rebuild(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    top_index: u64,
+    term_handle: u64,
+    current_node: LawTermNode,
+    arity: u8,
+    new_aux: u64,
+    new_left: u64,
+    new_right: u64
+) -> WalkStepDelta
+    requires arena_length <= nodes.length
+    ensures result.next_length <= nodes.length
+    ensures result.next_stack_length <= top_index {
+    transition children_unchanged(current_node, arity, new_aux, new_left, new_right) {
+        true -> WalkStepDelta {
+                next_length: arena_length,
+                next_stack_length: top_index,
+                next_last_result: term_handle,
+                ok: true
+            },
+        false -> walk_finish_push(arena_push_node(nodes, arena_length, rebuild_child_node(current_node, arity, new_aux, new_left, new_right)), top_index)
+    }
+}
+
+machine walk_step_var_leaf(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    actuals: @[u64],
+    actual_count: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    stack_length: u64,
+    top_index: u64,
+    frame: TermWalkFrame,
+    current_node: LawTermNode,
+    last_result: u64
+) -> WalkStepDelta
+    requires arena_length <= nodes.length
+    requires actual_count <= actuals.length
+    requires stack_length <= walk_stack.length
+    requires top_index < stack_length
+    ensures result.next_length <= nodes.length
+    ensures result.next_stack_length <= walk_stack.length {
+    match frame.mode {
+        0u8 ->
+            match {
+                !(frame.cutoff <= MAX_SAFE_COUNT && frame.binder_depth <= MAX_SAFE_COUNT && current_node.left >= frame.cutoff + frame.binder_depth) ->
+                    WalkStepDelta {
+                        next_length: arena_length,
+                        next_stack_length: top_index,
+                        next_last_result: frame.term_handle,
+                        ok: true
+                    },
+                !(current_node.left <= MAX_SAFE_COUNT && frame.shift_delta <= MAX_SAFE_COUNT) -> walk_fail(arena_length),
+                _ -> walk_finish_push(arena_push_node(nodes, arena_length, make_variable_node(current_node.left + frame.shift_delta)), top_index)
+            },
+        2u8 ->
+            match {
+                current_node.left < frame.binder_depth ->
+                    WalkStepDelta {
+                        next_length: arena_length,
+                        next_stack_length: top_index,
+                        next_last_result: frame.term_handle,
+                        ok: true
+                    },
+                current_node.left >= MAX_SAFE_COUNT -> walk_fail(arena_length),
+                _ -> walk_finish_push(arena_push_node(nodes, arena_length, make_variable_node(current_node.left + 1u64)), top_index)
+            },
+        _ ->
+            // WALK_MODE_INSTANTIATE (`substitution.rs:223-237`)
+            match current_node.left < frame.binder_depth {
+                true -> WalkStepDelta {
+                        next_length: arena_length,
+                        next_stack_length: top_index,
+                        next_last_result: frame.term_handle,
+                        ok: true
+                    },
+                false -> {
+                    let free_index: u64 = current_node.left - frame.binder_depth;
+                    match free_index < actual_count {
+                        false -> walk_finish_push(arena_push_node(nodes, arena_length, make_variable_node(current_node.left - actual_count)), top_index),
+                        true -> {
+                            let last_actual: u64 = actual_count - 1u64;
+                            let replacement: u64 = match free_index <= last_actual {
+                                true -> actuals[last_actual - free_index],
+                                false -> NO_TERM
+                            };
+                            match frame.binder_depth == 0u64 {
+                                true -> WalkStepDelta {
+                                        next_length: arena_length,
+                                        next_stack_length: top_index,
+                                        next_last_result: replacement,
+                                        ok: true
+                                    },
+                                false -> {
+                                    walk_stack[top_index] = TermWalkFrame {
+                                        term_handle: replacement,
+                                        cutoff: 0u64,
+                                        binder_depth: 0u64,
+                                        shift_delta: frame.binder_depth,
+                                        rebuilt_aux: NO_TERM,
+                                        rebuilt_left: NO_TERM,
+                                        rebuilt_right: NO_TERM,
+                                        mode: WALK_MODE_SHIFT,
+                                        stage: 0u8
+                                    };
+                                    WalkStepDelta {
+                                        next_length: arena_length,
+                                        next_stack_length: stack_length,
+                                        next_last_result: last_result,
+                                        ok: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine walk_step_stage0(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    actuals: @[u64],
+    actual_count: u64,
+    focus_handle: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    stack_length: u64,
+    top_index: u64,
+    eq_scratch: @mutable [EqWorkItem],
+    frame: TermWalkFrame,
+    current_node: LawTermNode,
+    arity: u8,
+    last_result: u64
+) -> WalkStepDelta
+    requires arena_length <= nodes.length
+    requires actual_count <= actuals.length
+    requires stack_length <= walk_stack.length
+    requires top_index < stack_length
+    ensures result.next_length <= nodes.length
+    ensures result.next_stack_length <= walk_stack.length {
+    let abstract_matched: bool8 = match frame.mode == WALK_MODE_ABSTRACT {
+        true -> arena_terms_equal_shifted(nodes, arena_length, frame.term_handle, focus_handle, frame.binder_depth, eq_scratch),
+        false -> false
+    };
+    match {
+        abstract_matched -> walk_finish_push(arena_push_node(nodes, arena_length, make_variable_node(frame.binder_depth)), top_index),
+        arity == 0u8 && current_node.kind != TERM_VAR ->
+            WalkStepDelta {
+                next_length: arena_length,
+                next_stack_length: top_index,
+                next_last_result: frame.term_handle,
+                ok: true
+            },
+        arity == 0u8 -> walk_step_var_leaf(nodes, arena_length, actuals, actual_count, walk_stack, stack_length, top_index, frame, current_node, last_result),
+        stack_length >= walk_stack.length -> walk_fail(arena_length),
+        _ -> {
+            let first_child: u64 = match arity == 3u8 {
+                true -> current_node.aux,
+                false -> current_node.left
+            };
+            walk_stack[top_index] = TermWalkFrame {
+                term_handle: frame.term_handle,
+                cutoff: frame.cutoff,
+                binder_depth: frame.binder_depth,
+                shift_delta: frame.shift_delta,
+                rebuilt_aux: frame.rebuilt_aux,
+                rebuilt_left: frame.rebuilt_left,
+                rebuilt_right: frame.rebuilt_right,
+                mode: frame.mode,
+                stage: 1u8
+            };
+            walk_stack[stack_length] = make_child_walk_frame(frame, first_child, frame.binder_depth);
+            WalkStepDelta {
+                next_length: arena_length,
+                next_stack_length: stack_length + 1u64,
+                next_last_result: last_result,
+                ok: true
+            }
+        }
+    }
+}
+
+machine walk_step_stage1(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    stack_length: u64,
+    top_index: u64,
+    frame: TermWalkFrame,
+    current_node: LawTermNode,
+    arity: u8,
+    last_result: u64
+) -> WalkStepDelta
+    requires arena_length <= nodes.length
+    requires stack_length <= walk_stack.length
+    requires top_index < stack_length
+    ensures result.next_length <= nodes.length
+    ensures result.next_stack_length <= walk_stack.length {
+    match {
+        arity == 1u8 -> walk_finish_rebuild(nodes, arena_length, top_index, frame.term_handle, current_node, 1u8, 0u64, last_result, 0u64),
+        !(stack_length < walk_stack.length && frame.binder_depth < MAX_SAFE_COUNT) -> walk_fail(arena_length),
+        arity == 2u8 -> {
+            let right_depth: u64 = match node_binds_right_child(current_node.kind) {
+                true -> frame.binder_depth + 1u64,
+                false -> frame.binder_depth
+            };
+            walk_stack[top_index] = TermWalkFrame {
+                term_handle: frame.term_handle,
+                cutoff: frame.cutoff,
+                binder_depth: frame.binder_depth,
+                shift_delta: frame.shift_delta,
+                rebuilt_aux: frame.rebuilt_aux,
+                rebuilt_left: last_result,
+                rebuilt_right: frame.rebuilt_right,
+                mode: frame.mode,
+                stage: 2u8
+            };
+            walk_stack[stack_length] = make_child_walk_frame(frame, current_node.right, right_depth);
+            WalkStepDelta {
+                next_length: arena_length,
+                next_stack_length: stack_length + 1u64,
+                next_last_result: last_result,
+                ok: true
+            }
+        },
+        _ -> {
+            walk_stack[top_index] = TermWalkFrame {
+                term_handle: frame.term_handle,
+                cutoff: frame.cutoff,
+                binder_depth: frame.binder_depth,
+                shift_delta: frame.shift_delta,
+                rebuilt_aux: last_result,
+                rebuilt_left: frame.rebuilt_left,
+                rebuilt_right: frame.rebuilt_right,
+                mode: frame.mode,
+                stage: 2u8
+            };
+            walk_stack[stack_length] = make_child_walk_frame(frame, current_node.left, frame.binder_depth);
+            WalkStepDelta {
+                next_length: arena_length,
+                next_stack_length: stack_length + 1u64,
+                next_last_result: last_result,
+                ok: true
+            }
+        }
+    }
+}
+
+machine walk_step_stage2(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    stack_length: u64,
+    top_index: u64,
+    frame: TermWalkFrame,
+    current_node: LawTermNode,
+    arity: u8,
+    last_result: u64
+) -> WalkStepDelta
+    requires arena_length <= nodes.length
+    requires stack_length <= walk_stack.length
+    requires top_index < stack_length
+    ensures result.next_length <= nodes.length
+    ensures result.next_stack_length <= walk_stack.length {
+    match {
+        arity == 2u8 -> walk_finish_rebuild(nodes, arena_length, top_index, frame.term_handle, current_node, 2u8, 0u64, frame.rebuilt_left, last_result),
+        stack_length >= walk_stack.length -> walk_fail(arena_length),
+        _ -> {
+            walk_stack[top_index] = TermWalkFrame {
+                term_handle: frame.term_handle,
+                cutoff: frame.cutoff,
+                binder_depth: frame.binder_depth,
+                shift_delta: frame.shift_delta,
+                rebuilt_aux: frame.rebuilt_aux,
+                rebuilt_left: last_result,
+                rebuilt_right: frame.rebuilt_right,
+                mode: frame.mode,
+                stage: 3u8
+            };
+            walk_stack[stack_length] = make_child_walk_frame(frame, current_node.right, frame.binder_depth);
+            WalkStepDelta {
+                next_length: arena_length,
+                next_stack_length: stack_length + 1u64,
+                next_last_result: last_result,
+                ok: true
+            }
+        }
+    }
+}
+
+machine walk_step_dispatch(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    actuals: @[u64],
+    actual_count: u64,
+    focus_handle: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    stack_length: u64,
+    top_index: u64,
+    eq_scratch: @mutable [EqWorkItem],
+    frame: TermWalkFrame,
+    current_node: LawTermNode,
+    arity: u8,
+    last_result: u64
+) -> WalkStepDelta
+    requires arena_length <= nodes.length
+    requires actual_count <= actuals.length
+    requires stack_length <= walk_stack.length
+    requires top_index < stack_length
+    ensures result.next_length <= nodes.length
+    ensures result.next_stack_length <= walk_stack.length {
+    transition frame.stage {
+        0u8 ->
+            walk_step_stage0(
+                nodes,
+                arena_length,
+                actuals,
+                actual_count,
+                focus_handle,
+                walk_stack,
+                stack_length,
+                top_index,
+                eq_scratch,
+                frame,
+                current_node,
+                arity,
+                last_result
+            ),
+        1u8 -> walk_step_stage1(nodes, arena_length, walk_stack, stack_length, top_index, frame, current_node, arity, last_result),
+        2u8 -> walk_step_stage2(nodes, arena_length, walk_stack, stack_length, top_index, frame, current_node, arity, last_result),
+        _ -> walk_finish_rebuild(nodes, arena_length, top_index, frame.term_handle, current_node, 3u8, frame.rebuilt_aux, frame.rebuilt_left, last_result)
+    }
+}
+
+// Unified strictly tail-recursive postorder walker for shift, instantiate, and abstract.
+machine term_walk_step(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    actuals: @[u64],
+    actual_count: u64,
+    focus_handle: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    stack_length: u64,
+    eq_scratch: @mutable [EqWorkItem],
+    last_result: u64,
+    remaining_steps: u64
+) -> TermWriteResult
+    requires arena_length <= nodes.length
+    requires actual_count <= actuals.length
+    requires stack_length <= walk_stack.length
+    ensures result.next_length <= nodes.length
+    terminates by remaining_steps {
+    transition stack_length == 0u64 || remaining_steps == 0u64 {
+        true -> {
+            let done_handle: u64 = match stack_length == 0u64 {
+                true -> last_result,
+                false -> NO_TERM
+            };
+            TermWriteResult {
+                handle: done_handle,
+                next_length: arena_length,
+                ok: stack_length == 0u64
+            }
+        },
+        false -> {
+            let top_index: u64 = stack_length - 1u64;
+            let frame: TermWalkFrame = walk_stack[top_index];
+            transition frame.term_handle < arena_length {
+                false -> TermWriteResult { handle: NO_TERM, next_length: arena_length, ok: false },
+                true -> {
+                    let current_node: LawTermNode = nodes[frame.term_handle];
+                    let arity: u8 = node_child_arity(current_node.kind);
+                    let delta: WalkStepDelta = walk_step_dispatch(
+                        nodes,
+                        arena_length,
+                        actuals,
+                        actual_count,
+                        focus_handle,
+                        walk_stack,
+                        stack_length,
+                        top_index,
+                        eq_scratch,
+                        frame,
+                        current_node,
+                        arity,
+                        last_result
+                    );
+                    transition delta.ok {
+                        false -> TermWriteResult { handle: NO_TERM, next_length: delta.next_length, ok: false },
+                        true ->
+                            term_walk_step(
+                                nodes,
+                                delta.next_length,
+                                actuals,
+                                actual_count,
+                                focus_handle,
+                                walk_stack,
+                                delta.next_stack_length,
+                                eq_scratch,
+                                delta.next_last_result,
+                                remaining_steps - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine arena_shift(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    term_handle: u64,
+    cutoff: u64,
+    shift_delta: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    eq_scratch: @mutable [EqWorkItem]
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && term_handle < arena_length {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true ->
+            match shift_delta == 0u64 {
+                true -> TermWriteResult { handle: term_handle, next_length: arena_length, ok: true },
+                false ->
+                    match walk_stack.length > 0u64 {
+                        false -> TermWriteResult { handle: NO_TERM, next_length: arena_length, ok: false },
+                        true -> {
+                            let empty_actuals: [u64; 1] = [0u64];
+                            walk_stack[0u64] = TermWalkFrame {
+                                term_handle: term_handle,
+                                cutoff: cutoff,
+                                binder_depth: 0u64,
+                                shift_delta: shift_delta,
+                                rebuilt_aux: NO_TERM,
+                                rebuilt_left: NO_TERM,
+                                rebuilt_right: NO_TERM,
+                                mode: WALK_MODE_SHIFT,
+                                stage: 0u8
+                            };
+                            term_walk_step(nodes, arena_length, @empty_actuals[..], 0u64, NO_TERM, walk_stack, 1u64, eq_scratch, NO_TERM, 1024u64)
+                        }
+                    }
+            }
+    }
+}
+
+public machine arena_instantiate(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    term_handle: u64,
+    actuals: @[u64],
+    actual_count: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    eq_scratch: @mutable [EqWorkItem]
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && term_handle < arena_length {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true ->
+            match actual_count == 0u64 {
+                true -> TermWriteResult { handle: term_handle, next_length: arena_length, ok: true },
+                false ->
+                    match actual_count <= actuals.length && walk_stack.length > 0u64 {
+                        false -> TermWriteResult { handle: NO_TERM, next_length: arena_length, ok: false },
+                        true -> {
+                            walk_stack[0u64] = TermWalkFrame {
+                                term_handle: term_handle,
+                                cutoff: 0u64,
+                                binder_depth: 0u64,
+                                shift_delta: 0u64,
+                                rebuilt_aux: NO_TERM,
+                                rebuilt_left: NO_TERM,
+                                rebuilt_right: NO_TERM,
+                                mode: WALK_MODE_INSTANTIATE,
+                                stage: 0u8
+                            };
+                            term_walk_step(nodes, arena_length, actuals, actual_count, NO_TERM, walk_stack, 1u64, eq_scratch, NO_TERM, 1024u64)
+                        }
+                    }
+            }
+    }
+}
+
+public machine arena_abstract_term(
+    nodes: @mutable [LawTermNode],
+    arena_length: u64,
+    target_handle: u64,
+    focus_handle: u64,
+    walk_stack: @mutable [TermWalkFrame],
+    eq_scratch: @mutable [EqWorkItem]
+) -> TermWriteResult
+    ensures result.next_length <= nodes.length {
+    match arena_length <= nodes.length && walk_stack.length > 0u64 {
+        false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
+        true -> {
+            let empty_actuals: [u64; 1] = [0u64];
+            walk_stack[0u64] = TermWalkFrame {
+                term_handle: target_handle,
+                cutoff: 0u64,
+                binder_depth: 0u64,
+                shift_delta: 0u64,
+                rebuilt_aux: NO_TERM,
+                rebuilt_left: NO_TERM,
+                rebuilt_right: NO_TERM,
+                mode: WALK_MODE_ABSTRACT,
+                stage: 0u8
+            };
+            term_walk_step(nodes, arena_length, @empty_actuals[..], 0u64, focus_handle, walk_stack, 1u64, eq_scratch, NO_TERM, 1024u64)
+        }
+    }
+}
