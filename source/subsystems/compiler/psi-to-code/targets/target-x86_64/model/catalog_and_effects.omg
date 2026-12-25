@@ -26,6 +26,11 @@ public const EFF_ERR_ARCH_MISMATCH: u8 = 1u8;
 public const EFF_ERR_UNSUPPORTED_ABI: u8 = 2u8;
 public const EFF_ERR_TARGET_SEMANTIC_MISMATCH: u8 = 3u8;
 public const EFF_ERR_STRUCTURAL: u8 = 4u8;
+public const EFF_ERR_EMPTY_CATALOG: u8 = 5u8;
+public const EFF_ERR_UNSORTED_OR_DUPLICATE: u8 = 6u8;
+public const EFF_ERR_INVALID_SIZE_BOUNDS: u8 = 7u8;
+public const EFF_ERR_INVALID_EFFECT_CONSISTENCY: u8 = 8u8;
+public const EFF_ERR_CAPACITY_EXCEEDED: u8 = 9u8;
 
 // Additional MachineMemoryEffect / MachineEncodedMemoryEffect tags (extending `form_effects.omg`).
 public const MEM_READ_POINTER: u8 = 1u8;
@@ -260,6 +265,155 @@ public const MSEM_SSE42_COUNT_ONES_U32: u16 = 93u16;
 public const MSEM_PACKED_MOVEMASK_U8X32_REG: u16 = 94u16;
 public const MSEM_PACKED_SRL_I16X16_REG: u16 = 95u16;
 
+// Extended scalar, BMI1/BMI2, bitwise, extend, float-bits, bulk-byte, atomic, saturating, trapping (`machine_effects.rs` & `memory.rs`).
+public const MSEM_BMI1_BLSR_I64: u16 = 96u16;
+public const MSEM_BMI1_ANDN_I64: u16 = 97u16;
+public const MSEM_BMI2_BZHI_U64: u16 = 98u16;
+public const MSEM_BMI1_TRAILING_ZEROS_U64: u16 = 99u16;
+public const MSEM_BMI1_TRAILING_ZEROS_U32: u16 = 100u16;
+public const MSEM_TRAILING_ZEROS_U64: u16 = 101u16;
+public const MSEM_TRAILING_ZEROS_U32: u16 = 102u16;
+public const MSEM_LEADING_ZEROS_U64: u16 = 103u16;
+public const MSEM_LEADING_ZEROS_U32: u16 = 104u16;
+public const MSEM_BMI2_WRAPPING_SHIFT_I64: u16 = 105u16;
+public const MSEM_BMI2_EXACT_SHIFT_I64: u16 = 106u16;
+public const MSEM_BITWISE_AND_I64: u16 = 107u16;
+public const MSEM_BITWISE_OR_I64: u16 = 108u16;
+public const MSEM_BITWISE_XOR_I64: u16 = 109u16;
+public const MSEM_BITWISE_NOT_I64: u16 = 110u16;
+public const MSEM_SWAP_BYTES_U64: u16 = 111u16;
+public const MSEM_SWAP_BYTES_U32: u16 = 112u16;
+public const MSEM_BYTE_VIEW_ADDRESS: u16 = 113u16;
+public const MSEM_ADD_SHIFTED_LEFT_I64: u16 = 114u16;
+public const MSEM_EXACT_ADD_I64_IMMEDIATE: u16 = 115u16;
+public const MSEM_WRAPPING_ADD_I64_IMMEDIATE: u16 = 116u16;
+public const MSEM_EXACT_SUBTRACT_I64_IMMEDIATE: u16 = 117u16;
+public const MSEM_WRAPPING_SUBTRACT_I64_IMMEDIATE: u16 = 118u16;
+public const MSEM_MULTIPLY_HIGH_U64: u16 = 119u16;
+public const MSEM_MULTIPLY_HIGH_I64: u16 = 120u16;
+public const MSEM_EXACT_REMAINDER_U64: u16 = 121u16;
+public const MSEM_WRAPPING_DIVIDE_I64: u16 = 122u16;
+public const MSEM_EXACT_REMAINDER_I64: u16 = 123u16;
+public const MSEM_ZERO_EXTEND_U8: u16 = 124u16;
+public const MSEM_ZERO_EXTEND_U16: u16 = 125u16;
+public const MSEM_SIGN_EXTEND_I8: u16 = 126u16;
+public const MSEM_SIGN_EXTEND_I16: u16 = 127u16;
+public const MSEM_ZERO_EXTEND_U32: u16 = 128u16;
+public const MSEM_SIGN_EXTEND_I32: u16 = 129u16;
+public const MSEM_CPU_PAUSE: u16 = 130u16;
+public const MSEM_PREFETCH_READ: u16 = 131u16;
+public const MSEM_COPY_FLOAT64: u16 = 132u16;
+public const MSEM_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE: u16 = 133u16;
+public const MSEM_FLOAT32_TO_BITS: u16 = 134u16;
+public const MSEM_BITS_TO_FLOAT32: u16 = 135u16;
+public const MSEM_FLOAT64_TO_BITS: u16 = 136u16;
+public const MSEM_BITS_TO_FLOAT64: u16 = 137u16;
+public const MSEM_VECTOR_ZERO_BYTES: u16 = 138u16;
+public const MSEM_VECTOR_COPY_BYTES: u16 = 139u16;
+public const MSEM_STREAMING_COPY: u16 = 140u16;
+public const MSEM_COMPARE_MEM_I64: u16 = 141u16;
+public const MSEM_COMPARE_MEM_BYTE_IMMEDIATE: u16 = 142u16;
+public const MSEM_COMPARE_MEM_I64_IMMEDIATE: u16 = 143u16;
+public const MSEM_ADD_MEM_I64: u16 = 144u16;
+public const MSEM_ATOMIC_ACCESS: u16 = 145u16;
+public const MSEM_SATURATING_ADD: u16 = 146u16;
+public const MSEM_SATURATING_SUBTRACT: u16 = 147u16;
+public const MSEM_SATURATING_DIVIDE: u16 = 148u16;
+public const MSEM_SATURATING_REMAINDER: u16 = 149u16;
+public const MSEM_SATURATING_MULTIPLY: u16 = 150u16;
+public const MSEM_TRAPPING_INTEGER: u16 = 151u16;
+
+// Packed SSE / 128-bit register-form effect rows (`machine_effects.rs`).
+public const MSEM_PACKED_MATERIALIZE_ZERO: u16 = 152u16;
+public const MSEM_PACKED_SSE_MATERIALIZE_ZERO: u16 = 153u16;
+public const MSEM_PACKED_COPY_128_REG: u16 = 154u16;
+public const MSEM_PACKED_SSE_UNARY_128_REG: u16 = 155u16;
+public const MSEM_PACKED_SSE_BINARY_128_REG: u16 = 156u16;
+public const MSEM_PACKED_ADD_I16X8_REG: u16 = 157u16;
+public const MSEM_PACKED_SUB_I16X8_REG: u16 = 158u16;
+public const MSEM_PACKED_ADD_F32X4_REG: u16 = 159u16;
+public const MSEM_PACKED_FMA_F32X4_REG: u16 = 160u16;
+public const MSEM_PACKED_FMA_F64X2_REG: u16 = 161u16;
+public const MSEM_PACKED_BROADCAST_GPR: u16 = 162u16;
+public const MSEM_PACKED_FROM_GPR64_ZERO_EXTEND: u16 = 163u16;
+public const MSEM_PACKED_FROM_GPR64_PAIR: u16 = 164u16;
+public const MSEM_PACKED_TO_GPR64: u16 = 165u16;
+public const MSEM_PACKED_HIGH_TO_GPR64: u16 = 166u16;
+public const MSEM_PACKED_MOVEMASK_U8X16_REG: u16 = 167u16;
+public const MSEM_PACKED_TBL_U8X16_REG: u16 = 168u16;
+public const MSEM_PACKED_SHUFFLE_I16X8_REG: u16 = 169u16;
+public const MSEM_PACKED_SHUFFLE_GENERAL_I16X8_REG: u16 = 170u16;
+public const MSEM_PACKED_BIT_SELECT_I16X8_REG: u16 = 171u16;
+public const MSEM_PACKED_UDOT_U8X16_TO_U32X4_REG: u16 = 172u16;
+public const MSEM_PACKED_UDOT_ADD_U8X16_TO_U32X4_REG: u16 = 173u16;
+public const MSEM_PACKED_SDOT_ADD_I8X16_TO_I32X4_REG: u16 = 174u16;
+public const MSEM_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4_REG: u16 = 175u16;
+public const MSEM_PACKED_CONVERT_F32X4_TO_I32X4_SAT_REG: u16 = 176u16;
+public const MSEM_PACKED_MIN_F32X4_REG: u16 = 177u16;
+public const MSEM_PACKED_MAX_F32X4_REG: u16 = 178u16;
+public const MSEM_PACKED_REDUCE_INT_REG: u16 = 179u16;
+public const MSEM_PACKED_REDUCE_FLOAT_REG: u16 = 180u16;
+
+// Packed AVX / AVX2 / 256-bit effect rows (`machine_effects.rs` & `memory.rs`).
+public const MSEM_PACKED_MATERIALIZE_ZERO_256: u16 = 181u16;
+public const MSEM_PACKED_COPY_256_REG: u16 = 182u16;
+public const MSEM_PACKED_BROADCAST_GPR_256: u16 = 183u16;
+public const MSEM_PACKED_SPLAT_F32X8_REG: u16 = 184u16;
+public const MSEM_PACKED_ADD_F32X8_REG: u16 = 185u16;
+public const MSEM_PACKED_SUB_F32X8_REG: u16 = 186u16;
+public const MSEM_PACKED_MUL_F32X8_REG: u16 = 187u16;
+public const MSEM_PACKED_FMA_F32X8_REG: u16 = 188u16;
+public const MSEM_PACKED_MIN_F32X8_REG: u16 = 189u16;
+public const MSEM_PACKED_MAX_F32X8_REG: u16 = 190u16;
+public const MSEM_PACKED_HSUM_F32X8_TO_F32_REG: u16 = 191u16;
+public const MSEM_PACKED_CONVERT_F32X8_TO_I32X8_SAT_REG: u16 = 192u16;
+public const MSEM_PACKED_AVX_VNNI_DOT_ADD_U8_I8X32_REG: u16 = 193u16;
+public const MSEM_PACKED_SDOT_ADD_I8X32_TO_I32X8_REG: u16 = 194u16;
+public const MSEM_PACKED_USDOT_ADD_U8_I8X32_TO_I32X8_REG: u16 = 195u16;
+public const MSEM_PACKED_ADD_I16X16_REG: u16 = 196u16;
+public const MSEM_PACKED_MUL_I32X8_REG: u16 = 197u16;
+public const MSEM_PACKED_PERMUTE_VAR_I32X8_REG: u16 = 198u16;
+public const MSEM_PACKED_INSERT_HIGH_128_OF_256_REG: u16 = 199u16;
+public const MSEM_PACKED_EXTRACT_LOW_128_OF_256_REG: u16 = 200u16;
+public const MSEM_PACKED_EXTRACT_HIGH_128_OF_256_REG: u16 = 201u16;
+public const MSEM_PACKED_PACK_I32X8_TO_I16X16_REG: u16 = 202u16;
+public const MSEM_PACKED_NARROW_I16X16_TO_U8X32_REG: u16 = 203u16;
+public const MSEM_PACKED_LOAD_256_FRAME: u16 = 204u16;
+public const MSEM_PACKED_STORE_256_FRAME: u16 = 205u16;
+
+// Packed AVX-512 / 512-bit, VPTERNLOGD, and indexed/broadcast memory rows.
+public const MSEM_PACKED_MATERIALIZE_ZERO_512: u16 = 206u16;
+public const MSEM_PACKED_COPY_512_REG: u16 = 207u16;
+public const MSEM_PACKED_BROADCAST_GPR_512: u16 = 208u16;
+public const MSEM_PACKED_INTEGER_UNARY_512: u16 = 209u16;
+public const MSEM_PACKED_INTEGER_BINARY_512: u16 = 210u16;
+public const MSEM_PACKED_ADD_F32X16: u16 = 211u16;
+public const MSEM_PACKED_MUL_F32X16: u16 = 212u16;
+public const MSEM_PACKED_FMA_F32X16: u16 = 213u16;
+public const MSEM_PACKED_USDOT_ADD_U8_I8X64_TO_I32X16: u16 = 214u16;
+public const MSEM_PACKED_INSERT_HIGH_256_OF_512_REG: u16 = 215u16;
+public const MSEM_PACKED_EXTRACT_256_OF_512_REG: u16 = 216u16;
+public const MSEM_PACKED_WIDEN_U8X32_TO_I16X32_REG: u16 = 217u16;
+public const MSEM_PACKED_LOAD_512: u16 = 218u16;
+public const MSEM_PACKED_STORE_512: u16 = 219u16;
+public const MSEM_PACKED_LOAD_512_FRAME: u16 = 220u16;
+public const MSEM_PACKED_STORE_512_FRAME: u16 = 221u16;
+public const MSEM_VPTERNLOGD_128: u16 = 222u16;
+public const MSEM_VPTERNLOGD_256: u16 = 223u16;
+public const MSEM_VPTERNLOGD_512: u16 = 224u16;
+public const MSEM_PACKED_BROADCAST_LOAD_64_TO_256: u16 = 225u16;
+public const MSEM_PACKED_BROADCAST_LOAD_128_TO_256: u16 = 226u16;
+public const MSEM_PACKED_LOAD_64_ZERO_EXTEND: u16 = 227u16;
+public const MSEM_PACKED_STORE_64: u16 = 228u16;
+public const MSEM_PACKED_LOAD_32_ZERO_EXTEND: u16 = 229u16;
+public const MSEM_PACKED_STORE_32: u16 = 230u16;
+public const MSEM_PACKED_LOAD_128_INDEXED: u16 = 231u16;
+public const MSEM_PACKED_STORE_128_INDEXED: u16 = 232u16;
+public const MSEM_PACKED_LOAD_256_INDEXED: u16 = 233u16;
+public const MSEM_PACKED_STORE_256_INDEXED: u16 = 234u16;
+
+public const MSEM_CATALOG_MAX: u16 = 234u16;
+
 // Core x86-64 RegisterConstraintKey instruction indices (`operation_keys.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
 public const KEY_MICROSOFT_RETURN_IDX: u32 = 1u32;
@@ -350,6 +504,14 @@ public data X86MachineEffectDecl [copy] {
     clobber_count: u8;
     clobbers_cond_flags: bool8;
     uses_mxcsr: bool8;
+}
+
+public data X86MachineEffectCatalogResult [copy] {
+    ok: bool8;
+    error_code: u8;
+    count: u64;
+    bad_index: u64;
+    bad_semantic: u16;
 }
 
 public data X86ScalarCallDecl [copy] {
@@ -2246,18 +2408,19 @@ public machine x86_64_machine_effect_decl(
         35u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_POINTER, tf, 2u16, true, 9u16, 3u16, 0u16, 0u8),
         36u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 27u16, 0u16, 1u16, 4u8),
         37u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, tf, 4u16, true, 30u16, 0u16, 3u16, 4u8),
-        38u16 -> make_decl(semantic, 0u32, 1u8, MEM_COPY_BYTES, tf, bn, su, cf, er, 1u16, false, 0u16, 7u16, 24u16, 0u8, 0u8, 1u8, true, false),
-        39u16 -> make_decl(semantic, 0u32, 1u8, MEM_ZERO_BYTES, tf, bn, su, cf, er, 1u16, false, 0u16, 3u16, 4u16, 0u8, 0u8, 1u8, true, false),
-        40u16 -> make_decl(semantic, 0u32, 1u8, MEM_SCAN_BYTE_SEQUENCE, tf, bn, su, cf, er, 16u16, true, 48u16, 3u16, 28u16, 0u8, 0u8, 1u8, true, false),
-        41u16 -> make_decl(semantic, 0u32, 1u8, MEM_COMPARE_BYTE_SEQUENCES, tf, bn, su, cf, er, 1u16, false, 0u16, 15u16, 240u16, 0u8, 0u8, 1u8, true, false),
-        42u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 9u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
-        43u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 9u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
-        44u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 10u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
-        45u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 10u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        38u16 -> make_decl(semantic, 0u32, 1u8, MEM_COPY_BYTES, tf, bn, su, cf, ex, 60u16, true, 60u16, 7u16, 24u16, 0u8, 0u8, 1u8, true, false),
+        39u16 -> make_decl(semantic, 0u32, 1u8, MEM_ZERO_BYTES, tf, bn, su, cf, ex, 54u16, true, 54u16, 3u16, 4u16, 0u8, 0u8, 1u8, true, false),
+        40u16 -> make_decl(semantic, 0u32, 1u8, MEM_SCAN_BYTE_SEQUENCE, tf, bn, su, cf, er, 13u16, false, 0u16, 3u16, 28u16, 0u8, 0u8, 1u8, true, false),
+        41u16 -> make_decl(semantic, 0u32, 1u8, MEM_COMPARE_BYTE_SEQUENCES, tf, bn, su, cf, er, 16u16, false, 0u16, 15u16, 240u16, 0u8, 0u8, 1u8, true, false),
+        42u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 11u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+        43u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 11u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
+        44u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_LOAD, tf, bn, su, cf, er, 4u16, true, 11u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+        45u16 -> make_decl(semantic, 0u32, 1u8, MEM_PACKED_VEC_STORE, tf, bn, su, cf, er, 4u16, true, 11u16, 3u16, 0u16, 0u8, 0u8, 0u8, false, false),
         46u16 -> clobber_flags_unary(semantic, variant, 4u16, 7u16),
         47u16 -> clobber_flags_unary(semantic, variant, 4u16, 7u16),
         48u16 -> clobber_flags_unary(semantic, variant, 6u16, 11u16),
-        49u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
+        // `#26008`: `shl dst, 1` is 3B when `dst == src`; 3-op `lea dst, [0 + src*4|8]` is 8B when `dst != src`.
+        49u16 -> clobber_flags_unary(semantic, variant, 3u16, 8u16),
         50u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
         51u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
         52u16 -> clobber_flags_unary(semantic, variant, 3u16, 7u16),
@@ -2329,7 +2492,12 @@ public machine x86_64_machine_effect_decl(
                 0u32 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 5u16, true, 6u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
                 _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
             },
-        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+        _ -> {
+            transition semantic >= MSEM_BMI1_BLSR_I64 && semantic <= MSEM_TRAPPING_INTEGER {
+                true -> extended_scalar_effect_decl(semantic, variant),
+                false -> packed_effect_decl(semantic, variant)
+            }
+        }
     }
 
     machine single_alt_memory_decl(
@@ -2595,6 +2763,751 @@ public machine x86_64_machine_effect_decl(
                     false
                 ),
             _ -> fail_decl(sem, value, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+        }
+    }
+}
+
+machine plain_exact_decl(
+    semantic: u16,
+    variant: u32,
+    bytes: u16,
+    read_mask: u16,
+    write_mask: u16
+) -> X86MachineEffectDecl {
+    match variant {
+        0u32 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                |fe|::MEM_NONE,
+                |fe|::TRAP_NEVER,
+                |fe|::BARRIER_NONE,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH,
+                |fe|::SIZE_EXACT,
+                bytes,
+                true,
+                bytes,
+                read_mask,
+                write_mask,
+                0u8,
+                0u8,
+                0u8,
+                false,
+                false
+            ),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+machine plain_range_decl(
+    semantic: u16,
+    variant: u32,
+    min_bytes: u16,
+    max_bytes: u16,
+    read_mask: u16,
+    write_mask: u16,
+    clobber_count: u8
+) -> X86MachineEffectDecl {
+    match variant {
+        0u32 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                |fe|::MEM_NONE,
+                |fe|::TRAP_NEVER,
+                |fe|::BARRIER_NONE,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH,
+                |fe|::SIZE_ENCODER_RESOLVED,
+                min_bytes,
+                true,
+                max_bytes,
+                read_mask,
+                write_mask,
+                0u8,
+                0u8,
+                clobber_count,
+                false,
+                false
+            ),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+machine clobber_flags_exact_decl(
+    semantic: u16,
+    variant: u32,
+    bytes: u16,
+    read_mask: u16,
+    write_mask: u16
+) -> X86MachineEffectDecl {
+    match variant {
+        0u32 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                |fe|::MEM_NONE,
+                |fe|::TRAP_NEVER,
+                |fe|::BARRIER_NONE,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH,
+                |fe|::SIZE_EXACT,
+                bytes,
+                true,
+                bytes,
+                read_mask,
+                write_mask,
+                0u8,
+                0u8,
+                1u8,
+                true,
+                false
+            ),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+machine clobber_flags_range_decl(
+    semantic: u16,
+    variant: u32,
+    min_bytes: u16,
+    max_bytes: u16,
+    read_mask: u16,
+    write_mask: u16
+) -> X86MachineEffectDecl {
+    match variant {
+        0u32 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                |fe|::MEM_NONE,
+                |fe|::TRAP_NEVER,
+                |fe|::BARRIER_NONE,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH,
+                |fe|::SIZE_ENCODER_RESOLVED,
+                min_bytes,
+                true,
+                max_bytes,
+                read_mask,
+                write_mask,
+                0u8,
+                0u8,
+                1u8,
+                true,
+                false
+            ),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+machine div_rem_exact_decl(
+    semantic: u16,
+    variant: u32,
+    bytes: u16,
+    read_mask: u16,
+    write_mask: u16,
+    clobber_count: u8
+) -> X86MachineEffectDecl {
+    match variant {
+        0u32 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                |fe|::MEM_NONE,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::BARRIER_NONE,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH,
+                |fe|::SIZE_EXACT,
+                bytes,
+                true,
+                bytes,
+                read_mask,
+                write_mask,
+                0u8,
+                0u8,
+                clobber_count,
+                true,
+                false
+            ),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+machine mem_single_decl(
+    semantic: u16,
+    variant: u32,
+    memory_effect: u8,
+    size_kind: u8,
+    min_bytes: u16,
+    max_bytes: u16,
+    read_mask: u16,
+    write_mask: u16,
+    imp_use: u8,
+    imp_def: u8,
+    clob_flags: bool8
+) -> X86MachineEffectDecl {
+    let clob_count: u8 = match clob_flags {
+        true -> 1u8,
+        false -> 0u8
+    };
+    match variant {
+        0u32 ->
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                memory_effect,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::BARRIER_NONE,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH,
+                size_kind,
+                min_bytes,
+                true,
+                max_bytes,
+                read_mask,
+                write_mask,
+                imp_use,
+                imp_def,
+                clob_count,
+                clob_flags,
+                false
+            ),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+machine extended_scalar_effect_decl(
+    semantic: u16,
+    variant: u32
+) -> X86MachineEffectDecl {
+    let ex: u8 = |fe|::SIZE_EXACT;
+    let er: u8 = |fe|::SIZE_ENCODER_RESOLVED;
+    match semantic {
+        // BMI1 / BMI2 / bit-scan (`#26940` Bmi1BlsrI64, Bmi1AndnI64, Bmi2BzhiU64, trailing/leading zeros, BMI2 shifts).
+        96u16 -> clobber_flags_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        97u16 -> clobber_flags_exact_decl(semantic, variant, 5u16, 3u16, 4u16),
+        98u16 -> clobber_flags_exact_decl(semantic, variant, 5u16, 3u16, 4u16),
+        99u16 -> clobber_flags_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        100u16 -> clobber_flags_range_decl(semantic, variant, 4u16, 5u16, 1u16, 2u16),
+        101u16 -> clobber_flags_range_decl(semantic, variant, 11u16, 12u16, 1u16, 2u16),
+        102u16 -> clobber_flags_range_decl(semantic, variant, 10u16, 12u16, 1u16, 2u16),
+        103u16 -> clobber_flags_range_decl(semantic, variant, 14u16, 16u16, 1u16, 2u16),
+        104u16 -> clobber_flags_range_decl(semantic, variant, 13u16, 16u16, 1u16, 2u16),
+        105u16 -> plain_exact_decl(semantic, variant, 5u16, 3u16, 4u16),
+        106u16 -> plain_exact_decl(semantic, variant, 5u16, 3u16, 4u16),
+        // Bitwise, byte-swap, address-LEA, immediate add/sub.
+        107u16 -> clobber_flags_range_decl(semantic, variant, 3u16, 6u16, 3u16, 4u16),
+        108u16 -> clobber_flags_range_decl(semantic, variant, 3u16, 6u16, 3u16, 4u16),
+        109u16 -> clobber_flags_range_decl(semantic, variant, 3u16, 6u16, 3u16, 4u16),
+        110u16 -> plain_range_decl(semantic, variant, 3u16, 6u16, 1u16, 2u16, 0u8),
+        111u16 -> plain_range_decl(semantic, variant, 3u16, 6u16, 1u16, 2u16, 0u8),
+        112u16 -> plain_range_decl(semantic, variant, 2u16, 6u16, 1u16, 2u16, 0u8),
+        113u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 3u16, 4u16, 0u8),
+        114u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 3u16, 4u16, 0u8),
+        115u16 -> plain_range_decl(semantic, variant, 4u16, 8u16, 1u16, 2u16, 0u8),
+        116u16 -> plain_range_decl(semantic, variant, 4u16, 8u16, 1u16, 2u16, 0u8),
+        117u16 -> plain_range_decl(semantic, variant, 4u16, 8u16, 1u16, 2u16, 0u8),
+        118u16 -> plain_range_decl(semantic, variant, 4u16, 8u16, 1u16, 2u16, 0u8),
+        // Multiply-high, divide/remainder, integer extensions, pause/prefetch, float-bit casts.
+        119u16 -> clobber_flags_exact_decl(semantic, variant, 3u16, 3u16, 12u16),
+        120u16 -> clobber_flags_exact_decl(semantic, variant, 3u16, 3u16, 12u16),
+        121u16 -> div_rem_exact_decl(semantic, variant, 8u16, 3u16, 12u16, 1u8),
+        122u16 -> div_rem_exact_decl(semantic, variant, 16u16, 3u16, 12u16, 1u8),
+        123u16 -> div_rem_exact_decl(semantic, variant, 8u16, 3u16, 12u16, 1u8),
+        124u16 -> plain_range_decl(semantic, variant, 3u16, 4u16, 1u16, 2u16, 0u8),
+        125u16 -> plain_range_decl(semantic, variant, 3u16, 4u16, 1u16, 2u16, 0u8),
+        126u16 -> plain_exact_decl(semantic, variant, 4u16, 1u16, 2u16),
+        127u16 -> plain_exact_decl(semantic, variant, 4u16, 1u16, 2u16),
+        128u16 -> plain_range_decl(semantic, variant, 2u16, 3u16, 1u16, 2u16, 0u8),
+        129u16 -> plain_exact_decl(semantic, variant, 3u16, 1u16, 2u16),
+        130u16 -> plain_exact_decl(semantic, variant, 2u16, 0u16, 0u16),
+        131u16 -> plain_range_decl(semantic, variant, 3u16, 5u16, 1u16, 0u16, 0u8),
+        132u16 -> plain_range_decl(semantic, variant, 0u16, 5u16, 1u16, 2u16, 0u8),
+        133u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 0u16, 1u16, 0u8),
+        134u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 1u16, 2u16, 0u8),
+        135u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 1u16, 2u16, 0u8),
+        136u16 -> plain_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        137u16 -> plain_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        // Bulk-byte vector/streaming ops and memory-operand compare/add (`memory.rs`).
+        138u16 -> mem_single_decl(semantic, variant, MEM_ZERO_BYTES, ex, 85u16, 85u16, 3u16, 4u16, 0u8, 0u8, true),
+        139u16 -> mem_single_decl(semantic, variant, MEM_COPY_BYTES, ex, 94u16, 94u16, 7u16, 24u16, 0u8, 0u8, true),
+        140u16 -> mem_single_decl(semantic, variant, MEM_COPY_BYTES, er, 138u16, 150u16, 7u16, 24u16, 0u8, 0u8, true),
+        141u16 -> mem_single_decl(semantic, variant, MEM_READ_POINTER, er, 3u16, 8u16, 3u16, 0u16, 0u8, 1u8, false),
+        142u16 -> mem_single_decl(semantic, variant, MEM_READ_POINTER, er, 3u16, 9u16, 1u16, 0u16, 0u8, 1u8, false),
+        143u16 -> mem_single_decl(semantic, variant, MEM_READ_POINTER, er, 4u16, 12u16, 1u16, 0u16, 0u8, 1u8, false),
+        144u16 -> mem_single_decl(semantic, variant, MEM_READ_POINTER, er, 3u16, 11u16, 3u16, 4u16, 0u8, 0u8, true),
+        // Canonical default rows for Atomic*, Saturating*, and TrappingInteger* families.
+        145u16 -> {
+            match variant {
+                0u32 -> x86_64_atomic_machine_effect_decl(|fe|::ATOMIC_OP_LOAD),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        146u16 -> {
+            match variant {
+                0u32 -> x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_ADD, 7u8),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        147u16 -> {
+            match variant {
+                0u32 -> x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_SUBTRACT, 7u8),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        148u16 -> {
+            match variant {
+                0u32 -> x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_DIVIDE, 7u8),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        149u16 -> {
+            match variant {
+                0u32 -> x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_REMAINDER, 7u8),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        150u16 -> {
+            match variant {
+                0u32 -> x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_MULTIPLY, 7u8),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        151u16 -> {
+            match variant {
+                0u32 -> x86_64_trapping_integer_machine_effect_decl(|fe|::TRAP_OP_ADD, 3u8, true),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            }
+        },
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+machine packed_effect_decl(
+    semantic: u16,
+    variant: u32
+) -> X86MachineEffectDecl {
+    let er: u8 = |fe|::SIZE_ENCODER_RESOLVED;
+    match semantic {
+        // SSE / 128-bit register-form packed effects (`machine_effects.rs`).
+        152u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 0u16, 1u16, 0u8),
+        153u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 0u16, 1u16, 0u8),
+        154u16 -> plain_range_decl(semantic, variant, 0u16, 6u16, 1u16, 2u16, 0u8),
+        155u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 1u16, 2u16, 0u8),
+        156u16 -> plain_range_decl(semantic, variant, 3u16, 6u16, 3u16, 4u16, 0u8),
+        157u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 3u16, 4u16, 0u8),
+        158u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 3u16, 4u16, 0u8),
+        159u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 3u16, 4u16, 0u8),
+        160u16 -> plain_range_decl(semantic, variant, 5u16, 10u16, 7u16, 8u16, 0u8),
+        161u16 -> plain_range_decl(semantic, variant, 5u16, 10u16, 7u16, 8u16, 0u8),
+        162u16 -> plain_range_decl(semantic, variant, 9u16, 21u16, 1u16, 2u16, 0u8),
+        163u16 -> plain_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        164u16 -> plain_exact_decl(semantic, variant, 11u16, 3u16, 4u16),
+        165u16 -> plain_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        166u16 -> plain_exact_decl(semantic, variant, 6u16, 1u16, 2u16),
+        167u16 -> plain_range_decl(semantic, variant, 4u16, 5u16, 1u16, 2u16, 0u8),
+        168u16 -> plain_range_decl(semantic, variant, 30u16, 36u16, 3u16, 4u16, 0u8),
+        169u16 -> plain_range_decl(semantic, variant, 4u16, 10u16, 3u16, 4u16, 0u8),
+        170u16 -> plain_range_decl(semantic, variant, 84u16, 101u16, 3u16, 4u16, 4u8),
+        171u16 -> plain_range_decl(semantic, variant, 12u16, 15u16, 7u16, 8u16, 5u8),
+        172u16 -> plain_range_decl(semantic, variant, 41u16, 45u16, 3u16, 4u16, 5u8),
+        173u16 -> plain_range_decl(semantic, variant, 48u16, 72u16, 7u16, 8u16, 6u8),
+        174u16 -> plain_range_decl(semantic, variant, 64u16, 96u16, 7u16, 8u16, 6u8),
+        175u16 -> plain_range_decl(semantic, variant, 36u16, 64u16, 7u16, 8u16, 6u8),
+        176u16 -> plain_range_decl(semantic, variant, 26u16, 32u16, 1u16, 2u16, 4u8),
+        177u16 -> plain_range_decl(semantic, variant, 34u16, 48u16, 3u16, 4u16, 4u8),
+        178u16 -> plain_range_decl(semantic, variant, 34u16, 48u16, 3u16, 4u16, 4u8),
+        179u16 -> plain_range_decl(semantic, variant, 20u16, 160u16, 1u16, 2u16, 4u8),
+        180u16 -> plain_range_decl(semantic, variant, 8u16, 128u16, 1u16, 2u16, 4u8),
+        // AVX / AVX2 / 256-bit packed effects (`machine_effects.rs` & `memory.rs`).
+        181u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 0u16, 1u16, 0u8),
+        182u16 -> plain_range_decl(semantic, variant, 0u16, 6u16, 1u16, 2u16, 0u8),
+        183u16 -> plain_exact_decl(semantic, variant, 10u16, 1u16, 2u16),
+        184u16 -> plain_exact_decl(semantic, variant, 5u16, 1u16, 2u16),
+        185u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 3u16, 4u16, 0u8),
+        186u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 3u16, 4u16, 0u8),
+        187u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 3u16, 4u16, 0u8),
+        188u16 -> plain_range_decl(semantic, variant, 5u16, 10u16, 7u16, 8u16, 0u8),
+        189u16 -> plain_range_decl(semantic, variant, 34u16, 52u16, 3u16, 4u16, 8u8),
+        190u16 -> plain_range_decl(semantic, variant, 34u16, 52u16, 3u16, 4u16, 8u8),
+        191u16 -> plain_range_decl(semantic, variant, 18u16, 21u16, 1u16, 2u16, 2u8),
+        192u16 -> plain_range_decl(semantic, variant, 26u16, 34u16, 1u16, 2u16, 8u8),
+        193u16 -> plain_range_decl(semantic, variant, 5u16, 6u16, 7u16, 8u16, 0u8),
+        194u16 -> plain_range_decl(semantic, variant, 32u16, 62u16, 7u16, 56u16, 0u8),
+        195u16 -> plain_range_decl(semantic, variant, 52u16, 62u16, 7u16, 56u16, 0u8),
+        196u16 -> plain_range_decl(semantic, variant, 4u16, 6u16, 3u16, 4u16, 0u8),
+        197u16 -> plain_range_decl(semantic, variant, 5u16, 6u16, 3u16, 4u16, 0u8),
+        198u16 -> plain_exact_decl(semantic, variant, 5u16, 3u16, 4u16),
+        199u16 -> plain_exact_decl(semantic, variant, 6u16, 3u16, 4u16),
+        200u16 -> plain_range_decl(semantic, variant, 0u16, 5u16, 1u16, 2u16, 0u8),
+        201u16 -> plain_exact_decl(semantic, variant, 6u16, 1u16, 2u16),
+        202u16 -> plain_range_decl(semantic, variant, 10u16, 11u16, 3u16, 4u16, 0u8),
+        203u16 -> plain_range_decl(semantic, variant, 10u16, 11u16, 3u16, 4u16, 0u8),
+        204u16 -> mem_single_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, er, 5u16, 11u16, 0u16, 1u16, 4u8, 0u8, false),
+        205u16 -> mem_single_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, er, 5u16, 11u16, 1u16, 0u16, 4u8, 0u8, false),
+        // AVX-512 / 512-bit, VPTERNLOGD, and indexed/broadcast packed memory effects.
+        206u16 -> plain_exact_decl(semantic, variant, 6u16, 0u16, 1u16),
+        207u16 -> plain_range_decl(semantic, variant, 0u16, 6u16, 1u16, 2u16, 0u8),
+        208u16 -> plain_exact_decl(semantic, variant, 6u16, 1u16, 2u16),
+        209u16 -> plain_range_decl(semantic, variant, 6u16, 7u16, 1u16, 2u16, 0u8),
+        210u16 -> plain_exact_decl(semantic, variant, 6u16, 3u16, 4u16),
+        211u16 -> plain_exact_decl(semantic, variant, 6u16, 3u16, 4u16),
+        212u16 -> plain_exact_decl(semantic, variant, 6u16, 3u16, 4u16),
+        213u16 -> plain_exact_decl(semantic, variant, 6u16, 7u16, 8u16),
+        214u16 -> plain_exact_decl(semantic, variant, 6u16, 7u16, 8u16),
+        215u16 -> plain_exact_decl(semantic, variant, 7u16, 3u16, 4u16),
+        216u16 -> plain_range_decl(semantic, variant, 0u16, 13u16, 1u16, 2u16, 0u8),
+        217u16 -> plain_exact_decl(semantic, variant, 6u16, 1u16, 2u16),
+        218u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 6u16, 11u16, 1u16, 2u16, 0u8, 0u8, false),
+        219u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 6u16, 11u16, 3u16, 0u16, 0u8, 0u8, false),
+        220u16 -> mem_single_decl(semantic, variant, |fe|::MEM_READ_FRAME_STORAGE, er, 7u16, 11u16, 0u16, 1u16, 4u8, 0u8, false),
+        221u16 -> mem_single_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, er, 7u16, 11u16, 1u16, 0u16, 4u8, 0u8, false),
+        222u16 -> plain_range_decl(semantic, variant, 7u16, 13u16, 7u16, 8u16, 0u8),
+        223u16 -> plain_exact_decl(semantic, variant, 7u16, 7u16, 8u16),
+        224u16 -> plain_exact_decl(semantic, variant, 7u16, 7u16, 8u16),
+        225u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 4u16, 10u16, 1u16, 2u16, 0u8, 0u8, false),
+        226u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 4u16, 10u16, 1u16, 2u16, 0u8, 0u8, false),
+        227u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 4u16, 10u16, 1u16, 2u16, 0u8, 0u8, false),
+        228u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 4u16, 10u16, 3u16, 0u16, 0u8, 0u8, false),
+        229u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 4u16, 10u16, 1u16, 2u16, 0u8, 0u8, false),
+        230u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 4u16, 10u16, 3u16, 0u16, 0u8, 0u8, false),
+        231u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 5u16, 10u16, 3u16, 4u16, 0u8, 0u8, false),
+        232u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 5u16, 10u16, 7u16, 0u16, 0u8, 0u8, false),
+        233u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_LOAD, er, 5u16, 10u16, 3u16, 4u16, 0u8, 0u8, false),
+        234u16 -> mem_single_decl(semantic, variant, MEM_PACKED_VEC_STORE, er, 5u16, 10u16, 7u16, 0u16, 0u8, 0u8, false),
+        _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+    }
+}
+
+// Parameterized `Semantic::AtomicAccess(op)` machine-effect declaration (`machine_effects.rs:338-370, 531, 1167`).
+public machine x86_64_atomic_machine_effect_decl(
+    atomic_op: u8
+) -> X86MachineEffectDecl {
+    transition atomic_op > |fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+        true -> fail_decl(MSEM_ATOMIC_ACCESS, atomic_op as u32, EFF_ERR_TARGET_SEMANTIC_MISMATCH),
+        false -> {
+            let summary: |fe|::FormSummary = |fe|::atomic_form_summary(atomic_op);
+            let read_mask: u16 = match atomic_op {
+                0u8 -> 1u16,
+                8u8 -> 7u16,
+                9u8 -> 7u16,
+                _ -> 3u16
+            };
+            let write_mask: u16 = match atomic_op {
+                0u8 -> 2u16,
+                1u8 -> 0u16,
+                8u8 -> 24u16,
+                9u8 -> 24u16,
+                _ -> 4u16
+            };
+            let flag_clob: u8 = match summary.clobbers_flags {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let rax_clob: u8 = match summary.clobbers_rax {
+                true -> 4u8,
+                false -> 0u8
+            };
+            make_decl(
+                MSEM_ATOMIC_ACCESS,
+                0u32,
+                1u8,
+                |fe|::MEM_ATOMIC_POINTER,
+                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                |fe|::BARRIER_EXTERNAL_EFFECT,
+                STACK_UNCHANGED,
+                summary.control,
+                |fe|::SIZE_ENCODER_RESOLVED,
+                1u16,
+                false,
+                0u16,
+                read_mask,
+                write_mask,
+                0u8,
+                0u8,
+                flag_clob + rax_clob,
+                summary.clobbers_flags,
+                false
+            )
+        }
+    }
+}
+
+// Parameterized `Semantic::Saturating*` machine-effect declaration (`machine_effects.rs:988-1005, 1506-1512`).
+public machine x86_64_saturating_machine_effect_decl(
+    sat_op: u8,
+    carrier: u8
+) -> X86MachineEffectDecl {
+    transition sat_op > |fe|::SAT_OP_MULTIPLY || carrier > 7u8 {
+        true -> fail_decl(MSEM_SATURATING_ADD, sat_op as u32, EFF_ERR_TARGET_SEMANTIC_MISMATCH),
+        false -> {
+            let semantic: u16 = ((MSEM_SATURATING_ADD as u64) + (sat_op as u64)) as u16;
+            let form: u8 = |fe|::saturating_form_of(sat_op, carrier);
+            let bytes: u16 = |fe|::saturating_form_byte_count(form);
+            let op_count: u64 = |fe|::saturating_form_operand_count(form);
+            let write_mask: u16 = match op_count == 3u64 {
+                true -> 4u16,
+                false -> 12u16
+            };
+            let trap: u8 = match sat_op == |fe|::SAT_OP_DIVIDE || sat_op == |fe|::SAT_OP_REMAINDER {
+                true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+                false -> |fe|::TRAP_NEVER
+            };
+            let clobber_count: u8 = match sat_op == |fe|::SAT_OP_DIVIDE {
+                true -> 5u8,
+                false -> 1u8
+            };
+            make_decl(
+                semantic,
+                0u32,
+                1u8,
+                |fe|::MEM_NONE,
+                trap,
+                |fe|::BARRIER_NONE,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH,
+                |fe|::SIZE_EXACT,
+                bytes,
+                true,
+                bytes,
+                3u16,
+                write_mask,
+                0u8,
+                0u8,
+                clobber_count,
+                true,
+                false
+            )
+        }
+    }
+}
+
+// Parameterized `Semantic::TrappingInteger(form)` machine-effect declaration (`machine_effects.rs:343, 368, 466, 1513`).
+public machine x86_64_trapping_integer_machine_effect_decl(
+    trap_op: u8,
+    carrier: u8,
+    source_is_signed: bool8
+) -> X86MachineEffectDecl {
+    transition trap_op > |fe|::TRAP_OP_SHIFT_RIGHT || carrier > 7u8 {
+        true -> fail_decl(MSEM_TRAPPING_INTEGER, trap_op as u32, EFF_ERR_TARGET_SEMANTIC_MISMATCH),
+        false -> {
+            let shape: |fe|::TrappingShape = |fe|::trapping_shape_of(trap_op, carrier, source_is_signed);
+            let bytes: u16 = |fe|::trapping_shape_byte_count(shape);
+            let row: u8 = |fe|::trapping_shape_row(shape);
+            let read_mask: u16 = match row == |fe|::TRAP_ROW_CONVERT {
+                true -> 1u16,
+                false -> 3u16
+            };
+            let write_mask: u16 = match row == |fe|::TRAP_ROW_CONVERT {
+                true -> 6u16,
+                false -> 12u16
+            };
+            make_decl(
+                MSEM_TRAPPING_INTEGER,
+                0u32,
+                1u8,
+                |fe|::MEM_NONE,
+                |fe|::TRAP_TRAPPING_INTEGER,
+                |fe|::BARRIER_EXTERNAL_EFFECT,
+                STACK_UNCHANGED,
+                |fe|::CTRL_FALL_THROUGH_OR_TRAP,
+                |fe|::SIZE_EXACT,
+                bytes,
+                true,
+                bytes,
+                read_mask,
+                write_mask,
+                0u8,
+                0u8,
+                1u8,
+                true,
+                false
+            )
+        }
+    }
+}
+
+// --- Machine-effect catalog builder & validator (`machine_effects.rs`) ---
+
+// Populates the canonical sorted x86-64 machine-effect catalog (`1..=MSEM_CATALOG_MAX`) into `decls_out`.
+public machine x86_64_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    catalog_arch: u8,
+    decls_out: @mutable [X86MachineEffectDecl]
+) -> X86MachineEffectCatalogResult {
+    let target_err: u8 = validate_x86_64_machine_effect_target(target, catalog_arch);
+    transition target_err != EFF_ERR_NONE {
+        true -> cat_fail(target_err, 0u64, 0u16),
+        false -> {
+            let total: u64 = MSEM_CATALOG_MAX as u64;
+            transition decls_out.length < total {
+                true -> cat_fail(EFF_ERR_CAPACITY_EXCEEDED, 0u64, 0u16),
+                false -> fill_catalog(decls_out, 0u64, total)
+            }
+        }
+    }
+
+    machine fill_catalog(
+        decls_out: @mutable [X86MachineEffectDecl],
+        entry_index: u64,
+        total: u64
+    ) -> X86MachineEffectCatalogResult
+        requires entry_index <= total && total <= decls_out.length && total == (MSEM_CATALOG_MAX as u64)
+        terminates by total - entry_index {
+        transition entry_index < total {
+            true -> {
+                let semantic: u16 = (entry_index + 1u64) as u16;
+                let decl: X86MachineEffectDecl = x86_64_machine_effect_decl(semantic, 0u32);
+                transition !decl.ok {
+                    true -> cat_fail(EFF_ERR_TARGET_SEMANTIC_MISMATCH, entry_index, semantic),
+                    false -> {
+                        decls_out[entry_index] = decl;
+                        fill_catalog(decls_out, entry_index + 1u64, total)
+                    }
+                }
+            },
+            false -> X86MachineEffectCatalogResult {
+                    ok: true,
+                    error_code: EFF_ERR_NONE,
+                    count: total,
+                    bad_index: 0u64,
+                    bad_semantic: 0u16
+                }
+        }
+    }
+
+    machine cat_fail(
+        error_code: u8,
+        bad_index: u64,
+        bad_semantic: u16
+    ) -> X86MachineEffectCatalogResult {
+        X86MachineEffectCatalogResult {
+            ok: false,
+            error_code: error_code,
+            count: 0u64,
+            bad_index: bad_index,
+            bad_semantic: bad_semantic
+        }
+    }
+}
+
+machine decl_size_bounds_valid(
+    decl: X86MachineEffectDecl
+) -> bool8 {
+    match decl.size_kind {
+        0u8 -> decl.has_max && decl.min_bytes == decl.max_bytes && decl.min_bytes > 0u16,
+        1u8 -> {
+            match decl.has_max {
+                true -> decl.min_bytes <= decl.max_bytes && decl.max_bytes > 0u16,
+                false -> decl.min_bytes > 0u16 && decl.max_bytes == 0u16
+            }
+        },
+        _ -> false
+    }
+}
+
+machine decl_effects_consistent(
+    decl: X86MachineEffectDecl
+) -> bool8 {
+    let is_crash: bool8 = decl.control == |fe|::CTRL_CRASH || decl.control == |fe|::CTRL_PRIVILEGED_STOP;
+    let is_branch_or_ret: bool8 = decl.control == CTRL_UNCONDITIONAL_BRANCH || decl.control == CTRL_CONDITIONAL_BRANCH || decl.control == CTRL_RETURN_ACTIVATION_STACK;
+    let is_ret: bool8 = decl.control == CTRL_RETURN_ACTIVATION_STACK;
+    let is_trapping_int: bool8 = decl.trap == |fe|::TRAP_TRAPPING_INTEGER;
+    let is_atomic: bool8 = decl.memory == |fe|::MEM_ATOMIC_POINTER;
+    let is_fence: bool8 = decl.memory == |fe|::MEM_CATALOG_FENCE || decl.memory == |fe|::MEM_ATOMIC_FENCE;
+    let is_faulting_mem: bool8 = decl.memory != |fe|::MEM_NONE && !is_fence;
+    let crash_ok: bool8 = !is_crash || (decl.trap == |fe|::TRAP_EXPLICIT_CRASH && decl.barrier == |fe|::BARRIER_CONTROL_FLOW);
+    let branch_ok: bool8 = !is_branch_or_ret || (decl.barrier == |fe|::BARRIER_CONTROL_FLOW && decl.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    let ret_ok: bool8 = !is_ret || (decl.stack_effect == STACK_POP_BYTES && decl.memory == MEM_READ_ACTIVATION_STACK);
+    let trapping_ok: bool8 = !is_trapping_int || (decl.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && decl.control == |fe|::CTRL_FALL_THROUGH_OR_TRAP);
+    let atomic_ok: bool8 = !is_atomic || (decl.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && decl.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    let fence_ok: bool8 = !is_fence || (decl.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && decl.trap == |fe|::TRAP_NEVER);
+    let mem_ok: bool8 = !is_faulting_mem || decl.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    crash_ok && branch_ok && ret_ok && trapping_ok && atomic_ok && fence_ok && mem_ok
+}
+
+machine decl_eq(
+    left: X86MachineEffectDecl,
+    right: X86MachineEffectDecl
+) -> bool8 {
+    left.ok == right.ok && left.semantic == right.semantic && left.variant == right.variant && left.alt_count == right.alt_count && left.memory == right.memory
+        && left.trap == right.trap && left.barrier == right.barrier && left.call_effect == right.call_effect && left.stack_effect == right.stack_effect
+        && left.control == right.control && left.size_kind == right.size_kind && left.min_bytes == right.min_bytes && left.has_max == right.has_max
+        && left.max_bytes == right.max_bytes && left.read_mask == right.read_mask && left.write_mask == right.write_mask && left.implicit_use_count == right.implicit_use_count
+        && left.implicit_def_count == right.implicit_def_count && left.clobber_count == right.clobber_count && left.clobbers_cond_flags == right.clobbers_cond_flags
+        && left.uses_mxcsr == right.uses_mxcsr
+}
+
+// Validates an x86-64 machine-effect catalog slice (mirrors `validate_x86_64_machine_effect_catalog`).
+// Fails closed on target/architecture mismatch, empty catalog, duplicates/unsorted semantic kinds,
+// invalid byte bounds, inconsistent memory/control/trap effects, or canonical semantic drift.
+public machine validate_x86_64_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    catalog_arch: u8,
+    decls: @[X86MachineEffectDecl]
+) -> X86MachineEffectCatalogResult {
+    let target_err: u8 = validate_x86_64_machine_effect_target(target, catalog_arch);
+    transition target_err != EFF_ERR_NONE {
+        true -> val_fail(target_err, 0u64, 0u16),
+        false -> {
+            transition decls.length == 0u64 {
+                true -> val_fail(EFF_ERR_EMPTY_CATALOG, 0u64, 0u16),
+                false -> check_entries(decls, 0u64, 0u16)
+            }
+        }
+    }
+
+    machine check_entries(
+        decls: @[X86MachineEffectDecl],
+        entry_index: u64,
+        prev_semantic: u16
+    ) -> X86MachineEffectCatalogResult
+        requires entry_index <= decls.length
+        terminates by decls.length - entry_index {
+        transition entry_index < decls.length {
+            true -> {
+                let row: X86MachineEffectDecl = decls[entry_index];
+                let bad_struct: bool8 = !row.ok || row.semantic == 0u16 || row.semantic > MSEM_CATALOG_MAX || row.alt_count == 0u8 || row.variant >= (row.alt_count as u32);
+                transition {
+                    bad_struct -> val_fail(EFF_ERR_STRUCTURAL, entry_index, row.semantic),
+                    entry_index > 0u64 && row.semantic <= prev_semantic -> val_fail(EFF_ERR_UNSORTED_OR_DUPLICATE, entry_index, row.semantic),
+                    !decl_size_bounds_valid(row) -> val_fail(EFF_ERR_INVALID_SIZE_BOUNDS, entry_index, row.semantic),
+                    !decl_effects_consistent(row) -> val_fail(EFF_ERR_INVALID_EFFECT_CONSISTENCY, entry_index, row.semantic),
+                    !decl_eq(row, x86_64_machine_effect_decl(row.semantic, row.variant)) ->
+                        val_fail(EFF_ERR_TARGET_SEMANTIC_MISMATCH, entry_index, row.semantic),
+                    _ -> check_entries(decls, entry_index + 1u64, row.semantic)
+                }
+            },
+            false -> X86MachineEffectCatalogResult {
+                    ok: true,
+                    error_code: EFF_ERR_NONE,
+                    count: decls.length,
+                    bad_index: 0u64,
+                    bad_semantic: 0u16
+                }
+        }
+    }
+
+    machine val_fail(
+        error_code: u8,
+        bad_index: u64,
+        bad_semantic: u16
+    ) -> X86MachineEffectCatalogResult {
+        X86MachineEffectCatalogResult {
+            ok: false,
+            error_code: error_code,
+            count: 0u64,
+            bad_index: bad_index,
+            bad_semantic: bad_semantic
         }
     }
 }
