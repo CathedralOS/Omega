@@ -138,6 +138,39 @@
         ((EpsilonBinaryExpression start end operator operatorStart operatorEnd left right)
           (EpsilonDeltaStoredPlace (EpsilonDeltaPlaceUnsupported start)))))))
 
+(def epsilon_delta_direct_record_field_start ((context EpsilonDeltaContext)
+  (expression EpsilonExpression)) Int
+  (match context
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool)
+      (match expression
+        ((EpsilonFieldExpression start end base member)
+          (match (epsilon_delta_local_access context (epsilon_call_head_core base))
+            ((EpsilonDeltaDirectValue baseVal)
+              (match (epsilon_runtime_find_field_reference expression references)
+                (NoEpsilonResolvedFieldReference -1)
+                ((OneEpsilonResolvedFieldReference owner field)
+                  (match owner
+                    ((EpsilonDataDeclaration ownerStart ownerEnd ownerName members)
+                      (match field
+                        ((EpsilonFieldMember fieldStart fieldEnd fieldName typeValue) fieldStart)
+                        ((EpsilonCaseMember cStart cEnd cName payload) -1)))
+                    ((EpsilonBoundaryDeclaration bStart bEnd bName bMembers) -1)
+                    ((EpsilonMachineDeclaration mStart mEnd mName mIn mRet mBody) -1)))))
+            ((EpsilonDeltaStoredPlace access) -1)))
+        ((EpsilonGroupedExpression start end inner) (epsilon_delta_direct_record_field_start context inner))
+        ((EpsilonIntegerExpression start end literal) -1)
+        ((EpsilonCharacterExpression start end literal) -1)
+        ((EpsilonStringExpression start end literal) -1)
+        ((EpsilonTrueExpression start end) -1)
+        ((EpsilonFalseExpression start end) -1)
+        ((EpsilonNameExpression start end name) -1)
+        ((EpsilonQualifiedExpression start end owner member arguments) -1)
+        ((EpsilonCallExpression start end base arguments) -1)
+        ((EpsilonIndexExpression start end base index) -1)
+        ((EpsilonSliceExpression start end base low high) -1)
+        ((EpsilonNegateExpression start end operand) -1)
+        ((EpsilonBinaryExpression start end operator operatorStart operatorEnd left right) -1)))))
+
 (def epsilon_delta_stored_scalar_preserves_effects ((context EpsilonDeltaContext)
   (expression EpsilonExpression) (includeLogical Int)) Int
   (if (epsilon_delta_is_total_scalar expression 0)
@@ -145,14 +178,28 @@
     (if (epsilon_delta_is_total_scalar expression 1)
       (match (epsilon_delta_local_access context (epsilon_call_head_core expression))
         ((EpsilonDeltaDirectValue value) 1)
-        ((EpsilonDeltaStoredPlace place) 0))
+        ((EpsilonDeltaStoredPlace access)
+          (match access
+            ((EpsilonDeltaPlaceCompiled typeValue place) 1)
+            ((EpsilonDeltaPlaceUnsupported offset) 0)
+            ((EpsilonDeltaPlaceInternal offset) 0))))
       (match expression
         ((EpsilonGroupedExpression start end inner)
           (epsilon_delta_stored_scalar_preserves_effects context inner includeLogical))
         ((EpsilonFieldExpression start end base member)
           (match (epsilon_delta_direct_len_binding context expression)
             ((EpsilonDeltaDirectValue value) 1)
-            ((EpsilonDeltaStoredPlace place) 0)))
+            ((EpsilonDeltaStoredPlace unused)
+              (match (epsilon_delta_stored_place context expression)
+                ((EpsilonDeltaPlaceCompiled typeValue place) 1)
+                ((EpsilonDeltaPlaceUnsupported offset)
+                  (if (lt (epsilon_delta_direct_record_field_start context expression) 0) 0 1))
+                ((EpsilonDeltaPlaceInternal offset) 0)))))
+        ((EpsilonIndexExpression start end base index)
+          (match (epsilon_delta_local_access context (epsilon_call_head_core base))
+            ((EpsilonDeltaDirectValue value)
+              (epsilon_delta_stored_scalar_preserves_effects context index 0))
+            ((EpsilonDeltaStoredPlace unused) 0)))
         ((EpsilonBinaryExpression start end operator operatorStart operatorEnd left right)
           (match (epsilon_delta_binary_flow operator)
             ((EpsilonDeltaTotal operation reverse invert)
@@ -177,12 +224,61 @@
         ((EpsilonTrueExpression start end) 1)
         ((EpsilonFalseExpression start end) 1)
         ((EpsilonStringExpression start end literal) 0)
-        ((EpsilonNameExpression start end name) 0)
+        ((EpsilonNameExpression start end name)
+          (match (epsilon_delta_local_access context expression)
+            ((EpsilonDeltaDirectValue value) 1)
+            ((EpsilonDeltaStoredPlace access)
+              (match access
+                ((EpsilonDeltaPlaceCompiled typeValue place) 1)
+                ((EpsilonDeltaPlaceUnsupported offset) 0)
+                ((EpsilonDeltaPlaceInternal offset) 0)))))
         ((EpsilonQualifiedExpression start end owner member arguments) 0)
         ((EpsilonCallExpression start end base arguments) 0)
-        ((EpsilonIndexExpression start end base index) 0)
         ((EpsilonSliceExpression start end base low high) 0)
         ((EpsilonNegateExpression start end operand) 0)))))
+
+(def epsilon_delta_is_natively_unboxed_scalar ((context EpsilonDeltaContext)
+  (expression EpsilonExpression)) Int
+  (match expression
+    ((EpsilonGroupedExpression start end inner)
+      (epsilon_delta_is_natively_unboxed_scalar context inner))
+    ((EpsilonBinaryExpression start end operator operatorStart operatorEnd left right)
+      (match (epsilon_delta_binary_flow operator)
+        ((EpsilonDeltaTotal operation reverse invert) 1)
+        ((EpsilonDeltaArithmetic helper) 1)
+        ((EpsilonDeltaEvaluateBoth name) 1)
+        (EpsilonDeltaShortOnTrue 0)
+        (EpsilonDeltaShortOnFalse 0)))
+    ((EpsilonFieldExpression start end base member)
+      (match (epsilon_delta_direct_len_binding context expression)
+        ((EpsilonDeltaDirectValue value) 1)
+        ((EpsilonDeltaStoredPlace unused)
+          (match (epsilon_delta_stored_place context expression)
+            ((EpsilonDeltaPlaceCompiled typeValue place) 1)
+            ((EpsilonDeltaPlaceUnsupported offset)
+              (if (lt (epsilon_delta_direct_record_field_start context expression) 0) 0 1))
+            ((EpsilonDeltaPlaceInternal offset) 0)))))
+    ((EpsilonIndexExpression start end base index)
+      (match (epsilon_delta_local_access context (epsilon_call_head_core base))
+        ((EpsilonDeltaDirectValue value) 1)
+        ((EpsilonDeltaStoredPlace unused) 0)))
+    ((EpsilonNameExpression start end name)
+      (match (epsilon_delta_local_access context expression)
+        ((EpsilonDeltaDirectValue value) 0)
+        ((EpsilonDeltaStoredPlace access)
+          (match access
+            ((EpsilonDeltaPlaceCompiled typeValue place) 1)
+            ((EpsilonDeltaPlaceUnsupported offset) 0)
+            ((EpsilonDeltaPlaceInternal offset) 0)))))
+    ((EpsilonIntegerExpression start end literal) 0)
+    ((EpsilonCharacterExpression start end literal) 0)
+    ((EpsilonStringExpression start end literal) 0)
+    ((EpsilonTrueExpression start end) 0)
+    ((EpsilonFalseExpression start end) 0)
+    ((EpsilonQualifiedExpression start end owner member arguments) 0)
+    ((EpsilonCallExpression start end base arguments) 0)
+    ((EpsilonSliceExpression start end base low high) 0)
+    ((EpsilonNegateExpression start end operand) 0)))
 
 (def epsilon_emit_stored_maybe_effects ((pool EpsilonDeltaPool) (sameEffects Int)
   (targetStore Bytes) (store Bytes) (targetOutput Bytes) (output Bytes) (continuation Bytes)) Bytes
@@ -401,17 +497,45 @@
               (EpsilonDeltaCompiled (epsilon_emit_stored_binding_step_named pool
                 (epsilon_pool_call pool "stepB" (epsilon_pool_spaced pool value (epsilon_pool_decimal pool start)))
                 targetScalar afterSame)))
-            ((EpsilonDeltaStoredPlace place)
-              (epsilon_delta_stored_scalar_bind_fallback context expression store output
-                targetScalar targetStore targetOutput sameEffects continuation))))
+            ((EpsilonDeltaStoredPlace access)
+              (match access
+                ((EpsilonDeltaPlaceCompiled typeValue place)
+                  (EpsilonDeltaCompiled (epsilon_emit_stored_binding_step_named pool
+                    (epsilon_pool_call pool "readI" (epsilon_pool_spaced pool place
+                      (epsilon_pool_spaced pool store (epsilon_pool_decimal pool start))))
+                    targetScalar afterSame)))
+                ((EpsilonDeltaPlaceUnsupported offset)
+                  (epsilon_delta_stored_scalar_bind_fallback context expression store output
+                    targetScalar targetStore targetOutput sameEffects continuation))
+                ((EpsilonDeltaPlaceInternal offset) (EpsilonDeltaInternal offset))))))
         ((EpsilonFieldExpression start end base member)
           (match (epsilon_delta_direct_len_binding context expression)
             ((EpsilonDeltaDirectValue value)
               (EpsilonDeltaCompiled (epsilon_emit_stored_binding_step_named pool
                 (epsilon_pool_call pool "stepL" value) targetScalar afterSame)))
-            ((EpsilonDeltaStoredPlace place)
-              (epsilon_delta_stored_scalar_bind_fallback context expression store output
-                targetScalar targetStore targetOutput sameEffects continuation))))
+            ((EpsilonDeltaStoredPlace unused)
+              (match (epsilon_delta_stored_place context expression)
+                ((EpsilonDeltaPlaceCompiled typeValue place)
+                  (EpsilonDeltaCompiled (epsilon_emit_stored_binding_step_named pool
+                    (epsilon_pool_call pool "readI" (epsilon_pool_spaced pool place
+                      (epsilon_pool_spaced pool store (epsilon_pool_decimal pool start))))
+                    targetScalar afterSame)))
+                ((EpsilonDeltaPlaceUnsupported offset)
+                  (let fieldStart Int (epsilon_delta_direct_record_field_start context expression)
+                    (if (lt fieldStart 0)
+                      (epsilon_delta_stored_scalar_bind_fallback context expression store output
+                        targetScalar targetStore targetOutput sameEffects continuation)
+                      (match (epsilon_delta_local_access context (epsilon_call_head_core base))
+                        ((EpsilonDeltaDirectValue baseVal)
+                          (EpsilonDeltaCompiled (epsilon_emit_stored_binding_step_named pool
+                            (epsilon_pool_call pool "fldI" (epsilon_pool_spaced pool baseVal
+                              (epsilon_pool_spaced pool (epsilon_delta_field_call fieldStart)
+                                (epsilon_pool_decimal pool start))))
+                            targetScalar afterSame)))
+                        ((EpsilonDeltaStoredPlace unused2)
+                          (epsilon_delta_stored_scalar_bind_fallback context expression store output
+                            targetScalar targetStore targetOutput sameEffects continuation))))))
+                ((EpsilonDeltaPlaceInternal offset) (EpsilonDeltaInternal offset))))))
         ((EpsilonBinaryExpression start end operator operatorStart operatorEnd left right)
           (match (epsilon_delta_binary_flow operator)
             ((EpsilonDeltaTotal operation reverse invert)
@@ -439,8 +563,35 @@
           (epsilon_delta_stored_scalar_bind_fallback context expression store output
             targetScalar targetStore targetOutput sameEffects continuation))
         ((EpsilonIndexExpression start end base index)
-          (epsilon_delta_stored_scalar_bind_fallback context expression store output
-            targetScalar targetStore targetOutput sameEffects continuation))
+          (match (epsilon_delta_local_access context (epsilon_call_head_core base))
+            ((EpsilonDeltaDirectValue baseVal)
+              (if (epsilon_delta_is_total_scalar index 0)
+                (match (epsilon_delta_total_scalar context index)
+                  ((EpsilonDeltaCompiled litText)
+                    (EpsilonDeltaCompiled (epsilon_emit_stored_binding_step_named pool
+                      (epsilon_pool_call pool "idxI" (epsilon_pool_spaced pool baseVal
+                        (epsilon_pool_spaced pool litText (epsilon_pool_spaced pool store output))))
+                      targetScalar afterSame)))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+                (let idxCoord Bytes (epsilon_emit_coordinate (epsilon_expression_start index))
+                  (let idxPure Int (epsilon_delta_stored_scalar_preserves_effects context index 0)
+                    (let idxScalar Bytes (bytes_concat "xi_" idxCoord)
+                      (let idxStore Bytes (if idxPure store (bytes_concat "si_" idxCoord))
+                        (let idxOut Bytes (if idxPure output (bytes_concat "oi_" idxCoord))
+                          (let finalSame Int (if sameEffects idxPure 0)
+                            (let afterIdx Bytes (epsilon_emit_stored_maybe_effects pool finalSame
+                              targetStore idxStore targetOutput idxOut continuation)
+                              (let readStep Bytes (epsilon_emit_stored_binding_step_named pool
+                                (epsilon_pool_call pool "idxI" (epsilon_pool_spaced pool baseVal
+                                  (epsilon_pool_spaced pool idxScalar (epsilon_pool_spaced pool idxStore idxOut))))
+                                targetScalar afterIdx)
+                                (epsilon_delta_stored_scalar_bind context index store output
+                                  idxScalar idxStore idxOut idxPure readStep)))))))))))
+            ((EpsilonDeltaStoredPlace unused)
+              (epsilon_delta_stored_scalar_bind_fallback context expression store output
+                targetScalar targetStore targetOutput sameEffects continuation))))
         ((EpsilonSliceExpression start end base low high)
           (epsilon_delta_stored_scalar_bind_fallback context expression store output
             targetScalar targetStore targetOutput sameEffects continuation))

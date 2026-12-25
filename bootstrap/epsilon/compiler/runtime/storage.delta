@@ -27,14 +27,24 @@
         ((EpsilonRuntimeSumValue caseValue payload)
           (EpsilonEvaluatorValue value (SomeEpsilonRuntimePlace place) store output))))))
 
+(def rel_since ((floor Int) (store EpsilonRuntimeStore)) EpsilonRuntimeStore
+  (match store
+    ((EpsilonRuntimeStoreState next roots input)
+      (match roots
+        (NoEpsilonRuntimeRoots store)
+        ((MoreEpsilonRuntimeRoots id value rest)
+          (if (lt id floor) store
+            (EpsilonRuntimeStoreState next
+              (epsilon_runtime_release_roots floor rest) input)))))))
+
 (def epsilon_compiled_finish_call ((floor Int)
   (outcome EpsilonEvaluatorOutcome)) EpsilonEvaluatorOutcome
   (match outcome
     ((EpsilonEvaluatorValue value place store output)
       (EpsilonEvaluatorValue value NoEpsilonRuntimePlace
-        (epsilon_runtime_release_since floor store) output))
+        (rel_since floor store) output))
     ((EpsilonEvaluatorResultless store output)
-      (EpsilonEvaluatorResultless (epsilon_runtime_release_since floor store) output))
+      (EpsilonEvaluatorResultless (rel_since floor store) output))
     ((EpsilonEvaluatorExit code output) outcome)
     ((EpsilonEvaluatorTrap kind output) outcome)
     ((EpsilonEvaluatorInternal offset) outcome)))
@@ -64,8 +74,12 @@
   (store EpsilonRuntimeStore)) EpsilonRuntimeStore
   (match store
     ((EpsilonRuntimeStoreState next roots input)
-      (EpsilonRuntimeStoreState next
-        (epsilon_compiled_retain_rows floor values roots NoEpsilonRuntimeRoots) input))))
+      (match roots
+        (NoEpsilonRuntimeRoots store)
+        ((MoreEpsilonRuntimeRoots id value rest)
+          (if (lt id floor) store
+            (EpsilonRuntimeStoreState next
+              (epsilon_compiled_retain_rows floor values roots NoEpsilonRuntimeRoots) input)))))))
 
 ; A string view owns immutable bytes and has no assignable place.
 (def epsilon_compiled_string ((text Bytes) (element EpsilonType)

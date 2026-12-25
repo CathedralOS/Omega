@@ -36,6 +36,24 @@
     ((EpsilonDeltaStoredConsoleValue kind) 0)
     (EpsilonDeltaStoredExit 0)))
 
+(def epsilon_delta_parameter_is_view ((parameter EpsilonParameter)) Int
+  (match parameter
+    ((EpsilonParameterSyntax start end name typeValue)
+      (match (epsilon_local_value_place_type typeValue)
+        (NoEpsilonPlaceType 1)
+        ((SomeEpsilonPlaceType storageType) 0)))))
+
+(def epsilon_delta_parameter_is_scalar ((parameter EpsilonParameter)) Int
+  (match parameter
+    ((EpsilonParameterSyntax start end name typeValue)
+      (match typeValue
+        ((EpsilonI32Type tStart tEnd) 1)
+        ((EpsilonU8Type tStart tEnd) 1)
+        ((EpsilonNeverType tStart tEnd) 0)
+        ((EpsilonNamedType tStart tEnd tName) 0)
+        ((EpsilonArrayType tStart tEnd elem len) 0)
+        ((EpsilonViewType tStart tEnd elem) 0)))))
+
 (def epsilon_delta_stored_scalar_argument ((context EpsilonDeltaContext)
   (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList)
   (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
@@ -50,33 +68,34 @@
         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
         ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
       (let coordinate Int (epsilon_expression_start expression)
-        (match (epsilon_delta_stored_expression context expression store output)
-          ((EpsilonDeltaCompiled text)
-            (match (epsilon_delta_stored_arguments context target parameters rest
-              (epsilon_pool_spaced pool values (epsilon_pool_gen_scalar pool coordinate))
-              (epsilon_pool_gen_store pool coordinate) (epsilon_pool_gen_output pool coordinate))
-              ((EpsilonDeltaCompiled continuation)
-                (EpsilonDeltaCompiled (epsilon_emit_stored_scalar_then pool coordinate text continuation)))
-              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
-          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))
+        (let coord Bytes (epsilon_emit_coordinate coordinate)
+          (let pureArg Int (epsilon_delta_stored_scalar_preserves_effects context expression 0)
+            (let argScalar Bytes (bytes_concat "xa_" coord)
+              (let argStore Bytes (if pureArg store (bytes_concat "sa_" coord))
+                (let argOut Bytes (if pureArg output (bytes_concat "oa_" coord))
+                  (match (epsilon_delta_stored_arguments context target parameters rest
+                    (epsilon_pool_spaced pool values argScalar) argStore argOut)
+                    ((EpsilonDeltaCompiled continuation)
+                      (epsilon_delta_stored_scalar_bind context expression store output
+                        argScalar argStore argOut pureArg continuation))
+                    ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                    ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                    ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))))))
 
 (def epsilon_delta_stored_argument ((context EpsilonDeltaContext)
-  (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList) (expression EpsilonExpression)
-  (rest EpsilonExpressionList) (values Bytes) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (target EpsilonDeltaStoredCallTarget) (parameter EpsilonParameter) (parameters EpsilonParameterList)
+  (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
+  (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match target
     ((EpsilonDeltaStoredMachineCall name receiver)
-      (epsilon_delta_stored_value_argument context target parameters expression rest values store output))
+      (epsilon_delta_stored_value_argument context target parameter parameters expression rest values store output))
     ((EpsilonDeltaStoredStateCall name captures retained)
-      (epsilon_delta_stored_value_argument context target parameters expression rest values store output))
+      (epsilon_delta_stored_value_argument context target parameter parameters expression rest values store output))
     (EpsilonDeltaStoredReadByte (EpsilonDeltaInternal (epsilon_expression_start expression)))
     (EpsilonDeltaStoredWriteByte
       (epsilon_delta_stored_scalar_argument context target parameters expression rest values store output))
     ((EpsilonDeltaStoredConsoleValue kind)
-      (epsilon_delta_stored_value_argument context target parameters expression rest values store output))
+      (epsilon_delta_stored_value_argument context target parameter parameters expression rest values store output))
     (EpsilonDeltaStoredExit
       (epsilon_delta_stored_scalar_argument context target parameters expression rest values store output))))
 
@@ -92,36 +111,53 @@
       (match arguments
         (NoEpsilonExpressions (EpsilonDeltaInternal (epsilon_parameter_start parameter)))
         ((MoreEpsilonExpressions expression rest)
-          (epsilon_delta_stored_argument context target remainingParameters expression rest values store output))))))
+          (epsilon_delta_stored_argument context target parameter remainingParameters expression rest values store output))))))
 
 (def epsilon_delta_stored_value_argument ((context EpsilonDeltaContext)
-  (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList)
+  (target EpsilonDeltaStoredCallTarget) (parameter EpsilonParameter) (parameters EpsilonParameterList)
   (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
-    (if (if (epsilon_delta_stored_target_retains_views target) 0 (epsilon_delta_is_total_scalar expression 0))
-      (match (epsilon_delta_total_scalar context expression)
-        ((EpsilonDeltaCompiled scalarText)
-          (epsilon_delta_stored_arguments context target parameters rest
-            (epsilon_pool_spaced pool values (epsilon_pool_rt_int pool scalarText)) store output))
-        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
-      (let argument EpsilonExpression (epsilon_call_head_core expression)
-        (match (epsilon_delta_local_access context argument)
-          ((EpsilonDeltaDirectValue value)
-            (epsilon_delta_forward_argument context target parameters expression rest values store output value))
-          ((EpsilonDeltaStoredPlace place)
-            (epsilon_delta_evaluated_argument context target parameters expression rest values store output)))))))
+    (let retainThis Int (if (epsilon_delta_stored_target_retains_views target)
+      (epsilon_delta_parameter_is_view parameter) 0)
+      (if (if retainThis 0 (epsilon_delta_is_total_scalar expression 0))
+        (match (epsilon_delta_total_scalar context expression)
+          ((EpsilonDeltaCompiled scalarText)
+            (epsilon_delta_stored_arguments context target parameters rest
+              (epsilon_pool_spaced pool values (epsilon_pool_rt_int pool scalarText)) store output))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+        (let argument EpsilonExpression (epsilon_call_head_core expression)
+          (match (epsilon_delta_local_access context argument)
+            ((EpsilonDeltaDirectValue value)
+              (epsilon_delta_forward_argument context target retainThis parameters expression rest values store output value))
+            ((EpsilonDeltaStoredPlace place)
+              (if (if retainThis 0 (if (epsilon_delta_parameter_is_scalar parameter)
+                (epsilon_delta_is_natively_unboxed_scalar context expression) 0))
+                (let coord Bytes (epsilon_emit_coordinate (epsilon_expression_start expression))
+                  (let pureArg Int (epsilon_delta_stored_scalar_preserves_effects context expression 0)
+                    (let argScalar Bytes (bytes_concat "xa_" coord)
+                      (let argStore Bytes (if pureArg store (bytes_concat "sa_" coord))
+                        (let argOut Bytes (if pureArg output (bytes_concat "oa_" coord))
+                          (match (epsilon_delta_stored_arguments context target parameters rest
+                            (epsilon_pool_spaced pool values (epsilon_pool_rt_int pool argScalar)) argStore argOut)
+                            ((EpsilonDeltaCompiled continuation)
+                              (epsilon_delta_stored_scalar_bind context expression store output
+                                argScalar argStore argOut pureArg continuation))
+                            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))
+                (epsilon_delta_evaluated_argument context target parameters expression rest values store output)))))))))
 
 ; An immutable parameter is already an EpsilonRuntimeValue. A lifted state
-; that retains views also refers to the argument by its source coordinate.
+; that retains views only binds view arguments by their source coordinate.
 (def epsilon_delta_forward_argument ((context EpsilonDeltaContext)
-  (target EpsilonDeltaStoredCallTarget) (parameters EpsilonParameterList)
+  (target EpsilonDeltaStoredCallTarget) (retainThis Int) (parameters EpsilonParameterList)
   (expression EpsilonExpression) (rest EpsilonExpressionList) (values Bytes)
   (store Bytes) (output Bytes) (value Bytes)) EpsilonDeltaCompilation
   (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
-    (if (epsilon_delta_stored_target_retains_views target)
+    (if retainThis
       (let name Bytes (epsilon_pool_gen_value pool (epsilon_expression_start expression))
         (match (epsilon_delta_stored_arguments context target parameters rest
           (epsilon_pool_spaced pool values name) store output)
@@ -166,19 +202,22 @@
   (match parameters
     (NoEpsilonParameters 0)
     ((MoreEpsilonParameters parameter rest)
-      (match parameter
-        ((EpsilonParameterSyntax start end name typeValue)
-          (match (epsilon_local_value_place_type typeValue)
-            (NoEpsilonPlaceType 1)
-            ((SomeEpsilonPlaceType storageType) (epsilon_delta_state_takes_view rest))))))))
+      (if (epsilon_delta_parameter_is_view parameter) 1
+        (epsilon_delta_state_takes_view rest)))))
 
-(def epsilon_delta_stored_argument_list ((pool EpsilonDeltaPool) (arguments EpsilonExpressionList)) Bytes
-  (match arguments
-    (NoEpsilonExpressions "NoEpsilonCompiledArguments")
-    ((MoreEpsilonExpressions expression rest)
-      (epsilon_pool_call pool "MoreEpsilonCompiledArguments"
-        (epsilon_pool_spaced pool (epsilon_pool_gen_value pool (epsilon_expression_start expression))
-          (epsilon_delta_stored_argument_list pool rest))))))
+(def epsilon_delta_stored_argument_list ((pool EpsilonDeltaPool)
+  (parameters EpsilonParameterList) (arguments EpsilonExpressionList)) Bytes
+  (match parameters
+    (NoEpsilonParameters "NoEpsilonCompiledArguments")
+    ((MoreEpsilonParameters parameter remainingParameters)
+      (match arguments
+        (NoEpsilonExpressions "NoEpsilonCompiledArguments")
+        ((MoreEpsilonExpressions expression rest)
+          (if (epsilon_delta_parameter_is_view parameter)
+            (epsilon_pool_call pool "MoreEpsilonCompiledArguments"
+              (epsilon_pool_spaced pool (epsilon_pool_gen_value pool (epsilon_expression_start expression))
+                (epsilon_delta_stored_argument_list pool remainingParameters rest)))
+            (epsilon_delta_stored_argument_list pool remainingParameters rest)))))))
 
 (def epsilon_delta_stored_state_call ((context EpsilonDeltaContext)
   (state EpsilonState) (arguments EpsilonExpressionList)
@@ -199,7 +238,7 @@
                           (epsilon_delta_stored_arguments context
                             (EpsilonDeltaStoredStateCall (epsilon_delta_state_name state)
                               captures (if (epsilon_delta_state_takes_view parameters)
-                                (epsilon_delta_stored_argument_list pool arguments) ""))
+                                (epsilon_delta_stored_argument_list pool parameters arguments) ""))
                             parameters arguments "" store output))))))))))
         ((EpsilonDataDeclaration start end name members) (EpsilonDeltaInternal start))
         ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaInternal start))))))
