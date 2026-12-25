@@ -11561,9 +11561,9 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     assert_eq!(
         unpack_f32(&run_tern(
             TernOp::FmaF32x8,
+            &pack_f32(&c8),
             &a8_b,
             &b8_b,
-            &pack_f32(&c8),
             32
         )),
         (0..8)
@@ -11574,9 +11574,9 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     assert_eq!(
         unpack_f32(&run_tern(
             TernOp::FmaF32x16,
+            &pack_f32(&c16),
             &a16_b,
             &b16_b,
-            &pack_f32(&c16),
             64
         )),
         (0..16)
@@ -11627,4 +11627,268 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
             (a8_b[idx] & mask8[idx]) | (b8_b[idx] & !mask8[idx])
         );
     }
+}
+
+#[test]
+fn packed_float_unary_all_30_ops_execute_bit_exact_on_alpha_vm() {
+    use semantic_vocabulary::PackedFloatUnaryOperation as UnOp;
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+
+    let run_un = |op: UnOp, src: &[u8], out_len: usize| -> Vec<u8> {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 8)];
+        for (idx, chunk) in src.chunks(8).enumerate() {
+            let mut bytes = [0u8; 8];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            sel.local_address(p(1)).unwrap();
+            sel.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, (idx * 8) as u64),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(bytes)),
+                Instruction::Store(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        sel.packed_float_unary(p(2), op, &arg(p(1))).unwrap();
+        let word_count = out_len.div_ceil(8);
+        let mut out = vec![0u8; word_count * 8];
+        for w in 0..word_count {
+            let mut code = sel.code.clone();
+            code.extend([
+                Instruction::LocalAddress(8 + w),
+                Instruction::Load(Value(v(90)), SCRATCH),
+            ]);
+            let val = eval_selected_with_locals(&code, &[], v(90), 16).unwrap();
+            out[w * 8..(w + 1) * 8].copy_from_slice(&val.to_le_bytes());
+        }
+        out.truncate(out_len);
+        out
+    };
+
+    let pack_f32 = |vals: &[f32]| -> Vec<u8> {
+        vals.iter()
+            .flat_map(|x| x.to_bits().to_le_bytes())
+            .collect()
+    };
+    let unpack_u32 = |bytes: &[u8]| -> Vec<u32> {
+        bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    };
+    let pack_f64 = |vals: &[f64]| -> Vec<u8> {
+        vals.iter()
+            .flat_map(|x| x.to_bits().to_le_bytes())
+            .collect()
+    };
+    let unpack_u64 = |bytes: &[u8]| -> Vec<u64> {
+        bytes
+            .chunks_exact(8)
+            .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    };
+
+    // 1. Copy / Half / Load / Store / Splat / Shuffle / Neg / Abs.
+    let a4 = [1.5f32, -2.25, -0.0, 9.0];
+    let a4_b = pack_f32(&a4);
+    assert_eq!(run_un(UnOp::LoadLeF32x4, &a4_b, 16), a4_b);
+    assert_eq!(run_un(UnOp::StoreLeF32x4, &a4_b, 16), a4_b);
+    let a2 = [4.0f64, -9.0];
+    let a2_b = pack_f64(&a2);
+    assert_eq!(run_un(UnOp::LoadLeF64x2, &a2_b, 16), a2_b);
+    assert_eq!(run_un(UnOp::StoreLeF64x2, &a2_b, 16), a2_b);
+
+    let a8 = [1.0f32, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0];
+    let a8_b = pack_f32(&a8);
+    assert_eq!(run_un(UnOp::LowHalfF32x8, &a8_b, 16), a8_b[..16]);
+    assert_eq!(run_un(UnOp::HighHalfF32x8, &a8_b, 16), a8_b[16..]);
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::SplatF32x8, &pack_f32(&[-3.75]), 32)),
+        vec![(-3.75f32).to_bits(); 8]
+    );
+    assert_eq!(
+        unpack_u32(&run_un(
+            UnOp::ShuffleF32x4 {
+                control: 0b00_11_01_10
+            },
+            &a4_b,
+            16
+        )),
+        vec![
+            a4[2].to_bits(),
+            a4[1].to_bits(),
+            a4[3].to_bits(),
+            a4[0].to_bits()
+        ]
+    );
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::NegF32x4, &a4_b, 16)),
+        a4.iter()
+            .map(|x| x.to_bits() ^ 0x8000_0000)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::NegF32x8, &a8_b, 32)),
+        a8.iter()
+            .map(|x| x.to_bits() ^ 0x8000_0000)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::AbsF32x4, &a4_b, 16)),
+        a4.iter()
+            .map(|x| x.to_bits() & 0x7fff_ffff)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        unpack_u64(&run_un(UnOp::NegF64x2, &a2_b, 16)),
+        a2.iter()
+            .map(|x| x.to_bits() ^ 0x8000_0000_0000_0000)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        unpack_u64(&run_un(UnOp::AbsF64x2, &a2_b, 16)),
+        a2.iter()
+            .map(|x| x.to_bits() & 0x7fff_ffff_ffff_ffff)
+            .collect::<Vec<_>>()
+    );
+
+    // 2. Sqrt.
+    assert_eq!(
+        unpack_u32(&run_un(
+            UnOp::SqrtF32x4,
+            &pack_f32(&[0.0, 2.25, 9.0, 16.0]),
+            16
+        )),
+        vec![
+            0.0f32.to_bits(),
+            1.5f32.to_bits(),
+            3.0f32.to_bits(),
+            4.0f32.to_bits()
+        ]
+    );
+    assert_eq!(
+        unpack_u64(&run_un(UnOp::SqrtF64x2, &pack_f64(&[4.0, 2.25]), 16)),
+        vec![2.0f64.to_bits(), 1.5f64.to_bits()]
+    );
+
+    // 3. Horizontal reductions (Hsum, Hmin, Hmax).
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::HsumF32x4, &a4_b, 4)),
+        vec![((a4[0] + a4[1]) + (a4[2] + a4[3])).to_bits()]
+    );
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::HminF32x4, &a4_b, 4)),
+        vec![(-2.25f32).to_bits()]
+    );
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::HmaxF32x4, &a4_b, 4)),
+        vec![9.0f32.to_bits()]
+    );
+    let hsum8_expected = ((a8[0] + a8[4]) + (a8[1] + a8[5])) + ((a8[2] + a8[6]) + (a8[3] + a8[7]));
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::HsumF32x8, &a8_b, 4)),
+        vec![hsum8_expected.to_bits()]
+    );
+    assert_eq!(
+        unpack_u64(&run_un(UnOp::HsumF64x2, &a2_b, 8)),
+        vec![(a2[0] + a2[1]).to_bits()]
+    );
+    assert_eq!(
+        unpack_u64(&run_un(UnOp::HminF64x2, &a2_b, 8)),
+        vec![(-9.0f64).to_bits()]
+    );
+    assert_eq!(
+        unpack_u64(&run_un(UnOp::HmaxF64x2, &a2_b, 8)),
+        vec![4.0f64.to_bits()]
+    );
+
+    // 4. i32 <-> f32 conversions (including saturating NaN/overflow/underflow).
+    let i4 = [0i32, -42, 123456, i32::MIN];
+    let i4_b: Vec<u8> = i4.iter().flat_map(|x| x.to_le_bytes()).collect();
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::ConvertI32x4ToF32x4, &i4_b, 16)),
+        i4.iter().map(|&x| (x as f32).to_bits()).collect::<Vec<_>>()
+    );
+    let i8 = [-100i32, -1, 0, 1, 7, 1024, 999_999, i32::MAX];
+    let i8_b: Vec<u8> = i8.iter().flat_map(|x| x.to_le_bytes()).collect();
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::ConvertI32x8ToF32x8, &i8_b, 32)),
+        i8.iter().map(|&x| (x as f32).to_bits()).collect::<Vec<_>>()
+    );
+    let sat4 = [3.9f32, -4.9, 1e30, f32::NAN];
+    assert_eq!(
+        unpack_u32(&run_un(
+            UnOp::ConvertF32x4ToI32x4Saturating,
+            &pack_f32(&sat4),
+            16
+        )),
+        vec![3u32, (-4i32) as u32, i32::MAX as u32, 0u32]
+    );
+    let sat8 = [
+        -1e30f32,
+        -2_147_483_648.0,
+        -0.9,
+        0.0,
+        42.75,
+        2_147_483_648.0,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    assert_eq!(
+        unpack_u32(&run_un(
+            UnOp::ConvertF32x8ToI32x8Saturating,
+            &pack_f32(&sat8),
+            32
+        )),
+        vec![
+            i32::MIN as u32,
+            i32::MIN as u32,
+            0u32,
+            0u32,
+            42u32,
+            i32::MAX as u32,
+            i32::MAX as u32,
+            i32::MIN as u32,
+        ]
+    );
+
+    // 5. f16 <-> f32 conversions (zero, subnormal, normal, inf, NaN, nearest-even rounding).
+    let h4: [u16; 4] = [0x0000, 0x0001, 0x3c00, 0xfc00]; // +0, min subnormal, 1.0, -inf
+    let h4_b: Vec<u8> = h4.iter().flat_map(|x| x.to_le_bytes()).collect();
+    assert_eq!(
+        unpack_u32(&run_un(UnOp::ConvertF16x4ToF32x4, &h4_b, 16)),
+        vec![0x0000_0000, 0x3380_0000, 0x3f80_0000, 0xff80_0000]
+    );
+    let h8: [u16; 8] = [
+        0x8000, 0x03ff, 0x0400, 0x7bff, 0x7c00, 0x7c01, 0xbc00, 0x4000,
+    ];
+    let h8_b: Vec<u8> = h8.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let f8_from_h = run_un(UnOp::ConvertF16x8ToF32x8, &h8_b, 32);
+    let roundtrip_h8 = run_un(UnOp::ConvertF32x8ToF16x8, &f8_from_h, 16);
+    let roundtrip_u16: Vec<u16> = roundtrip_h8
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    assert_eq!(
+        roundtrip_u16,
+        vec![
+            0x8000, 0x03ff, 0x0400, 0x7bff, 0x7c00, 0x7e01, 0xbc00, 0x4000
+        ]
+    );
+    // Exact nearest-even boundary cases for single_to_half.
+    let boundary_f32: [u32; 4] = [0x3300_0000, 0x3300_0001, 0x3f80_1000, 0x3f80_3000];
+    let boundary_b: Vec<u8> = boundary_f32.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let boundary_h4 = run_un(UnOp::ConvertF32x4ToF16x4, &boundary_b, 8);
+    let boundary_u16: Vec<u16> = boundary_h4
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    assert_eq!(boundary_u16, vec![0x0000, 0x0001, 0x3c00, 0x3c02]);
 }

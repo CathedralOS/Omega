@@ -661,6 +661,16 @@ impl Selector<'_> {
         source: IeeeFloatIntegerCarrier,
         argument: ValueId,
     ) {
+        self.emit_from_integer_reg(Value(destination), format, source, Value(argument));
+    }
+
+    pub(super) fn emit_from_integer_reg(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        source: IeeeFloatIntegerCarrier,
+        argument: Register,
+    ) {
         let (prec, bias, sign_bit, i64_min_bits) = match format {
             IeeeFloatFormat::Binary32 => (23u32, 127u64, 0x8000_0000u64, 0xdf00_0000u64),
             IeeeFloatFormat::Binary64 => (52u32, 1023u64, 1u64 << 63, 0xc3e0_0000_0000_0000u64),
@@ -675,7 +685,7 @@ impl Selector<'_> {
         let done = self.label();
 
         self.code.extend([
-            Instruction::Mov(TEMP2, Value(argument)),
+            Instruction::Mov(TEMP2, argument),
             Instruction::Imm(TEMP1, 0),
             Instruction::JumpZero(TEMP2, is_zero),
         ]);
@@ -770,7 +780,7 @@ impl Selector<'_> {
             Instruction::Label(is_zero),
             Instruction::Imm(FLOAT_OUT, 0),
             Instruction::Label(done),
-            Instruction::Mov(Value(destination), FLOAT_OUT),
+            Instruction::Mov(destination, FLOAT_OUT),
         ]);
     }
 
@@ -877,6 +887,23 @@ impl Selector<'_> {
         domain: IeeeFloatToIntegerDomain,
         argument: ValueId,
     ) {
+        self.emit_truncate_to_integer_reg(
+            Value(destination),
+            format,
+            target,
+            domain,
+            Value(argument),
+        );
+    }
+
+    pub(super) fn emit_truncate_to_integer_reg(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        target: IeeeFloatIntegerCarrier,
+        domain: IeeeFloatToIntegerDomain,
+        argument: Register,
+    ) {
         let (prec, bias, inf_exp) = match format {
             IeeeFloatFormat::Binary32 => (23u32, 127u64, 255u64),
             IeeeFloatFormat::Binary64 => (52u32, 1023u64, 2047u64),
@@ -898,7 +925,7 @@ impl Selector<'_> {
             (1u64 << bits) - 1
         };
 
-        self.emit_split_ieee_float(Value(argument), format, TEMP1, TEMP2, None);
+        self.emit_split_ieee_float(argument, format, TEMP1, TEMP2, None);
         let is_nonfinite = self.label();
         let is_inf = self.label();
         let is_zero = self.label();
@@ -1032,7 +1059,7 @@ impl Selector<'_> {
             Instruction::Label(is_zero),
             Instruction::Imm(FLOAT_OUT, 0),
             Instruction::Label(done),
-            Instruction::Mov(Value(destination), FLOAT_OUT),
+            Instruction::Mov(destination, FLOAT_OUT),
         ]);
     }
 
@@ -2965,6 +2992,38 @@ impl Selector<'_> {
         right: Register,
     ) {
         self.emit_divide(destination, format, left, right, AlphaRounding::NearestEven);
+    }
+
+    pub(super) fn emit_float_sqrt_nearest(
+        &mut self,
+        destination: Register,
+        format: IeeeFloatFormat,
+        argument: Register,
+    ) {
+        self.emit_square_root(destination, format, argument, AlphaRounding::NearestEven);
+    }
+
+    pub(super) fn emit_float_from_i32_reg(&mut self, destination: Register, argument: Register) {
+        self.emit_from_integer_reg(
+            destination,
+            IeeeFloatFormat::Binary32,
+            IeeeFloatIntegerCarrier::I32,
+            argument,
+        );
+    }
+
+    pub(super) fn emit_float_to_i32_saturating_reg(
+        &mut self,
+        destination: Register,
+        argument: Register,
+    ) {
+        self.emit_truncate_to_integer_reg(
+            destination,
+            IeeeFloatFormat::Binary32,
+            IeeeFloatIntegerCarrier::I32,
+            IeeeFloatToIntegerDomain::Saturating,
+            argument,
+        );
     }
 
     pub(super) fn emit_float_fma_nearest(

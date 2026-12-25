@@ -968,6 +968,13 @@ impl Selector<'_> {
             } => {
                 self.packed_integer_ternary(result.place, *operation, a, b, c)?;
             }
+            Operation::PackedFloatUnary {
+                result,
+                operation,
+                source,
+            } => {
+                self.packed_float_unary(result.place, *operation, source)?;
+            }
             Operation::PackedFloatBinary {
                 result,
                 operation,
@@ -998,7 +1005,6 @@ impl Selector<'_> {
             | op @ Operation::FxState { .. }
             | op @ Operation::RegisterAccess { .. }
             | op @ Operation::PortWrite { .. }
-            | op @ Operation::PackedFloatUnary { .. }
             | op @ Operation::StructuralLeafCopy { .. }
             | op @ Operation::HostedWriteByteI32 { .. }
             | op @ Operation::AlphaConsoleReadByte { .. }
