@@ -384,70 +384,26 @@ public machine instruction_effect(
     desc: SelectedInstructionKindDesc
 ) -> InstructionEffect {
     let target: u16 = desc.tag;
-    match target == SIK_INVOKE_NO_NORMAL || target == SIK_TAIL_CALL {
-        true -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, false, true, false, false, false, false, false, true, true, REMAT_NONE),
-        false ->
-            match target >= SIK_ATOMIC_FENCE && target <= SIK_RESTORE_FLOATING_CONTROL {
-                true -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, false, true, false, false, false, false, false, true, false, REMAT_NONE),
-                false ->
-                    match target == SIK_CRASH || target == SIK_PRIVILEGED_CRASH || target == SIK_HOSTED_EXIT_PROCESS_I32 {
-                        true -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, true, REMAT_NONE),
-                        false ->
-                            match (target >= SIK_REGISTER_ACCESS && target <= SIK_PORT_WRITE) || target == SIK_ACCESSOR_SCALAR_ACCESS {
-                                true -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, false, REMAT_NONE),
-                                false ->
-                                    match (target >= SIK_STORE && target <= SIK_PACKED_STORE_32) || (target >= SIK_STORE8_FRAME && target <= SIK_STORE_FLOAT64_FRAME)
-                                            || (target >= SIK_PACKED_MEM_WRITE_OP && target <= SIK_STORE_INDEXED) || target == SIK_PACKED_STORE_256_FRAME
-                                            || target == SIK_PACKED_STORE_512_FRAME {
-                                        true -> mk_effect(MEM_EFFECT_WRITE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
-                                        false ->
-                                            match target >= SIK_RETURN_SCALAR && target <= SIK_RETURN_UNIT {
-                                                true -> mk_effect(MEM_EFFECT_WRITE, false, false, false, false, false, false, false, false, true, REMAT_NONE),
-                                                false ->
-                                                    match target == SIK_SCALAR_FLOAT_REG || target == SIK_COPY_FLOAT64 || target == SIK_PACKED_PURE_REG {
-                                                        true ->
-                                                            mk_effect(MEM_EFFECT_NONE, false, false, false, true, false, false, false, false, false, REMAT_NONE),
-                                                        false ->
-                                                            match target >= SIK_SCALAR_FLOAT_COMPARE_FLAGS && target <= SIK_COMPARE_OR_TEST_SHIFTED {
-                                                                true ->
-                                                                    mk_effect(
-                                                                        MEM_EFFECT_NONE,
-                                                                        false,
-                                                                        true,
-                                                                        false,
-                                                                        false,
-                                                                        false,
-                                                                        false,
-                                                                        true,
-                                                                        false,
-                                                                        false,
-                                                                        REMAT_NONE
-                                                                    ),
-                                                                false ->
-                                                                    match target == SIK_FLOAT_RESULT_POLICY {
-                                                                        true ->
-                                                                            mk_effect(
-                                                                                MEM_EFFECT_NONE,
-                                                                                true,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                REMAT_NONE
-                                                                            ),
-                                                                        false -> effect_reads_and_pure(desc)
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let is_store: bool8 = (target >= SIK_STORE && target <= SIK_PACKED_STORE_32) || (target >= SIK_STORE8_FRAME && target <= SIK_STORE_FLOAT64_FRAME)
+        || (target >= SIK_PACKED_MEM_WRITE_OP && target <= SIK_STORE_INDEXED) || target == SIK_PACKED_STORE_256_FRAME || target == SIK_PACKED_STORE_512_FRAME;
+    match {
+        target == SIK_INVOKE_NO_NORMAL || target == SIK_TAIL_CALL ->
+            mk_effect(MEM_EFFECT_CALL_OR_BARRIER, false, true, false, false, false, false, false, true, true, REMAT_NONE),
+        target >= SIK_ATOMIC_FENCE && target <= SIK_RESTORE_FLOATING_CONTROL ->
+            mk_effect(MEM_EFFECT_CALL_OR_BARRIER, false, true, false, false, false, false, false, true, false, REMAT_NONE),
+        target == SIK_CRASH || target == SIK_PRIVILEGED_CRASH || target == SIK_HOSTED_EXIT_PROCESS_I32 ->
+            mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, true, REMAT_NONE),
+        (target >= SIK_REGISTER_ACCESS && target <= SIK_PORT_WRITE) || target == SIK_ACCESSOR_SCALAR_ACCESS ->
+            mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, false, REMAT_NONE),
+        is_store -> mk_effect(MEM_EFFECT_WRITE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
+        target >= SIK_RETURN_SCALAR && target <= SIK_RETURN_UNIT ->
+            mk_effect(MEM_EFFECT_WRITE, false, false, false, false, false, false, false, false, true, REMAT_NONE),
+        target == SIK_SCALAR_FLOAT_REG || target == SIK_COPY_FLOAT64 || target == SIK_PACKED_PURE_REG ->
+            mk_effect(MEM_EFFECT_NONE, false, false, false, true, false, false, false, false, false, REMAT_NONE),
+        target >= SIK_SCALAR_FLOAT_COMPARE_FLAGS && target <= SIK_COMPARE_OR_TEST_SHIFTED ->
+            mk_effect(MEM_EFFECT_NONE, false, true, false, false, false, false, true, false, false, REMAT_NONE),
+        target == SIK_FLOAT_RESULT_POLICY -> mk_effect(MEM_EFFECT_NONE, true, false, false, false, false, false, false, false, false, REMAT_NONE),
+        _ -> effect_reads_and_pure(desc)
     }
 }
 
@@ -457,96 +413,25 @@ machine effect_reads_and_pure(
     let target: u16 = desc.tag;
     let incoming_scalar_frame_load: bool8 = desc.slot.kind == FRAME_SLOT_INCOMING && (target == SIK_LOAD8_FRAME || target == SIK_LOAD16_FRAME
         || target == SIK_LOAD32_FRAME || target == SIK_LOAD64_FRAME || target == SIK_LOAD_FLOAT64_FRAME);
-    match incoming_scalar_frame_load {
-        true -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_INCOMING_FRAME_LOAD),
-        false ->
-            match target == SIK_PACKED_LOAD_128 || target == SIK_PACKED_LOAD_256 {
-                true -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_READ_ONLY_PACKED_LOAD),
-                false ->
-                    match (target >= SIK_LOAD8 && target <= SIK_PACKED_LOAD_32_ZERO_EXTEND) || (target >= SIK_LOAD8_FRAME && target <= SIK_LOAD_FLOAT64_FRAME)
-                            || (target >= SIK_PACKED_LOAD_NON_PTR && target <= SIK_LOAD_INDEXED) || (target >= SIK_LOAD8_INDEXED && target <= SIK_LOAD64_INDEXED)
-                            || target == SIK_PACKED_LOAD_256_FRAME || target == SIK_PACKED_LOAD_512_FRAME {
-                        true -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_NONE),
-                        false ->
-                            match target == SIK_PACKED_MATERIALIZE_ZERO {
-                                true -> mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_PACKED_MATERIALIZE_ZERO),
-                                false ->
-                                    match target == SIK_PACKED_MATERIALIZE_ZERO_256 {
-                                        true ->
-                                            mk_effect(
-                                                MEM_EFFECT_NONE,
-                                                false,
-                                                false,
-                                                false,
-                                                true,
-                                                true,
-                                                false,
-                                                false,
-                                                false,
-                                                false,
-                                                REMAT_PACKED_MATERIALIZE_ZERO_256
-                                            ),
-                                        false ->
-                                            match target == SIK_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE {
-                                                true ->
-                                                    mk_effect(
-                                                        MEM_EFFECT_NONE,
-                                                        false,
-                                                        false,
-                                                        false,
-                                                        true,
-                                                        true,
-                                                        false,
-                                                        false,
-                                                        false,
-                                                        false,
-                                                        REMAT_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE
-                                                    ),
-                                                false ->
-                                                    match target == SIK_PACKED_GPR_TRANSFER_PURE {
-                                                        true ->
-                                                            mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_NONE),
-                                                        false ->
-                                                            match target == SIK_IMAGE_ADDRESS {
-                                                                true ->
-                                                                    match desc.image_ref_kind == IMAGE_REF_BYTE_LITERAL || desc.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL {
-                                                                        true ->
-                                                                            mk_effect(
-                                                                                MEM_EFFECT_NONE,
-                                                                                false,
-                                                                                false,
-                                                                                true,
-                                                                                false,
-                                                                                true,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                REMAT_BYTE_LITERAL_IMAGE_ADDRESS
-                                                                            ),
-                                                                        false ->
-                                                                            mk_effect(
-                                                                                MEM_EFFECT_NONE,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                false,
-                                                                                REMAT_NONE
-                                                                            )
-                                                                    },
-                                                                false -> effect_scalar_and_misc(desc)
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let is_load: bool8 = (target >= SIK_LOAD8 && target <= SIK_PACKED_LOAD_32_ZERO_EXTEND) || (target >= SIK_LOAD8_FRAME && target <= SIK_LOAD_FLOAT64_FRAME)
+        || (target >= SIK_PACKED_LOAD_NON_PTR && target <= SIK_LOAD_INDEXED) || (target >= SIK_LOAD8_INDEXED && target <= SIK_LOAD64_INDEXED)
+        || target == SIK_PACKED_LOAD_256_FRAME || target == SIK_PACKED_LOAD_512_FRAME;
+    let is_byte_lit_image_addr: bool8 = target == SIK_IMAGE_ADDRESS && (desc.image_ref_kind == IMAGE_REF_BYTE_LITERAL || desc.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL);
+    match {
+        incoming_scalar_frame_load -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_INCOMING_FRAME_LOAD),
+        target == SIK_PACKED_LOAD_128 || target == SIK_PACKED_LOAD_256 ->
+            mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_READ_ONLY_PACKED_LOAD),
+        is_load -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_NONE),
+        target == SIK_PACKED_MATERIALIZE_ZERO ->
+            mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_PACKED_MATERIALIZE_ZERO),
+        target == SIK_PACKED_MATERIALIZE_ZERO_256 ->
+            mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_PACKED_MATERIALIZE_ZERO_256),
+        target == SIK_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE ->
+            mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE),
+        target == SIK_PACKED_GPR_TRANSFER_PURE -> mk_effect(MEM_EFFECT_NONE, false, false, false, true, true, false, false, false, false, REMAT_NONE),
+        is_byte_lit_image_addr -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_BYTE_LITERAL_IMAGE_ADDRESS),
+        target == SIK_IMAGE_ADDRESS -> mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
+        _ -> effect_scalar_and_misc(desc)
     }
 }
 
@@ -554,150 +439,45 @@ machine effect_scalar_and_misc(
     desc: SelectedInstructionKindDesc
 ) -> InstructionEffect {
     let target: u16 = desc.tag;
-    match target == SIK_JUMP {
-        true -> mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, true, REMAT_NONE),
-        false ->
-            match target == SIK_NEAREST_IEEE_FLOAT_ARITHMETIC || target == SIK_VZEROUPPER {
-                true -> mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
-                false ->
-                    match target >= SIK_COPY_BYTES && target <= SIK_VECTOR_ZERO_BYTES {
-                        true -> mk_effect(MEM_EFFECT_WRITE, false, true, false, false, false, false, false, target == SIK_STREAMING_COPY, false, REMAT_NONE),
-                        false ->
-                            match target == SIK_SCAN_OR_COMPARE_MEM_READ || target == SIK_ADD_MEM_I64 || target == SIK_COMPARE_MEM_I64 || target == SIK_COMPARE_MEM_I64_IMMEDIATE {
-                                true -> mk_effect(MEM_EFFECT_READ, false, true, false, false, false, false, false, false, false, REMAT_NONE),
-                                false ->
-                                    match target == SIK_MATERIALIZE_I64 {
-                                        true -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_MATERIALIZE_I64),
-                                        false ->
-                                            match target == SIK_ADDRESS_OFFSET || target == SIK_COPY_I64 {
-                                                true -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_NONE),
-                                                false ->
-                                                    match target == SIK_BYTE_VIEW_ADDRESS || target == SIK_ADD_SHIFTED_LEFT_I64 || target == SIK_MULTIPLY_ADD_I64 {
-                                                        true ->
-                                                            mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_NONE),
-                                                        false ->
-                                                            match target == SIK_PURE_SCALAR_FLAG_ALU || target == SIK_BITWISE_OR_SHIFT_WRAP {
-                                                                true ->
-                                                                    mk_effect(
-                                                                        MEM_EFFECT_NONE,
-                                                                        false,
-                                                                        true,
-                                                                        true,
-                                                                        false,
-                                                                        true,
-                                                                        true,
-                                                                        false,
-                                                                        false,
-                                                                        false,
-                                                                        REMAT_NONE
-                                                                    ),
-                                                                false ->
-                                                                    match target == SIK_FRAME_ADDRESS {
-                                                                        true ->
-                                                                            match desc.slot.kind == FRAME_SLOT_LOCAL && desc.slot.local_kind != LOCAL_SLOT_SPILL {
-                                                                                true ->
-                                                                                    mk_effect(
-                                                                                        MEM_EFFECT_NONE,
-                                                                                        false,
-                                                                                        false,
-                                                                                        true,
-                                                                                        false,
-                                                                                        true,
-                                                                                        false,
-                                                                                        false,
-                                                                                        false,
-                                                                                        false,
-                                                                                        REMAT_LOCAL_FRAME_ADDRESS
-                                                                                    ),
-                                                                                false ->
-                                                                                    match desc.slot.kind == FRAME_SLOT_INCOMING {
-                                                                                        true ->
-                                                                                            mk_effect(
-                                                                                                MEM_EFFECT_NONE,
-                                                                                                false,
-                                                                                                false,
-                                                                                                true,
-                                                                                                false,
-                                                                                                true,
-                                                                                                false,
-                                                                                                false,
-                                                                                                false,
-                                                                                                false,
-                                                                                                REMAT_INCOMING_FRAME_ADDRESS
-                                                                                            ),
-                                                                                        false ->
-                                                                                            mk_effect(
-                                                                                                MEM_EFFECT_NONE,
-                                                                                                false,
-                                                                                                false,
-                                                                                                true,
-                                                                                                false,
-                                                                                                true,
-                                                                                                false,
-                                                                                                false,
-                                                                                                false,
-                                                                                                false,
-                                                                                                REMAT_NONE
-                                                                                            )
-                                                                                    }
-                                                                            },
-                                                                        false -> effect_remaining(target)
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let is_mem_read_alu: bool8 = target == SIK_SCAN_OR_COMPARE_MEM_READ || target == SIK_ADD_MEM_I64 || target == SIK_COMPARE_MEM_I64 || target == SIK_COMPARE_MEM_I64_IMMEDIATE;
+    match {
+        target == SIK_JUMP -> mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, true, REMAT_NONE),
+        target == SIK_NEAREST_IEEE_FLOAT_ARITHMETIC || target == SIK_VZEROUPPER ->
+            mk_effect(MEM_EFFECT_NONE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
+        target >= SIK_COPY_BYTES && target <= SIK_VECTOR_ZERO_BYTES ->
+            mk_effect(MEM_EFFECT_WRITE, false, true, false, false, false, false, false, target == SIK_STREAMING_COPY, false, REMAT_NONE),
+        is_mem_read_alu -> mk_effect(MEM_EFFECT_READ, false, true, false, false, false, false, false, false, false, REMAT_NONE),
+        target == SIK_MATERIALIZE_I64 -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_MATERIALIZE_I64),
+        target == SIK_ADDRESS_OFFSET || target == SIK_COPY_I64 ->
+            mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_NONE),
+        target == SIK_BYTE_VIEW_ADDRESS || target == SIK_ADD_SHIFTED_LEFT_I64 || target == SIK_MULTIPLY_ADD_I64 ->
+            mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_NONE),
+        target == SIK_PURE_SCALAR_FLAG_ALU || target == SIK_BITWISE_OR_SHIFT_WRAP ->
+            mk_effect(MEM_EFFECT_NONE, false, true, true, false, true, true, false, false, false, REMAT_NONE),
+        target == SIK_FRAME_ADDRESS && desc.slot.kind == FRAME_SLOT_LOCAL && desc.slot.local_kind != LOCAL_SLOT_SPILL ->
+            mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_LOCAL_FRAME_ADDRESS),
+        target == SIK_FRAME_ADDRESS && desc.slot.kind == FRAME_SLOT_INCOMING ->
+            mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_INCOMING_FRAME_ADDRESS),
+        target == SIK_FRAME_ADDRESS -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_NONE),
+        _ -> effect_remaining(target)
     }
 }
 
 machine effect_remaining(
     target: u16
 ) -> InstructionEffect {
-    match target == SIK_FLOAT_BITS_CONVERSION {
-        true -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_NONE),
-        false ->
-            match target == SIK_MULTIPLY_HIGH_I64_U64 {
-                true -> mk_effect(MEM_EFFECT_NONE, false, true, true, false, true, false, false, false, false, REMAT_NONE),
-                false ->
-                    match target == SIK_DIV_REM_OR_TRAPPING_INT {
-                        true -> mk_effect(MEM_EFFECT_NONE, true, true, false, false, false, false, false, false, false, REMAT_NONE),
-                        false ->
-                            match target == SIK_CONDITIONAL_BRANCH || target == SIK_BRANCH_IF_ZERO_OR_NONZERO_I64 {
-                                true -> mk_effect(MEM_EFFECT_NONE, false, true, false, false, false, false, false, false, true, REMAT_NONE),
-                                false ->
-                                    match target == SIK_SATURATING_SELECT_OR_MATERIALIZE_BOOL {
-                                        true -> mk_effect(MEM_EFFECT_NONE, false, true, false, false, false, false, false, false, false, REMAT_NONE),
-                                        false ->
-                                            match target == SIK_EXACT_SHIFT_OR_MULTIPLY_NO_DCE {
-                                                true -> mk_effect(MEM_EFFECT_NONE, false, true, false, false, true, true, false, false, false, REMAT_NONE),
-                                                false ->
-                                                    match target == SIK_EXTEND_SWAP_OR_BITWISE_NOT {
-                                                        true ->
-                                                            mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_NONE),
-                                                        // Fail closed on any unrecognized tag: conservative CallOrBarrier + may_trap.
-                                                        false ->
-                                                            mk_effect(
-                                                                MEM_EFFECT_CALL_OR_BARRIER,
-                                                                true,
-                                                                true,
-                                                                false,
-                                                                false,
-                                                                false,
-                                                                false,
-                                                                false,
-                                                                true,
-                                                                false,
-                                                                REMAT_NONE
-                                                            )
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        target == SIK_FLOAT_BITS_CONVERSION -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, false, false, false, false, REMAT_NONE),
+        target == SIK_MULTIPLY_HIGH_I64_U64 -> mk_effect(MEM_EFFECT_NONE, false, true, true, false, true, false, false, false, false, REMAT_NONE),
+        target == SIK_DIV_REM_OR_TRAPPING_INT -> mk_effect(MEM_EFFECT_NONE, true, true, false, false, false, false, false, false, false, REMAT_NONE),
+        target == SIK_CONDITIONAL_BRANCH || target == SIK_BRANCH_IF_ZERO_OR_NONZERO_I64 ->
+            mk_effect(MEM_EFFECT_NONE, false, true, false, false, false, false, false, false, true, REMAT_NONE),
+        target == SIK_SATURATING_SELECT_OR_MATERIALIZE_BOOL ->
+            mk_effect(MEM_EFFECT_NONE, false, true, false, false, false, false, false, false, false, REMAT_NONE),
+        target == SIK_EXACT_SHIFT_OR_MULTIPLY_NO_DCE -> mk_effect(MEM_EFFECT_NONE, false, true, false, false, true, true, false, false, false, REMAT_NONE),
+        target == SIK_EXTEND_SWAP_OR_BITWISE_NOT -> mk_effect(MEM_EFFECT_NONE, false, false, true, false, true, true, false, false, false, REMAT_NONE),
+        // Fail closed on any unrecognized tag: conservative CallOrBarrier + may_trap.
+        _ -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, false, REMAT_NONE)
     }
 }
 
@@ -798,73 +578,35 @@ public machine preserves_external_loads(
 
 // --- Exhaustive pointer_access classification (all 21 pointer load/store kinds) ---
 
+machine make_pointer_access(
+    writes: bool8,
+    byte_offset: u32,
+    byte_width: u64
+) -> PointerAccess {
+    PointerAccess {
+        some: true,
+        writes: writes,
+        byte_offset: byte_offset,
+        byte_width: byte_width
+    }
+}
+
 public machine pointer_access(
     desc: SelectedInstructionKindDesc
 ) -> PointerAccess {
     let target: u16 = desc.tag;
     let offset: u32 = desc.byte_offset;
-    match target == SIK_LOAD8 {
-        true -> PointerAccess {
-                some: true,
-                writes: false,
-                byte_offset: offset,
-                byte_width: 1u64
-            },
-        false ->
-            match target == SIK_LOAD16 {
-                true -> PointerAccess {
-                        some: true,
-                        writes: false,
-                        byte_offset: offset,
-                        byte_width: 2u64
-                    },
-                false ->
-                    match target == SIK_LOAD32 || target == SIK_PACKED_LOAD_32_ZERO_EXTEND {
-                        true -> PointerAccess {
-                                some: true,
-                                writes: false,
-                                byte_offset: offset,
-                                byte_width: 4u64
-                            },
-                        false ->
-                            match target == SIK_LOAD64 || target == SIK_PACKED_BROADCAST_LOAD_64_TO_256 || target == SIK_PACKED_LOAD_64_ZERO_EXTEND {
-                                true -> PointerAccess {
-                                        some: true,
-                                        writes: false,
-                                        byte_offset: offset,
-                                        byte_width: 8u64
-                                    },
-                                false ->
-                                    match target == SIK_LOAD64_PAIR || target == SIK_PACKED_BROADCAST_LOAD_128_TO_256 || target == SIK_PACKED_LOAD_128 {
-                                        true -> PointerAccess {
-                                                some: true,
-                                                writes: false,
-                                                byte_offset: offset,
-                                                byte_width: 16u64
-                                            },
-                                        false ->
-                                            match target == SIK_PACKED_LOAD_256 || target == SIK_PACKED_LOAD_128_PAIR {
-                                                true -> PointerAccess {
-                                                        some: true,
-                                                        writes: false,
-                                                        byte_offset: offset,
-                                                        byte_width: 32u64
-                                                    },
-                                                false ->
-                                                    match target == SIK_PACKED_LOAD_512 {
-                                                        true -> PointerAccess {
-                                                                some: true,
-                                                                writes: false,
-                                                                byte_offset: offset,
-                                                                byte_width: 64u64
-                                                            },
-                                                        false -> pointer_store_access(desc)
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        target == SIK_LOAD8 -> make_pointer_access(false, offset, 1u64),
+        target == SIK_LOAD16 -> make_pointer_access(false, offset, 2u64),
+        target == SIK_LOAD32 || target == SIK_PACKED_LOAD_32_ZERO_EXTEND -> make_pointer_access(false, offset, 4u64),
+        target == SIK_LOAD64 || target == SIK_PACKED_BROADCAST_LOAD_64_TO_256 || target == SIK_PACKED_LOAD_64_ZERO_EXTEND ->
+            make_pointer_access(false, offset, 8u64),
+        target == SIK_LOAD64_PAIR || target == SIK_PACKED_BROADCAST_LOAD_128_TO_256 || target == SIK_PACKED_LOAD_128 ->
+            make_pointer_access(false, offset, 16u64),
+        target == SIK_PACKED_LOAD_256 || target == SIK_PACKED_LOAD_128_PAIR -> make_pointer_access(false, offset, 32u64),
+        target == SIK_PACKED_LOAD_512 -> make_pointer_access(false, offset, 64u64),
+        _ -> pointer_store_access(desc)
     }
 }
 
@@ -873,63 +615,18 @@ machine pointer_store_access(
 ) -> PointerAccess {
     let target: u16 = desc.tag;
     let offset: u32 = desc.byte_offset;
-    match target == SIK_STORE {
-        true -> PointerAccess {
-                some: true,
-                writes: true,
-                byte_offset: offset,
-                byte_width: desc.byte_size as u64
-            },
-        false ->
-            match target == SIK_PACKED_STORE_32 {
-                true -> PointerAccess {
-                        some: true,
-                        writes: true,
-                        byte_offset: offset,
-                        byte_width: 4u64
-                    },
-                false ->
-                    match target == SIK_PACKED_STORE_64 {
-                        true -> PointerAccess {
-                                some: true,
-                                writes: true,
-                                byte_offset: offset,
-                                byte_width: 8u64
-                            },
-                        false ->
-                            match target == SIK_STORE64_PAIR || target == SIK_PACKED_STORE_128 {
-                                true -> PointerAccess {
-                                        some: true,
-                                        writes: true,
-                                        byte_offset: offset,
-                                        byte_width: 16u64
-                                    },
-                                false ->
-                                    match target == SIK_PACKED_STORE_256 || target == SIK_PACKED_STORE_128_PAIR {
-                                        true -> PointerAccess {
-                                                some: true,
-                                                writes: true,
-                                                byte_offset: offset,
-                                                byte_width: 32u64
-                                            },
-                                        false ->
-                                            match target == SIK_PACKED_STORE_512 {
-                                                true -> PointerAccess {
-                                                        some: true,
-                                                        writes: true,
-                                                        byte_offset: offset,
-                                                        byte_width: 64u64
-                                                    },
-                                                false -> PointerAccess {
-                                                        some: false,
-                                                        writes: false,
-                                                        byte_offset: 0u32,
-                                                        byte_width: 0u64
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+    transition {
+        target == SIK_STORE -> make_pointer_access(true, offset, desc.byte_size as u64),
+        target == SIK_PACKED_STORE_32 -> make_pointer_access(true, offset, 4u64),
+        target == SIK_PACKED_STORE_64 -> make_pointer_access(true, offset, 8u64),
+        target == SIK_STORE64_PAIR || target == SIK_PACKED_STORE_128 -> make_pointer_access(true, offset, 16u64),
+        target == SIK_PACKED_STORE_256 || target == SIK_PACKED_STORE_128_PAIR -> make_pointer_access(true, offset, 32u64),
+        target == SIK_PACKED_STORE_512 -> make_pointer_access(true, offset, 64u64),
+        _ -> PointerAccess {
+                some: false,
+                writes: false,
+                byte_offset: 0u32,
+                byte_width: 0u64
             }
     }
 }

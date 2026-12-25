@@ -190,7 +190,6 @@
 84 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalar_array_and_value_transport/scalar_array_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_f32x8_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_integer_lowering.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/scalars/fragmented_and_scalar_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/storage_aliasing_and_leaf_copy/leaf_copy_lowering.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/storage_aliasing_and_leaf_copy/storage_aliasing_and_leaf_copy.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/storage_and_activation/activation/activation_and_local_storage_lowering.omg
@@ -324,7 +323,6 @@
 80 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/physical-entry/physical_entry_plan.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/physical-entry/physical_stack_switch.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/foreign/foreign_call_results.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/foreign/foreign_calls.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/internal/internal_call_publication.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/internal/internal_calls.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/callee_save_storage.omg
@@ -450,7 +448,6 @@
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/precolored/split-requirements/split_requirements.omg
 80 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/admit_foreign_call.omg
 84 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg
-96 source/subsystems/compiler/psi-to-code/representations/selected-instructions/operations/instructions/instruction_introspection.omg
 56 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/address_joins.omg
 88 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/owner_loans.omg
 72 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/storage_projection.omg
