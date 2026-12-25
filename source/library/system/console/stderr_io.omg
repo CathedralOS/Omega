@@ -1,0 +1,146 @@
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/process_authority.omg as process;
+use filesystem/platforms/windows/x86_64/filesystem_calling.omg as transfer_abi;
+use calling/platforms/windows/arm64/calling.omg as windows_arm64_abi;
+use calling/platforms/windows/x86_64/calling.omg as windows_x64_abi;
+
+boundary trait WindowsX64ErrorIo: |abi|::Calling<|windows_x64_abi|::WindowsX64ScalarCalling> {
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u32
+    ) -> i32
+        requires descriptor == 2 && count <= 4
+        reaches |process|::StandardError;
+
+    machine set_error_mode(
+        descriptor: i32,
+        mode: i32
+    ) -> i32
+        requires descriptor == 2 && mode == 32768
+        reaches |process|::StandardError;
+
+    machine get_std_handle(
+        n_std_handle: i32
+    ) -> i64
+        reaches |process|::StandardError;
+
+    machine get_last_error(
+    ) -> u32
+        reaches none;
+}
+
+boundary trait WindowsX64ErrorTransferIo: |abi|::Calling<|transfer_abi|::WindowsFilesystemTransferCalling> {
+    machine write_file(
+        handle: i64,
+        bytes: @[u8],
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+        requires bytes.length <= 4294967295 && overlapped == 0
+        reaches |process|::StandardError;
+}
+
+boundary trait WindowsArm64ErrorIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u32
+    ) -> i32
+        requires descriptor == 2 && count <= 4
+        reaches |process|::StandardError;
+
+    machine set_error_mode(
+        descriptor: i32,
+        mode: i32
+    ) -> i32
+        requires descriptor == 2 && mode == 32768
+        reaches |process|::StandardError;
+
+    machine get_std_handle(
+        n_std_handle: i32
+    ) -> i64
+        reaches |process|::StandardError;
+
+    machine get_last_error(
+    ) -> u32
+        reaches none;
+
+    machine write_file(
+        handle: i64,
+        bytes: @[u8],
+        transferred: @mutable u32,
+        overlapped: u64
+    ) -> i32
+        requires bytes.length <= 4294967295 && overlapped == 0
+        reaches |process|::StandardError;
+}
+
+boundary trait LinuxX86ErrorIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 2 && count <= 4
+        reaches |process|::StandardError;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 2 && buffer.length <= 2147479552
+        reaches |process|::StandardError;
+}
+
+boundary trait LinuxArm64ErrorIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 2 && count <= 4
+        reaches |process|::StandardError;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 2 && buffer.length <= 2147479552
+        reaches |process|::StandardError;
+}
+
+boundary trait DarwinArm64ErrorIo: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 2 && count <= 4
+        reaches |process|::StandardError;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 2 && buffer.length <= 2147479552
+        reaches |process|::StandardError;
+}
+
+boundary trait DarwinX86ErrorIo: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine write(
+        descriptor: i32,
+        buffer: @mutable i32,
+        count: u64
+    ) -> i64
+        requires descriptor == 2 && count <= 4
+        reaches |process|::StandardError;
+
+    machine write_slice(
+        descriptor: i32,
+        buffer: @[u8]
+    ) -> i64
+        requires descriptor == 2 && buffer.length <= 2147479552
+        reaches |process|::StandardError;
+}

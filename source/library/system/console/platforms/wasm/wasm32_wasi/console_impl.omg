@@ -1,8 +1,7 @@
-use calling/calling.omg as abi;
+use console/platforms/wasm/wasm32_wasi/console_io.omg as wasm32_wasi_console_io;
 use console/console.omg;
 use filesystem/filesystem.omg;
 use console/stderr.omg;
-use calling/platforms/wasm/wasm32_wasi/calling.omg as wasm32_abi;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/slice.omg as slice_ops;
 
@@ -13,35 +12,6 @@ data Wasi32IoVec [copy] {
 
 // WASI Preview 1 `fd_write` / `fd_read` over 32-bit guest linear addresses,
 // keeping stdout, stderr, and stdin authorities strictly separated.
-public boundary trait Wasm32WasiConsoleIo: |abi|::Calling<|wasm32_abi|::Wasm32WasiCalling> {
-    machine fd_write_stdout(
-        fd: i32,
-        iovs: u32,
-        iovs_len: u32,
-        nwritten: u32
-    ) -> i32
-        requires fd == 1i32
-        reaches |process|::StandardOutput;
-
-    machine fd_write_stderr(
-        fd: i32,
-        iovs: u32,
-        iovs_len: u32,
-        nwritten: u32
-    ) -> i32
-        requires fd == 2i32
-        reaches |process|::StandardError;
-
-    machine fd_read(
-        fd: i32,
-        iovs: u32,
-        iovs_len: u32,
-        nread: u32
-    ) -> i32
-        requires fd == 0i32
-        reaches |process|::StandardInput
-        blocks?;
-}
 
 public data Wasi32Pointer {
     case Valid(value: u32);
@@ -124,7 +94,7 @@ machine wasi32_write_stdout_all(
                     transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                         false -> false,
                         true -> {
-                            let _rc: i32 = Wasm32WasiConsoleIo::fd_write_stdout(1i32, iov_raw as u32, 1u32, nw_raw as u32);
+                            let _rc: i32 = |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stdout(1i32, iov_raw as u32, 1u32, nw_raw as u32);
                             true
                         }
                     }
@@ -167,7 +137,7 @@ machine wasi32_write_byte_stdout(
             let iov_raw: u64 = address_of(@iov) as u64;
             transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                 true -> {
-                    let _rc: i32 = Wasm32WasiConsoleIo::fd_write_stdout(1i32, iov_raw as u32, 1u32, nw_raw as u32);
+                    let _rc: i32 = |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stdout(1i32, iov_raw as u32, 1u32, nw_raw as u32);
                 },
                 false -> {}
             }
@@ -224,7 +194,7 @@ machine wasi32_write_stderr_all(
                     transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                         false -> false,
                         true -> {
-                            let _rc: i32 = Wasm32WasiConsoleIo::fd_write_stderr(2i32, iov_raw as u32, 1u32, nw_raw as u32);
+                            let _rc: i32 = |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stderr(2i32, iov_raw as u32, 1u32, nw_raw as u32);
                             true
                         }
                     }
@@ -267,7 +237,7 @@ machine wasi32_write_byte_stderr(
             let iov_raw: u64 = address_of(@iov) as u64;
             transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                 true -> {
-                    let _rc: i32 = Wasm32WasiConsoleIo::fd_write_stderr(2i32, iov_raw as u32, 1u32, nw_raw as u32);
+                    let _rc: i32 = |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stderr(2i32, iov_raw as u32, 1u32, nw_raw as u32);
                 },
                 false -> {}
             }
@@ -313,7 +283,7 @@ machine wasi32_write_stdout_loop(
                 transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = Wasm32WasiConsoleIo::fd_write_stdout(1i32, iov_raw as u32, 1u32, nw_raw as u32);
+                        let rc: i32 = |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stdout(1i32, iov_raw as u32, 1u32, nw_raw as u32);
                         let count: u64 = nwritten[0u64] as u64;
                         transition rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
@@ -401,7 +371,7 @@ machine wasi32_write_stderr_loop(
                 transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
-                        let rc: i32 = Wasm32WasiConsoleIo::fd_write_stderr(2i32, iov_raw as u32, 1u32, nw_raw as u32);
+                        let rc: i32 = |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stderr(2i32, iov_raw as u32, 1u32, nw_raw as u32);
                         let count: u64 = nwritten[0u64] as u64;
                         transition rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
@@ -470,7 +440,7 @@ machine wasi32_read_byte(
             transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                 false -> (|console|::ByteRead::Error),
                 true -> {
-                    let rc: i32 = blocks? Wasm32WasiConsoleIo::fd_read(0i32, iov_raw as u32, 1u32, nr_raw as u32);
+                    let rc: i32 = blocks? |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_read(0i32, iov_raw as u32, 1u32, nr_raw as u32);
                     transition rc != 0i32 {
                         true -> (|console|::ByteRead::Error),
                         false -> check_read(nread[0u64], ch[0])
@@ -596,7 +566,7 @@ public Wasm32WasiConsole satisfies |console|::Console {
                     transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                         true -> {
-                            let rc: i32 = blocks? Wasm32WasiConsoleIo::fd_read(0i32, iov_raw as u32, 1u32, nr_raw as u32);
+                            let rc: i32 = blocks? |wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_read(0i32, iov_raw as u32, 1u32, nr_raw as u32);
                             transition rc != 0i32 {
                                 true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                                 false -> finish_copy(buffer, @temporary, nread[0u64] as u64, want)

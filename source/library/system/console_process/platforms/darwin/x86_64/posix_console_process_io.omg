@@ -1,0 +1,123 @@
+use calling/calling.omg as abi;
+use {omega}/language/core/process/program_launch.omg as authority;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+use console_process/platforms/posix/console_process_host.omg as posix;
+
+boundary trait PosixConsoleProcessDarwinX86: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine pipe(
+        fds: @mutable [i32; 2]
+    ) -> i32
+        reaches none;
+
+    machine poll(
+        descriptors: @mutable [|posix|::PollDescriptor; 3],
+        count: u32,
+        timeout_ms: i32
+    ) -> i32
+        requires count == 3
+        blocks?
+        reaches none;
+
+    machine ioctl(
+        fd: i32,
+        request: u64,
+        bytes: @mutable i32
+    ) -> i32
+        reaches none;
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i64
+    ) -> i32
+        reaches none;
+
+    machine fork(
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine setpgid(
+        pid: i32,
+        pgid: i32
+    ) -> i32
+        reaches none;
+
+    machine set_cpu_limit(
+        resource: i32,
+        limits: @[u64; 2]
+    ) -> i32
+        requires resource == 0
+        reaches |authority|::ProgramLaunch;
+
+    machine chdir(
+        path: @[u8; 4096]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine open(
+        path: @[u8; 4096],
+        flags: i32
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine dup2(
+        oldfd: i32,
+        newfd: i32
+    ) -> i32
+        reaches none;
+
+    machine execv(
+        path: @[u8; 4096],
+        argv: @[u64; 129]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine execve(
+        path: @[u8; 4096],
+        argv: @[u64; 129],
+        envp: @[u64; 65]
+    ) -> i32
+        reaches |authority|::ProgramLaunch;
+
+    machine waitpid(
+        pid: i32,
+        wstatus: @mutable i32,
+        options: i32
+    ) -> i32
+        reaches none;
+
+    machine kill(
+        pid: i32,
+        sig: i32
+    ) -> i32
+        reaches none;
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none;
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none;
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+
+    machine exit_now(
+        status: i32
+    ) -> i32
+        reaches none;
+
+    machine slab_addr(
+        dst: @mutable [u8; 32768],
+        src: @[u8; 1],
+        zero_len: u64
+    ) -> u64
+        reaches none;
+}

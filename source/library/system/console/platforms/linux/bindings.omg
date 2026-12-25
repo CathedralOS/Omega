@@ -1,3 +1,5 @@
+use console/stderr_io.omg;
+use console/console_io.omg;
 use console/terminal.omg;
 use console/platforms/linux/terminal.omg as tty;
 use {omega}/language/core/process/external_binding.omg as native;
@@ -21,19 +23,19 @@ machine configure(
     Build::bind_native::<|tty|::Arm64Io::set_input>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
 
     Build::select_provider::<|console|::Console, |console|::LinuxX86Console>(builder, linux_x86_64);
-    Build::bind_native::<|console|::LinuxX86ConsoleIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
-    Build::bind_native::<|console|::LinuxX86ConsoleIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
-    Build::bind_native::<|console|::LinuxX86ConsoleIo::read_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
-    Build::bind_native::<|console|::LinuxX86ConsoleIo::write_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|console_io|::LinuxX86ConsoleIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|console_io|::LinuxX86ConsoleIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|console_io|::LinuxX86ConsoleIo::read_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
+    Build::bind_native::<|console_io|::LinuxX86ConsoleIo::write_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
     Build::select_provider::<|console|::Console, |console|::LinuxArm64Console>(builder, linux_arm64);
-    Build::bind_native::<|console|::LinuxArm64ConsoleIo::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
-    Build::bind_native::<|console|::LinuxArm64ConsoleIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
-    Build::bind_native::<|console|::LinuxArm64ConsoleIo::read_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
-    Build::bind_native::<|console|::LinuxArm64ConsoleIo::write_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|console_io|::LinuxArm64ConsoleIo::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|console_io|::LinuxArm64ConsoleIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|console_io|::LinuxArm64ConsoleIo::read_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
+    Build::bind_native::<|console_io|::LinuxArm64ConsoleIo::write_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::LinuxX86ErrorConsole>(builder, linux_x86_64);
-    Build::bind_native::<|stderr|::LinuxX86ErrorIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
-    Build::bind_native::<|stderr|::LinuxX86ErrorIo::write_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|stderr_io|::LinuxX86ErrorIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+    Build::bind_native::<|stderr_io|::LinuxX86ErrorIo::write_slice>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
     Build::select_provider::<|stderr|::ErrorConsole, |stderr|::LinuxArm64ErrorConsole>(builder, linux_arm64);
-    Build::bind_native::<|stderr|::LinuxArm64ErrorIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
-    Build::bind_native::<|stderr|::LinuxArm64ErrorIo::write_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|stderr_io|::LinuxArm64ErrorIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+    Build::bind_native::<|stderr_io|::LinuxArm64ErrorIo::write_slice>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
 }

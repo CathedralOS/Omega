@@ -1,3 +1,6 @@
+use console/platforms/wasm/wasm32_wasi_p2/console_io.omg as wasm32_wasi_p2_console_io;
+use console/platforms/wasm/wasm32_wasi/console_io.omg as wasm32_wasi_console_io;
+use console/platforms/wasm/wasm64_wasi/console_io.omg as wasm64_wasi_console_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use console/console.omg;
 use console/stderr.omg;
@@ -9,14 +12,14 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|console|::Console, |wasm32_wasi_console_impl|::Wasm32WasiConsole>(builder, wasm32_wasi);
-    Build::bind_native::<|wasm32_wasi_console_impl|::Wasm32WasiConsoleIo::fd_write_stdout>(
+    Build::bind_native::<|wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stdout>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_console_impl|::Wasm32WasiConsoleIo::fd_read>(
+    Build::bind_native::<|wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_read>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -24,14 +27,14 @@ machine configure(
         }
     );
     Build::select_provider::<|console|::Console, |wasm64_wasi_console_impl|::Wasm64WasiConsole>(builder, wasm64_wasi);
-    Build::bind_native::<|wasm64_wasi_console_impl|::Wasm64WasiConsoleIo::fd_write_stdout>(
+    Build::bind_native::<|wasm64_wasi_console_io|::Wasm64WasiConsoleIo::fd_write_stdout>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" }
         }
     );
-    Build::bind_native::<|wasm64_wasi_console_impl|::Wasm64WasiConsoleIo::fd_read>(
+    Build::bind_native::<|wasm64_wasi_console_io|::Wasm64WasiConsoleIo::fd_read>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -39,21 +42,21 @@ machine configure(
         }
     );
     Build::select_provider::<|console|::Console, |wasm32_wasi_p2_console_impl|::Wasm32WasiP2Console>(builder, wasm32_wasi_p2);
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::get_stdout>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stdout>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:cli/stdout@0.2.0", name: "get-stdout" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::get_stdin>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stdin>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:cli/stdin@0.2.0", name: "get-stdin" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stdout>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stdout>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -63,7 +66,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_output_stream_stdout>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_output_stream_stdout>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -73,14 +76,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_error_stdout>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdout>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:io/error@0.2.0", name: "[resource-drop]error" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::blocking_read_stdin>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_read_stdin>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -90,7 +93,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_input_stream_stdin>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_input_stream_stdin>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -100,14 +103,14 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_error_stdin>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdin>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:io/error@0.2.0", name: "[resource-drop]error" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::copy_bytes_stdin>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::copy_bytes_stdin>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -115,7 +118,7 @@ machine configure(
         }
     );
     Build::select_provider::<|stderr|::ErrorConsole, |wasm32_wasi_console_impl|::Wasm32WasiErrorConsole>(builder, wasm32_wasi);
-    Build::bind_native::<|wasm32_wasi_console_impl|::Wasm32WasiConsoleIo::fd_write_stderr>(
+    Build::bind_native::<|wasm32_wasi_console_io|::Wasm32WasiConsoleIo::fd_write_stderr>(
         builder,
         wasm32_wasi,
         |native|::ForeignBinding::DllImport {
@@ -123,7 +126,7 @@ machine configure(
         }
     );
     Build::select_provider::<|stderr|::ErrorConsole, |wasm64_wasi_console_impl|::Wasm64WasiErrorConsole>(builder, wasm64_wasi);
-    Build::bind_native::<|wasm64_wasi_console_impl|::Wasm64WasiConsoleIo::fd_write_stderr>(
+    Build::bind_native::<|wasm64_wasi_console_io|::Wasm64WasiConsoleIo::fd_write_stderr>(
         builder,
         wasm64_wasi,
         |native|::ForeignBinding::DllImport {
@@ -131,14 +134,14 @@ machine configure(
         }
     );
     Build::select_provider::<|stderr|::ErrorConsole, |wasm32_wasi_p2_console_impl|::Wasm32WasiP2ErrorConsole>(builder, wasm32_wasi_p2);
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::get_stderr>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stderr>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::WasmImport { module: "wasi:cli/stderr@0.2.0", name: "get-stderr" }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stderr>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stderr>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -148,7 +151,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_output_stream_stderr>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_output_stream_stderr>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {
@@ -158,7 +161,7 @@ machine configure(
             }
         }
     );
-    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_error_stderr>(
+    Build::bind_native::<|wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stderr>(
         builder,
         wasm32_wasi_p2,
         |native|::ForeignBinding::DllImport {

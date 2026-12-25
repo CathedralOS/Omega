@@ -212,6 +212,100 @@ public machine resume_in_scope(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     terminates? {
+    let absent: [u8; 32];
+    resume_in_scope_with_binding(
+        artifact,
+        entry,
+        publication,
+        sites,
+        false,
+        @absent,
+        build,
+        generation,
+        items,
+        members,
+        member,
+        product,
+        module_scope,
+        declarations,
+        identities,
+        source_pool,
+        payload,
+        names,
+        tables,
+        vm
+    )
+}
+
+public machine resume_in_scope_verified(
+    artifact: @[u8],
+    entry: u64,
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    binding: @[u8; 32],
+    build: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32,
+    declarations: @[|answers|::Declaration],
+    identities: @[u8],
+    source_pool: @[u8],
+    payload: @mutable [u8],
+    names: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RecordStart
+    terminates? {
+    resume_in_scope_with_binding(
+        artifact,
+        entry,
+        publication,
+        sites,
+        true,
+        binding,
+        build,
+        generation,
+        items,
+        members,
+        member,
+        product,
+        module_scope,
+        declarations,
+        identities,
+        source_pool,
+        payload,
+        names,
+        tables,
+        vm
+    )
+}
+
+machine resume_in_scope_with_binding(
+    artifact: @[u8],
+    entry: u64,
+    publication: @|source|::Companions,
+    sites: @[|requests|::Site],
+    use_verified: bool8,
+    binding: @[u8; 32],
+    build: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    member: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    module_scope: u32,
+    declarations: @[|answers|::Declaration],
+    identities: @[u8],
+    source_pool: @[u8],
+    payload: @mutable [u8],
+    names: @[|prefix|::IdentitySlot],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState
+) -> |engine|::RecordStart
+    terminates? {
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let byte_length: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
@@ -244,6 +338,18 @@ public machine resume_in_scope(
             let total_count: u64 = reply.count;
             transition {
                 used == 0 || used > payload.length || total_count == 0 || total_count > reply.fields.length -> refuse(vm),
+                use_verified ->
+                    |engine|::resume_verified_with_fields(
+                        artifact,
+                        sites,
+                        binding,
+                        reply.serial,
+                        reply.structural_type,
+                        @reply.fields[..total_count],
+                        @payload[..used],
+                        tables,
+                        vm
+                    ),
                 _ ->
                     |engine|::resume_record_with_fields(
                         artifact,

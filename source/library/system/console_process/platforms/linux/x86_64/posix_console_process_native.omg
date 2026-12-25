@@ -1,110 +1,9 @@
-use calling/calling.omg as abi;
+use console_process/platforms/linux/x86_64/posix_console_process_io.omg as linux_x86_cp_io;
 use console_process/platforms/posix/console_process_host.omg as posix;
 use console_process/platforms/linux/posix_console_process_native.omg as linux_cp;
-use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use {omega}/language/core/process/program_launch.omg as authority;
 
 // Linux x86-64 child-process syscall bindings.
-
-boundary trait PosixConsoleProcessLinuxX86: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine pipe2(
-        fds: @mutable [i32; 2],
-        flags: i32
-    ) -> i32
-        reaches none;
-
-    machine clone_fork(
-        flags: u64,
-        stack: u64,
-        ptid: u64,
-        ctid: u64,
-        tls: u64
-    ) -> i32
-        reaches |authority|::ProgramLaunch;
-
-    machine setpgid(
-        pid: i32,
-        pgid: i32
-    ) -> i32
-        reaches none;
-
-    machine set_cpu_limit(
-        resource: i32,
-        limits: @[u64; 2]
-    ) -> i32
-        requires resource == 0
-        reaches |authority|::ProgramLaunch;
-
-    machine chdir(
-        path: @[u8; 4096]
-    ) -> i32
-        reaches |authority|::ProgramLaunch;
-
-    machine openat(
-        dirfd: i32,
-        path: @[u8; 4096],
-        flags: i32,
-        mode: i32
-    ) -> i32
-        reaches |authority|::ProgramLaunch;
-
-    machine dup3(
-        oldfd: i32,
-        newfd: i32,
-        flags: i32
-    ) -> i32
-        reaches none;
-
-    machine fcntl(
-        fd: i32,
-        cmd: i32,
-        arg: i32
-    ) -> i32
-        reaches none;
-
-    machine execve(
-        path: @[u8; 4096],
-        argv: @[u64; 129],
-        envp: @[u64; 513]
-    ) -> i32
-        reaches |authority|::ProgramLaunch;
-
-    machine wait4(
-        pid: i32,
-        wstatus: @mutable i32,
-        options: i32,
-        rusage: u64
-    ) -> i32
-        reaches none;
-
-    machine kill(
-        pid: i32,
-        sig: i32
-    ) -> i32
-        reaches none;
-
-    machine read(
-        fd: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        reaches none;
-
-    machine write(
-        fd: i32,
-        bytes: @[u8]
-    ) -> i64
-        reaches none;
-
-    machine close(
-        fd: i32
-    ) -> i32
-        reaches none;
-
-    machine exit_group(
-        status: i32
-    ) -> i32
-        reaches none;
-}
 
 public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsoleProcessIo {
     machine pipe2(
@@ -112,7 +11,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         flags: i32
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::pipe2(fds, flags)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::pipe2(fds, flags)
     }
 
     machine clone_fork(
@@ -123,7 +22,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         tls: u64
     ) -> i32
         reaches |authority|::ProgramLaunch {
-        PosixConsoleProcessLinuxX86::clone_fork(flags, stack, ptid, ctid, tls)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::clone_fork(flags, stack, ptid, ctid, tls)
     }
 
     machine setpgid(
@@ -131,7 +30,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         pgid: i32
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::setpgid(pid, pgid)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::setpgid(pid, pgid)
     }
 
     machine set_cpu_limit(
@@ -140,14 +39,14 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
     ) -> i32
         requires resource == 0
         reaches |authority|::ProgramLaunch {
-        PosixConsoleProcessLinuxX86::set_cpu_limit(resource, limits)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::set_cpu_limit(resource, limits)
     }
 
     machine chdir(
         path: @[u8; 4096]
     ) -> i32
         reaches |authority|::ProgramLaunch {
-        PosixConsoleProcessLinuxX86::chdir(path)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::chdir(path)
     }
 
     machine openat(
@@ -157,7 +56,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         mode: i32
     ) -> i32
         reaches |authority|::ProgramLaunch {
-        PosixConsoleProcessLinuxX86::openat(dirfd, path, flags, mode)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::openat(dirfd, path, flags, mode)
     }
 
     machine dup3(
@@ -166,7 +65,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         flags: i32
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::dup3(oldfd, newfd, flags)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::dup3(oldfd, newfd, flags)
     }
 
     machine fcntl(
@@ -175,7 +74,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         arg: i32
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::fcntl(fd, cmd, arg)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::fcntl(fd, cmd, arg)
     }
 
     machine execve(
@@ -184,7 +83,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         envp: @[u64; 513]
     ) -> i32
         reaches |authority|::ProgramLaunch {
-        PosixConsoleProcessLinuxX86::execve(path, argv, envp)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::execve(path, argv, envp)
     }
 
     machine wait4(
@@ -194,7 +93,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         rusage: u64
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::wait4(pid, wstatus, options, rusage)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::wait4(pid, wstatus, options, rusage)
     }
 
     machine kill(
@@ -202,7 +101,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         sig: i32
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::kill(pid, sig)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::kill(pid, sig)
     }
 
     machine read(
@@ -210,7 +109,7 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         buffer: @mutable [u8]
     ) -> i64
         reaches none {
-        PosixConsoleProcessLinuxX86::read(fd, buffer)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::read(fd, buffer)
     }
 
     machine write(
@@ -218,42 +117,22 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         bytes: @[u8]
     ) -> i64
         reaches none {
-        PosixConsoleProcessLinuxX86::write(fd, bytes)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::write(fd, bytes)
     }
 
     machine close(
         fd: i32
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::close(fd)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::close(fd)
     }
 
     machine exit_group(
         status: i32
     ) -> i32
         reaches none {
-        PosixConsoleProcessLinuxX86::exit_group(status)
+        |linux_x86_cp_io|::PosixConsoleProcessLinuxX86::exit_group(status)
     }
-}
-
-boundary trait LinuxX86PipeIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine ppoll(
-        descriptors: @mutable [|posix|::PollDescriptor; 3],
-        count: u64,
-        timeout: @mutable |posix|::PollTimeout,
-        mask: u64,
-        mask_size: u64
-    ) -> i64
-        requires count == 3 && mask == 0 && mask_size == 0
-        blocks?
-        reaches none;
-
-    machine ioctl(
-        fd: i32,
-        request: u32,
-        count: @mutable i32
-    ) -> i64
-        reaches none;
 }
 
 public LinuxX86PipeProbe satisfies |posix|::PosixPipeProbe {
@@ -267,7 +146,7 @@ public LinuxX86PipeProbe satisfies |posix|::PosixPipeProbe {
             seconds: (timeout_ms / 1000) as i64,
             nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
         };
-        blocks? LinuxX86PipeIo::ppoll(descriptors, 3, @mutable duration, 0, 0)
+        blocks? |linux_x86_cp_io|::LinuxX86PipeIo::ppoll(descriptors, 3, @mutable duration, 0, 0)
     }
 
     machine available(
@@ -276,7 +155,7 @@ public LinuxX86PipeProbe satisfies |posix|::PosixPipeProbe {
         blocks?
         reaches none {
         mutable count: i32 = 0;
-        let status: i64 = LinuxX86PipeIo::ioctl(fd, |linux_cp|::FIONREAD, @mutable count);
+        let status: i64 = |linux_x86_cp_io|::LinuxX86PipeIo::ioctl(fd, |linux_cp|::FIONREAD, @mutable count);
         transition status == 0 && count >= 0 {
             true -> count as i64,
             false -> -1i64

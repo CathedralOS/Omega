@@ -1,0 +1,156 @@
+boundary trait PipeIo {
+    machine close_handle(
+        handle: u64
+    ) -> i32
+        reaches none;
+
+    machine get_last_error(
+    ) -> u32
+        reaches none;
+
+    machine set_named_pipe_handle_state(
+        handle: u64,
+        mode: @mutable u32,
+        max_collection_count: u64,
+        collect_data_timeout: u64
+    ) -> i32
+        requires max_collection_count == 0 && collect_data_timeout == 0
+        reaches none;
+
+    machine error_code(
+        status: i32
+    ) -> u32
+        reaches none;
+
+    machine local_info(
+        pipe: u64,
+        status: @mutable [u64; 2],
+        info: @mutable [u32; 10],
+        length: u32,
+        info_class: u32
+    ) -> i32
+        requires length == 40 && info_class == 24
+        blocks?
+        reaches none;
+
+    machine process_id(
+    ) -> u32
+        reaches none;
+
+    machine timestamp(
+        value: @mutable u64
+    ) -> i32
+        reaches none;
+
+    machine server(
+        name: @[u16; 48],
+        access: u32,
+        mode: u32,
+        instances: u32,
+        output_bytes: u32,
+        input_bytes: u32,
+        timeout: u32,
+        security: u64
+    ) -> u64
+        requires security == 0 && instances == 1 && mode == 8
+        blocks?
+        reaches none;
+
+    machine client(
+        name: @[u16; 48],
+        access: u32,
+        share: u32,
+        security: @[u64; 3],
+        creation: u32,
+        flags: u32,
+        template_handle: u64
+    ) -> u64
+        requires template_handle == 0 && creation == 3
+        blocks?
+        reaches none;
+
+    machine client_pid(
+        pipe: u64,
+        process: @mutable u32
+    ) -> i32
+        reaches none;
+
+    machine event(
+        security: u64,
+        manual: i32,
+        initial: i32,
+        name: u64
+    ) -> u64
+        requires security == 0 && name == 0
+        reaches none;
+
+    machine wait(
+        count: u32,
+        handles: @[u64; 4],
+        all: i32,
+        timeout: u32
+    ) -> u32
+        requires count > 0 && count <= 4 && all == 0
+        blocks?
+        reaches none;
+
+    machine cancel(
+        handle: u64,
+        operation: @mutable [u64; 4]
+    ) -> i32
+        reaches none;
+
+    machine finish(
+        handle: u64,
+        operation: @mutable [u64; 4],
+        transferred: @mutable u32,
+        wait: i32
+    ) -> i32
+        requires wait == 1
+        blocks?
+        reaches none;
+
+    machine read(
+        handle: u64,
+        buffer: @mutable [u8; 4096],
+        length: u32,
+        transferred: @mutable u32,
+        operation: @mutable [u64; 4]
+    ) -> i32
+        requires length <= 4096
+        blocks?
+        reaches none;
+
+    machine write(
+        handle: u64,
+        buffer: @[u8; 4096],
+        length: u32,
+        transferred: @mutable u32,
+        operation: @mutable [u64; 4]
+    ) -> i32
+        requires length <= 4096
+        blocks?
+        reaches none;
+
+    machine probe(
+        handle: u64,
+        buffer: @mutable u8,
+        length: u32,
+        transferred: @mutable u32,
+        operation: @mutable [u64; 4]
+    ) -> i32
+        requires length == 0
+        blocks?
+        reaches none;
+
+    machine send(
+        handle: u64,
+        buffer: @u8,
+        length: u32,
+        transferred: @mutable u32,
+        operation: @mutable [u64; 4]
+    ) -> i32
+        requires length == 1
+        blocks?
+        reaches none;
+}

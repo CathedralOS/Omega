@@ -1,3 +1,4 @@
+use console_process/platforms/windows/pipes_io.omg as windows_pipes_io;
 // The parent owns the server end. Its handles support overlapped I/O, but
 // child standard streams remain synchronous and require no protocol changes.
 use console_process/platforms/windows/console_process_host.omg as raw_cp;
@@ -18,162 +19,6 @@ public data StreamPair [copy] {
 
 // Windows 64-bit OVERLAPPED: status, byte count, offset union, event.
 // All requests are joined in their issuing scope, including a cancelled wait.
-boundary trait PipeIo {
-    machine close_handle(
-        handle: u64
-    ) -> i32
-        reaches none;
-
-    machine get_last_error(
-    ) -> u32
-        reaches none;
-
-    machine set_named_pipe_handle_state(
-        handle: u64,
-        mode: @mutable u32,
-        max_collection_count: u64,
-        collect_data_timeout: u64
-    ) -> i32
-        requires max_collection_count == 0 && collect_data_timeout == 0
-        reaches none;
-
-    machine error_code(
-        status: i32
-    ) -> u32
-        reaches none;
-
-    machine local_info(
-        pipe: u64,
-        status: @mutable [u64; 2],
-        info: @mutable [u32; 10],
-        length: u32,
-        info_class: u32
-    ) -> i32
-        requires length == 40 && info_class == 24
-        blocks?
-        reaches none;
-
-    machine process_id(
-    ) -> u32
-        reaches none;
-
-    machine timestamp(
-        value: @mutable u64
-    ) -> i32
-        reaches none;
-
-    machine server(
-        name: @[u16; 48],
-        access: u32,
-        mode: u32,
-        instances: u32,
-        output_bytes: u32,
-        input_bytes: u32,
-        timeout: u32,
-        security: u64
-    ) -> u64
-        requires security == 0 && instances == 1 && mode == 8
-        blocks?
-        reaches none;
-
-    machine client(
-        name: @[u16; 48],
-        access: u32,
-        share: u32,
-        security: @[u64; 3],
-        creation: u32,
-        flags: u32,
-        template_handle: u64
-    ) -> u64
-        requires template_handle == 0 && creation == 3
-        blocks?
-        reaches none;
-
-    machine client_pid(
-        pipe: u64,
-        process: @mutable u32
-    ) -> i32
-        reaches none;
-
-    machine event(
-        security: u64,
-        manual: i32,
-        initial: i32,
-        name: u64
-    ) -> u64
-        requires security == 0 && name == 0
-        reaches none;
-
-    machine wait(
-        count: u32,
-        handles: @[u64; 4],
-        all: i32,
-        timeout: u32
-    ) -> u32
-        requires count > 0 && count <= 4 && all == 0
-        blocks?
-        reaches none;
-
-    machine cancel(
-        handle: u64,
-        operation: @mutable [u64; 4]
-    ) -> i32
-        reaches none;
-
-    machine finish(
-        handle: u64,
-        operation: @mutable [u64; 4],
-        transferred: @mutable u32,
-        wait: i32
-    ) -> i32
-        requires wait == 1
-        blocks?
-        reaches none;
-
-    machine read(
-        handle: u64,
-        buffer: @mutable [u8; 4096],
-        length: u32,
-        transferred: @mutable u32,
-        operation: @mutable [u64; 4]
-    ) -> i32
-        requires length <= 4096
-        blocks?
-        reaches none;
-
-    machine write(
-        handle: u64,
-        buffer: @[u8; 4096],
-        length: u32,
-        transferred: @mutable u32,
-        operation: @mutable [u64; 4]
-    ) -> i32
-        requires length <= 4096
-        blocks?
-        reaches none;
-
-    machine probe(
-        handle: u64,
-        buffer: @mutable u8,
-        length: u32,
-        transferred: @mutable u32,
-        operation: @mutable [u64; 4]
-    ) -> i32
-        requires length == 0
-        blocks?
-        reaches none;
-
-    machine send(
-        handle: u64,
-        buffer: @u8,
-        length: u32,
-        transferred: @mutable u32,
-        operation: @mutable [u64; 4]
-    ) -> i32
-        requires length == 1
-        blocks?
-        reaches none;
-}
 
 machine close_if_valid(
     handle: u64
@@ -181,7 +26,7 @@ machine close_if_valid(
     reaches none {
     match handle != 0 && handle != INVALID_HANDLE_VALUE {
         true -> {
-            _ = PipeIo::close_handle(handle);
+            _ = |windows_pipes_io|::PipeIo::close_handle(handle);
         },
         false -> {}
     };
@@ -199,9 +44,9 @@ public machine pipe_pair(
 ) -> StreamPair
     blocks?
     reaches none {
-    let process: u32 = PipeIo::process_id();
+    let process: u32 = |windows_pipes_io|::PipeIo::process_id();
     mutable stamp: u64;
-    let ok: i32 = PipeIo::timestamp(@mutable stamp);
+    let ok: i32 = |windows_pipes_io|::PipeIo::timestamp(@mutable stamp);
     mutable name: [u16; 48] = [
         92, 92, 46, 92, 112, 105, 112, 101, 92, 111, 109, 101, 103, 97, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0
@@ -215,10 +60,10 @@ public machine pipe_pair(
         false -> 1
     };
     // FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED, PIPE_REJECT_REMOTE_CLIENTS.
-    let server: u64 = blocks? PipeIo::server(@name, 1074266112 | direction, 8, 1, 65536, 65536, 0, 0);
+    let server: u64 = blocks? |windows_pipes_io|::PipeIo::server(@name, 1074266112 | direction, 8, 1, 65536, 65536, 0, 0);
     transition server != INVALID_HANDLE_VALUE && ok != 0 {
         true -> blocks? connect(@name, server, process, input, inherit, attributes),
-        false -> fail(server, 0, PipeIo::get_last_error())
+        false -> fail(server, 0, |windows_pipes_io|::PipeIo::get_last_error())
     }
 
     machine digits(
@@ -259,12 +104,12 @@ public machine pipe_pair(
             true -> 0,
             false -> OVERLAPPED_IO
         };
-        let client: u64 = blocks? PipeIo::client(name, access_mode, 0, attributes, OPEN_EXISTING, flags, 0);
+        let client: u64 = blocks? |windows_pipes_io|::PipeIo::client(name, access_mode, 0, attributes, OPEN_EXISTING, flags, 0);
         mutable connected: u32;
         transition client == INVALID_HANDLE_VALUE {
-            true -> fail(server, 0, PipeIo::get_last_error()),
+            true -> fail(server, 0, |windows_pipes_io|::PipeIo::get_last_error()),
             false -> {
-                let verified: i32 = PipeIo::client_pid(server, @mutable connected);
+                let verified: i32 = |windows_pipes_io|::PipeIo::client_pid(server, @mutable connected);
                 match verified != 0 && connected == process {
                     true -> StreamPair {
                             ok: true,
@@ -306,7 +151,7 @@ public machine set_mode(
 ) -> i32
     reaches none {
     mutable flags: u32 = mode;
-    PipeIo::set_named_pipe_handle_state(handle, @mutable flags, 0, 0)
+    |windows_pipes_io|::PipeIo::set_named_pipe_handle_state(handle, @mutable flags, 0, 0)
 }
 
 // Normal blocking transfers use their own OVERLAPPED and join before
@@ -321,9 +166,9 @@ public machine read(
     blocks?
     reaches none {
     mutable operation: [u64; 4];
-    let status: i32 = blocks? PipeIo::read(handle, buffer, length, transferred, @mutable operation);
-    transition status == 0 && PipeIo::get_last_error() == IO_PENDING {
-        true -> blocks? PipeIo::finish(handle, @mutable operation, transferred, 1),
+    let status: i32 = blocks? |windows_pipes_io|::PipeIo::read(handle, buffer, length, transferred, @mutable operation);
+    transition status == 0 && |windows_pipes_io|::PipeIo::get_last_error() == IO_PENDING {
+        true -> blocks? |windows_pipes_io|::PipeIo::finish(handle, @mutable operation, transferred, 1),
         false -> status
     }
 }
@@ -338,9 +183,9 @@ public machine write(
     blocks?
     reaches none {
     mutable operation: [u64; 4];
-    let status: i32 = blocks? PipeIo::write(handle, buffer, length, transferred, @mutable operation);
-    transition status == 0 && PipeIo::get_last_error() == IO_PENDING {
-        true -> blocks? PipeIo::finish(handle, @mutable operation, transferred, 1),
+    let status: i32 = blocks? |windows_pipes_io|::PipeIo::write(handle, buffer, length, transferred, @mutable operation);
+    transition status == 0 && |windows_pipes_io|::PipeIo::get_last_error() == IO_PENDING {
+        true -> blocks? |windows_pipes_io|::PipeIo::finish(handle, @mutable operation, transferred, 1),
         false -> status
     }
 }
@@ -355,10 +200,10 @@ public machine write_quota(
     reaches none {
     mutable status: [u64; 2];
     mutable info: [u32; 10];
-    let result: i32 = blocks? PipeIo::local_info(handle, @mutable status, @mutable info, 40, 24);
+    let result: i32 = blocks? |windows_pipes_io|::PipeIo::local_info(handle, @mutable status, @mutable info, 40, 24);
     transition {
         result == 0 && status[1] == 40 -> info[7] as i64,
-        result < 0 -> 0 - (PipeIo::error_code(result) as i64),
+        result < 0 -> 0 - (|windows_pipes_io|::PipeIo::error_code(result) as i64),
         _ -> 0 - (|raw_cp|::WIN_ERR_INVALID_PARAMETER as i64)
     }
 }
@@ -376,14 +221,14 @@ machine arm_read(
     transition pipe == 0 {
         true -> 0,
         false -> {
-            let event: u64 = PipeIo::event(0, 1, 0, 0);
+            let event: u64 = |windows_pipes_io|::PipeIo::event(0, 1, 0, 0);
             transition event == 0 {
                 true -> 1,
                 false -> {
                     operation[3] = event;
                     mutable count: u32;
-                    let ready: i32 = blocks? PipeIo::probe(pipe, scratch, 0, @mutable count, operation);
-                    let code: u32 = PipeIo::get_last_error();
+                    let ready: i32 = blocks? |windows_pipes_io|::PipeIo::probe(pipe, scratch, 0, @mutable count, operation);
+                    let code: u32 = |windows_pipes_io|::PipeIo::get_last_error();
                     transition ready == 0 && code == IO_PENDING {
                         true -> event,
                         false -> {
@@ -411,9 +256,9 @@ machine settle(
     reaches none {
     transition event > 1 {
         true -> {
-            _ = PipeIo::cancel(pipe, operation);
+            _ = |windows_pipes_io|::PipeIo::cancel(pipe, operation);
             mutable count: u32;
-            let finished: i32 = blocks? PipeIo::finish(pipe, operation, @mutable count, 1);
+            let finished: i32 = blocks? |windows_pipes_io|::PipeIo::finish(pipe, operation, @mutable count, 1);
             close_if_valid(event);
             finished != 0 && count == 1
         },
@@ -440,15 +285,15 @@ public machine wait_for_pipes(
     let right: u64 = blocks? arm_read(second, @mutable second_storage, @mutable second_read);
     let event: u64 = match writer == 0 {
         true -> 0,
-        false -> PipeIo::event(0, 1, 0, 0)
+        false -> |windows_pipes_io|::PipeIo::event(0, 1, 0, 0)
     };
     sending[3] = event;
     mutable count: u32;
     let started: i32 = match event != 0 {
-        true -> blocks? PipeIo::send(writer, @byte, 1, @mutable count, @mutable sending),
+        true -> blocks? |windows_pipes_io|::PipeIo::send(writer, @byte, 1, @mutable count, @mutable sending),
         false -> 0
     };
-    let code: u32 = PipeIo::get_last_error();
+    let code: u32 = |windows_pipes_io|::PipeIo::get_last_error();
     let pending: bool8 = event != 0 && started == 0 && code == IO_PENDING;
     match left != 1 && right != 1 && (writer == 0 || pending) {
         true -> {
@@ -463,7 +308,7 @@ public machine wait_for_pipes(
                         true -> 4294967294,
                         false -> timeout
                     };
-                    _ = blocks? PipeIo::wait(total, @handles, 0, bound);
+                    _ = blocks? |windows_pipes_io|::PipeIo::wait(total, @handles, 0, bound);
                 },
                 false -> {}
             };

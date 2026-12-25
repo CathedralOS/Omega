@@ -1,86 +1,11 @@
-use calling/calling.omg as abi;
+use console/platforms/wasm/wasm32_wasi_p2/console_io.omg as wasm32_wasi_p2_console_io;
 use console/console.omg;
 use filesystem/filesystem.omg;
 use console/stderr.omg;
-use calling/platforms/wasm/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
 use {omega}/language/core/authority/process_authority.omg as process;
 
 // WASI Preview 2 (`wasm32_wasi_p2`) console and stderr via
 // `wasi:cli/{stdout,stderr,stdin}@0.2.0` + `wasi:io/{streams,error}@0.2.0`.
-public boundary trait Wasm32WasiP2ConsoleIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
-    machine get_stdout(
-    ) -> u32
-        reaches |process|::StandardOutput;
-
-    machine get_stderr(
-    ) -> u32
-        reaches |process|::StandardError;
-
-    machine get_stdin(
-    ) -> u32
-        reaches |process|::StandardInput;
-
-    machine blocking_write_and_flush_stdout(
-        stream: u32,
-        ptr: u32,
-        len: u32,
-        retptr: u32
-    )
-        reaches |process|::StandardOutput;
-
-    machine blocking_write_and_flush_stderr(
-        stream: u32,
-        ptr: u32,
-        len: u32,
-        retptr: u32
-    )
-        reaches |process|::StandardError;
-
-    machine drop_output_stream_stdout(
-        stream: u32
-    )
-        reaches |process|::StandardOutput;
-
-    machine drop_output_stream_stderr(
-        stream: u32
-    )
-        reaches |process|::StandardError;
-
-    machine drop_error_stdout(
-        err: u32
-    )
-        reaches |process|::StandardOutput;
-
-    machine drop_error_stderr(
-        err: u32
-    )
-        reaches |process|::StandardError;
-
-    machine blocking_read_stdin(
-        stream: u32,
-        len: u64,
-        retptr: u32
-    )
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine drop_input_stream_stdin(
-        stream: u32
-    )
-        reaches |process|::StandardInput;
-
-    machine drop_error_stdin(
-        err: u32
-    )
-        reaches |process|::StandardInput;
-
-    machine copy_bytes_stdin(
-        dst: u32,
-        src: u32,
-        len: u32
-    )
-        reaches |process|::StandardInput;
-}
 
 public data WasiP2ConsolePtr32 {
     case Valid(value: u32);
@@ -132,9 +57,9 @@ machine p2_write_stdout_chunk(
     transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
         false -> false,
         true -> {
-            let stream: u32 = Wasm32WasiP2ConsoleIo::get_stdout();
-            Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stdout(stream, pointer, length, ret_raw as u32);
-            Wasm32WasiP2ConsoleIo::drop_output_stream_stdout(stream);
+            let stream: u32 = |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stdout();
+            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stdout(stream, pointer, length, ret_raw as u32);
+            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_output_stream_stdout(stream);
             let tag: u32 = ret[0u64] & 255u32;
             transition tag == 0u32 {
                 true -> true,
@@ -149,7 +74,7 @@ machine p2_write_stdout_chunk(
     ) -> bool8
         reaches |process|::StandardOutput {
         match err_disc == 0u32 {
-            true -> Wasm32WasiP2ConsoleIo::drop_error_stdout(err_handle),
+            true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdout(err_handle),
             false -> {}
         };
         false
@@ -166,9 +91,9 @@ machine p2_write_stderr_chunk(
     transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
         false -> false,
         true -> {
-            let stream: u32 = Wasm32WasiP2ConsoleIo::get_stderr();
-            Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stderr(stream, pointer, length, ret_raw as u32);
-            Wasm32WasiP2ConsoleIo::drop_output_stream_stderr(stream);
+            let stream: u32 = |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stderr();
+            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stderr(stream, pointer, length, ret_raw as u32);
+            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_output_stream_stderr(stream);
             let tag: u32 = ret[0u64] & 255u32;
             transition tag == 0u32 {
                 true -> true,
@@ -183,7 +108,7 @@ machine p2_write_stderr_chunk(
     ) -> bool8
         reaches |process|::StandardError {
         match err_disc == 0u32 {
-            true -> Wasm32WasiP2ConsoleIo::drop_error_stderr(err_handle),
+            true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stderr(err_handle),
             false -> {}
         };
         false
@@ -441,9 +366,9 @@ machine p2_read_stdin_chunk(
     transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
         false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
         true -> {
-            let stream: u32 = Wasm32WasiP2ConsoleIo::get_stdin();
-            blocks? Wasm32WasiP2ConsoleIo::blocking_read_stdin(stream, want, ret_raw as u32);
-            Wasm32WasiP2ConsoleIo::drop_input_stream_stdin(stream);
+            let stream: u32 = |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::get_stdin();
+            blocks? |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::blocking_read_stdin(stream, want, ret_raw as u32);
+            |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_input_stream_stdin(stream);
             let tag: u32 = ret[0u64] & 255u32;
             transition tag == 0u32 {
                 true -> copy_ok(buffer, ret[1u64], ret[2u64] as u64, want),
@@ -474,7 +399,7 @@ machine p2_read_stdin_chunk(
             false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
             true -> {
                 match copy_len > 0u64 {
-                    true -> Wasm32WasiP2ConsoleIo::copy_bytes_stdin(tmp_raw as u32, src_ptr, copy_len as u32),
+                    true -> |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::copy_bytes_stdin(tmp_raw as u32, src_ptr, copy_len as u32),
                     false -> {}
                 };
                 copy_out(buffer, @temporary, 0u64, copy_len);
@@ -524,7 +449,7 @@ machine p2_read_stdin_chunk(
         err_handle: u32
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput {
-        Wasm32WasiP2ConsoleIo::drop_error_stdin(err_handle);
+        |wasm32_wasi_p2_console_io|::Wasm32WasiP2ConsoleIo::drop_error_stdin(err_handle);
         |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
     }
 }

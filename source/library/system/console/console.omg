@@ -1,6 +1,5 @@
-use calling/calling.omg as abi;
+use console/console_io.omg;
 use filesystem/filesystem.omg;
-use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use console/platforms/alpha_bootstrap/console.omg as alpha;
 use console/platforms/windows/x86_64/console.omg as windows;
 use console/platforms/windows/console_host.omg as windows_console_host;
@@ -118,144 +117,12 @@ trait PosixConsoleRawOperations {
 }
 
 // Raw count/status ABI for linux_x86_64; read/write move one byte through a cell.
-boundary trait LinuxX86ConsoleIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine read(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 0 && count <= 4
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput;
-
-    machine read_slice(
-        descriptor: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        requires descriptor == 0 && buffer.length <= 2147479552
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write_slice(
-        descriptor: i32,
-        buffer: @[u8]
-    ) -> i64
-        requires descriptor == 1 && buffer.length <= 2147479552
-        reaches |process|::StandardOutput;
-}
 
 // Raw count/status ABI for linux_arm64; read/write move one byte through a cell.
-boundary trait LinuxArm64ConsoleIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
-    machine read(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 0 && count <= 4
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput;
-
-    machine read_slice(
-        descriptor: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        requires descriptor == 0 && buffer.length <= 2147479552
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write_slice(
-        descriptor: i32,
-        buffer: @[u8]
-    ) -> i64
-        requires descriptor == 1 && buffer.length <= 2147479552
-        reaches |process|::StandardOutput;
-}
 
 // Raw count/status ABI for macos_arm64; read/write move one byte through a cell.
-boundary trait DarwinArm64ConsoleIo: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
-    machine read(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 0 && count <= 4
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput;
-
-    machine read_slice(
-        descriptor: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        requires descriptor == 0 && buffer.length <= 2147479552
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write_slice(
-        descriptor: i32,
-        buffer: @[u8]
-    ) -> i64
-        requires descriptor == 1 && buffer.length <= 2147479552
-        reaches |process|::StandardOutput;
-}
 
 // Raw count/status ABI for macos_x86_64; read/write move one byte through a cell.
-boundary trait DarwinX86ConsoleIo: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
-    machine read(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 0 && count <= 4
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write(
-        descriptor: i32,
-        buffer: @mutable i32,
-        count: u64
-    ) -> i64
-        requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput;
-
-    machine read_slice(
-        descriptor: i32,
-        buffer: @mutable [u8]
-    ) -> i64
-        requires descriptor == 0 && buffer.length <= 2147479552
-        reaches |process|::StandardInput
-        blocks?;
-
-    machine write_slice(
-        descriptor: i32,
-        buffer: @[u8]
-    ) -> i64
-        requires descriptor == 1 && buffer.length <= 2147479552
-        reaches |process|::StandardOutput;
-}
 
 // The caller supplies each reached stream to the interpreted activation.
 public InterpreterConsole satisfies Console {
@@ -709,7 +576,7 @@ LinuxX86ConsoleRaw satisfies PosixConsoleRawOperations {
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
         blocks? {
-        blocks? LinuxX86ConsoleIo::read(descriptor, buffer, count)
+        blocks? |console_io|::LinuxX86ConsoleIo::read(descriptor, buffer, count)
     }
 
     machine write(
@@ -719,7 +586,7 @@ LinuxX86ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 1 && count <= 4
         reaches |process|::StandardOutput {
-        LinuxX86ConsoleIo::write(descriptor, buffer, count)
+        |console_io|::LinuxX86ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
@@ -748,7 +615,7 @@ LinuxArm64ConsoleRaw satisfies PosixConsoleRawOperations {
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
         blocks? {
-        blocks? LinuxArm64ConsoleIo::read(descriptor, buffer, count)
+        blocks? |console_io|::LinuxArm64ConsoleIo::read(descriptor, buffer, count)
     }
 
     machine write(
@@ -758,7 +625,7 @@ LinuxArm64ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 1 && count <= 4
         reaches |process|::StandardOutput {
-        LinuxArm64ConsoleIo::write(descriptor, buffer, count)
+        |console_io|::LinuxArm64ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
@@ -787,7 +654,7 @@ DarwinArm64ConsoleRaw satisfies PosixConsoleRawOperations {
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
         blocks? {
-        blocks? DarwinArm64ConsoleIo::read(descriptor, buffer, count)
+        blocks? |console_io|::DarwinArm64ConsoleIo::read(descriptor, buffer, count)
     }
 
     machine write(
@@ -797,7 +664,7 @@ DarwinArm64ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 1 && count <= 4
         reaches |process|::StandardOutput {
-        DarwinArm64ConsoleIo::write(descriptor, buffer, count)
+        |console_io|::DarwinArm64ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
@@ -826,7 +693,7 @@ DarwinX86ConsoleRaw satisfies PosixConsoleRawOperations {
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
         blocks? {
-        blocks? DarwinX86ConsoleIo::read(descriptor, buffer, count)
+        blocks? |console_io|::DarwinX86ConsoleIo::read(descriptor, buffer, count)
     }
 
     machine write(
@@ -836,7 +703,7 @@ DarwinX86ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 1 && count <= 4
         reaches |process|::StandardOutput {
-        DarwinX86ConsoleIo::write(descriptor, buffer, count)
+        |console_io|::DarwinX86ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
@@ -1092,8 +959,8 @@ machine linux_x86_console_read_stdin_bytes(
         reaches |process|::StandardInput
         blocks? {
         transition total <= 2147479552 {
-            true -> blocks? LinuxX86ConsoleIo::read_slice(0, buffer),
-            false -> blocks? LinuxX86ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
+            true -> blocks? |console_io|::LinuxX86ConsoleIo::read_slice(0, buffer),
+            false -> blocks? |console_io|::LinuxX86ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
         }
     }
 }
@@ -1134,8 +1001,8 @@ machine linux_arm64_console_read_stdin_bytes(
         reaches |process|::StandardInput
         blocks? {
         transition total <= 2147479552 {
-            true -> blocks? LinuxArm64ConsoleIo::read_slice(0, buffer),
-            false -> blocks? LinuxArm64ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
+            true -> blocks? |console_io|::LinuxArm64ConsoleIo::read_slice(0, buffer),
+            false -> blocks? |console_io|::LinuxArm64ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
         }
     }
 }
@@ -1176,8 +1043,8 @@ machine darwin_arm64_console_read_stdin_bytes(
         reaches |process|::StandardInput
         blocks? {
         transition total <= 2147479552 {
-            true -> blocks? DarwinArm64ConsoleIo::read_slice(0, buffer),
-            false -> blocks? DarwinArm64ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
+            true -> blocks? |console_io|::DarwinArm64ConsoleIo::read_slice(0, buffer),
+            false -> blocks? |console_io|::DarwinArm64ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
         }
     }
 }
@@ -1218,8 +1085,8 @@ machine darwin_x86_console_read_stdin_bytes(
         reaches |process|::StandardInput
         blocks? {
         transition total <= 2147479552 {
-            true -> blocks? DarwinX86ConsoleIo::read_slice(0, buffer),
-            false -> blocks? DarwinX86ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
+            true -> blocks? |console_io|::DarwinX86ConsoleIo::read_slice(0, buffer),
+            false -> blocks? |console_io|::DarwinX86ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
         }
     }
 }
@@ -1328,7 +1195,7 @@ machine linux_x86_console_write_stdout_bytes(
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
         reaches |process|::StandardOutput {
-        let count: i64 = LinuxX86ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
+        let count: i64 = |console_io|::LinuxX86ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
@@ -1442,7 +1309,7 @@ machine linux_arm64_console_write_stdout_bytes(
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
         reaches |process|::StandardOutput {
-        let count: i64 = LinuxArm64ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
+        let count: i64 = |console_io|::LinuxArm64ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
@@ -1556,7 +1423,7 @@ machine darwin_arm64_console_write_stdout_bytes(
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
         reaches |process|::StandardOutput {
-        let count: i64 = DarwinArm64ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
+        let count: i64 = |console_io|::DarwinArm64ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
@@ -1670,7 +1537,7 @@ machine darwin_x86_console_write_stdout_bytes(
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
         reaches |process|::StandardOutput {
-        let count: i64 = DarwinX86ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
+        let count: i64 = |console_io|::DarwinX86ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),

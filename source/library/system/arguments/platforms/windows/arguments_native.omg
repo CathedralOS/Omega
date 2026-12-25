@@ -1,3 +1,4 @@
+use arguments/platforms/windows/arguments_io.omg as windows_arguments_io;
 // Both Windows targets expose the same pointer/scalar Kernel32 signatures.
 // Command-line parsing streams UTF-16 code units in 4 KiB (`[u16; 2048]`)
 // chunks directly into the caller's UTF-8 output slice without staging a
@@ -9,27 +10,13 @@ use arguments/platforms/windows/arguments.omg as parser;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
-boundary trait WindowsWideCommandLine {
-    machine get(
-    ) -> u64
-        reaches |process|::ProcessArguments;
-
-    machine copy(
-        destination: @mutable [u16; 2048],
-        source: u64,
-        capacity: i32
-    ) -> u64
-        requires source != 0 && capacity == 2048
-        reaches |process|::ProcessArguments;
-}
-
 public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
     machine read_argument(
         index: u64,
         output: @mutable [u8]
     ) -> |arguments|::ArgumentRead
         reaches |process|::ProcessArguments {
-        let address: u64 = WindowsWideCommandLine::get();
+        let address: u64 = |windows_arguments_io|::WindowsWideCommandLine::get();
         transition address != 0 {
             true -> read_streamed(address, index, output),
             false -> |arguments|::ArgumentRead::Error
@@ -313,7 +300,7 @@ machine read_streamed(
         transition chunks_remaining > 0 && offset_units < 32768 && byte_offset <= 18446744073709551615u64 - address {
             true -> {
                 mutable chunk: [u16; 2048];
-                let copied: u64 = WindowsWideCommandLine::copy(@mutable chunk, address + byte_offset, 2048);
+                let copied: u64 = |windows_arguments_io|::WindowsWideCommandLine::copy(@mutable chunk, address + byte_offset, 2048);
                 transition copied != 0 {
                     true -> {
                         let byte_length: u64 = terminator(@chunk[..], 0, 2048);
@@ -398,34 +385,6 @@ machine read_streamed(
     }
 }
 
-boundary trait WindowsWideEnvironment {
-    machine get_variable<const NameCap: u64, const ValCap: u64>(
-        name: @[u16; NameCap],
-        output: @mutable [u16; ValCap],
-        capacity: u32
-    ) -> u32
-        requires NameCap > 0 && ValCap > 0 && capacity > 0 && (capacity as u64) == ValCap
-        reaches |process|::ProcessArguments;
-
-    machine get_module_file_name<const Cap: u64>(
-        module: u64,
-        output: @mutable [u16; Cap],
-        capacity: u32
-    ) -> u32
-        requires module == 0 && Cap > 0 && capacity > 0 && (capacity as u64) == Cap
-        reaches |process|::ProcessArguments;
-
-    machine set_last_error(
-        code: u32
-    )
-        requires code == 0
-        reaches none;
-
-    machine get_last_error(
-    ) -> u32
-        reaches none;
-}
-
 public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader {
     machine read_variable(
         name: @[u8],
@@ -447,7 +406,7 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
     ) -> |arguments|::EnvironmentRead
         reaches |process|::ProcessArguments {
         mutable wide_path: [u16; 2048];
-        let written: u32 = WindowsWideEnvironment::get_module_file_name::<2048>(0, @mutable wide_path, 2048);
+        let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<2048>(0, @mutable wide_path, 2048);
         let count: u64 = written as u64;
         transition {
             count == 0 -> |arguments|::EnvironmentRead::Missing,
@@ -462,7 +421,7 @@ machine read_executable_path_large(
 ) -> |arguments|::EnvironmentRead
     reaches |process|::ProcessArguments {
     mutable wide_path: [u16; 32768];
-    let written: u32 = WindowsWideEnvironment::get_module_file_name::<32768>(0, @mutable wide_path, 32768);
+    let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<32768>(0, @mutable wide_path, 32768);
     let count: u64 = written as u64;
     transition {
         count == 0 -> |arguments|::EnvironmentRead::Missing,
@@ -519,12 +478,12 @@ machine read_named_tiered<const NameCap: u64>(
     mutable value: [u16; 2048];
     // An empty value and a failed lookup both return zero. Clear stale
     // errors first, then check the thread's error before any other API call.
-    WindowsWideEnvironment::set_last_error(0);
-    let written: u32 = WindowsWideEnvironment::get_variable::<NameCap, 2048>(name, @mutable value, 2048);
+    |windows_arguments_io|::WindowsWideEnvironment::set_last_error(0);
+    let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 2048>(name, @mutable value, 2048);
     let count: u64 = written as u64;
     transition {
         count == 0 -> {
-            let error: u32 = WindowsWideEnvironment::get_last_error();
+            let error: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_last_error();
             transition error {
                 0 -> |arguments|::EnvironmentRead::Ok { length: 0 },
                 203 -> |arguments|::EnvironmentRead::Missing,
@@ -543,12 +502,12 @@ machine read_named_large<const NameCap: u64>(
     requires NameCap > 0
     reaches |process|::ProcessArguments {
     mutable value: [u16; 32768];
-    WindowsWideEnvironment::set_last_error(0);
-    let written: u32 = WindowsWideEnvironment::get_variable::<NameCap, 32768>(name, @mutable value, 32768);
+    |windows_arguments_io|::WindowsWideEnvironment::set_last_error(0);
+    let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 32768>(name, @mutable value, 32768);
     let count: u64 = written as u64;
     transition {
         count == 0 -> {
-            let error: u32 = WindowsWideEnvironment::get_last_error();
+            let error: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_last_error();
             transition error {
                 0 -> |arguments|::EnvironmentRead::Ok { length: 0 },
                 203 -> |arguments|::EnvironmentRead::Missing,

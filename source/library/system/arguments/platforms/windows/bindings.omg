@@ -1,3 +1,4 @@
+use arguments/platforms/windows/arguments_io.omg as windows_arguments_io;
 use {omega}/language/core/process/external_binding.omg as native;
 use arguments/arguments.omg;
 use arguments/platforms/windows/arguments_native.omg as windows_argv;
@@ -7,14 +8,14 @@ use arguments/platforms/windows/x86_64/arguments.omg as windows_x86_64_arguments
 machine configure(
     builder: @mutable BuildPlan
 ) {
-    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::get>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideCommandLine::get>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCommandLineW" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::copy>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideCommandLine::copy>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -22,28 +23,28 @@ machine configure(
         }
     );
     Build::select_provider::<|arguments|::ProcessArgumentReader, |windows_argv|::WindowsProcessArguments>(builder, windows_x86_64);
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_variable>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::get_variable>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetEnvironmentVariableW" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_module_file_name>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::get_module_file_name>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetModuleFileNameW" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_last_error>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::get_last_error>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::set_last_error>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::set_last_error>(
         builder,
         windows_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -51,14 +52,14 @@ machine configure(
         }
     );
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |windows_argv|::WindowsProcessEnvironment>(builder, windows_x86_64);
-    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::get>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideCommandLine::get>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetCommandLineW" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideCommandLine::copy>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideCommandLine::copy>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
@@ -66,28 +67,28 @@ machine configure(
         }
     );
     Build::select_provider::<|arguments|::ProcessArgumentReader, |windows_argv|::WindowsProcessArguments>(builder, windows_arm64);
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_variable>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::get_variable>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetEnvironmentVariableW" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_module_file_name>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::get_module_file_name>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetModuleFileNameW" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_last_error>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::get_last_error>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetLastError" }
         }
     );
-    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::set_last_error>(
+    Build::bind_native::<|windows_arguments_io|::WindowsWideEnvironment::set_last_error>(
         builder,
         windows_arm64,
         |native|::ForeignBinding::DllImport {

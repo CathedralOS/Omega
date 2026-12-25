@@ -391,26 +391,51 @@ machine resume_checked_with_roots(
                 !|named|::admit(source, member, artifact, @execution.identities[..names], @execution.tables, @mutable execution.dependencies, vm) ->
                     refuse_with(vm, 5u8),
                 _ -> {
-                    let step: |engine|::RecordStart = |queries|::resume_in_scope(
-                        artifact,
-                        entry,
-                        |build_publication|::sites(publication),
-                        @execution.dependencies.calls[..count],
-                        build,
-                        generation,
-                        @author.imports[..imports],
-                        @author.members[..used],
-                        member,
-                        resolved,
-                        scope,
-                        @rows[..size],
-                        encoded,
-                        pool,
-                        payload,
-                        @execution.identities[..names],
-                        @execution.tables,
-                        vm
-                    );
+                    let binding_ok: bool8 = match execution.dependencies.request_binding_ready {
+                        true -> true,
+                        false ->
+                            match |engine|::verify_request_binding(artifact, @execution.dependencies.calls[..count], vm) {
+                                |engine|::VerifiedBindingResult::Refused -> false,
+                                |engine|::VerifiedBindingResult::Verified { binding as verified_binding } -> {
+                                    execution.dependencies.request_binding = verified_binding;
+                                    execution.dependencies.request_binding_ready = true;
+                                    true
+                                }
+                            }
+                    };
+                    let step: |engine|::RecordStart = match binding_ok {
+                        false -> {
+                            vm.waiting.call.available = false;
+                            |engine|::RecordStart::Finished {
+                                invocation: |engine|::RecordInvocation {
+                                    event: |engine|::RunEvent::SynchronizationRefused,
+                                    root_id: 0
+                                }
+                            }
+                        },
+                        true ->
+                            |queries|::resume_in_scope_verified(
+                                artifact,
+                                entry,
+                                |build_publication|::sites(publication),
+                                @execution.dependencies.calls[..count],
+                                @execution.dependencies.request_binding,
+                                build,
+                                generation,
+                                @author.imports[..imports],
+                                @author.members[..used],
+                                member,
+                                resolved,
+                                scope,
+                                @rows[..size],
+                                encoded,
+                                pool,
+                                payload,
+                                @execution.identities[..names],
+                                @execution.tables,
+                                vm
+                            )
+                    };
                     let reason: u8 = match step {
                         |engine|::RecordStart::Finished { invocation } ->
                             match invocation.event in |engine|::RunEvent::SynchronizationRefused {
