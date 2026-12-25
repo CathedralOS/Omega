@@ -567,19 +567,42 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
         }
         AlphaRuntimeHelper::Clz64 => {
             // IN: SCRATCH = MSB-aligned value, TEMP2 = bit_width; OUT: SCRATCH.
-            let loop_head = e.label();
+            // O(log n) 6-step binary search on non-zero SCRATCH.
+            let is_zero = e.label();
             let done = e.label();
             e.out.extend([
+                Instruction::JumpZero(SCRATCH, is_zero),
                 Instruction::Imm(TEMP1, 0),
                 Instruction::Imm(TEMP3, 0),
+            ]);
+            for step in [32u32, 16, 8, 4, 2] {
+                let take = e.label();
+                let skip = e.label();
+                let limit = 1u64 << (64 - step);
+                e.out.extend([
+                    // Top `step` bits are zero iff 0 <= SCRATCH < 2^(64 - step).
+                    Instruction::JumpLess(SCRATCH, TEMP3, skip),
+                    Instruction::Imm(AUXILIARY, limit),
+                    Instruction::JumpLess(SCRATCH, AUXILIARY, take),
+                    Instruction::Jump(skip),
+                    Instruction::Label(take),
+                    Instruction::Imm(TEMP4, u64::from(step)),
+                    Instruction::Add(TEMP1, TEMP4),
+                    Instruction::Imm(AUXILIARY, 1u64 << step),
+                    Instruction::Mul(SCRATCH, AUXILIARY),
+                    Instruction::Label(skip),
+                ]);
+            }
+            // Final 1-bit check: bit 63 is 0 iff SCRATCH >= 0.
+            let bit63_set = e.label();
+            e.out.extend([
+                Instruction::JumpLess(SCRATCH, TEMP3, bit63_set),
                 Instruction::Imm(TEMP4, 1),
-                Instruction::Label(loop_head),
-                Instruction::JumpZero(TEMP2, done),
-                Instruction::JumpLess(SCRATCH, TEMP3, done),
                 Instruction::Add(TEMP1, TEMP4),
-                Instruction::Add(SCRATCH, SCRATCH),
-                Instruction::Sub(TEMP2, TEMP4),
-                Instruction::Jump(loop_head),
+                Instruction::Label(bit63_set),
+                Instruction::Jump(done),
+                Instruction::Label(is_zero),
+                Instruction::Mov(TEMP1, TEMP2),
                 Instruction::Label(done),
                 Instruction::Mov(SCRATCH, TEMP1),
                 Instruction::Return,
@@ -612,35 +635,48 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
         }
         AlphaRuntimeHelper::Ctz64 => {
             // IN: SCRATCH = value, TEMP5 = bit_width (returned when SCRATCH == 0); OUT: SCRATCH.
+            // O(log n) 6-step binary search on non-zero SCRATCH.
             let is_zero = e.label();
-            let loop_head = e.label();
-            let nonneg = e.label();
+            let only_msb = e.label();
+            let clear_msb = e.label();
+            let positive = e.label();
             let done = e.label();
             e.out.extend([
                 Instruction::JumpZero(SCRATCH, is_zero),
-                Instruction::Imm(TEMP1, 0),
-                Instruction::Imm(TEMP2, 2),
-                Instruction::Imm(TEMP3, 0),
-                Instruction::Imm(TEMP4, 1),
-                Instruction::Label(loop_head),
-                Instruction::JumpLess(SCRATCH, TEMP3, nonneg),
-                Instruction::Mov(AUXILIARY, SCRATCH),
-                Instruction::Mod(AUXILIARY, TEMP2),
-                Instruction::JumpEqual(AUXILIARY, TEMP4, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Add(TEMP1, TEMP4),
-                Instruction::Jump(loop_head),
-                Instruction::Label(nonneg),
                 Instruction::Imm(AUXILIARY, 1u64 << 63),
+                Instruction::JumpEqual(SCRATCH, AUXILIARY, only_msb),
+                Instruction::Imm(TEMP3, 0),
+                Instruction::JumpLess(SCRATCH, TEMP3, clear_msb),
+                Instruction::Jump(positive),
+                Instruction::Label(clear_msb),
+                // Bit 63 is set alongside at least one lower bit; clearing bit 63
+                // preserves ctz and makes SCRATCH positive in [1, 2^63 - 1].
                 Instruction::Add(SCRATCH, AUXILIARY),
-                Instruction::Mov(AUXILIARY, SCRATCH),
-                Instruction::Mod(AUXILIARY, TEMP2),
-                Instruction::JumpEqual(AUXILIARY, TEMP4, done),
-                Instruction::Div(SCRATCH, TEMP2),
-                Instruction::Imm(AUXILIARY, 1u64 << 62),
-                Instruction::Add(SCRATCH, AUXILIARY),
-                Instruction::Add(TEMP1, TEMP4),
-                Instruction::Jump(loop_head),
+                Instruction::Label(positive),
+                Instruction::Imm(TEMP1, 0),
+            ]);
+            for step in [32u32, 16, 8, 4, 2, 1] {
+                let is_divisible = e.label();
+                let next_step = e.label();
+                let modulus = 1u64 << step;
+                e.out.extend([
+                    Instruction::Imm(TEMP2, modulus),
+                    Instruction::Mov(AUXILIARY, SCRATCH),
+                    Instruction::Mod(AUXILIARY, TEMP2),
+                    Instruction::JumpZero(AUXILIARY, is_divisible),
+                    Instruction::Jump(next_step),
+                    Instruction::Label(is_divisible),
+                    Instruction::Imm(TEMP4, u64::from(step)),
+                    Instruction::Add(TEMP1, TEMP4),
+                    Instruction::Div(SCRATCH, TEMP2),
+                    Instruction::Label(next_step),
+                ]);
+            }
+            e.out.extend([
+                Instruction::Jump(done),
+                Instruction::Label(only_msb),
+                Instruction::Imm(TEMP1, 63),
+                Instruction::Jump(done),
                 Instruction::Label(is_zero),
                 Instruction::Mov(TEMP1, TEMP5),
                 Instruction::Label(done),
