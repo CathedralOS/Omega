@@ -899,33 +899,52 @@ machine collect_field_edges(
                 transition edge_refusal != |ir|::LOWER_REFUSAL_NONE || state.full {
                     true -> edge_refusal,
                     false -> {
-                        match kind {
-                            |types|::TY_KIND_MACHINE -> {
-                                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(
-                                    pool,
-                                    rows,
-                                    pending,
-                                    first as u64,
-                                    second as u64,
-                                    true
-                                );
-                                match pending.table_full {
-                                    true -> {
-                                        state.full = true;
-                                    },
-                                    false -> {}
-                                };
+                        step_edge_kind(pool, params, state, rows, pending, kind, first, second, third, input);
+                        let next: u32 = rows[slot].next;
+                        walk(resolved, pool, params, heads, edges, neg_edges, state, rows, pending, owner, field_slot, next, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_edge_kind(
+        pool: @|types|::TypePool,
+        params: @[NonPosParamRow],
+        state: @mutable GraphState,
+        rows: @mutable [PendingRow],
+        pending: @mutable Pending,
+        kind: u8,
+        first: u32,
+        second: u32,
+        third: u32,
+        input: bool8
+    ) {
+        let is_ref_like: bool8 = kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
+        match kind == |types|::TY_KIND_MACHINE {
+            true -> {
+                let _ok: bool8 = (third == 0 || enqueue(rows, pending, third, input)) && arguments(pool, rows, pending, first as u64, second as u64, true);
+                match pending.table_full {
+                    true -> {
+                        state.full = true;
+                    },
+                    false -> {}
+                };
+            },
+            false ->
+                match kind == |types|::TY_KIND_TUPLE {
+                    true -> {
+                        let _ok: bool8 = arguments(pool, rows, pending, first as u64, second as u64, input);
+                        match pending.table_full {
+                            true -> {
+                                state.full = true;
                             },
-                            |types|::TY_KIND_TUPLE -> {
-                                let _ok: bool8 = arguments(pool, rows, pending, first as u64, second as u64, input);
-                                match pending.table_full {
-                                    true -> {
-                                        state.full = true;
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            |types|::TY_KIND_GENERIC_INSTANCE -> {
+                            false -> {}
+                        };
+                    },
+                    false ->
+                        match kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                            true -> {
                                 let _ok: bool8 = enqueue_generic_instance_args(pool, rows, pending, params, first, second as u64, 0u64, third as u64, input);
                                 match pending.table_full {
                                     true -> {
@@ -934,40 +953,21 @@ machine collect_field_edges(
                                     false -> {}
                                 };
                             },
-                            |types|::TY_KIND_REFERENCE -> {
-                                let _ok: bool8 = enqueue(rows, pending, first, input);
-                                match pending.table_full {
+                            false ->
+                                match is_ref_like {
                                     true -> {
-                                        state.full = true;
+                                        let _ok: bool8 = enqueue(rows, pending, first, input);
+                                        match pending.table_full {
+                                            true -> {
+                                                state.full = true;
+                                            },
+                                            false -> {}
+                                        };
                                     },
                                     false -> {}
-                                };
-                            },
-                            |types|::TY_KIND_SLICE -> {
-                                let _ok: bool8 = enqueue(rows, pending, first, input);
-                                match pending.table_full {
-                                    true -> {
-                                        state.full = true;
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            |types|::TY_KIND_ARRAY -> {
-                                let _ok: bool8 = enqueue(rows, pending, first, input);
-                                match pending.table_full {
-                                    true -> {
-                                        state.full = true;
-                                    },
-                                    false -> {}
-                                };
-                            },
-                            |types|::TY_KIND_NONE | |types|::TY_KIND_UNIT | |types|::TY_KIND_BOOL | |types|::TY_KIND_INT | |types|::TY_KIND_FLOAT | |types|::TY_KIND_CHAR | |types|::TY_KIND_NEVER | |types|::TY_KIND_DATA | |types|::TY_KIND_GENERIC_PARAM | |types|::TY_KIND_MATHEMATICAL_SORT | |types|::TY_KIND_MATHEMATICAL_INTEGER | |types|::TY_KIND_ADDRESS | |types|::TY_KIND_OPAQUE_HANDLE -> {}
-                        };
-                        let next: u32 = rows[slot].next;
-                        walk(resolved, pool, params, heads, edges, neg_edges, state, rows, pending, owner, field_slot, next, remaining - 1u64)
-                    }
+                                }
+                        }
                 }
-            }
         }
     }
 }
