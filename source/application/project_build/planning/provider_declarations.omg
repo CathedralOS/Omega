@@ -77,17 +77,53 @@ public machine collect_missing_root_providers(
                     true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1),
                     false -> {
                         let path: @[u8] = |imports|::text(source, |imports|::spelling(source, row.request.provider, @policy.requests.names));
-                        mutable selected: |authored|::EntryImports;
-                        let ok: bool8 = path.length != 0 && |imports|::request_operand(source, build_id, 1, items, members, path, true, @mutable selected);
+                        mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
+                        mutable selected_edges: [|authored|::Occurrence; 1];
+                        mutable selected_paths: [u8; 4096];
+                        mutable selected_local_paths: [|custody|::TextSpan; 1];
+                        mutable selected_owners: [u64; 1];
+                        mutable selected_packages: [|authored|::PendingPackage; 1];
+                        let ok: bool8 = path.length != 0 && |imports|::request_operand_slices(
+                            source,
+                            build_id,
+                            1,
+                            items,
+                            members,
+                            path,
+                            true,
+                            @mutable selected_header,
+                            @mutable selected_edges[..],
+                            @mutable selected_paths[..],
+                            @mutable selected_local_paths[..],
+                            @mutable selected_owners[..],
+                            @mutable selected_packages[..]
+                        );
                         transition !ok {
                             true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1),
                             false -> {
                                 let limit: u64 = total_pages(pages);
-                                let page_index: u64 = find_operand_page(pages, pages_pool, limit, @selected);
+                                let page_index: u64 = find_operand_page(
+                                    pages,
+                                    pages_pool,
+                                    limit,
+                                    selected_header,
+                                    @selected_edges[..],
+                                    @selected_paths[..],
+                                    @selected_local_paths[..],
+                                    @selected_packages[..]
+                                );
                                 transition page_index < limit {
                                     true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1),
                                     false -> {
-                                        transition enqueue_missing_operand(pages, @selected, extras) {
+                                        transition enqueue_missing_operand(
+                                                pages,
+                                                selected_header,
+                                                @selected_edges[..],
+                                                @selected_paths[..],
+                                                @selected_local_paths[..],
+                                                @selected_packages[..],
+                                                extras
+                                            ) {
                                             false -> false,
                                             true -> collect_missing_rows(source, build_id, items, members, policy, pages, pages_pool, extras, index + 1)
                                         }
@@ -104,40 +140,49 @@ public machine collect_missing_root_providers(
 
 machine enqueue_missing_operand(
     pages: @|sources|::Workspace,
-    selected: @|authored|::EntryImports,
+    selected_header: |authored|::EntryImportsHeader,
+    selected_edges: @[|authored|::Occurrence],
+    selected_paths: @[u8],
+    selected_local_paths: @[|custody|::TextSpan],
+    selected_packages: @[|authored|::PendingPackage],
     extras: @mutable |sources|::ExtraMembers
 ) -> bool8 {
     transition {
-        selected.package_count == 1 && selected.count == 0 -> {
-            let pending: |authored|::PendingPackage = selected.packages[0];
-            let root: |custody|::TextSpan = pending.root;
-            let path: |custody|::TextSpan = pending.path;
-            let closure: @|packages|::Closure = @pages.packages;
-            transition {
-                root.len == 0 || path.len <= 4 || selected.used > selected.paths.length -> true,
-                root.start > selected.used || root.len > selected.used - root.start || path.start > selected.used || path.len > selected.used - path.start ->
-                    false,
-                !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> false,
-                closure.length > closure.edges.length || closure.used > closure.aliases.length || closure.count > closure.packages.length -> false,
-                _ -> {
-                    let at: u64 = |graph|::product_edge(
-                        @closure.edges[..closure.length],
-                        @closure.aliases[..closure.used],
-                        @closure.root,
-                        @selected.paths[root.start..root.start + root.len]
-                    );
-                    transition at >= closure.length || at >= closure.edges.length {
-                        true -> false,
-                        false -> {
-                            let target: |graph|::PackageKeyDigest = closure.edges[at].target;
-                            let owner: u64 = 1 +| |graph|::binary_search_package(@closure.packages[..closure.count], @target);
-                            let stem_len: u64 = path.len - 4;
-                            let stem_end: u64 = path.start +| stem_len;
-                            transition owner > closure.count || stem_end < path.start || stem_end > selected.paths.length {
+        selected_header.package_count == 1 && selected_header.count == 0 -> {
+            transition selected_packages.length == 0 {
+                true -> false,
+                false -> {
+                    let pending: |authored|::PendingPackage = selected_packages[0];
+                    let root: |custody|::TextSpan = pending.root;
+                    let path: |custody|::TextSpan = pending.path;
+                    let closure: @|packages|::Closure = @pages.packages;
+                    transition {
+                        root.len == 0 || path.len <= 4 || selected_header.used > selected_paths.length -> true,
+                        root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
+                            false,
+                        !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> false,
+                        closure.length > closure.edges.length || closure.used > closure.aliases.length || closure.count > closure.packages.length -> false,
+                        _ -> {
+                            let at: u64 = |graph|::product_edge(
+                                @closure.edges[..closure.length],
+                                @closure.aliases[..closure.used],
+                                @closure.root,
+                                @selected_paths[root.start..root.start + root.len]
+                            );
+                            transition at >= closure.length || at >= closure.edges.length {
                                 true -> false,
                                 false -> {
-                                    let stem: @[u8] = @selected.paths[path.start..stem_end];
-                                    has_extra(extras, owner, stem, 0) || push_extra(extras, owner, stem)
+                                    let target: |graph|::PackageKeyDigest = closure.edges[at].target;
+                                    let owner: u64 = 1 +| |graph|::binary_search_package(@closure.packages[..closure.count], @target);
+                                    let stem_len: u64 = path.len - 4;
+                                    let stem_end: u64 = path.start +| stem_len;
+                                    transition owner > closure.count || stem_end < path.start || stem_end > selected_paths.length {
+                                        true -> false,
+                                        false -> {
+                                            let stem: @[u8] = @selected_paths[path.start..stem_end];
+                                            has_extra(extras, owner, stem, 0) || push_extra(extras, owner, stem)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -145,11 +190,11 @@ machine enqueue_missing_operand(
                 }
             }
         },
-        selected.count == 1 && selected.package_count == 0 -> {
-            transition selected.edges[0].target in |authored|::Target::Installed {
+        selected_header.count == 1 && selected_header.package_count == 0 -> {
+            transition selected_edges.length > 0 && selected_edges[0].target in |authored|::Target::Installed {
                 true -> true,
                 false -> {
-                    let rel_path: @[u8] = |imports|::selected_path(selected);
+                    let rel_path: @[u8] = |imports|::selected_path_slices(selected_header, selected_edges, selected_paths, selected_local_paths);
                     transition rel_path.length <= 4 {
                         true -> true,
                         false -> {
@@ -592,11 +637,39 @@ machine resolve_operand_mode(
             transition member.length == 0 {
                 true -> none,
                 false -> {
-                    mutable selected: |authored|::EntryImports;
-                    transition !|imports|::request_operand(source, build_id, 1, items, members, path, true, @mutable selected) {
+                    mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
+                    mutable selected_edges: [|authored|::Occurrence; 1];
+                    mutable selected_paths: [u8; 4096];
+                    mutable selected_local_paths: [|custody|::TextSpan; 1];
+                    mutable selected_owners: [u64; 1];
+                    mutable selected_packages: [|authored|::PendingPackage; 1];
+                    transition !|imports|::request_operand_slices(
+                            source,
+                            build_id,
+                            1,
+                            items,
+                            members,
+                            path,
+                            true,
+                            @mutable selected_header,
+                            @mutable selected_edges[..],
+                            @mutable selected_paths[..],
+                            @mutable selected_local_paths[..],
+                            @mutable selected_owners[..],
+                            @mutable selected_packages[..]
+                        ) {
                         true -> none,
                         false -> {
-                            let page_index: u64 = find_operand_page(pages, pages_pool, limit, @selected);
+                            let page_index: u64 = find_operand_page(
+                                pages,
+                                pages_pool,
+                                limit,
+                                selected_header,
+                                @selected_edges[..],
+                                @selected_paths[..],
+                                @selected_local_paths[..],
+                                @selected_packages[..]
+                            );
                             transition page_index >= limit || page_index > additional_bindings.length {
                                 true -> none,
                                 false -> {
@@ -619,40 +692,51 @@ machine find_operand_page(
     pages: @|sources|::Workspace,
     pages_pool: @[u8],
     limit: u64,
-    selected: @|authored|::EntryImports
+    selected_header: |authored|::EntryImportsHeader,
+    selected_edges: @[|authored|::Occurrence],
+    selected_paths: @[u8],
+    selected_local_paths: @[|custody|::TextSpan],
+    selected_packages: @[|authored|::PendingPackage]
 ) -> u64 {
     transition {
-        selected.package_count == 1 && selected.count == 0 -> {
-            let pending: |authored|::PendingPackage = selected.packages[0];
-            let root: |custody|::TextSpan = pending.root;
-            let path: |custody|::TextSpan = pending.path;
-            let closure: @|packages|::Closure = @pages.packages;
-            transition {
-                root.len == 0 || path.len == 0 || selected.used > selected.paths.length -> limit,
-                root.start > selected.used || root.len > selected.used - root.start || path.start > selected.used || path.len > selected.used - path.start ->
-                    limit,
-                !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> limit,
-                closure.length > closure.edges.length || closure.used > closure.aliases.length -> limit,
-                _ -> {
-                    let at: u64 = |graph|::product_edge(
-                        @closure.edges[..closure.length],
-                        @closure.aliases[..closure.used],
-                        @closure.root,
-                        @selected.paths[root.start..root.start + root.len]
-                    );
-                    transition at >= closure.length || at >= closure.edges.length {
-                        true -> limit,
-                        false -> {
-                            let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: closure.edges[at].target.bytes };
-                            find_unique_page(pages, pages_pool, limit, target_key, false, @selected.paths[path.start..path.start + path.len], 0, limit)
+        selected_header.package_count == 1 && selected_header.count == 0 -> {
+            transition selected_packages.length == 0 {
+                true -> limit,
+                false -> {
+                    let pending: |authored|::PendingPackage = selected_packages[0];
+                    let root: |custody|::TextSpan = pending.root;
+                    let path: |custody|::TextSpan = pending.path;
+                    let closure: @|packages|::Closure = @pages.packages;
+                    transition {
+                        root.len == 0 || path.len == 0 || selected_header.used > selected_paths.length -> limit,
+                        root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
+                            limit,
+                        !(closure.status in |packages|::Status::Closed) || closure.requires_admission -> limit,
+                        closure.length > closure.edges.length || closure.used > closure.aliases.length -> limit,
+                        _ -> {
+                            let at: u64 = |graph|::product_edge(
+                                @closure.edges[..closure.length],
+                                @closure.aliases[..closure.used],
+                                @closure.root,
+                                @selected_paths[root.start..root.start + root.len]
+                            );
+                            transition at >= closure.length || at >= closure.edges.length {
+                                true -> limit,
+                                false -> {
+                                    let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
+                                        digest: closure.edges[at].target.bytes
+                                    };
+                                    find_unique_page(pages, pages_pool, limit, target_key, false, @selected_paths[path.start..path.start + path.len], 0, limit)
+                                }
+                            }
                         }
                     }
                 }
             }
         },
-        selected.count == 1 && selected.package_count == 0 -> {
-            let is_toolchain: bool8 = selected.edges[0].target in |authored|::Target::Installed;
-            let rel_path: @[u8] = |imports|::selected_path(selected);
+        selected_header.count == 1 && selected_header.package_count == 0 -> {
+            let is_toolchain: bool8 = selected_edges.length > 0 && selected_edges[0].target in |authored|::Target::Installed;
+            let rel_path: @[u8] = |imports|::selected_path_slices(selected_header, selected_edges, selected_paths, selected_local_paths);
             transition rel_path.length == 0 {
                 true -> limit,
                 false -> find_unique_page(pages, pages_pool, limit, pages.files[0].package_identity, is_toolchain, rel_path, 0, limit)

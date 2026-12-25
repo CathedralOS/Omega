@@ -114,17 +114,6 @@ machine header_of_imports(
     }
 }
 
-machine write_header(
-    output: @mutable |prelude|::PreparedSources,
-    header: |prelude|::PreparedSourcesHeader
-) {
-    output.units = header.units;
-    output.roots = header.roots;
-    output.file_count = header.file_count;
-    output.byte_count = header.byte_count;
-    output.import_count = header.import_count;
-}
-
 // The package capture supplies the expected key independently of the
 // pages. Only the installed suffix is outside that package.
 public machine assemble_package_slices(
@@ -244,13 +233,42 @@ public machine assemble_product(
     used: u64,
     output: @mutable |prelude|::PreparedSources
 ) -> bool8 {
+    assemble_product_with_mode(root, packages, private_count, requests, files, count, bytes, used, output, false)
+}
+
+public machine assemble_product_preserving_implementations(
+    root: |provenance|::PackageKeyIdentity,
+    packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool8 {
+    assemble_product_with_mode(root, packages, private_count, requests, files, count, bytes, used, output, true)
+}
+
+machine assemble_product_with_mode(
+    root: |provenance|::PackageKeyIdentity,
+    packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources,
+    preserve_implementations: bool8
+) -> bool8 {
     let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
     transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
         true -> {
-            clear(output);
+            clear_with_mode(output, preserve_implementations);
             false
         },
-        false -> collect(Owner::Package { key: root }, packages, private_count, requests, files, count, bytes, used, output)
+        false -> collect(Owner::Package { key: root }, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
     }
 }
 
@@ -317,7 +335,20 @@ public machine assemble_standalone(
     output: @mutable |prelude|::PreparedSources
 ) -> bool8 {
     mutable empty: [|graph|::PackageKeyDigest; 1];
-    collect(Owner::Standalone, @empty[..0], private_count, requests, files, count, bytes, used, output)
+    collect(Owner::Standalone, @empty[..0], private_count, requests, files, count, bytes, used, output, false)
+}
+
+public machine assemble_standalone_preserving_implementations(
+    private_count: u64,
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool8 {
+    mutable empty: [|graph|::PackageKeyDigest; 1];
+    collect(Owner::Standalone, @empty[..0], private_count, requests, files, count, bytes, used, output, true)
 }
 
 machine installed_only(
@@ -400,9 +431,30 @@ public machine assemble_member(
     used: u64,
     output: @mutable |prelude|::PreparedSources
 ) -> bool8 {
+    assemble_member_with_mode(requests, files, bytes, used, output, false)
+}
+
+public machine assemble_member_preserving_implementations(
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool8 {
+    assemble_member_with_mode(requests, files, bytes, used, output, true)
+}
+
+machine assemble_member_with_mode(
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources,
+    preserve_implementations: bool8
+) -> bool8 {
     transition {
         files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > requests.edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@requests.edges[..requests.count], 0) -> {
-            clear(output);
+            clear_with_mode(output, preserve_implementations);
             false
         },
         _ -> {
@@ -411,7 +463,7 @@ public machine assemble_member(
                 false -> Owner::Standalone
             };
             mutable empty: [|graph|::PackageKeyDigest; 1];
-            collect(owner, @empty[..0], 0, requests, files, 1, bytes, used, output)
+            collect(owner, @empty[..0], 0, requests, files, 1, bytes, used, output, preserve_implementations)
         }
     }
 }
@@ -419,7 +471,7 @@ public machine assemble_member(
 // The caller has captured the entry and each of its ordinary local files.
 // Append the installed suffix in discovery order so source IDs never
 // replace the entry or a user page, even through aliases and cycles.
-machine collect_core(
+machine collect_core_into(
     owner: Owner,
     packages: @[|graph|::PackageKeyDigest],
     private_count: u64,
@@ -437,11 +489,16 @@ machine collect_core(
     selection_edges: @mutable [|authored|::Occurrence],
     expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
-    output: @mutable |prelude|::PreparedSourcesHeader,
+    out_units: @mutable |prelude|::PreludeSources,
+    out_roots: @mutable |sources|::SourceRoots,
+    out_file_count: @mutable u64,
+    out_byte_count: @mutable u64,
+    out_import_count: @mutable u64,
+    preserve_implementations: bool8,
     max_files: u64,
     max_ordinal: u64
 ) -> bool8 {
-    clear_header(output);
+    clear_fields(out_units, out_roots, out_file_count, out_byte_count, out_import_count, preserve_implementations);
     mutable chosen: |authored|::SelectionHeader = |authored|::selection_header_empty();
     mutable pages: InstalledPages;
     pages.count = count;
@@ -464,21 +521,72 @@ machine collect_core(
                 !bind_slices(edges, @mutable imports_out[..chosen.count], requests.local_count, requests.count, requests.entry_length > 0, @pages, max_files, max_ordinal, private_count, 0) ->
                     false,
                 _ -> {
-                    |sources|::set_private_count(@mutable output.roots, private_count);
+                    |sources|::set_private_count(out_roots, private_count);
                     match pages.count > count || private_count > 0 {
                         true -> {
-                            |sources|::defer_installed(@mutable output.roots);
+                            |sources|::defer_installed(out_roots);
                         },
                         false -> {}
                     };
-                    output.file_count = pages.count;
-                    output.byte_count = pages.used;
-                    output.import_count = chosen.count;
+                    $out_file_count = pages.count;
+                    $out_byte_count = pages.used;
+                    $out_import_count = chosen.count;
                     true
                 }
             }
         }
     }
+}
+
+machine collect_core(
+    owner: Owner,
+    packages: @[|graph|::PackageKeyDigest],
+    private_count: u64,
+    requests: |authored|::EntryImportsHeader,
+    request_edges: @[|authored|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool8],
+    selection_edges: @mutable [|authored|::Occurrence],
+    expanded: @mutable [bool8],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |prelude|::PreparedSourcesHeader,
+    max_files: u64,
+    max_ordinal: u64
+) -> bool8 {
+    collect_core_into(
+        owner,
+        packages,
+        private_count,
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        request_package_capacity,
+        files,
+        count,
+        bytes,
+        used,
+        selection_active,
+        selection_edges,
+        expanded,
+        imports_out,
+        @mutable output.units,
+        @mutable output.roots,
+        @mutable output.file_count,
+        @mutable output.byte_count,
+        @mutable output.import_count,
+        false,
+        max_files,
+        max_ordinal
+    )
 }
 
 const SMALL_SELECTION_EDGES: u64 = 512u64;
@@ -492,15 +600,15 @@ machine collect(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    output: @mutable |prelude|::PreparedSources
+    output: @mutable |prelude|::PreparedSources,
+    preserve_implementations: bool8
 ) -> bool8 {
     transition requests.count == 0u64 {
         true -> {
             mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
             mutable empty_edges: [|authored|::Occurrence; 0] = [];
             mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-            mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
-            let ok: bool8 = collect_core(
+            collect_core_into(
                 owner,
                 packages,
                 private_count,
@@ -518,12 +626,15 @@ machine collect(
                 @mutable empty_edges[..],
                 @mutable expanded[..],
                 @mutable output.imports[..],
-                @mutable header_out,
+                @mutable output.units,
+                @mutable output.roots,
+                @mutable output.file_count,
+                @mutable output.byte_count,
+                @mutable output.import_count,
+                preserve_implementations,
                 |sources|::SRC_MAX_FILES,
                 |authored|::IMPORT_CAPACITY
-            );
-            write_header(output, header_out);
-            ok
+            )
         },
         false -> {
             transition requests.count <= SMALL_SELECTION_EDGES {
@@ -531,8 +642,7 @@ machine collect(
                     mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
                     mutable small_edges: [|authored|::Occurrence; SMALL_SELECTION_EDGES];
                     mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-                    mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
-                    let ok_small: bool8 = collect_core(
+                    let ok_small: bool8 = collect_core_into(
                         owner,
                         packages,
                         private_count,
@@ -550,19 +660,21 @@ machine collect(
                         @mutable small_edges[..],
                         @mutable expanded[..],
                         @mutable output.imports[..],
-                        @mutable header_out,
+                        @mutable output.units,
+                        @mutable output.roots,
+                        @mutable output.file_count,
+                        @mutable output.byte_count,
+                        @mutable output.import_count,
+                        preserve_implementations,
                         |sources|::SRC_MAX_FILES,
                         |authored|::IMPORT_CAPACITY
                     );
                     transition ok_small {
-                        true -> {
-                            write_header(output, header_out);
-                            true
-                        },
-                        false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output)
+                        true -> true,
+                        false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
                     }
                 },
-                false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output)
+                false -> collect_large_edges(owner, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
             }
         }
     }
@@ -576,13 +688,13 @@ machine collect(
         count: u64,
         bytes: @mutable [u8],
         used: u64,
-        output: @mutable |prelude|::PreparedSources
+        output: @mutable |prelude|::PreparedSources,
+        preserve_implementations: bool8
     ) -> bool8 {
         mutable selection_active: [bool8; |authored|::CATALOG_FILE_COUNT];
         mutable selection_edges: [|authored|::Occurrence; |authored|::IMPORT_CAPACITY];
         mutable expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
-        mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
-        let ok: bool8 = collect_core(
+        collect_core_into(
             owner,
             packages,
             private_count,
@@ -600,12 +712,15 @@ machine collect(
             @mutable selection_edges[..],
             @mutable expanded[..],
             @mutable output.imports[..],
-            @mutable header_out,
+            @mutable output.units,
+            @mutable output.roots,
+            @mutable output.file_count,
+            @mutable output.byte_count,
+            @mutable output.import_count,
+            preserve_implementations,
             |sources|::SRC_MAX_FILES,
             |authored|::IMPORT_CAPACITY
-        );
-        write_header(output, header_out);
-        ok
+        )
     }
 }
 
@@ -668,27 +783,45 @@ machine ensure_page(
     }
 }
 
+machine clear_fields(
+    out_units: @mutable |prelude|::PreludeSources,
+    out_roots: @mutable |sources|::SourceRoots,
+    out_file_count: @mutable u64,
+    out_byte_count: @mutable u64,
+    out_import_count: @mutable u64,
+    preserve_implementations: bool8
+) {
+    $out_units = |prelude|::PreludeSources { .. };
+    match preserve_implementations {
+        true -> |sources|::reset_roots_preserving_implementations(out_roots),
+        false -> |prelude|::reset_source_roots(out_roots)
+    };
+    $out_file_count = 0u64;
+    $out_byte_count = 0u64;
+    $out_import_count = 0u64;
+}
+
 machine clear_header(
     output: @mutable |prelude|::PreparedSourcesHeader
 ) {
-    output.units = |prelude|::PreludeSources { .. };
-    output.roots = |sources|::SourceRoots { .. };
-    output.file_count = 0;
-    output.byte_count = 0;
-    output.import_count = 0;
+    clear_fields(@mutable output.units, @mutable output.roots, @mutable output.file_count, @mutable output.byte_count, @mutable output.import_count, false);
 }
 
-machine clear(
-    output: @mutable |prelude|::PreparedSources
+machine clear_with_mode(
+    output: @mutable |prelude|::PreparedSources,
+    preserve_implementations: bool8
 ) {
-    output.units = |prelude|::PreludeSources { .. };
-    output.roots = |sources|::SourceRoots { .. };
-    output.file_count = 0;
-    output.byte_count = 0;
-    output.import_count = 0;
+    clear_fields(
+        @mutable output.units,
+        @mutable output.roots,
+        @mutable output.file_count,
+        @mutable output.byte_count,
+        @mutable output.import_count,
+        preserve_implementations
+    );
 }
 
-machine prepare_core(
+machine prepare_core_into(
     requests: |authored|::EntryImportsHeader,
     request_edges: @[|authored|::Occurrence],
     request_local_paths: @[|custody|::TextSpan],
@@ -697,11 +830,15 @@ machine prepare_core(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     imports_out: @mutable [|sources|::SourceImportBinding],
-    output: @mutable |prelude|::PreparedSourcesHeader,
+    out_units: @mutable |prelude|::PreludeSources,
+    out_roots: @mutable |sources|::SourceRoots,
+    out_file_count: @mutable u64,
+    out_byte_count: @mutable u64,
+    out_import_count: @mutable u64,
     max_files: u64,
     max_ordinal: u64
 ) -> bool8 {
-    clear_header(output);
+    clear_fields(out_units, out_roots, out_file_count, out_byte_count, out_import_count, false);
     mutable pages: InstalledPages;
     let empty: [|graph|::PackageKeyDigest; 0] = [];
     let count: u64 = requests.count;
@@ -713,9 +850,9 @@ machine prepare_core(
         !bind_slices(@request_edges[..count], @mutable imports_out[..count], requests.local_count, count, requests.entry_length > 0, @pages, max_files, max_ordinal, 0, 0) ->
             false,
         _ -> {
-            output.file_count = files.length;
-            output.byte_count = bytes.length;
-            output.import_count = count;
+            $out_file_count = files.length;
+            $out_byte_count = bytes.length;
+            $out_import_count = count;
             true
         }
     }
@@ -732,7 +869,7 @@ public machine prepare_slices(
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
 ) -> bool8 {
-    prepare_core(
+    prepare_core_into(
         requests,
         request_edges,
         request_local_paths,
@@ -741,7 +878,11 @@ public machine prepare_slices(
         files,
         bytes,
         imports_out,
-        output,
+        @mutable output.units,
+        @mutable output.roots,
+        @mutable output.file_count,
+        @mutable output.byte_count,
+        @mutable output.import_count,
         files.length,
         |authored|::INVALID_SLOT
     )
@@ -753,8 +894,7 @@ public machine prepare(
     bytes: @[u8],
     output: @mutable |prelude|::PreparedSources
 ) -> bool8 {
-    mutable header_out: |prelude|::PreparedSourcesHeader = |prelude|::prepared_sources_header_empty();
-    let ok: bool8 = prepare_core(
+    prepare_core_into(
         header_of_imports(requests),
         @requests.edges[..],
         @requests.local_paths[..],
@@ -763,12 +903,14 @@ public machine prepare(
         files,
         bytes,
         @mutable output.imports[..],
-        @mutable header_out,
+        @mutable output.units,
+        @mutable output.roots,
+        @mutable output.file_count,
+        @mutable output.byte_count,
+        @mutable output.import_count,
         |sources|::SRC_MAX_FILES,
         |authored|::IMPORT_CAPACITY
-    );
-    write_header(output, header_out);
-    ok
+    )
 }
 
 machine owned(

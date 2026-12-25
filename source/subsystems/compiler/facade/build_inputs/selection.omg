@@ -118,6 +118,37 @@ public machine share_prelude(
     roots.shared_count = 1;
 }
 
+public machine reset_roots_preserving_implementations(
+    roots: @mutable SourceRoots
+) {
+    roots.deferred_bodies = DeferredBodies::None;
+    roots.shared_count = 0u64;
+    roots.private_count = 0u64;
+    roots.namespace_count = 0u64;
+}
+
+public machine reset_roots(
+    roots: @mutable SourceRoots
+) {
+    reset_roots_preserving_implementations(roots);
+    clear_implementations(@mutable roots.implementations[..], 0u64);
+
+    machine clear_implementations(
+        flags: @mutable [bool8],
+        index: u64
+    )
+        requires index <= flags.length
+        terminates by flags.length - index {
+        transition index < flags.length {
+            true -> {
+                flags[index] = false;
+                clear_implementations(flags, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine retain_namespace(
     roots: @mutable SourceRoots,
     slot: u64,

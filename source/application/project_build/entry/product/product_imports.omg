@@ -225,6 +225,31 @@ public machine operand_import(
     }
 }
 
+public machine request_operand_slices(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[|imports|::Row],
+    members: @[|ids|::Identifier],
+    path: @[u8],
+    allow_external: bool8,
+    header: @mutable |authored|::EntryImportsHeader,
+    edges_buf: @mutable [|authored|::Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [|authored|::PendingPackage]
+) -> bool8 {
+    $header = |authored|::entry_imports_header_empty();
+    let ordinal: u64 = operand_import(source, source_id, generation, items, members, path);
+    transition {
+        ordinal >= items.length -> false,
+        !request_slices(source, source_id, generation, items[ordinal], members, ordinal, allow_external, header, edges_buf, paths, local_paths, owners, packages_buf) ->
+            false,
+        _ -> (header.count == 1 && header.package_count == 0) || (allow_external && header.count == 0 && header.package_count == 1)
+    }
+}
+
 public machine request_operand(
     source: @[u8],
     source_id: u64,
@@ -244,29 +269,50 @@ public machine request_operand(
     }
 }
 
-public machine selected_path(
-    selected: @|authored|::EntryImports
+public machine selected_path_slices(
+    header: |authored|::EntryImportsHeader,
+    edges_buf: @[|authored|::Occurrence],
+    paths: @[u8],
+    local_paths: @[|custody|::TextSpan]
 ) -> @[u8] {
     transition {
-        selected.count != 1 || selected.package_count != 0 -> "",
+        header.count != 1 || header.package_count != 0 || edges_buf.length == 0 -> "",
         _ ->
-            match selected.edges[0].target {
+            match edges_buf[0].target {
                 |authored|::Target::Installed { slot } ->
                     match slot < |authored|::FILE_COUNT {
                         true -> |authored|::unit_path(slot),
                         false -> ""
                     },
                 |authored|::Target::Local { slot } -> {
-                    let path: |custody|::TextSpan = selected.local_paths[0];
                     transition {
-                        slot != 0 || selected.local_count != 1 || selected.used > selected.paths.length -> "",
-                        path.start > selected.used || path.len > selected.used - path.start -> "",
-                        _ -> @selected.paths[path.start..path.start + path.len]
+                        slot != 0 || header.local_count != 1 || local_paths.length == 0 || header.used > paths.length -> "",
+                        _ -> {
+                            let path: |custody|::TextSpan = local_paths[0];
+                            transition {
+                                path.start > header.used || path.len > header.used - path.start -> "",
+                                _ -> @paths[path.start..path.start + path.len]
+                            }
+                        }
                     }
                 },
                 _ -> ""
             }
     }
+}
+
+public machine selected_path(
+    selected: @|authored|::EntryImports
+) -> @[u8] {
+    let header: |authored|::EntryImportsHeader = |authored|::EntryImportsHeader {
+        capture_only: selected.capture_only,
+        count: selected.count,
+        used: selected.used,
+        entry_length: selected.entry_length,
+        local_count: selected.local_count,
+        package_count: selected.package_count
+    };
+    selected_path_slices(header, @selected.edges[..], @selected.paths[..], @selected.local_paths[..])
 }
 
 // Rejoin the Product page to the issuing import before answering a query.
@@ -284,27 +330,54 @@ public machine query_alias(
 ) -> |custody|::TextSpan {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
+    let call: |syntax|::SyntaxSourceSpan = operand.source_span;
     transition {
         first > pool.length || size > pool.length - first -> empty_span(),
+        call.source_id != build.source_id.index || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> empty_span(),
+        operand.provider.name != 0 -> empty_span(),
         _ -> {
             let source: @[u8] = @pool[first..first + size];
-            mutable selected: |authored|::EntryImports;
-            let selection: Selection = select_query(source, build.source_id.index, generation, items, members, operand, path, @mutable selected);
-            local_alias_pools(pool, pool, build, page, items, selection, @selected)
+            mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
+            mutable selected_edges: [|authored|::Occurrence; 1];
+            mutable selected_paths: [u8; 4096];
+            mutable selected_local_paths: [|custody|::TextSpan; 1];
+            mutable selected_owners: [u64; 1];
+            mutable selected_packages: [|authored|::PendingPackage; 1];
+            let selection: Selection = match request_operand_slices(
+                    source,
+                    build.source_id.index,
+                    generation,
+                    items,
+                    members,
+                    text(source, verified_spelling(source, operand.subject, path)),
+                    false,
+                    @mutable selected_header,
+                    @mutable selected_edges[..],
+                    @mutable selected_paths[..],
+                    @mutable selected_local_paths[..],
+                    @mutable selected_owners[..],
+                    @mutable selected_packages[..]
+                ) {
+                true -> Selection::Local { ordinal: selected_edges[0].ordinal },
+                false -> Selection::Refused
+            };
+            local_alias_pools_slices(pool, pool, build, page, items, selection, selected_header, @selected_paths[..], @selected_local_paths[..])
         }
     }
 }
 
 // Rejoin an import selected by either a query or an executed registration
 // with the logical filename held in the same package.
-machine local_alias_pools(
+machine local_alias_pools_slices(
     build_pool: @[u8],
     product_pool: @[u8],
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
     items: @[|imports|::Row],
     selection: Selection,
-    selected: @|authored|::EntryImports
+    selected_header: |authored|::EntryImportsHeader,
+    selected_paths: @[u8],
+    selected_local_paths: @[|custody|::TextSpan]
 ) -> |custody|::TextSpan {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
@@ -319,7 +392,8 @@ machine local_alias_pools(
                 Selection::Refused -> empty_span(),
                 Selection::Local { ordinal } -> {
                     transition {
-                        ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> empty_span(),
+                        ordinal >= items.length || selected_header.local_count != 1 || selected_local_paths.length == 0 || selected_header.used > selected_paths.length ->
+                            empty_span(),
                         _ -> {
                             let location: |imports|::Route = |imports|::route(items[ordinal]);
                             mutable path: [u8; 4096];
@@ -334,7 +408,7 @@ machine local_alias_pools(
                             );
                             transition {
                                 logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> empty_span(),
-                                !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], |custody|::TextSpan { start: 0, len: logical.written }, @path[..]) ->
+                                !|custody|::text_span_eq(selected_local_paths[0], @selected_paths[..selected_header.used], |custody|::TextSpan { start: 0, len: logical.written }, @path[..]) ->
                                     empty_span(),
                                 location.alias_start >= location.alias_end || location.alias_end > size -> empty_span(),
                                 _ -> |custody|::TextSpan {
@@ -358,6 +432,45 @@ machine valid_imports(
     members: @[|ids|::Identifier]
 ) -> bool8 {
     generation != 0 && items.length != 0 && items.length <= |authored|::IMPORT_CAPACITY && |imports|::valid(source, source_id, generation, items, members)
+}
+
+machine request_slices(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    item: |imports|::Row,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    allow_external: bool8,
+    header: @mutable |authored|::EntryImportsHeader,
+    edges_buf: @mutable [|authored|::Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [|authored|::PendingPackage]
+) -> bool8 {
+    let route: |imports|::Route = |imports|::route(item);
+    let at: u64 = route.first;
+    let limit: u64 = route.limit;
+    transition {
+        !allow_external && !route.local -> false,
+        at >= limit || limit > members.length -> false,
+        _ ->
+            |authored|::request_slices(
+                source,
+                source_id,
+                generation,
+                |imports|::root(item),
+                @members[at..limit],
+                ordinal,
+                header,
+                edges_buf,
+                paths,
+                local_paths,
+                owners,
+                packages_buf
+            )
+    }
 }
 
 machine request(

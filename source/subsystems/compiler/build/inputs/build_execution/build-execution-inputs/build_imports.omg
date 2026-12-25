@@ -191,6 +191,144 @@ public machine reset(
     imports.package_count = 0;
 }
 
+public machine copy_entry_imports_into(
+    source: @EntryImports,
+    destination: @mutable EntryImports
+) {
+    let edge_count: u64 = match source.count <= source.edges.length && source.count <= destination.edges.length {
+        true -> source.count,
+        false -> 0u64
+    };
+    let byte_used: u64 = match source.used <= source.paths.length && source.used <= destination.paths.length {
+        true -> source.used,
+        false -> 0u64
+    };
+    let local_count: u64 = match source.local_count <= source.local_paths.length && source.local_count <= destination.local_paths.length && source.local_count <= source.owners.length
+            && source.local_count <= destination.owners.length {
+        true -> source.local_count,
+        false -> 0u64
+    };
+    let package_count: u64 = match source.package_count <= source.packages.length && source.package_count <= destination.packages.length {
+        true -> source.package_count,
+        false -> 0u64
+    };
+    destination.capture_only = source.capture_only;
+    destination.count = edge_count;
+    destination.used = byte_used;
+    destination.entry_length = source.entry_length;
+    destination.local_count = local_count;
+    destination.package_count = package_count;
+    copy_edges(@mutable destination.edges[..], @source.edges[..], 0u64, edge_count);
+    |source_bytes|::copy(@mutable destination.paths[..byte_used], @source.paths[..byte_used]);
+    copy_local_spans(@mutable destination.local_paths[..], @source.local_paths[..], 0u64, local_count);
+    copy_owners(@mutable destination.owners[..], @source.owners[..], 0u64, local_count);
+    copy_packages(@mutable destination.packages[..], @source.packages[..], 0u64, package_count);
+
+    machine copy_edges(
+        target: @mutable [Occurrence],
+        origin: @[Occurrence],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= target.length && limit <= origin.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                target [index] = origin[index];
+                copy_edges(target, origin, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_local_spans(
+        target: @mutable [|custody|::TextSpan],
+        origin: @[|custody|::TextSpan],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= target.length && limit <= origin.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                target [index] = origin[index];
+                copy_local_spans(target, origin, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_owners(
+        target: @mutable [u64],
+        origin: @[u64],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= target.length && limit <= origin.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                target [index] = origin[index];
+                copy_owners(target, origin, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_packages(
+        target: @mutable [PendingPackage],
+        origin: @[PendingPackage],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= target.length && limit <= origin.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                target [index] = origin[index];
+                copy_packages(target, origin, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine request_slices(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    header: @mutable EntryImportsHeader,
+    edges_buf: @mutable [Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [PendingPackage]
+) -> bool8 {
+    let empty_packages: [|graph|::PackageKeyDigest; 0] = [];
+    let empty_edges: [|graph|::PackageDependencyEdge; 0] = [];
+    select_import_slices(
+        source,
+        source_id,
+        generation,
+        root,
+        members,
+        ordinal,
+        header,
+        edges_buf,
+        paths,
+        local_paths,
+        owners,
+        packages_buf,
+        Scope::Build,
+        @empty_packages[..],
+        @empty_edges[..],
+        ""
+    )
+}
+
 public machine request(
     source: @[u8],
     source_id: u64,
