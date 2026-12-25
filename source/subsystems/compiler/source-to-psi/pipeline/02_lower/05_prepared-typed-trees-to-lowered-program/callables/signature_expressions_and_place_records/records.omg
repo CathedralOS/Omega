@@ -136,7 +136,11 @@ public machine mint_fields_in_authored_order_loop(
     requires position <= out_rows.length
     terminates by out_rows.length - position {
     match position >= out_rows.length {
-        true -> rec_foreign(),
+        true ->
+            match (decl_cursor >= declared_total) && (erased_cursor >= erased_total) {
+                true -> rec_ok(),
+                false -> rec_foreign()
+            },
         false -> {
             let take_erased: bool8 = match (erased_cursor < erased_total) && (erased_cursor < erased.length) {
                 true -> {
@@ -149,7 +153,7 @@ public machine mint_fields_in_authored_order_loop(
                 true -> {
                     let id: u64 = $next_id;
                     let cur_out: u64 = $out_count;
-                    match (id < 1000000u64) && (cur_out < out_rows.length) {
+                    match (id < 18446744073709551615u64) && (cur_out < out_rows.length) {
                         true -> {
                             $next_id = id + 1u64;
                             out_rows[cur_out] = MintedFieldRow {
@@ -158,13 +162,7 @@ public machine mint_fields_in_authored_order_loop(
                                 source_symbol: erased[erased_cursor].symbol
                             };
                             $out_count = cur_out + 1u64;
-                            let cur_e: u64 = $minted_erased;
-                            match cur_e < out_rows.length {
-                                true -> {
-                                    $minted_erased = cur_e + 1u64;
-                                },
-                                false -> {}
-                            };
+                            $minted_erased = $minted_erased +| 1u64;
                             mint_fields_in_authored_order_loop(
                                 declared_symbols,
                                 declared_total,
@@ -190,7 +188,7 @@ public machine mint_fields_in_authored_order_loop(
                         true -> {
                             let id: u64 = $next_id;
                             let cur_out: u64 = $out_count;
-                            match (id < 1000000u64) && (cur_out < out_rows.length) {
+                            match (id < 18446744073709551615u64) && (cur_out < out_rows.length) {
                                 true -> {
                                     $next_id = id + 1u64;
                                     out_rows[cur_out] = MintedFieldRow {
@@ -199,13 +197,7 @@ public machine mint_fields_in_authored_order_loop(
                                         source_symbol: declared_symbols[decl_cursor]
                                     };
                                     $out_count = cur_out + 1u64;
-                                    let cur_d: u64 = $minted_declared;
-                                    match cur_d < out_rows.length {
-                                        true -> {
-                                            $minted_declared = cur_d + 1u64;
-                                        },
-                                        false -> {}
-                                    };
+                                    $minted_declared = $minted_declared +| 1u64;
                                     mint_fields_in_authored_order_loop(
                                         declared_symbols,
                                         declared_total,
@@ -227,8 +219,8 @@ public machine mint_fields_in_authored_order_loop(
                             }
                         },
                         false ->
-                            match erased_cursor < erased_total {
-                                // Leftover erased field outside authored order -> ForeignIdentity.
+                            match (erased_cursor < erased_total) || (decl_cursor < declared_total) {
+                                // Leftover erased or declared field outside authored order/slice -> ForeignIdentity.
                                 true -> rec_foreign(),
                                 false -> rec_ok()
                             }

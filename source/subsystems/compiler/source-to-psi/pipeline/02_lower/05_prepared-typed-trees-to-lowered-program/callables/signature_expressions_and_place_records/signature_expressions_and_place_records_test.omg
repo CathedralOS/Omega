@@ -322,3 +322,64 @@ public machine test_custody_erased_lifetimes_and_structural_field_preservation_t
         }
     };
 }
+
+public machine test_fail_closed_obligation_overflow_and_large_field_ids()
+    satisfies Stage05SignatureExpressionsAndRecordsTests::run
+    crashes? Trap {
+    // 1. Owed premise evaluation fails closed when laws slice overflows instead of dropping obligations.
+    let goals: [u64; 2] = [101u64, 102u64];
+    let held: [u64; 0] = [];
+    mutable tiny_laws: [|e|::LawRecord; 1];
+    mutable law_count: u64 = 0u64;
+    mutable next_id: u64 = 2000000u64;
+    let overflow_res: |e|::PremiseCheckResult = |e|::evaluate_owed_premises(
+        false,
+        @goals[..],
+        2u64,
+        true,
+        false,
+        @held[..],
+        0u64,
+        true,
+        9u64,
+        @mutable tiny_laws[..],
+        @mutable law_count,
+        @mutable next_id
+    );
+    // Positive twin: sufficient capacity succeeds and advances entry IDs past 1_000_000.
+    mutable ok_laws: [|e|::LawRecord; 2];
+    mutable ok_count: u64 = 0u64;
+    mutable ok_next_id: u64 = 2000000u64;
+    let ok_res: |e|::PremiseCheckResult = |e|::evaluate_owed_premises(
+        false,
+        @goals[..],
+        2u64,
+        true,
+        false,
+        @held[..],
+        0u64,
+        true,
+        9u64,
+        @mutable ok_laws[..],
+        @mutable ok_count,
+        @mutable ok_next_id
+    );
+
+    // 2. Exact-sized out_rows (len 3 for 2 declared + 1 erased) and start_field_id >= 1_000_000 succeed.
+    let decl_syms: [u64; 2] = [10u64, 30u64];
+    let erased: [|r|::ErasedFieldInput; 1] = [|r|::ErasedFieldInput { case_valid: false, case_idx: 0u64, position: 1u64, symbol: 20u64 }];
+    mutable exact_rows: [|r|::MintedFieldRow; 3];
+    let exact_minted: |r|::MintResult = |r|::mint_record_fields(@decl_syms[..], 2u64, @erased[..], 1u64, 2000000u64, @mutable exact_rows[..]);
+    // Negative twin: undersized out_rows (len 2 for 3 fields) fails closed with rec_foreign().
+    mutable short_rows: [|r|::MintedFieldRow; 2];
+    let short_minted: |r|::MintResult = |r|::mint_record_fields(@decl_syms[..], 2u64, @erased[..], 1u64, 2000000u64, @mutable short_rows[..]);
+
+    match (overflow_res.status == |e|::sig_foreign()) && (ok_res.status == |e|::sig_ok()) && (ok_count == 2u64) && (ok_laws[0u64].entry_id == 2000000u64)
+            && (ok_laws[1u64].entry_id == 2000001u64) && (exact_minted.status == |r|::rec_ok()) && (exact_minted.declared_count == 2u64) && (exact_minted.erased_count == 1u64)
+            && (exact_minted.next_field_id == 2000003u64) && (short_minted.status == |r|::rec_foreign()) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
