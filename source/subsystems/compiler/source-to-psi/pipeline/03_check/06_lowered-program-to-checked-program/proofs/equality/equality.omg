@@ -3,7 +3,10 @@
 // Directory map:
 // - `equality.omg`: package entry point wiring equality abstraction, rearrangement, and declaration search.
 // - `abstraction.omg`: preorder weighting and equality term abstraction.
-// - `declarations_and_search.omg`: equality declaration lookup and search routines.
+// - `declarations_and_search.omg`: equality declaration lookup, budgets, and refusal classification.
+// - `search.omg`: term ordering, bounded congruence/transitivity search, and ground completion.
+// - `finite_sum.omg`: finite-sum constructor and case-test equality rules.
+// - `product_identity.omg`: product identity decomposition and quotient soundness fallback.
 // - `rearrangement.omg`: algebraic rearrangement rules for equality proofs.
 // - `declarations_and_search_test.omg`, `equality_test.omg`: Psi + native verification suites.
 
@@ -11,6 +14,7 @@ use abstraction.omg as abs;
 use declarations_and_search.omg as ds;
 use product_identity.omg as pi;
 use rearrangement.omg as rear;
+use search.omg;
 
 // 1. abstraction.omg
 public machine equality_preorder_weight(
@@ -221,7 +225,7 @@ public machine equality_compare_term_order_slice(
     stack: @mutable [|ds|::OrderPair]
 ) -> u8
     requires node_count <= nodes.length {
-    |ds|::compare_term_order_slice(nodes, node_count, left_term, right_term, stack)
+    |search|::compare_term_order_slice(nodes, node_count, left_term, right_term, stack)
 }
 
 public machine equality_is_larger_term_slice(
@@ -232,7 +236,7 @@ public machine equality_is_larger_term_slice(
     stack: @mutable [|ds|::OrderPair]
 ) -> bool8
     requires node_count <= nodes.length {
-    |ds|::is_larger_term_slice(nodes, node_count, left_term, right_term, stack)
+    |search|::is_larger_term_slice(nodes, node_count, left_term, right_term, stack)
 }
 
 public machine equality_find_first_rewrite_slice(
@@ -246,7 +250,7 @@ public machine equality_find_first_rewrite_slice(
 ) -> |ds|::RewriteMatch
     requires node_count <= nodes.length
     requires rule_count <= rules.length {
-    |ds|::find_first_rewrite_slice(nodes, node_count, rules, rule_count, root_term, slots_out, stack)
+    |search|::find_first_rewrite_slice(nodes, node_count, rules, rule_count, root_term, slots_out, stack)
 }
 
 public machine equality_apply_slot_rewrite_slice(
@@ -261,7 +265,7 @@ public machine equality_apply_slot_rewrite_slice(
     requires node_count <= nodes.length
     requires slot_count <= slots.length
     ensures result.next_len <= nodes.length {
-    |ds|::apply_slot_rewrite_slice(nodes, node_count, root_term, slots, slot_count, replacement, path)
+    |search|::apply_slot_rewrite_slice(nodes, node_count, root_term, slots, slot_count, replacement, path)
 }
 
 public machine equality_search_equality_bounded_slice(
@@ -288,7 +292,7 @@ public machine equality_search_equality_bounded_slice(
     requires citation_count <= citations.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length {
-    |ds|::search_equality_bounded_slice(
+    |search|::search_equality_bounded_slice(
         nodes,
         node_count,
         carrier,
@@ -330,7 +334,7 @@ public machine equality_settle_term_with_rules_slice(
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
     ensures result.remaining_steps <= remaining_steps {
-    |ds|::settle_term_with_rules_slice(
+    |search|::settle_term_with_rules_slice(
         nodes,
         node_count,
         rules,
@@ -370,7 +374,7 @@ public machine equality_complete_equality_bounded_slice(
     requires stated_count <= stated.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length {
-    |ds|::complete_equality_bounded_slice(
+    |search|::complete_equality_bounded_slice(
         nodes,
         node_count,
         carrier,
@@ -415,7 +419,7 @@ public machine equality_prove_equality_licensed_slice(
     requires license_count <= licenses.length
     requires distribution_count <= distributions.length
     ensures result.next_node_count <= nodes.length {
-    |ds|::prove_equality_licensed_slice(
+    |search|::prove_equality_licensed_slice(
         nodes,
         node_count,
         carrier,
