@@ -94,10 +94,13 @@ impl<'input> SideTableTyper<'input> {
         {
             if let Some(subject_ty) = subject_type {
                 let peeled_subject = self.typed.type_pool.peel_references(subject_ty);
-                if peeled_subject != lowered && destructure.head.is_valid() {
+                let expected_subject = self
+                    .unwrap_layout_storage_value_type(peeled_subject)
+                    .unwrap_or(peeled_subject);
+                if expected_subject != lowered && destructure.head.is_valid() {
                     let _ = self.apply_at_destination(
                         destructure.head,
-                        peeled_subject,
+                        expected_subject,
                         lowered,
                         Destination::Pattern,
                     );
@@ -111,7 +114,11 @@ impl<'input> SideTableTyper<'input> {
                 .resolved_variant(destructure.head)
                 .map(|variant| variant.variant_name);
             let head_type = if variant_name.is_some() {
-                let expected = pattern_type.map(|ty| self.typed.type_pool.peel_references(ty));
+                let expected = pattern_type.map(|ty| {
+                    let peeled = self.typed.type_pool.peel_references(ty);
+                    self.unwrap_layout_storage_value_type(peeled)
+                        .unwrap_or(peeled)
+                });
                 self.type_at_destination(destructure.head, expected, Destination::Pattern)
             } else {
                 self.type_expression(destructure.head, pattern_type)
@@ -152,14 +159,17 @@ impl<'input> SideTableTyper<'input> {
         }
         if let Some(target_ty) = pattern_type {
             if let Some(var_name) = variant_name {
-                let carrier = self.typed.type_pool.peel_references(target_ty);
+                let peeled = self.typed.type_pool.peel_references(target_ty);
+                let carrier = self
+                    .unwrap_layout_storage_value_type(peeled)
+                    .unwrap_or(peeled);
                 if let Some(row) = self.typed.type_pool.row(carrier)
                     && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                 {
                     self.active_match_variants
                         .push((row.data_first, std::sync::Arc::from(var_name)));
                 }
-                self.push_case_type_equations_for_variant(target_ty, var_name);
+                self.push_case_type_equations_for_variant(carrier, var_name);
             }
             let positional_failed = !destructure.subject_binding.is_valid()
                 && variant_name.is_none()
@@ -365,7 +375,10 @@ impl<'input> SideTableTyper<'input> {
         let subject_desc = subject_expr
             .map(|expr| self.format_pattern_subject(expr))
             .unwrap_or_else(|| "this subject".to_owned());
-        let carrier = self.typed.type_pool.peel_references(target_type);
+        let peeled = self.typed.type_pool.peel_references(target_type);
+        let carrier = self
+            .unwrap_layout_storage_value_type(peeled)
+            .unwrap_or(peeled);
         let owner_symbol = match self.typed.type_pool.row(carrier) {
             Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
                 row.data_first
@@ -468,7 +481,10 @@ impl<'input> SideTableTyper<'input> {
         {
             return;
         }
-        let carrier = self.typed.type_pool.peel_references(target_type);
+        let peeled = self.typed.type_pool.peel_references(target_type);
+        let carrier = self
+            .unwrap_layout_storage_value_type(peeled)
+            .unwrap_or(peeled);
         let owner_symbol = match self.typed.type_pool.row(carrier) {
             Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
                 row.data_first
@@ -551,7 +567,10 @@ impl<'input> SideTableTyper<'input> {
         variant_name: Option<&str>,
         fields: arena::HandleSpan<syntax_trees::expression::TableMatchField>,
     ) {
-        let carrier = self.typed.type_pool.peel_references(target_type);
+        let peeled = self.typed.type_pool.peel_references(target_type);
+        let carrier = self
+            .unwrap_layout_storage_value_type(peeled)
+            .unwrap_or(peeled);
         let (owner_symbol, bindings) = match self.typed.type_pool.row(carrier) {
             Some(row) if row.kind == TypeKind::Data => (Some(row.data_first), Vec::new()),
             Some(row) if row.kind == TypeKind::GenericInstance => {
