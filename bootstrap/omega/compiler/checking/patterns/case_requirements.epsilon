@@ -8,50 +8,10 @@ machine OmegaScalarCompiler::inhabited_sum(@mutable self, kind: i32) -> i32 {
     }
 }
 
-// A terminal case transition may observe an owned input or local without copying it.
-// Ordinary by-value reads still require copy. Only the selected case's copy
-// payload is captured for the outgoing target.
+// A case transition transfers or observes an owned sum value using the same
+// check-light subject transfer rules as match expressions.
 machine OmegaScalarCompiler::check_case_subject(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, subject: i32, kind: i32
 ) -> i32 {
-    transition self.type_copy(source, kind) {
-        1 -> value()
-        _ -> affine(self.parser.expressions[subject])
-    }
-    machine affine(row: OmegaExpressionSyntax) {
-        transition row.kind {
-            OmegaExpressionKind::Path -> path(row)
-            _ -> value()
-        }
-    }
-    machine path(row: OmegaExpressionSyntax) {
-        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
-            true -> place()
-            _ -> value()
-        }
-    }
-    machine place() {
-        transition self.check_place(source, state_index, before, subject, 0) {
-            1 -> local()
-            _ -> 0
-        }
-    }
-    machine local() {
-        let root: i32 = self.place_roots[subject];
-        transition (self.place_types[subject] == kind) && (root >= 0) && (root < 278528) &&
-            (self.place_indirect[subject] == 0) && (self.place_fields[subject] < 0) {
-            true -> available()
-            _ -> value()
-        }
-    }
-    machine available() {
-        transition self.place_available(source, subject, 0) { 1 -> retain() _ -> 0 }
-    }
-    machine retain() {
-        self.value_states[subject] = state_index;
-        self.value_befores[subject] = before;
-        self.value_kinds[subject] = OmegaCheckedValueKind::Place;
-        return self.require_cell(source, state_index, 294912 + subject, kind);
-    }
-    machine value() { return self.check_value(source, owner, state_index, before, subject, kind); }
+    return self.check_sum_transfer(source, owner, state_index, before, subject, kind);
 }

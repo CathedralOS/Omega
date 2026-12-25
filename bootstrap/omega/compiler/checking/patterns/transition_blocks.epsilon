@@ -345,7 +345,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine value_result_run(index: i32, next_stable: i32, expression: i32, expected: i32) {
         let prev_vtt: i32 = self.value_transition_type;
         self.value_transition_type = -1;
-        let ok: i32 = self.check_value(source, owner, state, index - base, expression, expected);
+        let ok: i32 = self.check_owned_value(source, owner, state, index - base, expression, expected, 0);
         self.value_transition_type = prev_vtt;
         transition true { true -> advance(index, 1, ok) }
     }
@@ -419,7 +419,7 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
     first: i32, last: i32, subject: i32, stable: i32, anchor: i32
 ) -> i32 {
     transition true {
-        true -> subject_type(self.expression_type(source, owner, state, first, subject))
+        true -> subject_type(self.expression_type(source, owner, state, first, self.pattern_operand(subject)))
     }
     machine subject_type(kind: i32) {
         transition (kind == 1) || (kind == 9) || (kind == 17) || (kind == 33) ||
