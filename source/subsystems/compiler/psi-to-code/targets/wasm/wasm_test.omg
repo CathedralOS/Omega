@@ -4423,6 +4423,21 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     bufs.bytes_buf[0u64] = 0u8;
 }
 
+machine fill_worker_ids(
+    ids: @mutable [u64],
+    index: u64
+)
+    requires ids.length == 72u64 && index <= 72u64
+    terminates by 72u64 - index {
+    transition index == 72u64 {
+        true -> {},
+        false -> {
+            ids[index] = 171u64 - index;
+            fill_worker_ids(ids, index + 1u64)
+        }
+    }
+}
+
 public machine test_wasm_float_ops_and_worker_topo_order(
     bufs: @mutable WasmTestBufs
 )
@@ -4599,6 +4614,13 @@ public machine test_wasm_float_ops_and_worker_topo_order(
     edges[1u64] = |ofw|::WorkerDepEdge { caller: 20u64, callee: 10u64 };
     let s_cyc: |ofw|::WorkerSortResult = |entry|::wasm_sort_worker_machines_postorder(@raw_w[..], 3u64, @edges[..], 2u64, @mutable ordered[..]);
     require_ok(s_cyc.ok && s_cyc.count == 3u64 && ordered[0u64] == 20u64 && ordered[1u64] == 10u64 && ordered[2u64] == 30u64);
+
+    // 72 workers (> old MAX_WORKERS=64) proves dynamic buffer allocation.
+    mutable many_workers: [u64; 72];
+    mutable many_out: [u64; 72];
+    fill_worker_ids(@mutable many_workers[..], 0u64);
+    let s_many: |ofw|::WorkerSortResult = |entry|::wasm_sort_worker_machines_postorder(@many_workers[..], 72u64, @edges[..], 0u64, @mutable many_out[..]);
+    require_ok(s_many.ok && s_many.count == 72u64 && many_out[0u64] == 100u64 && many_out[71u64] == 171u64);
 }
 
 public machine test_wasm_atomic_event_and_bswap_emitters(

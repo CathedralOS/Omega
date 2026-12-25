@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Package entry point for `backend_wasm`: wires binary encoding/validation,
 // Component Model & WIT/WASI support, emission, lowering, and SIMD modules
 // behind one target surface.
@@ -419,8 +420,9 @@ public machine wasm_lower_reductions_into(
 ) -> |red|::ReductionLowerOutcome
     requires op_count <= ops.length
     requires (local_count as u64) <= read_counts.length
-    requires terms.length >= |red|::MAX_REDUCTION_TERMS
-    ensures result.written <= out_ops.length {
+    requires terms.length >= 2u64 && terms.length <= |red|::REDUCTION_TERM_INDEX_LIMIT
+    ensures result.written <= out_ops.length
+    reaches |vm|::OsPageMemory {
     |red|::lower_reductions_into(ops, op_count, local_count, shared, read_counts, terms, out_ops)
 }
 
@@ -447,7 +449,8 @@ public machine wasm_summarize_arithmetic_helper(
     out_expr: @mutable [|am|::WasmOp]
 ) -> |arith|::ArithmeticSummaryOutcome
     requires op_count <= ops.length && pool_len <= pool.length
-    ensures result.len <= out_expr.length {
+    ensures result.len <= out_expr.length
+    reaches |vm|::OsPageMemory {
     |arith|::summarize_arithmetic_helper(
         ops,
         op_count,
@@ -551,7 +554,8 @@ public machine wasm_schedule_counted_loop(
     out_broadcasts: @mutable [|vsched|::VectorUniform]
 ) -> |vsched|::VectorScheduleResult
     requires node_count <= nodes.length && node_count <= out_reused.length
-    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length {
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+    reaches |vm|::OsPageMemory {
     |vsched|::schedule_counted_loop(target, bound, lane_bytes, root, nodes, node_count, out_steps, out_reused, out_broadcasts)
 }
 
@@ -582,7 +586,8 @@ public machine wasm_emit_counted_loop(
     requires node_count <= nodes.length && node_count <= reused.length
     requires sched.step_count <= steps.length && sched.broadcast_count <= broadcasts.length
     requires start_op_cursor <= out_ops.length
-    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+    reaches |vm|::OsPageMemory {
     |vemit|::emit_counted_loop(cfg, sched, nodes, node_count, steps, reused, broadcasts, start_local, out_ops, start_op_cursor, out_local_types)
 }
 
@@ -598,7 +603,8 @@ public machine wasm_recognize_counted_loop(
 ) -> |vrec|::RecLoopResult
     requires header_param_count <= header_params.length
     requires prefix_count <= prefix_ops.length && tail_count <= tail_ops.length
-    ensures result.node_count <= out_nodes.length {
+    ensures result.node_count <= out_nodes.length
+    reaches |vm|::OsPageMemory {
     |vrec|::recognize_counted_loop(inp, header_params, header_param_count, prefix_ops, prefix_count, tail_ops, tail_count, out_nodes)
 }
 
@@ -622,7 +628,8 @@ public machine wasm_sort_worker_machines_postorder(
     out_ordered: @mutable [u64]
 ) -> |ofw|::WorkerSortResult
     requires raw_count <= raw_worker_ids.length && edge_count <= edges.length
-    ensures result.count <= out_ordered.length {
+    ensures result.count <= out_ordered.length
+    reaches |vm|::OsPageMemory {
     |ofw|::sort_worker_machines_postorder(raw_worker_ids, raw_count, edges, edge_count, out_ordered)
 }
 
