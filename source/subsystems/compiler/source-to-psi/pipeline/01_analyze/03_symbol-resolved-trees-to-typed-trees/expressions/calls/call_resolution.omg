@@ -58,32 +58,33 @@ machine select_direct_call(
             transition (typed.pool.args_count as u64) <= typed.pool.args.length {
                 false -> |tside|::TYPE_NONE,
                 true -> {
-            transition count <= 16u64 {
-                true -> {
-                    mutable small_candidates: [|call_select|::OverloadCandidateRow; 16];
-                    mutable small_actuals: [|call_select|::CallArgumentRow; 16];
-                    let small_members: u64 = collect(resolved, typed, group, public_only, @mutable small_candidates[..], 0, 0, symbols);
-                    transition small_members <= small_candidates.length {
-                        true ->
-                            finish_selection(
-                                tables,
-                                resolved,
-                                typed,
-                                slot,
-                                callee,
-                                base,
-                                count,
-                                expected_domain,
-                                start,
-                                end,
-                                @small_candidates[..small_members],
-                                @mutable small_actuals[..]
-                            ),
+                    transition count <= 16u64 {
+                        true -> {
+                            mutable small_candidates: [|call_select|::OverloadCandidateRow; 16];
+                            mutable small_actuals: [|call_select|::CallArgumentRow; 16];
+                            let small_members: u64 = collect(resolved, typed, group, public_only, @mutable small_candidates[..], 0, 0, symbols);
+                            transition small_members <= small_candidates.length {
+                                true ->
+                                    finish_selection(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        slot,
+                                        callee,
+                                        base,
+                                        count,
+                                        expected_domain,
+                                        start,
+                                        end,
+                                        @small_candidates[..small_members],
+                                        @mutable small_actuals[..]
+                                    ),
+                                false ->
+                                    resolve_wide(tables, resolved, typed, group, public_only, symbols, slot, callee, base, count, expected_domain, start, end)
+                            }
+                        },
                         false -> resolve_wide(tables, resolved, typed, group, public_only, symbols, slot, callee, base, count, expected_domain, start, end)
                     }
-                },
-                false -> resolve_wide(tables, resolved, typed, group, public_only, symbols, slot, callee, base, count, expected_domain, start, end)
-            }
                 }
             }
         }
@@ -224,7 +225,10 @@ machine select_direct_call(
         requires count <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && count <= out.length && out.length <= 256u64
         ensures result <= 257u64 {
         let group_u64: u64 = group as u64;
-        transition index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(resolved, group_u64 - 1) != 0u32 {
+        transition index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(
+                resolved,
+                group_u64 - 1
+            ) != 0u32 {
             true -> {
                 let parent: u32 = |rside|::symbol_parent_get(resolved, group_u64 - 1);
                 let name: u32 = |rside|::symbol_name_get(resolved, group_u64 - 1);
@@ -577,7 +581,8 @@ machine requirement_signature(
         index == 0 || index > resolved.symbol_parent.length || index > resolved.machine_overloads.length -> signature,
         |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_GENERIC_INSTANCE -> signature,
         |rside|::symbol_parent_get(resolved, index - 1) == owner -> |substitution|::instantiate(resolved, receiver, signature, typed),
-        |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_CONFORMANCE || !|rside|::machine_overloads_get(resolved, index - 1).has_body -> signature,
+        |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_CONFORMANCE || !|rside|::machine_overloads_get(resolved, index - 1).has_body ->
+            signature,
         _ -> {
             let declared: u32 = |type_declarations|::get_sym_type(typed, owner);
             let application: u32 = |substitution|::instantiate(resolved, receiver, declared, typed);
@@ -614,7 +619,14 @@ machine requirement_member_signature(
         arguments.count == 0u32 || owner == 0u64 || owner > |rside|::MAX_SYMBOLS || |tside|::boundary_signature(typed, member) == |tside|::TYPE_NONE ->
             signature,
         arguments.count != |rside|::type_parameters_get(resolved, owner - 1u64).count -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, |rside|::type_parameters_get(resolved, owner - 1u64).count, arguments.count);
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
+                start,
+                end,
+                |rside|::type_parameters_get(resolved, owner - 1u64).count,
+                arguments.count
+            );
             |tside|::TYPE_NONE
         },
         _ -> {
@@ -662,15 +674,16 @@ machine direct_signature(
     let owner: u64 = symbol as u64;
     let args: |rel|::PageHandleSpan = call.machine_arguments;
     let is_sealed_prim: bool8 = |tside|::is_sealed_primitive(typed, symbol);
-    let is_boundary_req: bool8 = owner > 0u64 && owner <= |rside|::MAX_SYMBOLS && |rside|::symbol_kind_get(resolved, owner - 1u64) == |rside|::KIND_STATE && |tside|::boundary_signature(
-        typed,
-        symbol
-    ) != |tside|::TYPE_NONE;
+    let is_boundary_req: bool8 = owner > 0u64 && owner <= |rside|::MAX_SYMBOLS && |rside|::symbol_kind_get(resolved, owner - 1u64) == |rside|::KIND_STATE
+        && |tside|::boundary_signature(typed, symbol) != |tside|::TYPE_NONE;
     let is_nested_generic_state: bool8 = match owner > 0u64 && owner <= |rside|::MAX_SYMBOLS && |rside|::symbol_kind_get(resolved, owner - 1u64) == |rside|::KIND_STATE {
         false -> false,
         true -> {
             let parent: u64 = |rside|::symbol_parent_get(resolved, owner - 1u64) as u64;
-            parent > 0u64 && parent <= |rside|::MAX_SYMBOLS && (|rside|::symbol_kind_get(resolved, parent - 1u64) == |rside|::KIND_MACHINE || |rside|::symbol_kind_get(resolved, parent - 1u64) == |rside|::KIND_STATE)
+            parent > 0u64 && parent <= |rside|::MAX_SYMBOLS && (|rside|::symbol_kind_get(resolved, parent - 1u64) == |rside|::KIND_MACHINE || |rside|::symbol_kind_get(
+                resolved,
+                parent - 1u64
+            ) == |rside|::KIND_STATE)
         }
     };
     transition {
@@ -682,7 +695,14 @@ machine direct_signature(
             raw
         },
         args.count > |rside|::type_parameters_get(resolved, owner - 1).count -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, |rside|::type_parameters_get(resolved, owner - 1).count, args.count);
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
+                start,
+                end,
+                |rside|::type_parameters_get(resolved, owner - 1).count,
+                args.count
+            );
             |tside|::TYPE_NONE
         },
         head == 0 || head > typed.expr_types.length || head > resolved.expr_syms.length || |rside|::expr_syms_get(resolved, head - 1) != symbol || slot >= typed.call_targets.length -> {
@@ -983,14 +1003,12 @@ machine check_call_arguments(
                 let expected_type: u32 = |input_indices|::bind_result(@tables.expressions, resolved, callee, arguments, declared, typed);
                 // construction_destinations pairs each argument with its selected formal.
                 let argument_type: u32 = |destinations|::destination_type(tables, resolved, argument, expected_type, typed);
-                match (declared == expected_type || expected_type == argument_type) && accepts_generic_call_argument(
-                        resolved,
+                match (declared == expected_type || expected_type == argument_type || |compatibility|::compatible_application(
                         @typed.pool,
-                        infer,
+                        false,
                         expected_type,
-                        argument_type,
-                        8u64
-                    ) {
+                        argument_type
+                    )) && accepts_generic_call_argument(resolved, @typed.pool, infer, expected_type, argument_type, 8u64) {
                     true -> {},
                     false ->
                         |destinations|::reject_destination(@tables.expressions, argument, |tside|::TypeEvidence::Parameter, expected_type, argument_type, typed)

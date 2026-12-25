@@ -255,17 +255,11 @@ public machine same_value(
                             let actual: |exprs|::TableStructLiteral = |exprs|::expr_struct_literals_get(@tables.expressions, right_slot as u64);
                             let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
                             |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_DATA && owner != 0 && left <= resolved.expr_syms.length
-                                && right <= resolved.expr_syms.length && |symbols|::expr_syms_get(resolved, left - 1) == owner && |symbols|::expr_syms_get(resolved, right - 1) == owner
-                                && !value.zero_omitted_fields && !actual.zero_omitted_fields && value.fields.count == actual.fields.count && compare_fields(
-                                bytes,
-                                tables,
+                                && right <= resolved.expr_syms.length && |symbols|::expr_syms_get(resolved, left - 1) == owner && |symbols|::expr_syms_get(
                                 resolved,
-                                value.fields,
-                                actual.fields,
-                                owner,
-                                typed,
-                                value.fields.count
-                            )
+                                right - 1
+                            ) == owner && !value.zero_omitted_fields && !actual.zero_omitted_fields && value.fields.count == actual.fields.count
+                                && compare_fields(bytes, tables, resolved, value.fields, actual.fields, owner, typed, value.fields.count)
                         },
                         _ -> false
                     },
@@ -408,20 +402,21 @@ machine scalar(
                 }
             },
             false -> {
-                transition |dyn|::allocate::<Pair>(|exprs|::EXPRESSION_CAPACITY) {
+                transition |dyn|::allocate_zeroed::<Pair>(|exprs|::EXPRESSION_CAPACITY) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
                         mutable stack: |dyn|::DynamicBuffer<Pair> = move stack_init;
                         let view: @mutable [Pair] = |dyn|::as_mut_slice::<Pair>(@mutable stack);
                         let res: bool8 = match view.length >= 1u64 {
                             false -> false,
-                            true -> match view.length <= |exprs|::EXPRESSION_CAPACITY {
-                                false -> false,
-                                true -> {
-                                    view[0] = Pair { expected: expected, supplied: supplied };
-                                    compare(tables, resolved, view, 1, carrier, typed, fuel) in ScalarMatch::Equal
+                            true ->
+                                match view.length <= |exprs|::EXPRESSION_CAPACITY {
+                                    false -> false,
+                                    true -> {
+                                        view[0] = Pair { expected: expected, supplied: supplied };
+                                        compare(tables, resolved, view, 1, carrier, typed, fuel) in ScalarMatch::Equal
+                                    }
                                 }
-                            }
                         };
                         |dyn|::release::<Pair>(move stack);
                         res
@@ -476,7 +471,10 @@ machine scalar(
                     _ -> {
                         let next: u64 = match |exprs|::expr_nodes_get(@tables.expressions, left - 1) {
                             |exprs|::ExpressionNode::Name { .. } -> {
-                                match left <= resolved.expr_syms.length && right <= resolved.expr_syms.length && |exprs|::expr_nodes_get(@tables.expressions, right - 1) in |exprs|::ExpressionNode::Name {
+                                match left <= resolved.expr_syms.length && right <= resolved.expr_syms.length && |exprs|::expr_nodes_get(
+                                        @tables.expressions,
+                                        right - 1
+                                    ) in |exprs|::ExpressionNode::Name {
                                     false -> count,
                                     true -> {
                                         let symbol: u32 = |symbols|::expr_syms_get(resolved, left - 1);
@@ -492,8 +490,14 @@ machine scalar(
                             |exprs|::ExpressionNode::Integer { slot as left_slot } if (left_slot as u64) < tables.expressions.integer_expressions.length ->
                                 match |exprs|::expr_nodes_get(@tables.expressions, right - 1) {
                                     |exprs|::ExpressionNode::Integer { slot as right_slot } if (right_slot as u64) < tables.expressions.integer_expressions.length -> {
-                                        let left_int: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(@tables.expressions, left_slot as u64);
-                                        let right_int: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(@tables.expressions, right_slot as u64);
+                                        let left_int: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(
+                                            @tables.expressions,
+                                            left_slot as u64
+                                        );
+                                        let right_int: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(
+                                            @tables.expressions,
+                                            right_slot as u64
+                                        );
                                         match |types|::is_int_type(@typed.pool, carrier) && !left_int.value.is_large && !right_int.value.is_large
                                                 && !left_int.value.has_landing && !right_int.value.has_landing && left_int.value.negative == right_int.value.negative
                                                 && left_int.value.magnitude == right_int.value.magnitude {

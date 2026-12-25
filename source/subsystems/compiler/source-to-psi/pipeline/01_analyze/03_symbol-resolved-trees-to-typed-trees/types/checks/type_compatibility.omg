@@ -47,6 +47,55 @@ data ApplicationMatch [copy] {
     case TableFull;
 }
 
+machine value_parameter_carrier(
+    pool: @|tside|::TypePool,
+    type_id: u32
+) -> u32 {
+    let kind: u8 = |tside|::type_kind(pool, type_id);
+    transition {
+        kind == |tside|::TY_KIND_INPUT_INDEX -> |tside|::type_data_c(pool, type_id),
+        kind == |tside|::TY_KIND_CONST_INTEGER -> |tside|::type_data_a(pool, type_id),
+        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_UNTYPED_INT -> type_id,
+        _ -> |tside|::TYPE_NONE
+    }
+}
+
+machine is_value_parameter_arg(
+    pool: @|tside|::TypePool,
+    type_id: u32
+) -> bool8 {
+    let kind: u8 = |tside|::type_kind(pool, type_id);
+    kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_UNTYPED_INT
+}
+
+// Distinct runtime value-parameter expressions inside dependent types (e.g.
+// `EachAt<..., local_stride, 0u64, count>` vs `EachAt<..., run.stride, 0u64, run.count>`)
+// match in Stage 03 when their underlying scalar carrier types are compatible,
+// deferring exact value equality to Stage 06 proof discharge. Two distinct
+// concrete const integers still fail closed.
+machine compatible_value_parameter_arg(
+    pool: @|tside|::TypePool,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let left_kind: u8 = |tside|::type_kind(pool, left);
+    let right_kind: u8 = |tside|::type_kind(pool, right);
+    let has_input_index: bool8 = left_kind == |tside|::TY_KIND_INPUT_INDEX || right_kind == |tside|::TY_KIND_INPUT_INDEX;
+    transition !has_input_index || !is_value_parameter_arg(pool, left) || !is_value_parameter_arg(pool, right) {
+        true -> false,
+        false -> {
+            let left_carrier: u32 = value_parameter_carrier(pool, left);
+            let right_carrier: u32 = value_parameter_carrier(pool, right);
+            transition left_carrier != |tside|::TYPE_NONE && right_carrier != |tside|::TYPE_NONE {
+                true -> |tside|::types_compatible(pool, left_carrier, right_carrier),
+                false ->
+                    (left_kind == |tside|::TY_KIND_INPUT_INDEX || left_kind == |tside|::TY_KIND_CONST_INTEGER) && (right_kind == |tside|::TY_KIND_INPUT_INDEX
+                        || right_kind == |tside|::TY_KIND_CONST_INTEGER)
+            }
+        }
+    }
+}
+
 // A data constructor may still need its receiver arguments inferred. Once
 // both sides name an application, compare each argument. A binder in one
 // position cannot erase a concrete mismatch in another.
@@ -97,20 +146,21 @@ machine compatible_application(
                 }
             },
             false -> {
-                transition |dyn|::allocate::<ArgumentPair>(|tside|::MAX_TYPE_ARGS) {
+                transition |dyn|::allocate_zeroed::<ArgumentPair>(|tside|::MAX_TYPE_ARGS) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer as pending_init } -> {
                         mutable pending: |dyn|::DynamicBuffer<ArgumentPair> = move pending_init;
                         let view: @mutable [ArgumentPair] = |dyn|::as_mut_slice::<ArgumentPair>(@mutable pending);
                         let res: bool8 = match view.length >= 1u64 {
                             false -> false,
-                            true -> match view.length <= |tside|::MAX_TYPE_ARGS {
-                                false -> false,
-                                true -> {
-                                    view[0] = ArgumentPair { left: expected, right: actual };
-                                    walk(pool, infer, view, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
+                            true ->
+                                match view.length <= |tside|::MAX_TYPE_ARGS {
+                                    false -> false,
+                                    true -> {
+                                        view[0] = ArgumentPair { left: expected, right: actual };
+                                        walk(pool, infer, view, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
+                                    }
                                 }
-                            }
                         };
                         |dyn|::release::<ArgumentPair>(move pending);
                         res
@@ -141,7 +191,7 @@ machine compatible_application(
                 let second_value: u32 = |tside|::type_data_a(pool, pair.right);
                 transition {
                     first_byte == 0 || byte == 0 -> ApplicationMatch::Different,
-                    pair.left == pair.right || (infer && (first_byte == |tside|::TY_KIND_GENERIC_PARAM || byte == |tside|::TY_KIND_GENERIC_PARAM)) ->
+                    pair.left == pair.right || (infer && (first_byte == |tside|::TY_KIND_GENERIC_PARAM || byte == |tside|::TY_KIND_GENERIC_PARAM)) || compatible_value_parameter_arg(pool, pair.left, pair.right) ->
                         walk(pool, infer, pending, top, fuel - 1),
                     first_byte != byte -> ApplicationMatch::Different,
                     first_byte == |tside|::TY_KIND_GENERIC_INSTANCE && first_value == second_value -> {
@@ -180,7 +230,10 @@ machine compatible_application(
             offset == size -> true,
             first >= pool.args.length || second >= pool.args.length || first >= pool.args_count as u64 || second >= pool.args_count as u64 -> false,
             _ -> {
-                pending[start + offset] = ArgumentPair { left: |tside|::pool_args_get(pool, first), right: |tside|::pool_args_get(pool, second) };
+                pending[start + offset] = ArgumentPair {
+                    left: |tside|::pool_args_get(pool, first),
+                    right: |tside|::pool_args_get(pool, second)
+                };
                 append(pool, pair, pending, start, offset + 1, size)
             }
         }
@@ -310,7 +363,12 @@ machine machine_types_compatible(
         transition offset >= count {
             true -> true,
             false -> {
-                transition machine_leaf_compatible(pool, |tside|::pool_args_get(pool, exp_start + offset), |tside|::pool_args_get(pool, act_start + offset), 0u8) {
+                transition machine_leaf_compatible(
+                        pool,
+                        |tside|::pool_args_get(pool, exp_start + offset),
+                        |tside|::pool_args_get(pool, act_start + offset),
+                        0u8
+                    ) {
                     false -> false,
                     true -> check_machine_params(pool, exp_start, act_start, offset + 1u64, count)
                 }

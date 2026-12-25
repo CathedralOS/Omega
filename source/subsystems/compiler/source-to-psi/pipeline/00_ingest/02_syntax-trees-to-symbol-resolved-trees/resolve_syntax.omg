@@ -3113,13 +3113,25 @@ public machine resolve_machine_header_with_stack(
                 let slot: u64 = (symbol - 1u32) as u64;
                 transition |rside|::symbol_is_public_get(resolved, slot) {
                     true -> false,
-                    false ->
-                        match |rside|::symbol_kind_get(resolved, slot) {
-                            |rside|::KIND_DATA -> true,
-                            |rside|::KIND_TRAIT -> true,
-                            KIND_TYPE_ALIAS -> !|rside|::callable_alias_get(resolved, slot),
-                            _ -> false
+                    false -> {
+                        // Only module-level private declarations can leak across a public
+                        // interface. Generic type parameters `<T>` live under their enclosing
+                        // machine/data/trait/conformance (`KIND_TYPE_ALIAS`, `is_public = false`)
+                        // and are part of the declaration's own binder scope.
+                        let parent_sym: u32 = |rside|::symbol_parent_get(resolved, slot);
+                        let parent_is_module: bool8 = parent_sym == ROOT_SYMBOL || (parent_sym != SYMBOL_NONE && (parent_sym as u64) <= MAX_SYMBOLS
+                            && |rside|::symbol_kind_get(resolved, (parent_sym - 1u32) as u64) == |rside|::KIND_MODULE);
+                        transition parent_is_module {
+                            false -> false,
+                            true ->
+                                match |rside|::symbol_kind_get(resolved, slot) {
+                                    |rside|::KIND_DATA -> true,
+                                    |rside|::KIND_TRAIT -> true,
+                                    KIND_TYPE_ALIAS -> !|rside|::callable_alias_get(resolved, slot),
+                                    _ -> false
+                                }
                         }
+                    }
                 }
             }
         }
