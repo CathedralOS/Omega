@@ -145,7 +145,12 @@ fn timings_leave_the_report_and_wire_unchanged() {
 
 #[test]
 fn a_refusal_keeps_the_diagnostic_and_stops_before_publication() {
-    let invalid = "source/invalid/type_mismatch/main.omg";
+    let scratch = TemporaryDirectory::create("analysis-timed-refusal", false).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/analyze/source/invalid/type_mismatch/main.omg");
+    let isolated = scratch.path().join("main.omg");
+    fs::copy(fixture, &isolated).unwrap();
+    let invalid = isolated.to_str().unwrap();
     let plain = invoke(&["source", "analyze", invalid]);
     let timed = invoke(&["source", "analyze", invalid, "--timings"]);
     assert!(!plain.status.success());

@@ -275,7 +275,7 @@ public machine select(builder: @mutable BuildPlan, slot: @[u8]) -> ProductEntryR
                 "main.omg",
                 r"use {kit}/main.omg as kit;
 machine main() { |kit|::launch(); }
-machine launch() crashes Trap { crash Trap; }",
+public machine launch() crashes Trap { crash Trap; }",
             ),
             ("configure.omg", &build),
         ],
