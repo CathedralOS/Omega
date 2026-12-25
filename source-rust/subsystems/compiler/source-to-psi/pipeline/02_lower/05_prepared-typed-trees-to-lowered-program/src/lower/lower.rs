@@ -777,7 +777,7 @@ impl Lowering<'_> {
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(self.id, Construct::Block(block)),
                 source_span: None,
-                detail: String::from("a parameter block is missing"),
+                detail: Box::from("a parameter block is missing"),
                 obligation: None,
             })?;
             target.erased_scalar_formals = formals.erased.clone();
@@ -1368,7 +1368,7 @@ impl<'a> Lowering<'a> {
                 self.current.map_or(Construct::Machine, Construct::Block),
             ),
             source_span: None,
-            detail: format!("completion {detail}"),
+            detail: format!("completion {detail}").into_boxed_str(),
             obligation: None,
         }
     }
@@ -1391,7 +1391,7 @@ impl<'a> Lowering<'a> {
             reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
             source_span: None,
-            detail: String::from("slot is past the end of this body"),
+            detail: Box::from("slot is past the end of this body"),
             obligation: None,
         })
     }
@@ -1401,7 +1401,7 @@ impl<'a> Lowering<'a> {
             reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(self.id, Construct::Machine),
             source_span: None,
-            detail: String::from("slot is past the end of this body"),
+            detail: Box::from("slot is past the end of this body"),
             obligation: None,
         })
     }

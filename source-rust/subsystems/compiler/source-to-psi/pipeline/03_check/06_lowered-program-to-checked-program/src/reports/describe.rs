@@ -132,7 +132,7 @@ pub(crate) fn unproved(
                     arguments
                         .as_deref()
                         .and_then(|arguments| arguments.get(position).copied())
-                        .or_else(|| callee_names.formals.get(position).map(String::as_str))
+                        .or_else(|| callee_names.formals.get(position).map(Box::as_ref))
                         .unwrap_or("?")
                         .to_owned()
                 });
@@ -217,16 +217,12 @@ pub(crate) fn unproved(
                             arguments
                                 .as_deref()
                                 .and_then(|arguments| arguments.get(position).copied())
-                                .or_else(|| formals.get(position).map(String::as_str))
+                                .or_else(|| formals.get(position).map(Box::as_ref))
                                 .unwrap_or("?")
                                 .to_owned()
                         });
-                        let authored = text.render(&|position| {
-                            formals
-                                .get(position)
-                                .cloned()
-                                .unwrap_or_else(|| String::from("?"))
-                        });
+                        let authored = text
+                            .render_str(|position| formals.get(position).map_or("?", Box::as_ref));
                         Some((over_actuals, authored))
                     });
                     match (boundary, stated) {
@@ -572,7 +568,7 @@ fn head_arrival(
                 arguments
                     .get(position)
                     .copied()
-                    .or_else(|| callee.formals.get(position).map(String::as_str))
+                    .or_else(|| callee.formals.get(position).map(Box::as_ref))
                     .unwrap_or("?")
                     .to_owned()
             })
@@ -627,7 +623,7 @@ fn crash_coverage(
             elaboration
                 .names
                 .get(callee)
-                .map(|callee| callee.machine.as_str())
+                .map(|callee| callee.machine.as_ref())
         }
         Callee::Declared(semantic_vocabulary::TargetMachineCallable::Boundary(_)) => {
             names.callee(site.span()?)
@@ -1351,7 +1347,7 @@ pub(crate) fn counterexample(
             if matches!(kind, terminal_psi::BoundaryParameterKind::Structural) {
                 let formal = structural.next()?;
                 if formal.place == root {
-                    return names.formal_name(position).cloned();
+                    return names.formal_name(position).map(str::to_owned);
                 }
             }
         }
@@ -1398,7 +1394,7 @@ pub(crate) fn counterexample(
                                     .ok()
                                     .and_then(|position| names.formal_name(position))
                             }) {
-                                return name.clone();
+                                return name.to_owned();
                             }
                         }
                         terminal_check_tables::values::ValueOrigin::MachineResult => {

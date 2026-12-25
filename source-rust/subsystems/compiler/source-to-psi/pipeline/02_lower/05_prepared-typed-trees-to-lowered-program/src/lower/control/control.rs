@@ -84,7 +84,7 @@ impl Lowering<'_> {
             reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(id, Construct::Block(block)),
             source_span: None,
-            detail: String::from("block is past the end of this machine"),
+            detail: Box::from("block is past the end of this machine"),
             obligation: None,
         })
     }
@@ -1905,7 +1905,7 @@ impl Lowering<'_> {
                             Construct::Block(join),
                         ),
                         source_span: None,
-                        detail: String::from("a match join is past its function"),
+                        detail: Box::from("a match join is past its function"),
                         obligation: None,
                     })?
                     .structural_parameters
@@ -2066,7 +2066,7 @@ impl Lowering<'_> {
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(id, Construct::Block(block)),
                 source_span: None,
-                detail: String::from("block is past the end of this machine"),
+                detail: Box::from("block is past the end of this machine"),
                 obligation: None,
             })?
             .parameters

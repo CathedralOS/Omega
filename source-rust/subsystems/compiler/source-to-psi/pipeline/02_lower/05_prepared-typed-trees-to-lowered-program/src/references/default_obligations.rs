@@ -66,7 +66,8 @@ pub(crate) fn install(
             Construct::Machine,
             Unserved::Machine("default restoration has no complete borrowed-storage graph"),
         );
-        refused.detail = format!("{}: {}", refused.detail, error.in_module(module));
+        refused.detail =
+            format!("{}: {}", refused.detail, error.in_module(module)).into_boxed_str();
         refused
     };
     // Rebind the warm `ModuleAnalyses` bundle first so `default_obligations`
@@ -432,7 +433,10 @@ mod tests {
             Err(err) => err,
         };
         assert_eq!(err.reason, RefusalReason::ForeignIdentity);
-        assert_eq!(err.detail, "default restoration lost its check tables");
+        assert_eq!(
+            err.detail.as_ref(),
+            "default restoration lost its check tables"
+        );
     }
 
     #[test]

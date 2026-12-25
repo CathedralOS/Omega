@@ -126,7 +126,7 @@ fn foreign(id: MachineId, detail: &'static str) -> terminal_check_tables::Refusa
         reason: terminal_check_tables::RefusalReason::ForeignIdentity,
         site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
         source_span: None,
-        detail: detail.to_owned(),
+        detail: Box::from(detail),
         obligation: None,
     }
 }
@@ -142,7 +142,7 @@ mod tests {
         let duplicate = invalid(id, "duplicate normal content conservation guarantee");
         assert_eq!(duplicate.reason, RefusalReason::Violation);
         assert_eq!(
-            duplicate.detail,
+            duplicate.detail.as_ref(),
             "duplicate normal content conservation guarantee"
         );
 

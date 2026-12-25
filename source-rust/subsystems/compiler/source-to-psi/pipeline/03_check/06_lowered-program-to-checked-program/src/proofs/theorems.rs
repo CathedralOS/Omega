@@ -791,7 +791,7 @@ fn derive_citation(
                 activity,
             )
             .map_err(|mut error| {
-                error.detail = format!("{failure}: {}", error.detail);
+                error.detail = format!("{failure}: {}", error.detail).into_boxed_str();
                 error
             })?,
         );

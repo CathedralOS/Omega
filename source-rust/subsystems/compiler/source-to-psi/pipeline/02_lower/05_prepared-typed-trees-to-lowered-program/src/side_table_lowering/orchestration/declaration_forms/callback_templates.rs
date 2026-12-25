@@ -319,25 +319,26 @@ pub(super) fn lower_open_callback_template_forms(
             }
 
             let (requires_texts, ensures_texts) = context.take_machine_contract_texts(entry_id);
-            let formal_names: Vec<String> = input
+            let formal_names: Vec<Box<str>> = input
                 .syntax
                 .items
                 .state_parameters(entry_state.parameters)
                 .iter()
                 .map(|&param_handle| {
-                    input
-                        .syntax
-                        .items
-                        .state_parameter(param_handle)
-                        .name
-                        .as_str(input.syntax)
-                        .to_owned()
+                    Box::from(
+                        input
+                            .syntax
+                            .items
+                            .state_parameter(param_handle)
+                            .name
+                            .as_str(input.syntax),
+                    )
                 })
                 .collect();
             let mut owner_names = terminal_check_tables::names::MachineNames {
-                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                machine: Box::from(machine_def.name.as_str(input.syntax)),
                 declared: Some(machine_def.name.source_span()),
-                state: String::from("entry"),
+                state: Box::from("entry"),
                 formals: formal_names,
                 requires: requires_texts,
                 ensures: ensures_texts,
@@ -622,8 +623,8 @@ pub(super) fn lower_open_callback_template_forms(
             names.push(owner_names);
             for (_, binder_name, _) in &requirement_sigs {
                 names.push(terminal_check_tables::names::MachineNames {
-                    machine: binder_name.clone(),
-                    state: String::from("entry"),
+                    machine: Box::from(binder_name.as_str()),
+                    state: Box::from("entry"),
                     ..Default::default()
                 });
             }
@@ -632,7 +633,7 @@ pub(super) fn lower_open_callback_template_forms(
 
             forms.push(terminal_check_tables::compilation::GenericForms {
                 template: symbols::SymbolHandle::from_arena_index(owner_symbol),
-                name: machine_def.name.as_str(input.syntax).to_owned(),
+                name: Box::from(machine_def.name.as_str(input.syntax)),
                 forms: Ok(vec![elaboration]),
                 applies: Some(Vec::new()),
             });

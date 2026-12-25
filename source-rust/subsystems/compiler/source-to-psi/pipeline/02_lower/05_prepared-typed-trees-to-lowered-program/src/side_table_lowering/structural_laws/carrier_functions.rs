@@ -492,7 +492,7 @@ pub(super) fn lower_carrier_function_body<'syntax>(
             machine: SymbolHandle::from_parts(machine_symbol, 1),
             cases,
         },
-        name: machine.name.as_str(syntax).to_owned(),
+        name: Box::from(machine.name.as_str(syntax)),
     });
     signature
         .declarations

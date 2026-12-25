@@ -925,7 +925,7 @@ impl<'a> Lowering<'a> {
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(id, Construct::Block(cast)),
                 source_span: None,
-                detail: String::from("a record cast's block is past its function"),
+                detail: Box::from("a record cast's block is past its function"),
                 obligation: None,
             })?
             .structural_parameters
@@ -1140,7 +1140,7 @@ impl<'a> Lowering<'a> {
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(id, Construct::Block(check)),
                 source_span: None,
-                detail: String::from("a value-index check block is past its function"),
+                detail: Box::from("a value-index check block is past its function"),
                 obligation: None,
             })?
             .structural_parameters

@@ -216,7 +216,8 @@ pub fn finalize_callable_refinements(
                         refusal.detail = format!(
                             "cannot prove the runtime callable permits `{cause:?}` on this crash route: {}",
                             refusal.detail
-                        );
+                        )
+                        .into_boxed_str();
                     }
                     refusal
                 })

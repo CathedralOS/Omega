@@ -1066,7 +1066,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         elaboration
             .static_conformances
             .iter()
-            .all(|question| question.application == "ParentEntry"),
+            .all(|question| question.application.as_ref() == "ParentEntry"),
         "inherited conformance question must target the declaring parent trait"
     );
 

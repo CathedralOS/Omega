@@ -760,9 +760,11 @@ pub(super) fn equation(
         algebra,
         left,
         right,
-        text: crate::ClauseText {
-            source: crate::SourceOrigin::of(context.syntax.expressions.source_span(handle)).span(),
-            ..Default::default()
+        text: {
+            let mut text = crate::ClauseText::default();
+            text.source =
+                crate::SourceOrigin::of(context.syntax.expressions.source_span(handle)).span();
+            text
         },
     }))
 }

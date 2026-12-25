@@ -385,7 +385,7 @@ pub(super) fn judged(
         },
     )?;
     Ok(LawJudgment {
-        machine: std::sync::Arc::from(law.machine_name.as_str()),
+        machine: std::sync::Arc::from(law.machine_name.as_ref()),
         clause: law.clause,
         decision: MathematicalCoreDecision::Judged(receipt),
         proof_evidence: bytes,

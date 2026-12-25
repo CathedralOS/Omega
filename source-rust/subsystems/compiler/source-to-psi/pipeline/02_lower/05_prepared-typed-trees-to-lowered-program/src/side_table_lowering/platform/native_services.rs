@@ -1599,7 +1599,7 @@ pub fn attach_native_services(
                         }
                     }
                     for question in static_conformances.iter_mut() {
-                        if question.application == previous_name
+                        if question.application.as_ref() == previous_name
                             && question.provider.as_ref().is_some_and(|provider| {
                                 module
                                     .boundary_machine(provider.boundary)
@@ -1609,7 +1609,7 @@ pub fn attach_native_services(
                                     })
                             })
                         {
-                            owner_name.clone_into(&mut question.application);
+                            question.application = Box::from(owner_name);
                         }
                     }
                 }

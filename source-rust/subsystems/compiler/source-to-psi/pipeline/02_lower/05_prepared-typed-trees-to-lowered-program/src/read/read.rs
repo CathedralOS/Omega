@@ -1659,7 +1659,7 @@ pub(crate) fn unavailable(
             terminal_check_tables::Construct::Machine,
         ),
         source_span: None,
-        detail: detail.into(),
+        detail: detail.into().into_boxed_str(),
         obligation: None,
     }
 }

@@ -1222,7 +1222,8 @@ pub(super) fn lower_fuel_state_body<'syntax>(
                             branches: inner_branches,
                         }),
                     },
-                    name: format!("{} by cases", enclosing_machine.name.as_str(syntax)),
+                    name: format!("{} by cases", enclosing_machine.name.as_str(syntax))
+                        .into_boxed_str(),
                 });
                 signature
                     .declarations
@@ -1581,7 +1582,7 @@ pub(super) fn lower_fuel_expr<'syntax>(
                             let law_idx = signature.laws.len() as u32;
                             signature.entries.push(SignatureEntry {
                                 kind: SignatureEntryKind::Statement { law: law_idx },
-                                name: format!("{owner_name}#descent_{law_idx}"),
+                                name: format!("{owner_name}#descent_{law_idx}").into_boxed_str(),
                             });
                             signature
                                 .declarations
@@ -1601,10 +1602,11 @@ pub(super) fn lower_fuel_expr<'syntax>(
                                     split: None,
                                 }),
                                 formal_names: Vec::new(),
-                                machine_name: (*owner_name).to_owned(),
+                                machine_name: Box::from(*owner_name),
                                 text: format!(
                                     "the descent of `{owner_name}` at its recursive call"
-                                ),
+                                )
+                                .into_boxed_str(),
                                 source: Some(call_span),
                             });
                         }
@@ -1775,7 +1777,7 @@ pub(super) fn build_guarded_definition(
                 branches,
             }),
         },
-        name: format!("{machine_name} guarded"),
+        name: format!("{machine_name} guarded").into_boxed_str(),
     });
     signature
         .declarations
@@ -2217,7 +2219,7 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
                 branches,
             }),
         },
-        name: format!("{machine_name} over fuel"),
+        name: format!("{machine_name} over fuel").into_boxed_str(),
     });
     signature
         .declarations
@@ -2295,13 +2297,13 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
     let bound_law_idx = signature.laws.len() as u32;
     signature.entries.push(SignatureEntry {
         kind: SignatureEntryKind::Statement { law: bound_law_idx },
-        name: format!("{machine_name} fuel bound"),
+        name: format!("{machine_name} fuel bound").into_boxed_str(),
     });
     signature
         .declarations
         .push(Declaration::assumption(0, bound_prop));
-    let mut bound_names = vec!["fuel".to_owned()];
-    bound_names.extend(formal_names.iter().cloned());
+    let mut bound_names: Vec<Box<str>> = vec![Box::from("fuel")];
+    bound_names.extend(formal_names.iter().map(|name| Box::from(name.as_str())));
     signature.laws.push(Law {
         machine: SymbolHandle::from_parts(machine_symbol, 1),
         clause: 0,
@@ -2317,8 +2319,8 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
             mutual: Vec::new(),
         },
         formal_names: bound_names,
-        machine_name: machine_name.to_owned(),
-        text: "fuel that reaches the ranked argument gives the machine's own result".to_owned(),
+        machine_name: Box::from(machine_name),
+        text: Box::from("fuel that reaches the ranked argument gives the machine's own result"),
         source: Some(machine.name.source_span()),
     });
 
@@ -2422,7 +2424,7 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
     let eq_law_idx = signature.laws.len() as u32;
     signature.entries.push(SignatureEntry {
         kind: SignatureEntryKind::Statement { law: eq_law_idx },
-        name: format!("{machine_name} recursive equation"),
+        name: format!("{machine_name} recursive equation").into_boxed_str(),
     });
     signature
         .declarations
@@ -2441,9 +2443,12 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
             cases: eq_cases,
             mutual: Vec::new(),
         },
-        formal_names,
-        machine_name: machine_name.to_owned(),
-        text: "the machine is its body with each recursive call the machine itself".to_owned(),
+        formal_names: formal_names
+            .into_iter()
+            .map(String::into_boxed_str)
+            .collect(),
+        machine_name: Box::from(machine_name),
+        text: Box::from("the machine is its body with each recursive call the machine itself"),
         source: Some(machine.name.source_span()),
     });
 
@@ -2467,7 +2472,7 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
             machine: SymbolHandle::from_parts(machine_symbol, 1),
             cases: None,
         },
-        name: machine_name.to_owned(),
+        name: Box::from(machine_name),
     });
     signature
         .declarations
@@ -2686,13 +2691,13 @@ pub(super) fn emit_within_law(
     let law_idx = u32::try_from(signature.laws.len()).ok()?;
     signature.entries.push(SignatureEntry {
         kind: SignatureEntryKind::Statement { law: law_idx },
-        name: format!("{machine_name} within fuel"),
+        name: format!("{machine_name} within fuel").into_boxed_str(),
     });
     signature
         .declarations
         .push(Declaration::assumption(0, prop));
-    let mut names = vec!["fuel".to_owned()];
-    names.extend(formal_names.iter().map(|name| (*name).to_owned()));
+    let mut names: Vec<Box<str>> = vec![Box::from("fuel")];
+    names.extend(formal_names.iter().map(|name| Box::from(*name)));
     signature.laws.push(Law {
         machine: SymbolHandle::from_parts(owner, 1),
         clause: 0,
@@ -2708,8 +2713,8 @@ pub(super) fn emit_within_law(
             mutual: Vec::new(),
         },
         formal_names: names,
-        machine_name: machine_name.to_owned(),
-        text,
+        machine_name: Box::from(machine_name),
+        text: text.into_boxed_str(),
         source,
     });
     Some(entry)

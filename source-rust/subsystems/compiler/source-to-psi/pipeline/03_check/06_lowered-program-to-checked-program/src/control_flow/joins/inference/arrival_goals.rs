@@ -383,7 +383,8 @@ fn arrival_goal_inner<'a>(
             edge.get(),
             target.get(),
             refused.detail
-        );
+        )
+        .into_boxed_str();
         refused
     };
     let stated = if erased_bindings.is_empty() {

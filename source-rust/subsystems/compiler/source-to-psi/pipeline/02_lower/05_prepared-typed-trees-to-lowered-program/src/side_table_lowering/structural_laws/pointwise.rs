@@ -365,6 +365,7 @@ pub(super) fn append(
     let proposition = statement(signature, &formals, &premises, goal);
     let position = signature.declarations.len() as u32;
     let name = machine.name.as_str(syntax).to_owned();
+    let name: Box<str> = Box::from(name.as_str());
     signature.entries.push(SignatureEntry {
         kind: SignatureEntryKind::Statement {
             law: signature.laws.len() as u32,
@@ -377,19 +378,16 @@ pub(super) fn append(
     let mut formal_names = subjects
         .iter()
         .map(|input| {
-            input
-                .field
-                .unwrap_or_else(|| {
-                    syntax
-                        .items
-                        .state_parameter(parameters[input.parameter])
-                        .name
-                        .as_str(syntax)
-                })
-                .to_owned()
+            Box::from(input.field.unwrap_or_else(|| {
+                syntax
+                    .items
+                    .state_parameter(parameters[input.parameter])
+                    .name
+                    .as_str(syntax)
+            }))
         })
         .collect::<Vec<_>>();
-    formal_names.push(index_name.to_owned());
+    formal_names.push(Box::from(index_name));
     signature.laws.push(Law {
         machine: SymbolHandle::from_parts(owner, 1),
         clause: 0,
@@ -404,7 +402,7 @@ pub(super) fn append(
         }),
         formal_names,
         machine_name: name,
-        text: render_expr_text(syntax, conclusion),
+        text: render_expr_text(syntax, conclusion).into_boxed_str(),
         source: Some(machine.name.source_span()),
     });
     Some(())

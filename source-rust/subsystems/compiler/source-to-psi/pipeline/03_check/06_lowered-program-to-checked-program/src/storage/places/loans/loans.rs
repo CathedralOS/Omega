@@ -1330,7 +1330,7 @@ impl<'a> super::Storage<'a> {
                         Construct::Obligation(loan.obligation),
                     ),
                     source_span: None,
-                    detail: String::from(match conflict {
+                    detail: Box::from(match conflict {
                         LoanConflict::TwiceExclusive => {
                             "an exclusive loan of storage an earlier argument of the same call \
                                  lends exclusively"

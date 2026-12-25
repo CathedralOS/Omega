@@ -12,7 +12,7 @@ fn refusal(id: MachineId, detail: String) -> Refusal {
         source_span: None,
         reason: RefusalReason::Unsupported,
         site: terminal_check_tables::RefusalSite::Machine(id, Construct::Machine),
-        detail: format!("contract {detail}"),
+        detail: format!("contract {detail}").into_boxed_str(),
         obligation: None,
     }
 }

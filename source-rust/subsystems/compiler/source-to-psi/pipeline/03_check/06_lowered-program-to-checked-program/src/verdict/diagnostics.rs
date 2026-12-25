@@ -344,7 +344,7 @@ pub(super) fn exceeded_reach(
         elaboration
             .names
             .get(machine)
-            .map(|names| names.machine.as_str())
+            .map(|names| names.machine.as_ref())
             .filter(|name| !name.is_empty())
             .unwrap_or("a machine")
     };
@@ -840,12 +840,10 @@ impl<'a> Roster<'a> {
                 .or_else(|| names.and_then(|names| names.declared));
         }
         if let Some(name) = names
-            .map(|names| names.machine.as_str())
+            .map(|names| names.machine.as_ref())
             .filter(|name| !name.is_empty())
         {
-            refused.detail.push_str(" in machine `");
-            refused.detail.push_str(name);
-            refused.detail.push('`');
+            refused.detail = format!("{} in machine `{name}`", refused.detail).into_boxed_str();
         }
         refused
     }

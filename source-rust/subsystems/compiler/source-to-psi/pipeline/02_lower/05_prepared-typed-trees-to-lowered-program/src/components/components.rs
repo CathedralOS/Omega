@@ -222,9 +222,8 @@ pub(crate) fn components<'a>(
                     if let (Some((caller, _)), Some((callee, _))) =
                         (describe(machine), describe(site.callee))
                     {
-                        refusal
-                            .detail
-                            .push_str(&format!(": `{caller}` calls `{callee}`"));
+                        refusal.detail = format!("{}: `{caller}` calls `{callee}`", refusal.detail)
+                            .into_boxed_str();
                     }
                     Err(refusal)
                 };

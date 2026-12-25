@@ -300,7 +300,7 @@ pub(super) fn append_abstract_trait_law(
         kind: SignatureEntryKind::TypeParameter {
             declaration: SymbolHandle::from_parts(owner, 1),
         },
-        name: info.carrier_param_name.to_owned(),
+        name: Box::from(info.carrier_param_name),
     });
     signature
         .declarations
@@ -352,7 +352,7 @@ pub(super) fn append_abstract_trait_law(
                     machine: SymbolHandle::from_parts(owner, 1),
                     cases: None,
                 },
-                name: format!("{trait_param_name}::{op_name}"),
+                name: format!("{trait_param_name}::{op_name}").into_boxed_str(),
             });
             signature
                 .declarations
@@ -468,7 +468,7 @@ pub(super) fn append_abstract_trait_law(
                 let law_idx = signature.laws.len() as u32;
                 signature.entries.push(SignatureEntry {
                     kind: SignatureEntryKind::Statement { law: law_idx },
-                    name: format!("{trait_param_name}::{law_name}"),
+                    name: format!("{trait_param_name}::{law_name}").into_boxed_str(),
                 });
                 signature
                     .declarations
@@ -482,9 +482,12 @@ pub(super) fn append_abstract_trait_law(
                     goal,
                     declared: None,
                     proof: LawProof::Assumed,
-                    formal_names: sig_formal_names.clone(),
-                    machine_name: format!("{trait_param_name}::{law_name}"),
-                    text: String::new(),
+                    formal_names: sig_formal_names
+                        .iter()
+                        .map(|name| Box::from(name.as_str()))
+                        .collect(),
+                    machine_name: format!("{trait_param_name}::{law_name}").into_boxed_str(),
+                    text: Box::from(""),
                     source: Some(sig.name.source_span()),
                 });
                 if clause_idx == 0 {
@@ -578,14 +581,18 @@ pub(super) fn append_abstract_trait_law(
         });
     }
 
-    let machine_name = machine.name.as_str(syntax).to_owned();
+    let machine_name: Box<str> = Box::from(machine.name.as_str(syntax));
+    let boxed_formal_names: Vec<Box<str>> = formal_names
+        .iter()
+        .map(|name| Box::from(name.as_str()))
+        .collect();
     for (clause_idx, (goal, expr_h)) in conclusions.into_iter().enumerate() {
         let expr_span = syntax.expressions.source_span(expr_h);
         let authored_text = sources
             .map(|files| files.text_at(expr_span))
             .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| render_expr_text(syntax, expr_h));
+            .map(Box::from)
+            .unwrap_or_else(|| render_expr_text(syntax, expr_h).into_boxed_str());
         let proposition = statement(signature, &formals, &premises, goal);
         let position = signature.declarations.len() as u32;
         let law_idx = signature.laws.len() as u32;
@@ -609,7 +616,7 @@ pub(super) fn append_abstract_trait_law(
                 source: Some(expr_span),
                 ..LawCase::default()
             }),
-            formal_names: formal_names.clone(),
+            formal_names: boxed_formal_names.clone(),
             machine_name: machine_name.clone(),
             text: authored_text,
             source: Some(expr_span),

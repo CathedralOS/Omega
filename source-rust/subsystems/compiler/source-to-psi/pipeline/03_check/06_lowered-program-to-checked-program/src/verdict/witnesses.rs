@@ -790,10 +790,10 @@ mod unsupported_tests {
             sources: &sources,
         };
         let first = unsupported.verdict(roster, &mut further).unwrap();
-        assert_eq!(first.detail, "a");
+        assert_eq!(first.detail.as_ref(), "a");
         let rest: Vec<_> = further
             .iter()
-            .map(|refused| refused.detail.as_str())
+            .map(|refused| refused.detail.as_ref())
             .collect();
         assert_eq!(rest, ["c", "d"]);
         assert!(

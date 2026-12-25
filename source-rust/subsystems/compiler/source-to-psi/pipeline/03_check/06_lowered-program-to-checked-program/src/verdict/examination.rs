@@ -697,7 +697,7 @@ pub(super) fn conclude(
                         )
                     )
                 }
-                _ => refused.detail.clone(),
+                _ => refused.detail.to_string(),
             };
             unproved.push(UnprovedObligation {
                 machine,
@@ -765,7 +765,7 @@ pub(super) fn conclude(
                 kind: row.kind,
                 site,
                 cause,
-                detail: std::sync::Arc::from(refused.detail.as_str()),
+                detail: std::sync::Arc::from(refused.detail.as_ref()),
                 statement: std::sync::Arc::from(describe::unproved(
                     &elaboration,
                     machine,
@@ -845,7 +845,7 @@ pub(super) fn conclude(
                 machine,
                 at: used.at,
                 site: Some(source_of(sources, machine, used.at)?),
-                detail: std::sync::Arc::from(refused.detail.as_str()),
+                detail: std::sync::Arc::from(refused.detail.as_ref()),
                 declared,
             });
         }

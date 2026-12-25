@@ -300,7 +300,7 @@ pub struct Refusal {
     /// Source span when the authored construct carries one.
     pub source_span: Option<source_text::SourceSpan>,
     /// Diagnostic text only; never branch on or compare it.
-    pub detail: String,
+    pub detail: Box<str>,
     /// Unproved check ID when `site` names its owner instead of the check itself.
     pub obligation: Option<ObligationId>,
 }
@@ -311,7 +311,7 @@ impl Refusal {
             reason,
             site,
             source_span: None,
-            detail: detail.into(),
+            detail: detail.into().into_boxed_str(),
             obligation: None,
         }
     }
@@ -356,7 +356,7 @@ fn checked_row<T>(value: Option<&T>, machine: MachineId, concerns: Construct) ->
         reason: RefusalReason::ForeignIdentity,
         site: crate::RefusalSite::Machine(machine, concerns),
         source_span: None,
-        detail: String::from("identity is past the end of this machine's table"),
+        detail: Box::from("identity is past the end of this machine's table"),
         obligation: None,
     })
 }
@@ -720,7 +720,7 @@ impl MachineTables {
 #[derive(Debug, Clone)]
 pub struct EvidenceFieldCitation {
     pub owner: MachineId,
-    pub field_name: String,
+    pub field_name: Box<str>,
     pub expected: terminal_psi::TheoremContract,
     pub cited: MachineId,
     pub source_span: Option<source_text::SourceSpan>,

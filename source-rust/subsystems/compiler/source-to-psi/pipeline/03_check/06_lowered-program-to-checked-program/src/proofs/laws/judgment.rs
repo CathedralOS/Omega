@@ -91,7 +91,7 @@ pub(super) fn carriers(
             ty,
         );
         carriers.push(DataCarrier {
-            type_identity: std::sync::Arc::from(type_identity.as_str()),
+            type_identity: std::sync::Arc::from(type_identity.as_ref()),
             carrier_key: terminal_codec::mathematical_carrier_key(arena, &proof_evidence)?,
         });
     }

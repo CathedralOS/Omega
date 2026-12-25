@@ -1778,7 +1778,8 @@ fn check_prepared_machine(
                             "zeroed storage of a gated type is used before its requires holds: {}",
                             unproved.detail
                         )
-                    },
+                    }
+                    .into_boxed_str(),
                     obligation: Some(window.obligation),
                 };
                 let use_index = use_index.get_or_insert_with(|| StorageUseIndex::new(&uses));
@@ -2918,7 +2919,7 @@ mod storage_use_index_tests {
                 Construct::Operation(OperationId::new(op_raw).unwrap()),
             ),
             source_span: None,
-            detail: String::new(),
+            detail: Box::from(""),
             obligation: None,
         }
     }

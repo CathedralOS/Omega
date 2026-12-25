@@ -185,13 +185,13 @@ where
                 premises.extend(components.iter().copied());
             }
         }
-        let formal_names: Vec<String> =
+        let formal_names: Vec<Box<str>> =
             if used.constructions.is_empty() && used.index_equalities.is_empty() {
                 Vec::new()
             } else {
                 used.parameters
                     .iter()
-                    .map(|parameter| parameter.name.as_ref().to_owned())
+                    .map(|parameter| Box::from(parameter.name.as_ref()))
                     .collect()
             };
         for construction in &used.constructions {
@@ -263,8 +263,8 @@ where
                     declared: None,
                     proof: LawProof::Integers,
                     formal_names: formal_names.clone(),
-                    machine_name: used.name.as_ref().to_owned(),
-                    text: text.clone(),
+                    machine_name: Box::from(used.name.as_ref()),
+                    text: Box::from(text.as_str()),
                     source: construction.source,
                 });
             }
@@ -289,7 +289,7 @@ where
             let entry = self.push(
                 Declaration::assumption(0, statement),
                 SignatureEntryKind::Statement { law },
-                used.name.as_ref().to_owned(),
+                used.name.as_ref(),
             );
             self.signature.laws.push(Law {
                 machine: used.machine,
@@ -301,8 +301,8 @@ where
                 declared: None,
                 proof: LawProof::Integers,
                 formal_names: formal_names.clone(),
-                machine_name: used.name.as_ref().to_owned(),
-                text: "indices of indexed data must be equal".to_owned(),
+                machine_name: Box::from(used.name.as_ref()),
+                text: Box::from("indices of indexed data must be equal"),
                 source: equality.source,
             });
         }
@@ -577,16 +577,16 @@ where
         }
         let mut laws = Vec::with_capacity(theorem.ensures.len());
         let inputs = self.family_inputs(id, source, &open, None)?;
-        let formal_names: Vec<String> = source
+        let formal_names: Vec<Box<str>> = source
             .indices
             .iter()
-            .map(|index| index.name.as_ref().to_owned())
+            .map(|index| Box::from(index.name.as_ref()))
             .collect();
         let source_name = self.family_name(source.declaration);
-        let case_names: Vec<String> = source
+        let case_names: Vec<Box<str>> = source
             .cases
             .iter()
-            .map(|case| format!("{source_name}::{}", case.name))
+            .map(|case| format!("{source_name}::{}", case.name).into_boxed_str())
             .collect();
         let mut components = Vec::new();
         for (clause, proposition) in theorem.ensures.iter().enumerate() {
@@ -693,7 +693,7 @@ where
                 },
                 formal_names: formal_names.clone(),
                 machine_name: names.machine.clone(),
-                text,
+                text: text.into_boxed_str(),
                 source: text_source.or(names.declared),
             });
             laws.push(law);

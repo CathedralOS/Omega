@@ -325,7 +325,7 @@ pub(crate) fn unproved(
         reason: RefusalReason::Unproved(cause),
         site: terminal_check_tables::RefusalSite::Machine(id, Construct::Obligation(obligation)),
         source_span: None,
-        detail,
+        detail: detail.into_boxed_str(),
         obligation: None,
     }
 }

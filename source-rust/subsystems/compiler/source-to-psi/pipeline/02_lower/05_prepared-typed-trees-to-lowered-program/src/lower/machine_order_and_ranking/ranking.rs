@@ -826,13 +826,15 @@ impl Lowering<'_> {
                             .binary_search_by_key(block, |(block, _)| *block)
                             .ok()
                             .map(|position| heads[position].1);
-                        refusal.detail.push_str(&format!(
-                            " (machine {:?}, block {:?}, head {:?}, source {:?})",
+                        refusal.detail = format!(
+                            "{} (machine {:?}, block {:?}, head {:?}, source {:?})",
+                            refusal.detail,
                             self.id,
                             block,
                             head,
                             self.sources.blocks.get(*block),
-                        ));
+                        )
+                        .into_boxed_str();
                         refusal
                     })?;
                 let values = cycle.observations.insert_many(rank.iter().copied());

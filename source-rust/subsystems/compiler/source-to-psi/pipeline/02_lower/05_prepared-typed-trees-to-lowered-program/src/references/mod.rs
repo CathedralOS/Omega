@@ -35,7 +35,7 @@ pub(super) fn identity_at(
         reason: RefusalReason::ForeignIdentity,
         site: RefusalSite::Machine(machine, concerns),
         source_span: None,
-        detail: detail.to_owned(),
+        detail: Box::from(detail),
         obligation: None,
     }
 }

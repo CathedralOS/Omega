@@ -98,7 +98,7 @@ impl Lowering<'_> {
                     Construct::Operation(operation),
                 ),
                 source_span: None,
-                detail: "an operation has no allocated source coordinate".to_owned(),
+                detail: Box::from("an operation has no allocated source coordinate"),
                 obligation: None,
             }
         })?;

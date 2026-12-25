@@ -362,7 +362,7 @@ impl Components {
                 reason: RefusalReason::ForeignIdentity,
                 site: RefusalSite::Machine(machine, Construct::Machine),
                 source_span: None,
-                detail: "machine outside the component graph".to_owned(),
+                detail: Box::from("machine outside the component graph"),
                 obligation: None,
             })?;
         let component = &self.components[*component];

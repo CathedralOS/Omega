@@ -237,7 +237,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     find_qualified_name(self.context.syntax, root_machine, target_span, "")
                 })
             })
-            .unwrap_or_else(|| self.names.machine.clone());
+            .unwrap_or_else(|| self.names.machine.to_string());
         Err(crate::reject(
             self.machine_id,
             value.source,

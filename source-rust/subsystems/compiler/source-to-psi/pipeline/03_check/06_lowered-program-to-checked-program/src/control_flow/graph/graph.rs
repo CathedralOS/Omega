@@ -96,7 +96,7 @@ impl Graph {
             reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
             source_span: None,
-            detail: detail.to_owned(),
+            detail: Box::from(detail),
             obligation: None,
         };
         let count = lowered.blocks.len();
@@ -367,7 +367,7 @@ impl Graph {
             reason: RefusalReason::ForeignIdentity,
             site: terminal_check_tables::RefusalSite::Machine(self.machine, concerns),
             source_span: None,
-            detail: String::from("program point is not in this machine"),
+            detail: Box::from("program point is not in this machine"),
             obligation: None,
         }
     }

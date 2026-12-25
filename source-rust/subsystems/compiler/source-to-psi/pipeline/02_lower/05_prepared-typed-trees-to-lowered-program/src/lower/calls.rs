@@ -154,7 +154,7 @@ pub(crate) fn publish_write_frames(
                 reason: RefusalReason::ForeignIdentity,
                 site: terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
                 source_span: None,
-                detail: "write frame has no owner".to_owned(),
+                detail: Box::from("write frame has no owner"),
                 obligation: None,
             })?
             .take();
@@ -1422,7 +1422,7 @@ impl<'a> Lowering<'a> {
                     Construct::Invocation(invocation),
                 ),
                 source_span: None,
-                detail: String::from("invocation is past the end of this machine"),
+                detail: Box::from("invocation is past the end of this machine"),
                 obligation: None,
             })?
             .requirements

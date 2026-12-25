@@ -1430,12 +1430,14 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                         refused.detail = format!(
                             "cannot prove the {bound} of `{method}`: cannot prove that requirement `{method}` implies `{rendered}` required by implementation `{}` ({})",
                             names.machine, refused.detail
-                        );
+                        )
+                        .into_boxed_str();
                     } else {
                         refused.detail = format!(
                             "cannot prove the {bound} of `{}`: {}",
                             names.machine, refused.detail
-                        );
+                        )
+                        .into_boxed_str();
                     }
                     refused.source_span = names.declared;
                 }
@@ -1985,7 +1987,7 @@ mod provider_order_tests {
             let refusal =
                 order_provider_candidates(&identities, &mut [first.clone(), second]).unwrap_err();
             assert_eq!(
-                refusal.detail,
+                refusal.detail.as_ref(),
                 "static provider publication repeats an exact candidate"
             );
         }
@@ -2003,7 +2005,7 @@ mod provider_order_tests {
             ] {
                 let refusal = order_provider_candidates(&identities, &mut [row]).unwrap_err();
                 assert_eq!(
-                    refusal.detail,
+                    refusal.detail.as_ref(),
                     "static provider lost its canonical conformance identity"
                 );
             }
@@ -2042,7 +2044,7 @@ mod provider_order_tests {
             check_envelope(&module, RefusalSite::Program, &with_unknown_domain, None).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            refused.detail,
+            refused.detail.as_ref(),
             "static termination premise names no declared domain"
         );
 
@@ -2097,7 +2099,7 @@ mod provider_order_tests {
         .unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            refused.detail,
+            refused.detail.as_ref(),
             "static termination premises contain duplicates"
         );
 
@@ -2250,7 +2252,7 @@ mod provider_order_tests {
             schema_context(&module, RefusalSite::Program, &mutable_erased, 0).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            refused.detail,
+            refused.detail.as_ref(),
             "erased reference formal must be a shared borrow"
         );
 
@@ -2261,7 +2263,7 @@ mod provider_order_tests {
             schema_context(&module, RefusalSite::Program, &runtime_proof_scalars, 0).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            refused.detail,
+            refused.detail.as_ref(),
             "runtime borrowed formal cannot carry erased proof scalars"
         );
 
@@ -2272,7 +2274,7 @@ mod provider_order_tests {
             schema_context(&module, RefusalSite::Program, &out_of_bounds_borrowed, 0).unwrap_err();
         assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
-            refused.detail,
+            refused.detail.as_ref(),
             "static signature has an invalid formal mode namespace"
         );
     }

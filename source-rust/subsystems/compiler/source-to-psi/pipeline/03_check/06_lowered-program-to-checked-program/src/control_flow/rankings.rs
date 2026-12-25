@@ -2364,7 +2364,10 @@ machine entry(k: u64) -> u64 requires k <= 100u64 terminates by k + 1u64 {
         let err = crate::discharge(&mut unbounded, &mut crate::ProofSearchActivity::default())
             .expect_err("unbounded rank carrier must refuse as IR defect");
         assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
-        assert_eq!(err.detail, "ranking requires finite integer carriers");
+        assert_eq!(
+            err.detail.as_ref(),
+            "ranking requires finite integer carriers"
+        );
 
         // Tampered non-ranking operation producing a target rank observation is a Stage 05 -> 06 IR defect.
         let mut impure = valid;
