@@ -993,10 +993,14 @@ pub(super) fn forward_local_slot_loads_with_cfg_scratch(
         }
         let block = &ctx.function.blocks[block_idx];
         let term = terminator_instruction(&block.terminator);
+        // Pure control-flow terminators (`Jump` / `ConditionalBranch*`) record
+        // the program counter (`rip` / `pc`) in `implicit_defs` on real
+        // targets; they never write local storage slots or clobber tracked
+        // virtual registers (`term.clobbers` and explicit defs are checked
+        // separately).
         let can_propagate = !stored.is_empty()
             && terminator_is_pure_transfer(&block.terminator)
             && term.clobbers.is_empty()
-            && term.implicit_defs.is_empty()
             && ctx.inst_accesses.of(term.id).is_empty();
         if can_propagate {
             for op in &term.operands {

@@ -189,12 +189,16 @@ pub(super) fn analyze_float64_values(
                 LegalizedScalarInstructionKind::Call(call) => Some(call),
                 _ => None,
             };
+            let is_supported_float_store = matches!(
+                instruction.kind,
+                LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+            );
             let is_supported_gpr_store = matches!(
                 instruction.kind,
                 LegalizedScalarInstructionKind::EstablishRecord { .. }
                     | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
                     | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
-                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
             );
             instruction.visit_scalar_operands(|value| {
                 let Ok(slot) = candidates.binary_search_by_key(&value, |candidate| candidate.value)
@@ -203,6 +207,7 @@ pub(super) fn analyze_float64_values(
                 };
                 let candidate = &mut candidates[slot];
                 let valid_fp_use = is_supported_fp
+                    || is_supported_float_store
                     || call_ref.is_some_and(|call| {
                         call_uses_value_only_as_register_float_arg(call, value)
                     });
