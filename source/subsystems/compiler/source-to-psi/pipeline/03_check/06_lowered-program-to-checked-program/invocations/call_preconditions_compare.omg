@@ -2822,8 +2822,23 @@ machine comparison_pass4_holds(
         eff_right,
         is_lt
     );
+    let conj_eq_ok: bool8 = is_eq && cp_conj_branch_proves_eq(program, facts, workspace, verdict, block, eff_left, eff_left_length, eff_right, eff_right_length);
+    let eq_bridge_ok: bool8 = !conj_ok && !lt_add_ok && !lower_efb_ok && !lt_plus1_le_ok && !win_col_ok && !len_len_ok && !min_bp_ok && !bp_prefix_ok
+        && !plus1_lt_ok && !mono_ok && !right_add_ok && !is_eq && caller_machine_idx != 0u32 && cp_caller_eq_bridge_holds(
+        program,
+        facts,
+        workspace,
+        verdict,
+        caller_machine_idx,
+        block,
+        eff_left,
+        eff_left_length,
+        eff_right,
+        eff_right_length,
+        is_lt
+    );
     conj_ok || lt_add_ok || lower_efb_ok || lt_plus1_le_ok || win_col_ok || len_len_ok || min_bp_ok || bp_prefix_ok || plus1_lt_ok || mono_ok
-        || right_add_ok
+        || right_add_ok || conj_eq_ok || eq_bridge_ok
 }
 
 machine cp_conj_branch_proves_cmp(
@@ -5318,6 +5333,473 @@ machine cp_right_add_monotone_holds(
                 transition hit {
                     true -> true,
                     false -> scan_addend_cmp(program, caller_owner, l_loc, a_loc, strict, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
+// P17-4: Compound dominating branch + singleton interval discharge for
+// `ParameterRelation::Equal` (`sub=310/311/312/313`). Handles `if ok && a == b`,
+// De Morgan `if !ok || a != b { return; }`, and singleton constant/length equality.
+machine cp_conj_branch_proves_eq(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block: u64,
+    eff_left: u32,
+    eff_left_length: bool8,
+    eff_right: u32,
+    eff_right_length: bool8
+) -> bool8 {
+    let l_iv: |cp_shared|::CpInterval = side_interval(workspace, verdict, eff_left, eff_left_length);
+    let r_iv: |cp_shared|::CpInterval = side_interval(workspace, verdict, eff_right, eff_right_length);
+    let singleton_eq: bool8 = l_iv.has_min && l_iv.has_max && r_iv.has_min && r_iv.has_max && l_iv.min_val == l_iv.max_val && r_iv.min_val == r_iv.max_val
+        && l_iv.min_val == r_iv.min_val;
+    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
+    singleton_eq || (block < workspace.dominators.length && (scan_eq_set(
+        program,
+        facts,
+        workspace,
+        @s06_doms[block].positive,
+        true,
+        eff_left,
+        eff_left_length,
+        eff_right,
+        eff_right_length
+    ) || scan_eq_set(program, facts, workspace, @s06_doms[block].negative, false, eff_left, eff_left_length, eff_right, eff_right_length)))
+
+    machine side_interval(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32,
+        is_len: bool8
+    ) -> |cp_shared|::CpInterval {
+        match is_len {
+            false -> |cp_shared|::cp_const_i128(verdict, val),
+            true -> {
+                let slot: u64 = (val as u64) -| 1u64;
+                match val != 0u32 && slot < |lpir|::MAX_LOWERED_INSTS && |check_workspace|::collection_length_at(workspace, slot).known {
+                    true -> {
+                        let lv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, slot);
+                        |cp_shared|::CpInterval {
+                            has_min: true,
+                            has_max: true,
+                            min_val: lv.minimum,
+                            max_val: lv.maximum
+                        }
+                    },
+                    false -> |cp_shared|::CpInterval { .. }
+                }
+            }
+        }
+    }
+
+    machine eq_side_matches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        expr_val: u32,
+        target: u32,
+        is_len: bool8
+    ) -> bool8 {
+        match is_len {
+            false -> |cp_shared|::cp_same_scalar(program, facts, workspace, expr_val, target),
+            true -> {
+                let pval: u32 = |branch_bounds|::unique_immutable_init(program, |cp_shared|::cp_peel_widening(program, facts, expr_val));
+                let row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, pval);
+                let col_t: u32 = |branch_bounds|::stable_collection_local(program, facts, target);
+                let col_v: u32 = match row.op == |lpir|::OP_COLLECTION_LENGTH {
+                    true -> |branch_bounds|::stable_collection_local(program, facts, row.arg_a),
+                    false -> 0u32
+                };
+                row.op == |lpir|::OP_COLLECTION_LENGTH && (row.arg_a == target || (col_t != 0u32 && col_v == col_t))
+            }
+        }
+    }
+
+    machine eval_eq_leaf(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        truth: bool8,
+        eff_left: u32,
+        eff_left_length: bool8,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8 {
+        let proves_eq: bool8 = (truth && op == |lpir|::OP_EQ) || (!truth && op == |lpir|::OP_NE);
+        let fwd: bool8 = proves_eq && eq_side_matches(program, facts, workspace, lhs, eff_left, eff_left_length) && eq_side_matches(
+            program,
+            facts,
+            workspace,
+            rhs,
+            eff_right,
+            eff_right_length
+        );
+        let rev: bool8 = proves_eq && !fwd && eq_side_matches(program, facts, workspace, lhs, eff_right, eff_right_length) && eq_side_matches(
+            program,
+            facts,
+            workspace,
+            rhs,
+            eff_left,
+            eff_left_length
+        );
+        fwd || rev
+    }
+
+    machine walk_eq_expr(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        expr_id: u32,
+        truth: bool8,
+        eff_left: u32,
+        eff_left_length: bool8,
+        eff_right: u32,
+        eff_right_length: bool8,
+        fuel: u8
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u8 || expr_id == 0u32 {
+            true -> false,
+            false -> {
+                let p_id: u32 = |branch_bounds|::unique_immutable_init(program, expr_id);
+                let row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, p_id);
+                match {
+                    row.op == |lpir|::OP_LOG_NOT && row.arg_a != 0u32 ->
+                        walk_eq_expr(program, facts, workspace, row.arg_a, !truth, eff_left, eff_left_length, eff_right, eff_right_length, fuel - 1u8),
+                    (truth && row.op == |lpir|::OP_LOG_AND) || (!truth && row.op == |lpir|::OP_LOG_OR) -> {
+                        let l_row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, row.arg_a));
+                        let r_row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, |branch_bounds|::unique_immutable_init(program, row.arg_b));
+                        let l_hit: bool8 = eval_eq_leaf(
+                            program,
+                            facts,
+                            workspace,
+                            l_row.op,
+                            l_row.arg_a,
+                            l_row.arg_b,
+                            truth,
+                            eff_left,
+                            eff_left_length,
+                            eff_right,
+                            eff_right_length
+                        );
+                        let r_hit: bool8 = !l_hit && eval_eq_leaf(
+                            program,
+                            facts,
+                            workspace,
+                            r_row.op,
+                            r_row.arg_a,
+                            r_row.arg_b,
+                            truth,
+                            eff_left,
+                            eff_left_length,
+                            eff_right,
+                            eff_right_length
+                        );
+                        let next_id: u32 = match l_row.op == |lpir|::OP_LOG_AND || l_row.op == |lpir|::OP_LOG_OR || l_row.op == |lpir|::OP_LOG_NOT {
+                            true -> row.arg_a,
+                            false -> row.arg_b
+                        };
+                        l_hit || r_hit || walk_eq_expr(
+                            program,
+                            facts,
+                            workspace,
+                            next_id,
+                            truth,
+                            eff_left,
+                            eff_left_length,
+                            eff_right,
+                            eff_right_length,
+                            fuel - 1u8
+                        )
+                    },
+                    _ -> eval_eq_leaf(program, facts, workspace, row.op, row.arg_a, row.arg_b, truth, eff_left, eff_left_length, eff_right, eff_right_length)
+                }
+            }
+        }
+    }
+
+    machine scan_eq_set(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        set: @|branch_bounds|::BlockSet,
+        truth: bool8,
+        eff_left: u32,
+        eff_left_length: bool8,
+        eff_right: u32,
+        eff_right_length: bool8
+    ) -> bool8 {
+        let lim: u64 = match set.limit <= workspace.branches.length {
+            true -> set.limit,
+            false -> workspace.branches.length
+        };
+        scan_eq_slots(program, facts, workspace, set, truth, eff_left, eff_left_length, eff_right, eff_right_length, 0u64, lim)
+    }
+
+    machine scan_eq_slots(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        set: @|branch_bounds|::BlockSet,
+        truth: bool8,
+        eff_left: u32,
+        eff_left_length: bool8,
+        eff_right: u32,
+        eff_right_length: bool8,
+        slot: u64,
+        lim: u64
+    ) -> bool8
+        requires slot <= lim && lim <= workspace.branches.length
+        terminates by lim - slot {
+        transition slot >= lim {
+            true -> false,
+            false -> {
+                let hit: bool8 = match |branch_bounds|::has_block(set, slot) {
+                    false -> false,
+                    true -> {
+                        let br: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
+                        let direct: bool8 = eval_eq_leaf(
+                            program,
+                            facts,
+                            workspace,
+                            br.op,
+                            br.left_value,
+                            br.right_value,
+                            truth,
+                            eff_left,
+                            eff_left_length,
+                            eff_right,
+                            eff_right_length
+                        );
+                        let compound: bool8 = !direct && match {
+                            (truth && br.op == |lpir|::OP_LOG_AND) || (!truth && br.op == |lpir|::OP_LOG_OR) ->
+                                walk_eq_expr(program, facts, workspace, br.left_value, truth, eff_left, eff_left_length, eff_right, eff_right_length, 12u8)
+                                    || walk_eq_expr(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    br.right_value,
+                                    truth,
+                                    eff_left,
+                                    eff_left_length,
+                                    eff_right,
+                                    eff_right_length,
+                                    12u8
+                                ),
+                            br.op == |lpir|::OP_LOG_NOT ->
+                                walk_eq_expr(program, facts, workspace, br.left_value, !truth, eff_left, eff_left_length, eff_right, eff_right_length, 12u8),
+                            _ -> false
+                        };
+                        direct || compound
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_eq_slots(program, facts, workspace, set, truth, eff_left, eff_left_length, eff_right, eff_right_length, slot + 1u64, lim)
+                }
+            }
+        }
+    }
+}
+
+// P17-5: Transitive equality bridging across caller `ParameterComparison::Equal`:
+// if caller requires `a == b` and `b <=/< c` (or `a <=/< b` and `b == c`),
+// discharge `a <=/< c` (supporting both scalar and `.length` endpoints).
+machine cp_caller_eq_bridge_holds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    block: u64,
+    eff_left: u32,
+    eff_left_length: bool8,
+    eff_right: u32,
+    eff_right_length: bool8,
+    strict: bool8
+) -> bool8 {
+    let l_loc: u32 = match eff_left_length {
+        true -> |branch_bounds|::stable_collection_local(program, facts, eff_left),
+        false -> |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, eff_left))
+    };
+    let r_loc: u32 = match eff_right_length {
+        true -> |branch_bounds|::stable_collection_local(program, facts, eff_right),
+        false -> |branch_bounds|::stable_local(program, |cp_shared|::cp_peel_widening(program, facts, eff_right))
+    };
+    let clim: u64 = match program.comparison_count <= program.comparisons.length {
+        true -> program.comparison_count,
+        false -> program.comparisons.length
+    };
+    let caller_owner: u64 = (caller_machine_idx as u64) -| 1u64;
+    transition l_loc == 0u32 || r_loc == 0u32 || clim == 0u64 {
+        true -> false,
+        false -> scan_eq_rows(program, caller_machine_idx, caller_owner, l_loc, eff_left_length, r_loc, eff_right_length, strict, 0u64, clim)
+    }
+
+    machine has_order_pair(
+        program: @|lpir|::LoweredProgram,
+        caller_machine_idx: u32,
+        caller_owner: u64,
+        lo_loc: u32,
+        lo_len: bool8,
+        hi_loc: u32,
+        hi_len: bool8,
+        strict: bool8,
+        clim: u64
+    ) -> bool8
+        requires clim <= program.comparisons.length {
+        let glim: u64 = match program.guard_count <= |lpir|::MAX_ENTRY_GUARDS {
+            true -> program.guard_count,
+            false -> |lpir|::MAX_ENTRY_GUARDS
+        };
+        scan_ord_cmp(program, caller_owner, lo_loc, lo_len, hi_loc, hi_len, strict, 0u64, clim) || scan_ord_guard(
+            program,
+            caller_machine_idx,
+            lo_loc,
+            lo_len,
+            hi_loc,
+            hi_len,
+            strict,
+            0u64,
+            glim
+        )
+    }
+
+    machine scan_ord_cmp(
+        program: @|lpir|::LoweredProgram,
+        caller_owner: u64,
+        lo_loc: u32,
+        lo_len: bool8,
+        hi_loc: u32,
+        hi_len: bool8,
+        strict: bool8,
+        idx: u64,
+        clim: u64
+    ) -> bool8
+        requires idx <= clim && clim <= program.comparisons.length
+        terminates by clim - idx {
+        transition idx >= clim {
+            true -> false,
+            false -> {
+                let row: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, idx);
+                let rel_ok: bool8 = match row.relation {
+                    |lpir|::ParameterRelation::Less -> true,
+                    |lpir|::ParameterRelation::LessOrEqual -> !strict,
+                    |lpir|::ParameterRelation::Equal -> !strict
+                };
+                let fwd: bool8 = row.owner == caller_owner && rel_ok && row.left == lo_loc && row.left_length == lo_len && row.right == hi_loc
+                    && row.right_length == hi_len;
+                let rev_eq: bool8 = !fwd && !strict && row.owner == caller_owner && (row.relation in |lpir|::ParameterRelation::Equal) && row.left == hi_loc
+                    && row.left_length == hi_len && row.right == lo_loc && row.right_length == lo_len;
+                transition fwd || rev_eq {
+                    true -> true,
+                    false -> scan_ord_cmp(program, caller_owner, lo_loc, lo_len, hi_loc, hi_len, strict, idx + 1u64, clim)
+                }
+            }
+        }
+    }
+
+    machine scan_ord_guard(
+        program: @|lpir|::LoweredProgram,
+        caller_machine_idx: u32,
+        lo_loc: u32,
+        lo_len: bool8,
+        hi_loc: u32,
+        hi_len: bool8,
+        strict: bool8,
+        idx: u64,
+        glim: u64
+    ) -> bool8
+        requires idx <= glim && glim <= |lpir|::MAX_ENTRY_GUARDS
+        terminates by glim - idx {
+        transition idx >= glim {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = |lpir|::guards_at(program, idx);
+                let hit: bool8 = g.machine_id == caller_machine_idx && match g.predicate {
+                    |lpir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                        value.local == lo_loc && value.field == 0u32 && value.is_length == lo_len && upper.local == hi_loc && upper.field == 0u32
+                            && upper.is_length == hi_len && (!strict || delta >= 1u64),
+                    |lpir|::ScalarGuard::LengthBound { value, collection, strict as gs } ->
+                        !lo_len && hi_len && value.local == lo_loc && value.field == 0u32 && !value.is_length && collection.local == hi_loc && collection.field == 0u32
+                            && !collection.is_length && (!strict || gs),
+                    |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        !strict && upper_prefix == 0u32 && lower.local == lo_loc && lower.field == 0u32 && lower.is_length == lo_len && upper.local == hi_loc
+                            && upper.field == 0u32 && upper.is_length == hi_len,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_ord_guard(program, caller_machine_idx, lo_loc, lo_len, hi_loc, hi_len, strict, idx + 1u64, glim)
+                }
+            }
+        }
+    }
+
+    machine scan_eq_rows(
+        program: @|lpir|::LoweredProgram,
+        caller_machine_idx: u32,
+        caller_owner: u64,
+        l_loc: u32,
+        l_len: bool8,
+        r_loc: u32,
+        r_len: bool8,
+        strict: bool8,
+        idx: u64,
+        clim: u64
+    ) -> bool8
+        requires idx <= clim && clim <= program.comparisons.length
+        terminates by clim - idx {
+        transition idx >= clim {
+            true -> false,
+            false -> {
+                let eq: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, idx);
+                let is_caller_eq: bool8 = eq.owner == caller_owner && (eq.relation in |lpir|::ParameterRelation::Equal);
+                let bridge_l1: bool8 = is_caller_eq && eq.left == l_loc && eq.left_length == l_len && has_order_pair(
+                    program,
+                    caller_machine_idx,
+                    caller_owner,
+                    eq.right,
+                    eq.right_length,
+                    r_loc,
+                    r_len,
+                    strict,
+                    clim
+                );
+                let bridge_l2: bool8 = !bridge_l1 && is_caller_eq && eq.right == l_loc && eq.right_length == l_len && has_order_pair(
+                    program,
+                    caller_machine_idx,
+                    caller_owner,
+                    eq.left,
+                    eq.left_length,
+                    r_loc,
+                    r_len,
+                    strict,
+                    clim
+                );
+                let bridge_r1: bool8 = !bridge_l1 && !bridge_l2 && is_caller_eq && eq.left == r_loc && eq.left_length == r_len && has_order_pair(
+                    program,
+                    caller_machine_idx,
+                    caller_owner,
+                    l_loc,
+                    l_len,
+                    eq.right,
+                    eq.right_length,
+                    strict,
+                    clim
+                );
+                let bridge_r2: bool8 = !bridge_l1 && !bridge_l2 && !bridge_r1 && is_caller_eq && eq.right == r_loc && eq.right_length == r_len
+                    && has_order_pair(program, caller_machine_idx, caller_owner, l_loc, l_len, eq.left, eq.left_length, strict, clim);
+                transition bridge_l1 || bridge_l2 || bridge_r1 || bridge_r2 {
+                    true -> true,
+                    false -> scan_eq_rows(program, caller_machine_idx, caller_owner, l_loc, l_len, r_loc, r_len, strict, idx + 1u64, clim)
                 }
             }
         }

@@ -79,12 +79,14 @@ machine call_param_field_bound_extra(
                 program,
                 caller_machine_idx,
                 root_loc
-            ) || (bound.depth == 1u64 && !bound.has_index && pfb_depth1_field_untouched_in_machine(
+            ) || ((bound.depth == 1u64 || bound.depth == 2u64) && !bound.has_index && pfb_field_untouched_in_machine(
                 program,
                 caller_machine_idx,
                 call_inst_id,
                 root_loc,
-                bound.offsets[0]
+                bound.depth,
+                bound.offsets[0],
+                bound.offsets[1]
             )));
             let br_ok: bool8 = unmodified && (pfb_branch_holds(
                 program,
@@ -107,11 +109,22 @@ machine call_param_field_bound_extra(
                 req_min,
                 req_max
             );
-            let call_res_ok: bool8 = !init_ok && !br_ok && !prev_call_ok && pfb_call_result_ensures_holds(program, arg_val, bound, req_min, req_max);
+            let call_res_ok: bool8 = !init_ok && !br_ok && !prev_call_ok && pfb_call_result_ensures_holds(
+                program,
+                workspace,
+                verdict,
+                arg_val,
+                bound,
+                req_min,
+                req_max
+            );
             let field_write_ok: bool8 = !init_ok && !br_ok && !prev_call_ok && !call_res_ok && root_loc != 0u32 && block_idx > 0u32 && pfb_last_field_write_in_block(
                 program,
+                facts,
+                workspace,
                 verdict,
                 caller_machine_idx,
+                block,
                 block_idx,
                 call_inst_id,
                 root_loc,
@@ -901,6 +914,8 @@ machine pfb_prev_call_ensures_holds(
 
 machine pfb_call_result_ensures_holds(
     program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     arg_val: u32,
     bound: |lpir|::ParameterFieldBound,
     req_min: i128,
@@ -918,47 +933,127 @@ machine pfb_call_result_ensures_holds(
             cid - 1u64
         ) || bound.has_index || bound.is_length || bound.depth == 0u64 || bound.depth > 8u64 {
         true -> false,
-        false -> scan_res_efb(program, cid - 1u64, bound, req_min, req_max, 0u64, limit)
+        false -> scan_res_efb(program, workspace, verdict, cid - 1u64, inst.arg_b, bound, req_min, req_max, 0u64, limit)
+    }
+
+    machine value_param_interval(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        owner: u64,
+        call_arg_base: u32,
+        value_param: u32,
+        is_len: bool8
+    ) -> |cp_shared|::CpInterval
+        requires owner < program.machines.length {
+        let callee: |lpir|::LoweredMachine = |lpir|::machines_at(program, owner);
+        let p_slot: u64 = (value_param as u64) -| 1u64;
+        let p_start: u64 = callee.param_start as u64;
+        let pos: u64 = p_slot -| p_start;
+        let arg_idx: u64 = (call_arg_base as u64) +| pos;
+        transition value_param == 0u32 || p_slot < p_start || pos >= (callee.param_count as u64) || arg_idx >= (program.arg_count as u64) || arg_idx >= program.args.length {
+            true -> |cp_shared|::CpInterval { .. },
+            false -> {
+                let actual: u32 = |lpir|::args_at(program, arg_idx);
+                match is_len {
+                    false -> |cp_shared|::cp_const_i128(verdict, actual),
+                    true -> {
+                        let aslot: u64 = (actual as u64) -| 1u64;
+                        match actual != 0u32 && aslot < |lpir|::MAX_LOWERED_INSTS && |check_workspace|::collection_length_at(workspace, aslot).known {
+                            true -> {
+                                let lv: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, aslot);
+                                |cp_shared|::CpInterval {
+                                    has_min: true,
+                                    has_max: true,
+                                    min_val: lv.minimum,
+                                    max_val: lv.maximum
+                                }
+                            },
+                            false -> |cp_shared|::CpInterval { .. }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan_res_efb(
         program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         owner: u64,
+        call_arg_base: u32,
         bound: |lpir|::ParameterFieldBound,
         req_min: i128,
         req_max: i128,
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= program.ensures_field_bounds.length && bound.depth <= 8u64
+        requires owner < program.machines.length && index <= limit && limit <= program.ensures_field_bounds.length && bound.depth <= 8u64
         terminates by limit - index {
         transition index == limit {
             true -> false,
             false -> {
                 let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
-                let shape_ok: bool8 = row.owner == owner && row.param_local == 0u32 && row.guard_variant == 0u32 && row.guard_field == 0u32 && !row.has_index
-                    && row.suffix_depth == 0u32 && (row.prefix_depth as u64) == bound.depth && row.value_param == 0u32 && row.result_peer == 0u32
-                    && offsets_match_rev(row, bound, 0u64, bound.depth);
-                let row_min: i128 = match row.lower {
-                    false -> 0i128,
-                    true ->
-                        match row.strict {
-                            true -> (row.endpoint as i128) +% 1i128,
-                            false -> row.endpoint as i128
-                        }
+                let base_shape_ok: bool8 = row.owner == owner && row.param_local == 0u32 && row.guard_variant == 0u32 && row.guard_field == 0u32
+                    && !row.has_index && row.suffix_depth == 0u32 && (row.prefix_depth as u64) == bound.depth && row.result_peer == 0u32 && offsets_match_rev(
+                    row,
+                    bound,
+                    0u64,
+                    bound.depth
+                );
+                let const_ok: bool8 = match base_shape_ok && row.value_param == 0u32 {
+                    false -> false,
+                    true -> {
+                        let row_min: i128 = match row.lower {
+                            false -> 0i128,
+                            true ->
+                                match row.strict {
+                                    true -> (row.endpoint as i128) +% 1i128,
+                                    false -> row.endpoint as i128
+                                }
+                        };
+                        let row_max: i128 = match row.upper {
+                            false -> 18446744073709551615i128,
+                            true ->
+                                match row.strict {
+                                    true -> (row.endpoint as i128) -% 1i128,
+                                    false -> row.endpoint as i128
+                                }
+                        };
+                        (!bound.lower || (row.lower && row_min >= req_min)) && (!bound.upper || (row.upper && row_max <= req_max))
+                    }
                 };
-                let row_max: i128 = match row.upper {
-                    false -> 18446744073709551615i128,
-                    true ->
-                        match row.strict {
-                            true -> (row.endpoint as i128) -% 1i128,
-                            false -> row.endpoint as i128
-                        }
+                let param_ok: bool8 = match !const_ok && base_shape_ok && row.value_param != 0u32 {
+                    false -> false,
+                    true -> {
+                        let vp_iv: |cp_shared|::CpInterval = value_param_interval(
+                            program,
+                            workspace,
+                            verdict,
+                            owner,
+                            call_arg_base,
+                            row.value_param,
+                            row.value_param_is_length
+                        );
+                        let min_ok: bool8 = !bound.lower || (
+                            row.lower && vp_iv.has_min && match row.strict {
+                                true -> vp_iv.min_val +% 1i128 >= req_min,
+                                false -> vp_iv.min_val >= req_min
+                            }
+                        );
+                        let max_ok: bool8 = !bound.upper || (
+                            row.upper && vp_iv.has_max && match row.strict {
+                                true -> vp_iv.max_val -% 1i128 <= req_max,
+                                false -> vp_iv.max_val <= req_max
+                            }
+                        );
+                        min_ok && max_ok
+                    }
                 };
-                let bounds_ok: bool8 = shape_ok && (!bound.lower || (row.lower && row_min >= req_min)) && (!bound.upper || (row.upper && row_max <= req_max));
-                match bounds_ok {
+                match const_ok || param_ok {
                     true -> true,
-                    false -> scan_res_efb(program, owner, bound, req_min, req_max, index + 1u64, limit)
+                    false -> scan_res_efb(program, workspace, verdict, owner, call_arg_base, bound, req_min, req_max, index + 1u64, limit)
                 }
             }
         }
@@ -987,8 +1082,11 @@ machine pfb_call_result_ensures_holds(
 
 machine pfb_last_field_write_in_block(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     caller_machine_idx: u32,
+    block: u64,
     block_idx: u32,
     call_inst_id: u32,
     root_loc: u32,
@@ -1010,7 +1108,23 @@ machine pfb_last_field_write_in_block(
             };
             transition target_slot < istart || target_slot > iend || iend > program.insts.length || target_slot > program.insts.length {
                 true -> false,
-                false -> scan_blocks_back(program, verdict, caller_machine_idx, block_idx, istart, target_slot, root_loc, bound, req_min, req_max, 4u8)
+                false ->
+                    scan_blocks_back(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        caller_machine_idx,
+                        block,
+                        block_idx,
+                        istart,
+                        target_slot,
+                        root_loc,
+                        bound,
+                        req_min,
+                        req_max,
+                        4u8
+                    )
             }
         }
     }
@@ -1128,7 +1242,11 @@ machine pfb_last_field_write_in_block(
     // Return status: 0 = not found (clean to continue to pred), 1 = proved, 2 = blocked/failed
     machine scan_write_in_range(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        block: u64,
         istart: u64,
         pos: u64,
         root_loc: u32,
@@ -1151,13 +1269,40 @@ machine pfb_last_field_write_in_block(
                 transition {
                     is_target_write -> {
                         let iv: |cp_shared|::CpInterval = |cp_shared|::cp_const_i128(verdict, inst.arg_b);
-                        match iv.has_min && iv.has_max && iv.min_val >= req_min && iv.max_val <= req_max {
+                        let direct_ok: bool8 = iv.has_min && iv.has_max && iv.min_val >= req_min && iv.max_val <= req_max;
+                        let extra_ok: bool8 = !direct_ok && |cp_scalars|::scalar_range_extra_holds(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            caller_machine_idx,
+                            block,
+                            inst.arg_b,
+                            |cp_shared|::cp_inst(program, inst.arg_b).type_id as u32,
+                            req_min,
+                            req_max
+                        );
+                        match direct_ok || extra_ok {
                             true -> 1u8,
                             false -> 2u8
                         }
                     },
                     blocks_flow -> 2u8,
-                    _ -> scan_write_in_range(program, verdict, istart, pos - 1u64, root_loc, bound, req_min, req_max)
+                    _ ->
+                        scan_write_in_range(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            caller_machine_idx,
+                            block,
+                            istart,
+                            pos - 1u64,
+                            root_loc,
+                            bound,
+                            req_min,
+                            req_max
+                        )
                 }
             }
         }
@@ -1165,8 +1310,11 @@ machine pfb_last_field_write_in_block(
 
     machine scan_blocks_back(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         caller_machine_idx: u32,
+        block: u64,
         cur_blk: u32,
         istart: u64,
         pos: u64,
@@ -1178,7 +1326,7 @@ machine pfb_last_field_write_in_block(
     ) -> bool8
         requires istart <= pos && pos <= program.insts.length
         terminates by fuel {
-        let status: u8 = scan_write_in_range(program, verdict, istart, pos, root_loc, bound, req_min, req_max);
+        let status: u8 = scan_write_in_range(program, facts, workspace, verdict, caller_machine_idx, block, istart, pos, root_loc, bound, req_min, req_max);
         transition {
             status == 1u8 -> true,
             status == 2u8 || fuel == 0u8 -> false,
@@ -1193,7 +1341,23 @@ machine pfb_last_field_write_in_block(
                         let pend: u64 = pstart +| (pblk.inst_count as u64);
                         transition pstart <= pend && pend <= program.insts.length {
                             false -> false,
-                            true -> scan_blocks_back(program, verdict, caller_machine_idx, pred, pstart, pend, root_loc, bound, req_min, req_max, fuel - 1u8)
+                            true ->
+                                scan_blocks_back(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    caller_machine_idx,
+                                    block,
+                                    pred,
+                                    pstart,
+                                    pend,
+                                    root_loc,
+                                    bound,
+                                    req_min,
+                                    req_max,
+                                    fuel - 1u8
+                                )
                         }
                     }
                 }
@@ -2543,25 +2707,28 @@ machine pfb_mut_param_slice_len_preserved(
     }
 }
 
-// P16-5: Fail-closed depth-1 field non-mutation scan across `caller_machine_idx`.
-// Allows dominating branch PFB discharge (`if state.count <= 64 { state.other = 1; callee(state) }`)
-// on `@mutable` struct locals when `bound.offsets[0]` is never written, mutably
-// borrowed, or passed to any call other than `call_inst_id` itself.
-machine pfb_depth1_field_untouched_in_machine(
+// P16-5 + P17-1: Fail-closed depth-1 & depth-2 field non-mutation scan across
+// `caller_machine_idx`. Allows dominating branch PFB discharge on `@mutable`
+// struct locals when the target field path (`offsets[0]` at depth 1, or
+// `offsets[1].offsets[0]` at depth 2) is never written, mutably borrowed,
+// or passed to any call other than `call_inst_id`.
+machine pfb_field_untouched_in_machine(
     program: @|lpir|::LoweredProgram,
     caller_machine_idx: u32,
     call_inst_id: u32,
     root_loc: u32,
-    target_field_off: u32
+    depth: u64,
+    inner_off: u32,
+    outer_off: u32
 ) -> bool8 {
     let midx: u64 = (caller_machine_idx as u64) -| 1u64;
-    transition caller_machine_idx == 0u32 || midx >= program.machines.length || root_loc == 0u32 {
+    transition caller_machine_idx == 0u32 || midx >= program.machines.length || root_loc == 0u32 || (depth != 1u64 && depth != 2u64) {
         true -> false,
         false -> {
             let m: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
             let b_start: u64 = m.block_start as u64;
             let b_end: u64 = b_start +| (m.block_count as u64);
-            b_end <= program.blocks.length && scan_blocks(program, call_inst_id, root_loc, target_field_off, b_start, b_end)
+            b_end <= program.blocks.length && scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, b_start, b_end)
         }
     }
 
@@ -2585,6 +2752,27 @@ machine pfb_depth1_field_untouched_in_machine(
         }
     }
 
+    machine derives_from_root_or_proj(
+        program: @|lpir|::LoweredProgram,
+        val: u32,
+        root_loc: u32,
+        fuel: u8
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u8 || val == 0u32 {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, val);
+                match {
+                    (row.op == |lpir|::OP_PARAM || row.op == |lpir|::OP_LOAD_LOCAL) && row.arg_a == root_loc -> true,
+                    row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_DEREF || row.op == |lpir|::OP_FIELD_READ ->
+                        derives_from_root_or_proj(program, row.arg_a, root_loc, fuel - 1u8),
+                    _ -> false
+                }
+            }
+        }
+    }
+
     machine args_use_root(
         program: @|lpir|::LoweredProgram,
         base: u64,
@@ -2598,7 +2786,7 @@ machine pfb_depth1_field_untouched_in_machine(
             true -> false,
             false -> {
                 let a: u32 = |lpir|::args_at(program, base +| pos);
-                let hit: bool8 = derives_from_root(program, a, root_loc, 4u8);
+                let hit: bool8 = derives_from_root_or_proj(program, a, root_loc, 6u8);
                 transition hit {
                     true -> true,
                     false -> args_use_root(program, base, count, root_loc, pos + 1u64)
@@ -2611,7 +2799,9 @@ machine pfb_depth1_field_untouched_in_machine(
         program: @|lpir|::LoweredProgram,
         call_inst_id: u32,
         root_loc: u32,
-        target_field_off: u32,
+        depth: u64,
+        inner_off: u32,
+        outer_off: u32,
         idx: u64,
         end_idx: u64
     ) -> bool8
@@ -2623,13 +2813,26 @@ machine pfb_depth1_field_untouched_in_machine(
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, idx);
                 let cur_id: u32 = (idx + 1u64) as u32;
                 let bad_store: bool8 = inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == root_loc;
-                let bad_write: bool8 = inst.op == |lpir|::OP_FIELD_WRITE && derives_from_root(program, inst.arg_a, root_loc, 4u8) && (inst.imm_u64 == (target_field_off as u64));
-                let bad_borrow: bool8 = inst.op == |lpir|::OP_BORROW && inst.imm_u64 != 0u64 && derives_from_root(program, inst.arg_a, root_loc, 4u8);
+                let bad_write_d1: bool8 = depth == 1u64 && inst.op == |lpir|::OP_FIELD_WRITE && derives_from_root(program, inst.arg_a, root_loc, 4u8)
+                    && inst.imm_u64 == (inner_off as u64);
+                let bad_write_d2: bool8 = depth == 2u64 && inst.op == |lpir|::OP_FIELD_WRITE && ((derives_from_root(program, inst.arg_a, root_loc, 4u8)
+                    && inst.imm_u64 == (outer_off as u64)) || (derives_from_root_or_proj(program, inst.arg_a, root_loc, 6u8) && !derives_from_root(
+                    program,
+                    inst.arg_a,
+                    root_loc,
+                    4u8
+                ) && inst.imm_u64 == (inner_off as u64)));
+                let bad_borrow: bool8 = inst.op == |lpir|::OP_BORROW && (inst.imm_u64 != 0u64 || inst.arg_b != 0u32) && derives_from_root_or_proj(
+                    program,
+                    inst.arg_a,
+                    root_loc,
+                    6u8
+                );
                 let bad_call: bool8 = cur_id != call_inst_id && (inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL)
                     && args_use_root(program, inst.arg_b as u64, inst.imm_u64, root_loc, 0u64);
-                transition bad_store || bad_write || bad_borrow || bad_call {
+                transition bad_store || bad_write_d1 || bad_write_d2 || bad_borrow || bad_call {
                     true -> false,
-                    false -> scan_insts(program, call_inst_id, root_loc, target_field_off, idx + 1u64, end_idx)
+                    false -> scan_insts(program, call_inst_id, root_loc, depth, inner_off, outer_off, idx + 1u64, end_idx)
                 }
             }
         }
@@ -2639,7 +2842,9 @@ machine pfb_depth1_field_untouched_in_machine(
         program: @|lpir|::LoweredProgram,
         call_inst_id: u32,
         root_loc: u32,
-        target_field_off: u32,
+        depth: u64,
+        inner_off: u32,
+        outer_off: u32,
         b_idx: u64,
         b_end: u64
     ) -> bool8
@@ -2652,10 +2857,10 @@ machine pfb_depth1_field_untouched_in_machine(
                 let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, b_idx);
                 let istart: u64 = blk.inst_start as u64;
                 let iend: u64 = istart +| (blk.inst_count as u64);
-                let ok: bool8 = iend <= program.insts.length && scan_insts(program, call_inst_id, root_loc, target_field_off, istart, iend);
+                let ok: bool8 = iend <= program.insts.length && scan_insts(program, call_inst_id, root_loc, depth, inner_off, outer_off, istart, iend);
                 transition ok {
                     false -> false,
-                    true -> scan_blocks(program, call_inst_id, root_loc, target_field_off, b_idx + 1u64, b_end)
+                    true -> scan_blocks(program, call_inst_id, root_loc, depth, inner_off, outer_off, b_idx + 1u64, b_end)
                 }
             }
         }
