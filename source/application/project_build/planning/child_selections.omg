@@ -192,8 +192,13 @@ machine resolve_operand_in_roots(
                 _ -> {
                     let source: @[u8] = @inputs_pool[start..start + size];
                     let written: @[u8] = |deferred|::text(source, |deferred|::requirement_path(source, operand, names));
-                    mutable selected: |authored|::EntryImports;
-                    let resolved: bool8 = |deferred|::request_operand(
+                    mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
+                    mutable selected_edges: [|authored|::Occurrence; 1];
+                    mutable selected_paths: [u8; 4096];
+                    mutable selected_local_paths: [|custody|::TextSpan; 1];
+                    mutable selected_owners: [u64; 1];
+                    mutable selected_packages: [|authored|::PendingPackage; 1];
+                    let resolved: bool8 = |deferred|::request_operand_slices(
                         source,
                         source_id,
                         roots.tables.text.sources[0].generation,
@@ -201,12 +206,17 @@ machine resolve_operand_in_roots(
                         @roots.members[..member_count],
                         written,
                         true,
-                        @mutable selected
+                        @mutable selected_header,
+                        @mutable selected_edges[..],
+                        @mutable selected_paths[..],
+                        @mutable selected_local_paths[..],
+                        @mutable selected_owners[..],
+                        @mutable selected_packages[..]
                     );
                     let ordinal: u64 = match {
                         !resolved -> import_count,
-                        selected.package_count == 1 -> selected.packages[0].ordinal,
-                        _ -> selected.edges[0].ordinal
+                        selected_header.package_count == 1 -> selected_packages[0].ordinal,
+                        _ -> selected_edges[0].ordinal
                     };
                     transition {
                         ordinal >= import_count || ordinal >= roots.imports.length -> false,
@@ -249,7 +259,20 @@ machine resolve_operand_in_roots(
                                             };
                                             transition args_ok {
                                                 false -> false,
-                                                true -> retain_operand(@selected, suffix, arg_slice, first_arg, arg_count, retained, output)
+                                                true ->
+                                                    retain_operand(
+                                                        selected_header,
+                                                        @selected_edges[..],
+                                                        @selected_paths[..],
+                                                        @selected_local_paths[..],
+                                                        @selected_packages[..],
+                                                        suffix,
+                                                        arg_slice,
+                                                        first_arg,
+                                                        arg_count,
+                                                        retained,
+                                                        output
+                                                    )
                                             }
                                         }
                                     }
@@ -264,31 +287,40 @@ machine resolve_operand_in_roots(
 }
 
 machine retain_file(
-    selected: @|authored|::EntryImports,
+    selected_header: |authored|::EntryImportsHeader,
+    selected_edges: @[|authored|::Occurrence],
+    selected_paths: @[u8],
+    selected_local_paths: @[|custody|::TextSpan],
+    selected_packages: @[|authored|::PendingPackage],
     retained: @mutable Retained,
     output: @mutable File
 ) -> bool8 {
-    transition selected.package_count == 1 {
+    transition selected_header.package_count == 1 {
         true -> {
-            let pending: |authored|::PendingPackage = selected.packages[0];
-            let root: |custody|::TextSpan = pending.root;
-            let path: |custody|::TextSpan = pending.path;
-            transition {
-                root.len == 0 || path.len == 0 || selected.used > selected.paths.length -> false,
-                root.start > selected.used || root.len > selected.used - root.start || path.start > selected.used || path.len > selected.used - path.start ->
-                    false,
-                _ -> {
-                    let alias: |views|::FieldSpan = store_text(retained, @selected.paths[root.start..root.start + root.len]);
-                    let file: |views|::FieldSpan = store_text(retained, @selected.paths[path.start..path.start + path.len]);
-                    $output = File { owner: Owner::Dependency { alias: alias }, path: file };
-                    span_ok(retained, alias) && span_ok(retained, file)
+            transition selected_packages.length == 0 {
+                true -> false,
+                false -> {
+                    let pending: |authored|::PendingPackage = selected_packages[0];
+                    let root: |custody|::TextSpan = pending.root;
+                    let path: |custody|::TextSpan = pending.path;
+                    transition {
+                        root.len == 0 || path.len == 0 || selected_header.used > selected_paths.length -> false,
+                        root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
+                            false,
+                        _ -> {
+                            let alias: |views|::FieldSpan = store_text(retained, @selected_paths[root.start..root.start + root.len]);
+                            let file: |views|::FieldSpan = store_text(retained, @selected_paths[path.start..path.start + path.len]);
+                            $output = File { owner: Owner::Dependency { alias: alias }, path: file };
+                            span_ok(retained, alias) && span_ok(retained, file)
+                        }
+                    }
                 }
             }
         },
         false -> {
-            let path: @[u8] = |deferred|::selected_path(selected);
+            let path: @[u8] = |deferred|::selected_path_slices(selected_header, selected_edges, selected_paths, selected_local_paths);
             let file: |views|::FieldSpan = store_text(retained, path);
-            let owner: Owner = match selected.edges[0].target in |authored|::Target::Installed {
+            let owner: Owner = match selected_edges.length > 0 && selected_edges[0].target in |authored|::Target::Installed {
                 true -> Owner::Toolchain,
                 false -> Owner::Local
             };
@@ -299,7 +331,11 @@ machine retain_file(
 }
 
 machine retain_operand(
-    selected: @|authored|::EntryImports,
+    selected_header: |authored|::EntryImportsHeader,
+    selected_edges: @[|authored|::Occurrence],
+    selected_paths: @[u8],
+    selected_local_paths: @[|custody|::TextSpan],
+    selected_packages: @[|authored|::PendingPackage],
     member: @[u8],
     arguments: @[u8],
     first_arg: u32,
@@ -311,7 +347,8 @@ machine retain_operand(
     let application: |views|::FieldSpan = store_text(retained, arguments);
     mutable file: File;
     transition {
-        !span_ok(retained, saved) || !span_ok(retained, application) || !retain_file(selected, retained, @mutable file) -> false,
+        !span_ok(retained, saved) || !span_ok(retained, application) || !retain_file(selected_header, selected_edges, selected_paths, selected_local_paths, selected_packages, retained, @mutable file) ->
+            false,
         _ -> {
             $output = Operand {
                 file: file,
@@ -617,8 +654,13 @@ machine capture_type_argument_list(
                                                 }
                                             },
                                             true -> {
-                                                mutable selected: |authored|::EntryImports;
-                                                let resolved: bool8 = |deferred|::request_operand(
+                                                mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
+                                                mutable selected_edges: [|authored|::Occurrence; 1];
+                                                mutable selected_paths: [u8; 4096];
+                                                mutable selected_local_paths: [|custody|::TextSpan; 1];
+                                                mutable selected_owners: [u64; 1];
+                                                mutable selected_packages: [|authored|::PendingPackage; 1];
+                                                let resolved: bool8 = |deferred|::request_operand_slices(
                                                     source,
                                                     source_id,
                                                     generation,
@@ -626,12 +668,17 @@ machine capture_type_argument_list(
                                                     members,
                                                     head,
                                                     true,
-                                                    @mutable selected
+                                                    @mutable selected_header,
+                                                    @mutable selected_edges[..],
+                                                    @mutable selected_paths[..],
+                                                    @mutable selected_local_paths[..],
+                                                    @mutable selected_owners[..],
+                                                    @mutable selected_packages[..]
                                                 );
                                                 let ordinal: u64 = match {
                                                     !resolved -> imports.length,
-                                                    selected.package_count == 1 -> selected.packages[0].ordinal,
-                                                    _ -> selected.edges[0].ordinal
+                                                    selected_header.package_count == 1 -> selected_packages[0].ordinal,
+                                                    _ -> selected_edges[0].ordinal
                                                 };
                                                 match ordinal >= imports.length {
                                                     true -> fail_tail,
@@ -649,7 +696,11 @@ machine capture_type_argument_list(
                                                                 let saved_member: |views|::FieldSpan = store_text(retained, suffix);
                                                                 mutable file: File;
                                                                 match suffix.length == 0u64 || !span_ok(retained, saved_member) || !retain_file(
-                                                                        @selected,
+                                                                        selected_header,
+                                                                        @selected_edges[..],
+                                                                        @selected_paths[..],
+                                                                        @selected_local_paths[..],
+                                                                        @selected_packages[..],
                                                                         retained,
                                                                         @mutable file
                                                                     ) {

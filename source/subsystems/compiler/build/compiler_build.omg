@@ -6,6 +6,27 @@ use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {compiler_facade_build_inputs}/selection.omg as sources;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 
+public machine prepare_build_sources_into(
+    imports: @|authored|::EntryImports,
+    plan: @|manifest_planner|::SelectedStage,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    out: @mutable |prelude|::PreparedSources
+) -> u8 {
+    transition plan.status == |manifest_planner|::PLAN_OK {
+        false -> {
+            |prelude|::reset_prepared_sources(out);
+            out.units.status = |prelude|::PRELUDE_INVALID_SOURCE;
+            |prelude|::PRELUDE_INVALID_SOURCE
+        },
+        true ->
+            |prelude|::prepare_sources_into(imports, plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection, out)
+    }
+}
+
 public machine prepare_build_sources(
     imports: @|authored|::EntryImports,
     plan: @|manifest_planner|::SelectedStage,
@@ -15,11 +36,7 @@ public machine prepare_build_sources(
     byte_count: u64,
     selection: @mutable |sources|::SourceSelection
 ) -> |prelude|::PreparedSources {
-    transition plan.status == |manifest_planner|::PLAN_OK {
-        false -> |prelude|::PreparedSources {
-                units: |prelude|::PreludeSources { status: |prelude|::PRELUDE_INVALID_SOURCE, .. },
-                ..
-            },
-        true -> |prelude|::prepare_sources(imports, plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection)
-    }
+    mutable out: |prelude|::PreparedSources;
+    _ = prepare_build_sources_into(imports, plan, files, file_count, bytes, byte_count, selection, @mutable out);
+    out
 }
