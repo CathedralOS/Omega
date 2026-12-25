@@ -1,0 +1,8 @@
+use vector_ssa_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "structural_vector_ssa" };
+    _ = builder.tests.group::<|tests|::VectorSsaTests::run>();
+}

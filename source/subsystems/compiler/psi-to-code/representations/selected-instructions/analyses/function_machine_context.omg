@@ -1,0 +1,230 @@
+// Immutable per-function machine context shared across selected optimization passes.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/function_machine_context.rs` 1:1.
+
+use feature_availability.omg as fa;
+use simd_cost.omg as sc;
+
+// Calling policy tags aligned with `targets/calling-conventions`.
+public const CALLING_POLICY_SYSTEM_V_AMD64: u8 = 0u8;
+public const CALLING_POLICY_MICROSOFT_X64: u8 = 1u8;
+public const CALLING_POLICY_AAPCS64: u8 = 2u8;
+public const CALLING_POLICY_WASM: u8 = 3u8;
+
+// LoopVectorBank tags.
+public const VECTOR_BANK_BASELINE: u8 = 0u8;
+public const VECTOR_BANK_SHORT_EVEX: u8 = 1u8;
+public const VECTOR_BANK_ZMM: u8 = 2u8;
+
+public data FunctionMachineContext [copy] {
+    target_arch: u8;
+    calling_policy: u8;
+    deployment_x86_features: u32;
+    policies: |fa|::TargetCpuFeaturePolicies;
+    entry_x86_features: u32;
+    gpr_capacity: u16;
+    baseline_vector_capacity: u16;
+    evex_vector_capacity: u16;
+    zmm_vector_capacity: u16;
+}
+
+public data ContextCreateResult [copy] {
+    ok: bool8;
+    context: FunctionMachineContext;
+}
+
+public data RegisterCapacities [copy] {
+    gpr: u16;
+    baseline_vector: u16;
+    evex_vector: u16;
+    zmm_vector: u16;
+}
+
+// Refuse mismatched profile vs validated register environment targets.
+public machine context_derive(
+    profile_arch: u8,
+    env_arch: u8,
+    calling_policy: u8,
+    deployment_x86_bits: u32,
+    entry_x86_bits: u32,
+    policies: |fa|::TargetCpuFeaturePolicies,
+    capacities: RegisterCapacities
+) -> ContextCreateResult
+    reaches none {
+    match profile_arch == env_arch {
+        false ->
+            ContextCreateResult {
+                ok: false,
+                context: FunctionMachineContext {
+                    target_arch: env_arch,
+                    calling_policy: calling_policy,
+                    deployment_x86_features: 0u32,
+                    policies: |fa|::TargetCpuFeaturePolicies {
+                        arch: |fa|::POLICY_ARCH_NONE,
+                        guaranteed_bits: 0u32,
+                        disabled_bits: 0u32
+                    },
+                    entry_x86_features: 0u32,
+                    gpr_capacity: 0u16,
+                    baseline_vector_capacity: 0u16,
+                    evex_vector_capacity: 0u16,
+                    zmm_vector_capacity: 0u16
+                }
+            },
+        true ->
+            ContextCreateResult {
+                ok: true,
+                context: FunctionMachineContext {
+                    target_arch: env_arch,
+                    calling_policy: calling_policy,
+                    deployment_x86_features: |fa|::x86_with_implied(deployment_x86_bits),
+                    policies: policies,
+                    entry_x86_features: entry_x86_bits,
+                    gpr_capacity: capacities.gpr,
+                    baseline_vector_capacity: capacities.baseline_vector,
+                    evex_vector_capacity: capacities.evex_vector,
+                    zmm_vector_capacity: capacities.zmm_vector
+                }
+            }
+    }
+}
+
+// Contract-free normalization uses physical capacity and local proofs only.
+public machine context_baseline(
+    env_arch: u8,
+    calling_policy: u8,
+    capacities: RegisterCapacities
+) -> FunctionMachineContext
+    reaches none {
+    let policies: |fa|::TargetCpuFeaturePolicies = match env_arch == |sc|::ARCH_X86_64 {
+        true -> |fa|::TargetCpuFeaturePolicies {
+                arch: |fa|::POLICY_ARCH_X86_64,
+                guaranteed_bits: |fa|::x86_baseline_bits(),
+                disabled_bits: 0u32
+            },
+        false ->
+            match env_arch == |sc|::ARCH_AARCH64 {
+                true -> |fa|::TargetCpuFeaturePolicies {
+                        arch: |fa|::POLICY_ARCH_AARCH64,
+                        guaranteed_bits: |fa|::aarch64_baseline_bits(),
+                        disabled_bits: 0u32
+                    },
+                false -> |fa|::TargetCpuFeaturePolicies {
+                        arch: |fa|::POLICY_ARCH_NONE,
+                        guaranteed_bits: 0u32,
+                        disabled_bits: 0u32
+                    }
+            }
+    };
+    context_from_policies(env_arch, calling_policy, policies, 0u32, capacities)
+}
+
+public machine context_from_policies(
+    env_arch: u8,
+    calling_policy: u8,
+    policies: |fa|::TargetCpuFeaturePolicies,
+    entry_x86_bits: u32,
+    capacities: RegisterCapacities
+) -> FunctionMachineContext
+    reaches none {
+    let deployment_x86: u32 = match policies.arch == |fa|::POLICY_ARCH_X86_64 {
+        true -> |fa|::x86_with_implied(policies.guaranteed_bits),
+        false -> 0u32
+    };
+    FunctionMachineContext {
+        target_arch: env_arch,
+        calling_policy: calling_policy,
+        deployment_x86_features: deployment_x86,
+        policies: policies,
+        entry_x86_features: entry_x86_bits,
+        gpr_capacity: capacities.gpr,
+        baseline_vector_capacity: capacities.baseline_vector,
+        evex_vector_capacity: capacities.evex_vector,
+        zmm_vector_capacity: capacities.zmm_vector
+    }
+}
+
+public machine context_is_external_win64(
+    context: @FunctionMachineContext
+) -> bool8
+    reaches none {
+    context.calling_policy == CALLING_POLICY_MICROSOFT_X64
+}
+
+// Unreachable or unknown blocks return 0 (no proof, including deployment facts).
+public machine context_x86_features_at_block(
+    availability: @[|fa|::BlockAvailabilityEntry],
+    block_count: u64,
+    block_id: u32
+) -> u32
+    requires block_count <= availability.length
+    reaches none {
+    |fa|::x86_features_at_block(availability, block_count, block_id)
+}
+
+// Full-width operations (`uses_zmm = true`) unlock `zmm_vector_capacity` under AVX-512F.
+// Short forms unlock `evex_vector_capacity` only when both `supports_evex_vl` and AVX-512VL hold.
+public machine context_vector_capacity_at_block(
+    context: @FunctionMachineContext,
+    availability: @[|fa|::BlockAvailabilityEntry],
+    block_count: u64,
+    block_id: u32,
+    supports_evex_vl: bool8,
+    uses_zmm: bool8
+) -> u16
+    requires block_count <= availability.length
+    reaches none {
+    let features: u32 = context_x86_features_at_block(availability, block_count, block_id);
+    let has_f: bool8 = (features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F)) != 0u32;
+    let has_vl: bool8 = (features & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512VL)) != 0u32;
+    match has_f {
+        false -> context.baseline_vector_capacity,
+        true ->
+            match uses_zmm {
+                true -> context.zmm_vector_capacity,
+                false ->
+                    match supports_evex_vl && has_vl {
+                        true -> context.evex_vector_capacity,
+                        false -> context.baseline_vector_capacity
+                    }
+            }
+    }
+}
+
+public machine context_vector_bank_capacity(
+    context: @FunctionMachineContext,
+    availability: @[|fa|::BlockAvailabilityEntry],
+    block_count: u64,
+    block_id: u32,
+    bank: u8
+) -> u16
+    requires block_count <= availability.length
+    reaches none {
+    match bank == VECTOR_BANK_SHORT_EVEX {
+        true -> context_vector_capacity_at_block(context, availability, block_count, block_id, true, false),
+        false ->
+            match bank == VECTOR_BANK_ZMM {
+                true -> context_vector_capacity_at_block(context, availability, block_count, block_id, false, true),
+                false -> context.baseline_vector_capacity
+            }
+    }
+}
+
+// Replaces profile register counts with validated physical capacities while preserving spill costs.
+public machine context_register_budget_at_block(
+    context: @FunctionMachineContext,
+    availability: @[|fa|::BlockAvailabilityEntry],
+    block_count: u64,
+    block_id: u32,
+    base_profile: @|sc|::SimdProfile,
+    supports_evex_vl: bool8,
+    uses_zmm: bool8
+) -> |sc|::RegisterBudget
+    requires block_count <= availability.length
+    reaches none {
+    |sc|::RegisterBudget {
+        gpr: context.gpr_capacity,
+        vector: context_vector_capacity_at_block(context, availability, block_count, block_id, supports_evex_vl, uses_zmm),
+        gpr_spill_cycles: base_profile.registers.gpr_spill_cycles,
+        vector_spill_cycles: base_profile.registers.vector_spill_cycles
+    }
+}

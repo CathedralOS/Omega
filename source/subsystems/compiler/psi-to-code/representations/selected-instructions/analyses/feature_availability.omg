@@ -1,0 +1,1884 @@
+// Forward must-analysis of runtime and compile-time CPU ISA feature availability
+// over a `SelectedFunction` control-flow graph.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/feature_availability.rs` 1:1
+// using flat caller-owned slices, explicit fail-closed `Disabled` policy enforcement,
+// and zero fixed-capacity data arrays.
+// 1-based X86TargetFeature wire tags matching `foundation/language-core/src/catalogs/cpu_features/x86.rs`.
+public const X86_FEAT_AVX: u8 = 1u8;
+public const X86_FEAT_FMA3: u8 = 2u8;
+public const X86_FEAT_SSE2: u8 = 3u8;
+public const X86_FEAT_SSE3: u8 = 4u8;
+public const X86_FEAT_SSSE3: u8 = 5u8;
+public const X86_FEAT_SSE4_1: u8 = 6u8;
+public const X86_FEAT_SSE4_2: u8 = 7u8;
+public const X86_FEAT_AVX2: u8 = 8u8;
+public const X86_FEAT_PCLMULQDQ: u8 = 9u8;
+public const X86_FEAT_AVX512F: u8 = 10u8;
+public const X86_FEAT_AVX512BW: u8 = 11u8;
+public const X86_FEAT_AVX512DQ: u8 = 12u8;
+public const X86_FEAT_AVX512VL: u8 = 13u8;
+public const X86_FEAT_F16C: u8 = 14u8;
+public const X86_FEAT_AVX_VNNI: u8 = 15u8;
+public const X86_FEAT_AES_NI: u8 = 16u8;
+public const X86_FEAT_SHA_NI: u8 = 17u8;
+public const X86_FEAT_CMPXCHG16B: u8 = 18u8;
+public const X86_FEAT_AVX512_VNNI: u8 = 19u8;
+public const X86_FEAT_BMI2: u8 = 20u8;
+public const X86_FEAT_BMI1: u8 = 21u8;
+
+// 1-based Aarch64TargetFeature wire tags matching `foundation/language-core/src/catalogs/cpu_features/aarch64.rs`.
+public const AARCH64_FEAT_NEON: u8 = 1u8;
+public const AARCH64_FEAT_DOTPROD: u8 = 2u8;
+public const AARCH64_FEAT_PMULL: u8 = 3u8;
+public const AARCH64_FEAT_SHA3: u8 = 4u8;
+public const AARCH64_FEAT_SVE: u8 = 5u8;
+
+const X86_TAG_MAX: u8 = 21u8;
+const AARCH64_TAG_MAX: u8 = 5u8;
+
+public const POLICY_ARCH_NONE: u8 = 0u8;
+public const POLICY_ARCH_X86_64: u8 = 1u8;
+public const POLICY_ARCH_AARCH64: u8 = 2u8;
+
+public data FeaturePolicy [copy] {
+    case Guaranteed;
+    case Runtime;
+    case Disabled;
+    case Unknown;
+}
+
+public data TargetCpuFeaturePolicies [copy] {
+    arch: u8;
+    guaranteed_bits: u32;
+    disabled_bits: u32;
+}
+
+public data AvailableFeatures [copy] {
+    case X86_64(bits: u32);
+    case Aarch64(bits: u32);
+    case None;
+}
+
+public data CpuFeatureRef [copy] {
+    case X86_64(tag: u8);
+    case Aarch64(tag: u8);
+    case Unknown;
+}
+
+public data ProbeFact [copy] {
+    case Feature(feature: CpuFeatureRef, negated: bool8);
+    case Unknown;
+}
+
+public data FlagProbeState [copy] {
+    case None;
+    case CompareZero(fact: ProbeFact);
+    case CompareOne(fact: ProbeFact);
+}
+
+public data FeatInstKind [copy] {
+    case CpuFeatureProbe(feature: CpuFeatureRef);
+    case CopyI64;
+    case ZeroExtend;
+    case BitwiseAndImm1;
+    case BitwiseXorImm1;
+    case CompareI64Zero;
+    case CompareI64Imm(value: u64, valid: bool8);
+    case MaterializeBooleanEqual;
+    case MaterializeBooleanNotEqual;
+    case BranchIfNonZeroI64;
+    case BranchIfZeroI64;
+    case ConditionalBranchNonZero;
+    case ConditionalBranchZero;
+    case CallDirect(target_machine: u64);
+    case CallIndirectOrExit;
+    case Other;
+}
+
+public data FeatInstRow [copy] {
+    kind: FeatInstKind;
+    use_count: u8;
+    use0: u32;
+    def_count: u8;
+    def0: u32;
+    uses_vec256: bool8;
+}
+
+public data FeatTermKind [copy] {
+    case ConditionalBranch(inst_kind: FeatInstKind, use0: u32, use_count: u8, when_nonzero_edge: u64, when_zero_edge: u64);
+    case ConditionalBranchZero(inst_kind: FeatInstKind, use0: u32, use_count: u8, when_zero_edge: u64, when_nonzero_edge: u64);
+    case JumpOrOther(edge_start: u64, edge_count: u64, direct_call_machine: u64, has_direct_call: bool8);
+}
+
+public data FeatEdgeBinding [copy] {
+    argument: u32;
+    parameter: u32;
+    is_register: bool8;
+}
+
+public data FeatEdgeRow [copy] {
+    target_block: u32;
+    binding_start: u64;
+    binding_count: u64;
+}
+
+public data FeatBlockRow [copy] {
+    block_id: u32;
+    inst_start: u64;
+    inst_count: u64;
+    terminator: FeatTermKind;
+}
+
+public data BlockAvailabilityEntry [copy] {
+    reachable: bool8;
+    features: AvailableFeatures;
+}
+
+public data FeatureAnalysisStatus [copy] {
+    ok: bool8;
+    block_count: u64;
+}
+
+public data CallEdgeSummary [copy] {
+    caller_index: u64;
+    callee_index: u64;
+    site_features_bits: u32;
+    site_vec256_or_guard_proven: bool8;
+}
+
+public data FunctionEntryMeta [copy] {
+    machine_id: u64;
+    externally_entered: bool8;
+    entry_executes_vec256: bool8;
+}
+
+// Bit helpers for 1-based CPU feature tags.
+public machine x86_feature_bit(
+    tag: u8
+) -> u32
+    reaches none {
+    match tag >= 1u8 && tag <= X86_TAG_MAX {
+        true -> 1u32 << (tag - 1u8),
+        false -> 0u32
+    }
+}
+
+public machine aarch64_feature_bit(
+    tag: u8
+) -> u32
+    reaches none {
+    match tag >= 1u8 && tag <= AARCH64_TAG_MAX {
+        true -> 1u32 << (tag - 1u8),
+        false -> 0u32
+    }
+}
+
+public machine x86_baseline_bits(
+) -> u32
+    reaches none {
+    x86_feature_bit(X86_FEAT_SSE2)
+}
+
+public machine aarch64_baseline_bits(
+) -> u32
+    reaches none {
+    aarch64_feature_bit(AARCH64_FEAT_NEON)
+}
+
+// Exact top-down transitive closure matching `cpu_features/x86.rs::with_implied`.
+public machine x86_with_implied(
+    raw_bits: u32
+) -> u32
+    reaches none {
+    let avx512_ext: u32 = x86_feature_bit(X86_FEAT_AVX512BW) | x86_feature_bit(X86_FEAT_AVX512DQ) | x86_feature_bit(X86_FEAT_AVX512_VNNI) | x86_feature_bit(X86_FEAT_AVX512VL);
+    let step1: u32 = match (raw_bits & avx512_ext) != 0u32 {
+        true -> raw_bits | x86_feature_bit(X86_FEAT_AVX512F),
+        false -> raw_bits
+    };
+    let step2: u32 = match (step1 & x86_feature_bit(X86_FEAT_AVX_VNNI)) != 0u32 {
+        true -> step1 | x86_feature_bit(X86_FEAT_AVX2),
+        false -> step1
+    };
+    let step3: u32 = match (step2 & x86_feature_bit(X86_FEAT_AVX512F)) != 0u32 {
+        true -> step2 | x86_feature_bit(X86_FEAT_AVX2) | x86_feature_bit(X86_FEAT_FMA3),
+        false -> step2
+    };
+    let avx_children: u32 = x86_feature_bit(X86_FEAT_AVX2) | x86_feature_bit(X86_FEAT_FMA3) | x86_feature_bit(X86_FEAT_F16C);
+    let step4: u32 = match (step3 & avx_children) != 0u32 {
+        true -> step3 | x86_feature_bit(X86_FEAT_AVX),
+        false -> step3
+    };
+    let step5: u32 = match (step4 & x86_feature_bit(X86_FEAT_AVX)) != 0u32 {
+        true -> step4 | x86_feature_bit(X86_FEAT_SSE4_2),
+        false -> step4
+    };
+    let step6: u32 = match (step5 & x86_feature_bit(X86_FEAT_SSE4_2)) != 0u32 {
+        true -> step5 | x86_feature_bit(X86_FEAT_SSE4_1),
+        false -> step5
+    };
+    let step7: u32 = match (step6 & x86_feature_bit(X86_FEAT_SSE4_1)) != 0u32 {
+        true -> step6 | x86_feature_bit(X86_FEAT_SSSE3),
+        false -> step6
+    };
+    let step8: u32 = match (step7 & x86_feature_bit(X86_FEAT_SSSE3)) != 0u32 {
+        true -> step7 | x86_feature_bit(X86_FEAT_SSE3),
+        false -> step7
+    };
+    let sse2_children: u32 = x86_feature_bit(X86_FEAT_SSE3) | x86_feature_bit(X86_FEAT_PCLMULQDQ);
+    match (step8 & sse2_children) != 0u32 {
+        true -> step8 | x86_feature_bit(X86_FEAT_SSE2),
+        false -> step8
+    }
+}
+
+public machine aarch64_with_implied(
+    raw_bits: u32
+) -> u32
+    reaches none {
+    match raw_bits != 0u32 {
+        true -> raw_bits | aarch64_feature_bit(AARCH64_FEAT_NEON),
+        false -> 0u32
+    }
+}
+
+public machine policy_of(
+    policies: TargetCpuFeaturePolicies,
+    feature: CpuFeatureRef
+) -> FeaturePolicy
+    reaches none {
+    match policies.arch == POLICY_ARCH_X86_64 {
+        true -> policy_of_x86(policies, feature),
+        false ->
+            match policies.arch == POLICY_ARCH_AARCH64 {
+                true -> policy_of_aarch64(policies, feature),
+                false -> FeaturePolicy::Unknown
+            }
+    }
+
+    machine policy_of_x86(
+        policies: TargetCpuFeaturePolicies,
+        feature: CpuFeatureRef
+    ) -> FeaturePolicy
+        reaches none {
+        match feature {
+            CpuFeatureRef::X86_64 { tag } -> {
+                let bit: u32 = x86_feature_bit(tag);
+                match bit == 0u32 {
+                    true -> FeaturePolicy::Unknown,
+                    false -> {
+                        let closure: u32 = x86_with_implied(bit);
+                        match (closure & policies.disabled_bits) != 0u32 {
+                            true -> FeaturePolicy::Disabled,
+                            false ->
+                                match (policies.guaranteed_bits & bit) != 0u32 {
+                                    true -> FeaturePolicy::Guaranteed,
+                                    false -> FeaturePolicy::Runtime
+                                }
+                        }
+                    }
+                }
+            },
+            CpuFeatureRef::Aarch64 { tag as _ } -> FeaturePolicy::Unknown,
+            CpuFeatureRef::Unknown -> FeaturePolicy::Unknown
+        }
+    }
+
+    machine policy_of_aarch64(
+        policies: TargetCpuFeaturePolicies,
+        feature: CpuFeatureRef
+    ) -> FeaturePolicy
+        reaches none {
+        match feature {
+            CpuFeatureRef::Aarch64 { tag } -> {
+                let bit: u32 = aarch64_feature_bit(tag);
+                match bit == 0u32 {
+                    true -> FeaturePolicy::Unknown,
+                    false -> {
+                        let closure: u32 = aarch64_with_implied(bit);
+                        match (closure & policies.disabled_bits) != 0u32 {
+                            true -> FeaturePolicy::Disabled,
+                            false ->
+                                match (policies.guaranteed_bits & bit) != 0u32 {
+                                    true -> FeaturePolicy::Guaranteed,
+                                    false -> FeaturePolicy::Runtime
+                                }
+                        }
+                    }
+                }
+            },
+            CpuFeatureRef::X86_64 { tag as _ } -> FeaturePolicy::Unknown,
+            CpuFeatureRef::Unknown -> FeaturePolicy::Unknown
+        }
+    }
+}
+
+machine policy_allows(
+    policy: FeaturePolicy
+) -> bool8
+    reaches none {
+    match policy {
+        FeaturePolicy::Guaranteed -> true,
+        FeaturePolicy::Runtime -> true,
+        FeaturePolicy::Disabled -> false,
+        FeaturePolicy::Unknown -> false
+    }
+}
+
+machine strip_disabled_x86(
+    policies: TargetCpuFeaturePolicies,
+    raw_bits: u32
+) -> u32
+    reaches none {
+    step(policies, raw_bits, 1u8, 0u32)
+
+    machine step(
+        policies: TargetCpuFeaturePolicies,
+        raw_bits: u32,
+        tag: u8,
+        allowed: u32
+    ) -> u32
+        requires tag >= 1u8 && tag <= X86_TAG_MAX + 1u8
+        reaches none
+        terminates by X86_TAG_MAX + 1u8 - tag {
+        transition tag <= X86_TAG_MAX {
+            false -> allowed,
+            true -> {
+                let bit: u32 = x86_feature_bit(tag);
+                let next_allowed: u32 = match (raw_bits & bit) != 0u32 && policy_allows(policy_of(policies, CpuFeatureRef::X86_64 { tag: tag })) {
+                    true -> allowed | bit,
+                    false -> allowed
+                };
+                step(policies, raw_bits, tag + 1u8, next_allowed)
+            }
+        }
+    }
+}
+
+machine strip_disabled_aarch64(
+    policies: TargetCpuFeaturePolicies,
+    raw_bits: u32
+) -> u32
+    reaches none {
+    step(policies, raw_bits, 1u8, 0u32)
+
+    machine step(
+        policies: TargetCpuFeaturePolicies,
+        raw_bits: u32,
+        tag: u8,
+        allowed: u32
+    ) -> u32
+        requires tag >= 1u8 && tag <= AARCH64_TAG_MAX + 1u8
+        reaches none
+        terminates by AARCH64_TAG_MAX + 1u8 - tag {
+        transition tag <= AARCH64_TAG_MAX {
+            false -> allowed,
+            true -> {
+                let bit: u32 = aarch64_feature_bit(tag);
+                let next_allowed: u32 = match (raw_bits & bit) != 0u32 && policy_allows(policy_of(policies, CpuFeatureRef::Aarch64 { tag: tag })) {
+                    true -> allowed | bit,
+                    false -> allowed
+                };
+                step(policies, raw_bits, tag + 1u8, next_allowed)
+            }
+        }
+    }
+}
+
+public machine available_x86_bits(
+    features: AvailableFeatures
+) -> u32
+    reaches none {
+    match features {
+        AvailableFeatures::X86_64 { bits } -> bits,
+        AvailableFeatures::Aarch64 { bits as _ } -> 0u32,
+        AvailableFeatures::None -> 0u32
+    }
+}
+
+public machine available_aarch64_bits(
+    features: AvailableFeatures
+) -> u32
+    reaches none {
+    match features {
+        AvailableFeatures::Aarch64 { bits } -> bits,
+        AvailableFeatures::X86_64 { bits as _ } -> 0u32,
+        AvailableFeatures::None -> 0u32
+    }
+}
+
+public machine available_contains(
+    features: AvailableFeatures,
+    target: CpuFeatureRef
+) -> bool8
+    reaches none {
+    match features {
+        AvailableFeatures::X86_64 { bits } ->
+            match target {
+                CpuFeatureRef::X86_64 { tag } -> (bits & x86_feature_bit(tag)) != 0u32,
+                CpuFeatureRef::Aarch64 { tag as _ } -> false,
+                CpuFeatureRef::Unknown -> false
+            },
+        AvailableFeatures::Aarch64 { bits } ->
+            match target {
+                CpuFeatureRef::Aarch64 { tag } -> (bits & aarch64_feature_bit(tag)) != 0u32,
+                CpuFeatureRef::X86_64 { tag as _ } -> false,
+                CpuFeatureRef::Unknown -> false
+            },
+        AvailableFeatures::None -> false
+    }
+}
+
+public machine available_intersect(
+    left: AvailableFeatures,
+    right: AvailableFeatures
+) -> AvailableFeatures
+    reaches none {
+    match left {
+        AvailableFeatures::X86_64 { bits as left_bits } ->
+            match right {
+                AvailableFeatures::X86_64 { bits as right_bits } -> AvailableFeatures::X86_64 { bits: left_bits & right_bits },
+                AvailableFeatures::Aarch64 { bits as _ } -> AvailableFeatures::None,
+                AvailableFeatures::None -> AvailableFeatures::None
+            },
+        AvailableFeatures::Aarch64 { bits as left_bits } ->
+            match right {
+                AvailableFeatures::Aarch64 { bits as right_bits } -> AvailableFeatures::Aarch64 { bits: left_bits & right_bits },
+                AvailableFeatures::X86_64 { bits as _ } -> AvailableFeatures::None,
+                AvailableFeatures::None -> AvailableFeatures::None
+            },
+        AvailableFeatures::None -> AvailableFeatures::None
+    }
+}
+
+public machine available_equals(
+    left: AvailableFeatures,
+    right: AvailableFeatures
+) -> bool8
+    reaches none {
+    match left {
+        AvailableFeatures::X86_64 { bits as left_bits } ->
+            match right {
+                AvailableFeatures::X86_64 { bits as right_bits } -> left_bits == right_bits,
+                AvailableFeatures::Aarch64 { bits as _ } -> false,
+                AvailableFeatures::None -> false
+            },
+        AvailableFeatures::Aarch64 { bits as left_bits } ->
+            match right {
+                AvailableFeatures::Aarch64 { bits as right_bits } -> left_bits == right_bits,
+                AvailableFeatures::X86_64 { bits as _ } -> false,
+                AvailableFeatures::None -> false
+            },
+        AvailableFeatures::None ->
+            match right {
+                AvailableFeatures::None -> true,
+                AvailableFeatures::X86_64 { bits as _ } -> false,
+                AvailableFeatures::Aarch64 { bits as _ } -> false
+            }
+    }
+}
+
+public machine available_with_proven_feature(
+    current: AvailableFeatures,
+    policies: TargetCpuFeaturePolicies,
+    feature: CpuFeatureRef
+) -> AvailableFeatures
+    reaches none {
+    match policy_allows(policy_of(policies, feature)) {
+        false -> current,
+        true ->
+            match current {
+                AvailableFeatures::X86_64 { bits } ->
+                    match feature {
+                        CpuFeatureRef::X86_64 { tag } -> {
+                            let expanded: u32 = bits | x86_with_implied(x86_feature_bit(tag));
+                            AvailableFeatures::X86_64 { bits: strip_disabled_x86(policies, expanded) }
+                        },
+                        CpuFeatureRef::Aarch64 { tag as _ } -> current,
+                        CpuFeatureRef::Unknown -> current
+                    },
+                AvailableFeatures::Aarch64 { bits } ->
+                    match feature {
+                        CpuFeatureRef::Aarch64 { tag } -> {
+                            let expanded: u32 = bits | aarch64_with_implied(aarch64_feature_bit(tag));
+                            AvailableFeatures::Aarch64 { bits: strip_disabled_aarch64(policies, expanded) }
+                        },
+                        CpuFeatureRef::X86_64 { tag as _ } -> current,
+                        CpuFeatureRef::Unknown -> current
+                    },
+                AvailableFeatures::None -> current
+            }
+    }
+}
+
+machine feature_ref_equals(
+    left: CpuFeatureRef,
+    right: CpuFeatureRef
+) -> bool8
+    reaches none {
+    match left {
+        CpuFeatureRef::X86_64 { tag as lt } ->
+            match right {
+                CpuFeatureRef::X86_64 { tag as rt } -> lt == rt,
+                CpuFeatureRef::Aarch64 { tag as _ } -> false,
+                CpuFeatureRef::Unknown -> false
+            },
+        CpuFeatureRef::Aarch64 { tag as lt } ->
+            match right {
+                CpuFeatureRef::Aarch64 { tag as rt } -> lt == rt,
+                CpuFeatureRef::X86_64 { tag as _ } -> false,
+                CpuFeatureRef::Unknown -> false
+            },
+        CpuFeatureRef::Unknown -> false
+    }
+}
+
+machine probe_fact_equals(
+    left: ProbeFact,
+    right: ProbeFact
+) -> bool8
+    reaches none {
+    match left {
+        ProbeFact::Feature { feature as lf, negated as ln } ->
+            match right {
+                ProbeFact::Feature { feature as rf, negated as rn } -> ln == rn && feature_ref_equals(lf, rf),
+                ProbeFact::Unknown -> false
+            },
+        ProbeFact::Unknown ->
+            match right {
+                ProbeFact::Unknown -> true,
+                ProbeFact::Feature { feature as _, negated as _ } -> false
+            }
+    }
+}
+
+machine probe_fact_invert(
+    fact: ProbeFact
+) -> ProbeFact
+    reaches none {
+    match fact {
+        ProbeFact::Feature { feature, negated } -> ProbeFact::Feature { feature: feature, negated: !negated },
+        ProbeFact::Unknown -> ProbeFact::Unknown
+    }
+}
+
+machine probe_fact_meet(
+    left: ProbeFact,
+    right: ProbeFact
+) -> ProbeFact
+    reaches none {
+    match probe_fact_equals(left, right) {
+        true -> left,
+        false -> ProbeFact::Unknown
+    }
+}
+
+public machine seed_entry_features(
+    policies: TargetCpuFeaturePolicies,
+    entry_established: AvailableFeatures
+) -> AvailableFeatures
+    reaches none {
+    match policies.arch == POLICY_ARCH_X86_64 {
+        true -> {
+            let extra: u32 = available_x86_bits(entry_established);
+            let seeded: u32 = x86_with_implied(policies.guaranteed_bits | extra);
+            AvailableFeatures::X86_64 { bits: strip_disabled_x86(policies, seeded) }
+        },
+        false ->
+            match policies.arch == POLICY_ARCH_AARCH64 {
+                true -> {
+                    let extra: u32 = available_aarch64_bits(entry_established);
+                    let seeded: u32 = aarch64_with_implied(policies.guaranteed_bits | extra);
+                    AvailableFeatures::Aarch64 { bits: strip_disabled_aarch64(policies, seeded) }
+                },
+                false -> AvailableFeatures::None
+            }
+    }
+}
+
+machine read_probe_fact(
+    facts: @[ProbeFact],
+    vreg_count: u64,
+    vreg: u32
+) -> ProbeFact
+    requires vreg_count <= facts.length
+    reaches none {
+    let slot: u64 = vreg as u64;
+    match slot < vreg_count {
+        true -> facts[slot],
+        false -> ProbeFact::Unknown
+    }
+}
+
+machine write_probe_fact(
+    facts: @mutable [ProbeFact],
+    vreg_count: u64,
+    vreg: u32,
+    fact: ProbeFact
+)
+    requires vreg_count <= facts.length
+    reaches none {
+    let slot: u64 = vreg as u64;
+    match slot < vreg_count {
+        true -> {
+            facts[slot] = fact;
+        },
+        false -> {}
+    }
+}
+
+public machine transfer_instruction(
+    inst: FeatInstRow,
+    probe_facts: @mutable [ProbeFact],
+    vreg_count: u64,
+    current_flags: FlagProbeState
+) -> FlagProbeState
+    requires vreg_count <= probe_facts.length
+    reaches none {
+    match inst.kind {
+        FeatInstKind::CpuFeatureProbe { feature } -> {
+            match inst.def_count == 1u8 {
+                true -> write_probe_fact(probe_facts, vreg_count, inst.def0, ProbeFact::Feature { feature: feature, negated: false }),
+                false -> {}
+            };
+            FlagProbeState::None
+        },
+        FeatInstKind::CopyI64 -> {
+            propagate_unary(inst, probe_facts, vreg_count, false);
+            current_flags
+        },
+        FeatInstKind::ZeroExtend -> {
+            propagate_unary(inst, probe_facts, vreg_count, false);
+            current_flags
+        },
+        FeatInstKind::BitwiseAndImm1 -> {
+            propagate_unary(inst, probe_facts, vreg_count, false);
+            FlagProbeState::None
+        },
+        FeatInstKind::BitwiseXorImm1 -> {
+            propagate_unary(inst, probe_facts, vreg_count, true);
+            FlagProbeState::None
+        },
+        FeatInstKind::CompareI64Zero ->
+            match inst.use_count == 1u8 {
+                true -> FlagProbeState::CompareZero {
+                        fact: read_probe_fact(@probe_facts[..], vreg_count, inst.use0)
+                    },
+                false -> FlagProbeState::None
+            },
+        FeatInstKind::CompareI64Imm { value, valid } ->
+            match valid && inst.use_count == 1u8 {
+                false -> FlagProbeState::None,
+                true ->
+                    match value == 0u64 {
+                        true -> FlagProbeState::CompareZero {
+                                fact: read_probe_fact(@probe_facts[..], vreg_count, inst.use0)
+                            },
+                        false ->
+                            match value == 1u64 {
+                                true -> FlagProbeState::CompareOne {
+                                        fact: read_probe_fact(@probe_facts[..], vreg_count, inst.use0)
+                                    },
+                                false -> FlagProbeState::None
+                            }
+                    }
+            },
+        FeatInstKind::MaterializeBooleanEqual -> {
+            match inst.def_count == 1u8 {
+                true -> write_probe_fact(probe_facts, vreg_count, inst.def0, materialize_eq_fact(current_flags)),
+                false -> {}
+            };
+            current_flags
+        },
+        FeatInstKind::MaterializeBooleanNotEqual -> {
+            match inst.def_count == 1u8 {
+                true -> write_probe_fact(probe_facts, vreg_count, inst.def0, materialize_ne_fact(current_flags)),
+                false -> {}
+            };
+            current_flags
+        },
+        FeatInstKind::BranchIfNonZeroI64 -> FlagProbeState::None,
+        FeatInstKind::BranchIfZeroI64 -> FlagProbeState::None,
+        FeatInstKind::ConditionalBranchNonZero -> FlagProbeState::None,
+        FeatInstKind::ConditionalBranchZero -> FlagProbeState::None,
+        FeatInstKind::CallDirect { target_machine as _ } -> {
+            kill_def(inst, probe_facts, vreg_count);
+            FlagProbeState::None
+        },
+        FeatInstKind::CallIndirectOrExit -> {
+            kill_def(inst, probe_facts, vreg_count);
+            FlagProbeState::None
+        },
+        FeatInstKind::Other -> {
+            kill_def(inst, probe_facts, vreg_count);
+            FlagProbeState::None
+        }
+    }
+
+    machine propagate_unary(
+        inst: FeatInstRow,
+        probe_facts: @mutable [ProbeFact],
+        vreg_count: u64,
+        invert: bool8
+    )
+        requires vreg_count <= probe_facts.length
+        reaches none {
+        match inst.use_count == 1u8 && inst.def_count == 1u8 {
+            true -> {
+                let raw: ProbeFact = read_probe_fact(@probe_facts[..], vreg_count, inst.use0);
+                let out: ProbeFact = match invert {
+                    true -> probe_fact_invert(raw),
+                    false -> raw
+                };
+                write_probe_fact(probe_facts, vreg_count, inst.def0, out);
+            },
+            false -> kill_def(inst, probe_facts, vreg_count)
+        }
+    }
+
+    machine kill_def(
+        inst: FeatInstRow,
+        probe_facts: @mutable [ProbeFact],
+        vreg_count: u64
+    )
+        requires vreg_count <= probe_facts.length
+        reaches none {
+        match inst.def_count == 1u8 {
+            true -> write_probe_fact(probe_facts, vreg_count, inst.def0, ProbeFact::Unknown),
+            false -> {}
+        }
+    }
+
+    machine materialize_eq_fact(
+        flags: FlagProbeState
+    ) -> ProbeFact
+        reaches none {
+        match flags {
+            FlagProbeState::CompareZero { fact } -> probe_fact_invert(fact),
+            FlagProbeState::CompareOne { fact } -> fact,
+            FlagProbeState::None -> ProbeFact::Unknown
+        }
+    }
+
+    machine materialize_ne_fact(
+        flags: FlagProbeState
+    ) -> ProbeFact
+        reaches none {
+        match flags {
+            FlagProbeState::CompareZero { fact } -> fact,
+            FlagProbeState::CompareOne { fact } -> probe_fact_invert(fact),
+            FlagProbeState::None -> ProbeFact::Unknown
+        }
+    }
+}
+
+public data EdgeFeaturePair [copy] {
+    has_when_nonzero: bool8;
+    when_nonzero: CpuFeatureRef;
+    has_when_zero: bool8;
+    when_zero: CpuFeatureRef;
+}
+
+machine split_zero_comparison(
+    fact: ProbeFact
+) -> EdgeFeaturePair
+    reaches none {
+    match fact {
+        ProbeFact::Feature { feature, negated } ->
+            match negated {
+                false -> EdgeFeaturePair {
+                        has_when_nonzero: true,
+                        when_nonzero: feature,
+                        has_when_zero: false,
+                        when_zero: CpuFeatureRef::Unknown
+                    },
+                true -> EdgeFeaturePair {
+                        has_when_nonzero: false,
+                        when_nonzero: CpuFeatureRef::Unknown,
+                        has_when_zero: true,
+                        when_zero: feature
+                    }
+            },
+        ProbeFact::Unknown ->
+            EdgeFeaturePair {
+                has_when_nonzero: false,
+                when_nonzero: CpuFeatureRef::Unknown,
+                has_when_zero: false,
+                when_zero: CpuFeatureRef::Unknown
+            }
+    }
+}
+
+machine branch_edge_features(
+    inst_kind: FeatInstKind,
+    use0: u32,
+    use_count: u8,
+    probe_facts: @[ProbeFact],
+    vreg_count: u64,
+    flags: FlagProbeState
+) -> EdgeFeaturePair
+    requires vreg_count <= probe_facts.length
+    reaches none {
+    let empty: EdgeFeaturePair = EdgeFeaturePair {
+        has_when_nonzero: false,
+        when_nonzero: CpuFeatureRef::Unknown,
+        has_when_zero: false,
+        when_zero: CpuFeatureRef::Unknown
+    };
+    match inst_kind {
+        FeatInstKind::BranchIfNonZeroI64 ->
+            match use_count == 1u8 {
+                true -> split_zero_comparison(read_probe_fact(probe_facts, vreg_count, use0)),
+                false -> empty
+            },
+        FeatInstKind::BranchIfZeroI64 ->
+            match use_count == 1u8 {
+                true -> split_zero_comparison(read_probe_fact(probe_facts, vreg_count, use0)),
+                false -> empty
+            },
+        FeatInstKind::ConditionalBranchNonZero -> flags_split(flags, empty),
+        FeatInstKind::ConditionalBranchZero -> flags_split(flags, empty),
+        FeatInstKind::CpuFeatureProbe { feature as _ } -> empty,
+        FeatInstKind::CopyI64 -> empty,
+        FeatInstKind::ZeroExtend -> empty,
+        FeatInstKind::BitwiseAndImm1 -> empty,
+        FeatInstKind::BitwiseXorImm1 -> empty,
+        FeatInstKind::CompareI64Zero -> empty,
+        FeatInstKind::CompareI64Imm { value as _, valid as _ } -> empty,
+        FeatInstKind::MaterializeBooleanEqual -> empty,
+        FeatInstKind::MaterializeBooleanNotEqual -> empty,
+        FeatInstKind::CallDirect { target_machine as _ } -> empty,
+        FeatInstKind::CallIndirectOrExit -> empty,
+        FeatInstKind::Other -> empty
+    }
+
+    machine flags_split(
+        flags: FlagProbeState,
+        empty: EdgeFeaturePair
+    ) -> EdgeFeaturePair
+        reaches none {
+        match flags {
+            FlagProbeState::CompareZero { fact } -> split_zero_comparison(fact),
+            FlagProbeState::CompareOne { fact } -> {
+                let raw: EdgeFeaturePair = split_zero_comparison(fact);
+                EdgeFeaturePair {
+                    has_when_nonzero: raw.has_when_zero,
+                    when_nonzero: raw.when_zero,
+                    has_when_zero: raw.has_when_nonzero,
+                    when_zero: raw.when_nonzero
+                }
+            },
+            FlagProbeState::None -> empty
+        }
+    }
+}
+
+public machine is_feature_available_at_block(
+    availability: @[BlockAvailabilityEntry],
+    block_count: u64,
+    policies: TargetCpuFeaturePolicies,
+    block_id: u32,
+    feature: CpuFeatureRef
+) -> bool8
+    requires block_count <= availability.length
+    reaches none {
+    match policy_allows(policy_of(policies, feature)) {
+        false -> false,
+        true -> {
+            let slot: u64 = block_id as u64;
+            match slot < block_count {
+                false -> false,
+                true -> {
+                    let entry: BlockAvailabilityEntry = availability[slot];
+                    entry.reachable && available_contains(entry.features, feature)
+                }
+            }
+        }
+    }
+}
+
+public machine x86_features_at_block(
+    availability: @[BlockAvailabilityEntry],
+    block_count: u64,
+    block_id: u32
+) -> u32
+    requires block_count <= availability.length
+    reaches none {
+    let slot: u64 = block_id as u64;
+    match slot < block_count && availability[slot].reachable {
+        true -> available_x86_bits(availability[slot].features),
+        false -> 0u32
+    }
+}
+
+machine find_block_row(
+    blocks: @[FeatBlockRow],
+    block_count: u64,
+    block_id: u32,
+    index: u64
+) -> u64
+    requires block_count <=
+    blocks.length && index <= block_count
+    ensures result <= block_count
+    reaches none
+    terminates by block_count - index {
+    transition index < block_count {
+        false -> block_count,
+        true ->
+            match blocks[index].block_id == block_id {
+                true -> index,
+                false -> find_block_row(blocks, block_count, block_id, index + 1u64)
+            }
+    }
+}
+
+machine init_availability_and_scratch(
+    out_availability: @mutable [BlockAvailabilityEntry],
+    block_probe_facts: @mutable [ProbeFact],
+    work_facts: @mutable [ProbeFact],
+    edge_facts: @mutable [ProbeFact],
+    queued: @mutable [bool8],
+    block_slot_count: u64,
+    vreg_count: u64
+)
+    requires block_slot_count <= out_availability.length
+        && block_slot_count <= queued.length
+        && vreg_count > 0u64
+        && block_slot_count <= block_probe_facts.length / vreg_count
+        && vreg_count <= work_facts.length
+        && vreg_count <= edge_facts.length
+    reaches none {
+    init_blocks(out_availability, queued, block_slot_count, 0u64);
+    let total_facts: u64 = block_slot_count *| vreg_count;
+    match total_facts <= block_probe_facts.length {
+        true -> init_probe_slice(block_probe_facts, total_facts, 0u64),
+        false -> init_probe_slice(block_probe_facts, block_probe_facts.length, 0u64)
+    };
+    init_probe_slice(work_facts, vreg_count, 0u64);
+    init_probe_slice(edge_facts, vreg_count, 0u64);
+
+    machine init_blocks(
+        out_availability: @mutable [BlockAvailabilityEntry],
+        queued: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= out_availability.length && count <= queued.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                out_availability[index] = BlockAvailabilityEntry { reachable: false, features: AvailableFeatures::None };
+                queued[index] = false;
+                init_blocks(out_availability, queued, count, index + 1u64)
+            }
+        }
+    }
+
+    machine init_probe_slice(
+        slice: @mutable [ProbeFact],
+        count: u64,
+        index: u64
+    )
+        requires count <= slice.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                slice[index] = ProbeFact::Unknown;
+                init_probe_slice(slice, count, index + 1u64)
+            }
+        }
+    }
+}
+
+// Analyze forward CPU feature availability across reachable blocks.
+// Caller supplies flat scratch slices sized to `block_slot_count` and `vreg_count`.
+// Fails closed (ok = false) if scratch buffers are insufficient or entry block is missing.
+public machine analyze_feature_availability(
+    blocks: @[FeatBlockRow],
+    block_count: u64,
+    insts: @[FeatInstRow],
+    inst_count: u64,
+    edges: @[FeatEdgeRow],
+    edge_count: u64,
+    bindings: @[FeatEdgeBinding],
+    binding_count: u64,
+    entry_block_id: u32,
+    block_slot_count: u64,
+    vreg_count: u64,
+    policies: TargetCpuFeaturePolicies,
+    entry_established: AvailableFeatures,
+    out_availability: @mutable [BlockAvailabilityEntry],
+    block_probe_facts: @mutable [ProbeFact],
+    work_facts: @mutable [ProbeFact],
+    edge_facts: @mutable [ProbeFact],
+    worklist: @mutable [u32],
+    queued: @mutable [bool8]
+) -> FeatureAnalysisStatus
+    requires block_count <=
+    blocks.length
+        && inst_count <= insts.length
+        && edge_count <= edges.length
+        && binding_count <= bindings.length
+        && block_slot_count <= out_availability.length
+        && block_slot_count <= worklist.length
+        && block_slot_count <= queued.length
+        && vreg_count <= work_facts.length
+        && vreg_count <= edge_facts.length
+    reaches none {
+    let fail: FeatureAnalysisStatus = FeatureAnalysisStatus { ok: false, block_count: 0u64 };
+    match vreg_count > 0u64 && block_slot_count <= (block_probe_facts.length / vreg_count) {
+        false -> fail,
+        true -> {
+            let entry_row: u64 = find_block_row(blocks, block_count, entry_block_id, 0u64);
+            match (entry_block_id as u64) < block_slot_count && entry_row < block_count {
+                false -> fail,
+                true ->
+                    run_fixpoint(
+                        blocks,
+                        block_count,
+                        insts,
+                        inst_count,
+                        edges,
+                        edge_count,
+                        bindings,
+                        binding_count,
+                        entry_block_id,
+                        block_slot_count,
+                        vreg_count,
+                        policies,
+                        entry_established,
+                        out_availability,
+                        block_probe_facts,
+                        work_facts,
+                        edge_facts,
+                        worklist,
+                        queued
+                    )
+            }
+        }
+    }
+
+    machine run_fixpoint(
+        blocks: @[FeatBlockRow],
+        block_count: u64,
+        insts: @[FeatInstRow],
+        inst_count: u64,
+        edges: @[FeatEdgeRow],
+        edge_count: u64,
+        bindings: @[FeatEdgeBinding],
+        binding_count: u64,
+        entry_block_id: u32,
+        block_slot_count: u64,
+        vreg_count: u64,
+        policies: TargetCpuFeaturePolicies,
+        entry_established: AvailableFeatures,
+        out_availability: @mutable [BlockAvailabilityEntry],
+        block_probe_facts: @mutable [ProbeFact],
+        work_facts: @mutable [ProbeFact],
+        edge_facts: @mutable [ProbeFact],
+        worklist: @mutable [u32],
+        queued: @mutable [bool8]
+    ) -> FeatureAnalysisStatus
+        requires block_count <=
+        blocks.length
+            && inst_count <= insts.length
+            && edge_count <= edges.length
+            && binding_count <= bindings.length
+            && block_slot_count <= out_availability.length
+            && block_slot_count <= worklist.length
+            && block_slot_count <= queued.length
+            && vreg_count > 0u64
+            && block_slot_count <= block_probe_facts.length / vreg_count
+            && vreg_count <= work_facts.length
+            && vreg_count <= edge_facts.length
+            && (entry_block_id as u64) < block_slot_count
+        reaches none {
+        init_availability_and_scratch(out_availability, block_probe_facts, work_facts, edge_facts, queued, block_slot_count, vreg_count);
+        let initial_features: AvailableFeatures = seed_entry_features(policies, entry_established);
+        let entry_slot: u64 = entry_block_id as u64;
+        out_availability[entry_slot] = BlockAvailabilityEntry { reachable: true, features: initial_features };
+        worklist[0u64] = entry_block_id;
+        queued[entry_slot] = true;
+        let max_iters: u64 = (block_slot_count +| 1u64) *| 64u64;
+        pump(
+            blocks,
+            block_count,
+            insts,
+            inst_count,
+            edges,
+            edge_count,
+            bindings,
+            binding_count,
+            block_slot_count,
+            vreg_count,
+            policies,
+            out_availability,
+            block_probe_facts,
+            work_facts,
+            edge_facts,
+            worklist,
+            queued,
+            1u64,
+            max_iters
+        );
+        FeatureAnalysisStatus { ok: true, block_count: block_slot_count }
+    }
+
+    machine pump(
+        blocks: @[FeatBlockRow],
+        block_count: u64,
+        insts: @[FeatInstRow],
+        inst_count: u64,
+        edges: @[FeatEdgeRow],
+        edge_count: u64,
+        bindings: @[FeatEdgeBinding],
+        binding_count: u64,
+        block_slot_count: u64,
+        vreg_count: u64,
+        policies: TargetCpuFeaturePolicies,
+        out_availability: @mutable [BlockAvailabilityEntry],
+        block_probe_facts: @mutable [ProbeFact],
+        work_facts: @mutable [ProbeFact],
+        edge_facts: @mutable [ProbeFact],
+        worklist: @mutable [u32],
+        queued: @mutable [bool8],
+        queue_len: u64,
+        budget: u64
+    )
+        requires block_count <=
+        blocks.length
+            && inst_count <= insts.length
+            && edge_count <= edges.length
+            && binding_count <= bindings.length
+            && block_slot_count <= out_availability.length
+            && block_slot_count <= worklist.length
+            && block_slot_count <= queued.length
+            && vreg_count > 0u64
+            && block_slot_count <= block_probe_facts.length / vreg_count
+            && vreg_count <= work_facts.length
+            && vreg_count <= edge_facts.length
+            && queue_len <= block_slot_count
+        reaches none
+        terminates by budget {
+        transition queue_len > 0u64 && budget > 0u64 {
+            false -> {},
+            true -> {
+                let top_index: u64 = queue_len - 1u64;
+                let block_id: u32 = worklist[top_index];
+                let block_slot: u64 = block_id as u64;
+                let next_q0: u64 = top_index;
+                let next_q1: u64 = match block_slot < block_slot_count {
+                    false -> next_q0,
+                    true -> {
+                        queued[block_slot] = false;
+                        let row_index: u64 = find_block_row(blocks, block_count, block_id, 0u64);
+                        match row_index < block_count && out_availability[block_slot].reachable {
+                            false -> next_q0,
+                            true ->
+                                process_block(
+                                    blocks[row_index],
+                                    insts,
+                                    inst_count,
+                                    edges,
+                                    edge_count,
+                                    bindings,
+                                    binding_count,
+                                    block_slot,
+                                    block_slot_count,
+                                    vreg_count,
+                                    policies,
+                                    out_availability,
+                                    block_probe_facts,
+                                    work_facts,
+                                    edge_facts,
+                                    worklist,
+                                    queued,
+                                    next_q0
+                                )
+                        }
+                    }
+                };
+                pump(
+                    blocks,
+                    block_count,
+                    insts,
+                    inst_count,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    next_q1,
+                    budget - 1u64
+                )
+            }
+        }
+    }
+
+    machine process_block(
+        block: FeatBlockRow,
+        insts: @[FeatInstRow],
+        inst_count: u64,
+        edges: @[FeatEdgeRow],
+        edge_count: u64,
+        bindings: @[FeatEdgeBinding],
+        binding_count: u64,
+        block_slot: u64,
+        block_slot_count: u64,
+        vreg_count: u64,
+        policies: TargetCpuFeaturePolicies,
+        out_availability: @mutable [BlockAvailabilityEntry],
+        block_probe_facts: @mutable [ProbeFact],
+        work_facts: @mutable [ProbeFact],
+        edge_facts: @mutable [ProbeFact],
+        worklist: @mutable [u32],
+        queued: @mutable [bool8],
+        queue_len: u64
+    ) -> u64
+        requires inst_count <= insts.length
+            && edge_count <= edges.length
+            && binding_count <= bindings.length
+            && block_slot < block_slot_count
+            && block_slot_count <= out_availability.length
+            && block_slot_count <= worklist.length
+            && block_slot_count <= queued.length
+            && vreg_count > 0u64
+            && block_slot_count <= block_probe_facts.length / vreg_count
+            && vreg_count <= work_facts.length
+            && vreg_count <= edge_facts.length
+            && queue_len <= block_slot_count
+        ensures result <= block_slot_count
+        reaches none {
+        let base_features: AvailableFeatures = out_availability[block_slot].features;
+        let row_base: u64 = block_slot *| vreg_count;
+        let table_len: u64 = block_probe_facts.length;
+        match row_base <= table_len && vreg_count <= table_len - row_base {
+            true -> copy_from_table(@block_probe_facts[..], row_base, work_facts, vreg_count, 0u64),
+            false -> {}
+        };
+        let flags: FlagProbeState = run_insts(insts, inst_count, block.inst_start, block.inst_count, work_facts, vreg_count, 0u64, FlagProbeState::None);
+        match block.terminator {
+            FeatTermKind::ConditionalBranch { inst_kind, use0, use_count, when_nonzero_edge, when_zero_edge } -> {
+                let pair: EdgeFeaturePair = branch_edge_features(inst_kind, use0, use_count, @work_facts[..], vreg_count, flags);
+                let q_after_nz: u64 = relax_edge_if_valid(
+                    when_nonzero_edge,
+                    pair.has_when_nonzero,
+                    pair.when_nonzero,
+                    base_features,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    queue_len
+                );
+                relax_edge_if_valid(
+                    when_zero_edge,
+                    pair.has_when_zero,
+                    pair.when_zero,
+                    base_features,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    q_after_nz
+                )
+            },
+            FeatTermKind::ConditionalBranchZero { inst_kind, use0, use_count, when_zero_edge, when_nonzero_edge } -> {
+                let pair: EdgeFeaturePair = branch_edge_features(inst_kind, use0, use_count, @work_facts[..], vreg_count, flags);
+                let q_after_nz: u64 = relax_edge_if_valid(
+                    when_nonzero_edge,
+                    pair.has_when_nonzero,
+                    pair.when_nonzero,
+                    base_features,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    queue_len
+                );
+                relax_edge_if_valid(
+                    when_zero_edge,
+                    pair.has_when_zero,
+                    pair.when_zero,
+                    base_features,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    q_after_nz
+                )
+            },
+            FeatTermKind::JumpOrOther { edge_start, edge_count as succ_count, direct_call_machine as _, has_direct_call as _ } ->
+                relax_edge_range(
+                    edge_start,
+                    succ_count,
+                    0u64,
+                    base_features,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    queue_len
+                )
+        }
+    }
+
+    machine copy_from_table(
+        table: @[ProbeFact],
+        base: u64,
+        destination: @mutable [ProbeFact],
+        count: u64,
+        index: u64
+    )
+        requires base <= table.length && count <= table.length - base && count <= destination.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                destination[index] = table[base + index];
+                copy_from_table(table, base, destination, count, index + 1u64)
+            }
+        }
+    }
+
+    machine run_insts(
+        insts: @[FeatInstRow],
+        inst_count: u64,
+        start: u64,
+        count: u64,
+        work_facts: @mutable [ProbeFact],
+        vreg_count: u64,
+        offset: u64,
+        flags: FlagProbeState
+    ) -> FlagProbeState
+        requires inst_count <= insts.length && vreg_count <= work_facts.length && offset <= count
+        reaches none
+        terminates by count - offset {
+        transition offset < count && (start +| offset) < inst_count {
+            false -> flags,
+            true -> {
+                let next_flags: FlagProbeState = transfer_instruction(insts[start +| offset], work_facts, vreg_count, flags);
+                run_insts(insts, inst_count, start, count, work_facts, vreg_count, offset + 1u64, next_flags)
+            }
+        }
+    }
+
+    machine relax_edge_range(
+        edge_start: u64,
+        succ_count: u64,
+        offset: u64,
+        base_features: AvailableFeatures,
+        edges: @[FeatEdgeRow],
+        edge_count: u64,
+        bindings: @[FeatEdgeBinding],
+        binding_count: u64,
+        block_slot_count: u64,
+        vreg_count: u64,
+        policies: TargetCpuFeaturePolicies,
+        out_availability: @mutable [BlockAvailabilityEntry],
+        block_probe_facts: @mutable [ProbeFact],
+        work_facts: @[ProbeFact],
+        edge_facts: @mutable [ProbeFact],
+        worklist: @mutable [u32],
+        queued: @mutable [bool8],
+        queue_len: u64
+    ) -> u64
+        requires edge_count <= edges.length
+            && binding_count <= bindings.length
+            && block_slot_count <= out_availability.length
+            && block_slot_count <= worklist.length
+            && block_slot_count <= queued.length
+            && vreg_count > 0u64
+            && block_slot_count <= block_probe_facts.length / vreg_count
+            && vreg_count <= work_facts.length
+            && vreg_count <= edge_facts.length
+            && offset <= succ_count
+            && queue_len <= block_slot_count
+        ensures result <= block_slot_count
+        reaches none
+        terminates by succ_count - offset {
+        transition offset < succ_count && edge_start <= edge_count && offset < edge_count - edge_start {
+            false -> queue_len,
+            true -> {
+                let next_q: u64 = relax_edge_if_valid(
+                    edge_start + offset,
+                    false,
+                    CpuFeatureRef::Unknown,
+                    base_features,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    queue_len
+                );
+                relax_edge_range(
+                    edge_start,
+                    succ_count,
+                    offset + 1u64,
+                    base_features,
+                    edges,
+                    edge_count,
+                    bindings,
+                    binding_count,
+                    block_slot_count,
+                    vreg_count,
+                    policies,
+                    out_availability,
+                    block_probe_facts,
+                    work_facts,
+                    edge_facts,
+                    worklist,
+                    queued,
+                    next_q
+                )
+            }
+        }
+    }
+
+    machine relax_edge_if_valid(
+        edge_index: u64,
+        has_edge_feature: bool8,
+        edge_feature: CpuFeatureRef,
+        base_features: AvailableFeatures,
+        edges: @[FeatEdgeRow],
+        edge_count: u64,
+        bindings: @[FeatEdgeBinding],
+        binding_count: u64,
+        block_slot_count: u64,
+        vreg_count: u64,
+        policies: TargetCpuFeaturePolicies,
+        out_availability: @mutable [BlockAvailabilityEntry],
+        block_probe_facts: @mutable [ProbeFact],
+        work_facts: @[ProbeFact],
+        edge_facts: @mutable [ProbeFact],
+        worklist: @mutable [u32],
+        queued: @mutable [bool8],
+        queue_len: u64
+    ) -> u64
+        requires edge_count <= edges.length
+            && binding_count <= bindings.length
+            && block_slot_count <= out_availability.length
+            && block_slot_count <= worklist.length
+            && block_slot_count <= queued.length
+            && vreg_count > 0u64
+            && block_slot_count <= block_probe_facts.length / vreg_count
+            && vreg_count <= work_facts.length
+            && vreg_count <= edge_facts.length
+            && queue_len <= block_slot_count
+        ensures result <= block_slot_count
+        reaches none {
+        match edge_index < edge_count {
+            false -> queue_len,
+            true -> {
+                let edge: FeatEdgeRow = edges[edge_index];
+                let target_slot: u64 = edge.target_block as u64;
+                match target_slot < block_slot_count {
+                    false -> queue_len,
+                    true -> {
+                        let refined: AvailableFeatures = match has_edge_feature {
+                            true -> available_with_proven_feature(base_features, policies, edge_feature),
+                            false -> base_features
+                        };
+                        copy_facts_vec(work_facts, edge_facts, vreg_count, 0u64);
+                        apply_edge_bindings(work_facts, edge_facts, bindings, binding_count, edge.binding_start, edge.binding_count, vreg_count, 0u64);
+                        let existing: BlockAvailabilityEntry = out_availability[target_slot];
+                        let changed: bool8 = match vreg_count > 0u64 && target_slot < block_probe_facts.length / vreg_count {
+                            true -> merge_target(existing, target_slot, refined, edge_facts, block_probe_facts, out_availability, vreg_count),
+                            false -> false
+                        };
+                        match changed && !queued[target_slot] && queue_len < block_slot_count {
+                            true -> {
+                                worklist[queue_len] = edge.target_block;
+                                queued[target_slot] = true;
+                                queue_len + 1u64
+                            },
+                            false -> queue_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_facts_vec(
+        source: @[ProbeFact],
+        destination: @mutable [ProbeFact],
+        count: u64,
+        index: u64
+    )
+        requires count <= source.length && count <= destination.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                destination[index] = source[index];
+                copy_facts_vec(source, destination, count, index + 1u64)
+            }
+        }
+    }
+
+    machine apply_edge_bindings(
+        pre_facts: @[ProbeFact],
+        out_facts: @mutable [ProbeFact],
+        bindings: @[FeatEdgeBinding],
+        binding_count: u64,
+        start: u64,
+        count: u64,
+        vreg_count: u64,
+        offset: u64
+    )
+        requires binding_count <= bindings.length && vreg_count <= pre_facts.length && vreg_count <= out_facts.length && offset <= count
+        reaches none
+        terminates by count - offset {
+        transition offset < count && (start +| offset) < binding_count {
+            false -> {},
+            true -> {
+                let binding: FeatEdgeBinding = bindings[start +| offset];
+                match binding.is_register {
+                    true -> {
+                        let transferred: ProbeFact = read_probe_fact(pre_facts, vreg_count, binding.argument);
+                        write_probe_fact(out_facts, vreg_count, binding.parameter, transferred);
+                    },
+                    false -> {}
+                };
+                apply_edge_bindings(pre_facts, out_facts, bindings, binding_count, start, count, vreg_count, offset + 1u64)
+            }
+        }
+    }
+
+    machine merge_target(
+        existing: BlockAvailabilityEntry,
+        target_slot: u64,
+        refined: AvailableFeatures,
+        edge_facts: @[ProbeFact],
+        block_probe_facts: @mutable [ProbeFact],
+        out_availability: @mutable [BlockAvailabilityEntry],
+        vreg_count: u64
+    ) -> bool8
+        requires target_slot < out_availability.length
+            && vreg_count <= edge_facts.length
+            && vreg_count > 0u64
+            && target_slot < block_probe_facts.length / vreg_count
+        reaches none {
+        let base: u64 = target_slot *| vreg_count;
+        let table_len: u64 = block_probe_facts.length;
+        match base <= table_len && vreg_count <= table_len - base {
+            false -> false,
+            true ->
+                match existing.reachable {
+                    false -> {
+                        out_availability[target_slot] = BlockAvailabilityEntry { reachable: true, features: refined };
+                        store_table(@edge_facts[..], block_probe_facts, base, vreg_count, 0u64);
+                        true
+                    },
+                    true -> {
+                        let merged_feat: AvailableFeatures = available_intersect(existing.features, refined);
+                        let feat_changed: bool8 = !available_equals(merged_feat, existing.features);
+                        out_availability[target_slot] = BlockAvailabilityEntry { reachable: true, features: merged_feat };
+                        meet_table(@edge_facts[..], block_probe_facts, base, vreg_count, 0u64, feat_changed)
+                    }
+                }
+        }
+    }
+
+    machine store_table(
+        source: @[ProbeFact],
+        table: @mutable [ProbeFact],
+        base: u64,
+        count: u64,
+        index: u64
+    )
+        requires count <= source.length && base <= table.length && count <= table.length - base && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                table[base + index] = source[index];
+                store_table(source, table, base, count, index + 1u64)
+            }
+        }
+    }
+
+    machine meet_table(
+        incoming: @[ProbeFact],
+        table: @mutable [ProbeFact],
+        base: u64,
+        count: u64,
+        index: u64,
+        any_change: bool8
+    ) -> bool8
+        requires count <= incoming.length && base <= table.length && count <= table.length - base && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> any_change,
+            true -> {
+                let old_fact: ProbeFact = table[base + index];
+                let merged: ProbeFact = probe_fact_meet(old_fact, incoming[index]);
+                let next_change: bool8 = any_change || !probe_fact_equals(merged, old_fact);
+                table[base + index] = merged;
+                meet_table(incoming, table, base, count, index + 1u64, next_change)
+            }
+        }
+    }
+}
+
+// Mirrors `feature_availability.rs::entry_block_unconditionally_executes_vec256`.
+public machine entry_block_unconditionally_executes_vec256(
+    insts: @[FeatInstRow],
+    start: u64,
+    count: u64
+) -> bool8
+    requires start <= insts.length && count <= insts.length - start
+    reaches none {
+    scan(insts, start, count, 0u64)
+
+    machine scan(
+        insts: @[FeatInstRow],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires start <= insts.length && count <= insts.length - start && offset <= count
+        reaches none
+        terminates by count - offset {
+        transition offset < count {
+            false -> false,
+            true -> {
+                let inst: FeatInstRow = insts[start + offset];
+                match inst.uses_vec256 {
+                    true -> true,
+                    false ->
+                        match is_exit_or_call(inst.kind) {
+                            true -> false,
+                            false -> scan(insts, start, count, offset + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine is_exit_or_call(
+        kind: FeatInstKind
+    ) -> bool8
+        reaches none {
+        match kind {
+            FeatInstKind::CallDirect { target_machine as _ } -> true,
+            FeatInstKind::CallIndirectOrExit -> true,
+            FeatInstKind::CpuFeatureProbe { feature as _ } -> false,
+            FeatInstKind::CopyI64 -> false,
+            FeatInstKind::ZeroExtend -> false,
+            FeatInstKind::BitwiseAndImm1 -> false,
+            FeatInstKind::BitwiseXorImm1 -> false,
+            FeatInstKind::CompareI64Zero -> false,
+            FeatInstKind::CompareI64Imm { value as _, valid as _ } -> false,
+            FeatInstKind::MaterializeBooleanEqual -> false,
+            FeatInstKind::MaterializeBooleanNotEqual -> false,
+            FeatInstKind::BranchIfNonZeroI64 -> false,
+            FeatInstKind::BranchIfZeroI64 -> false,
+            FeatInstKind::ConditionalBranchNonZero -> false,
+            FeatInstKind::ConditionalBranchZero -> false,
+            FeatInstKind::Other -> false
+        }
+    }
+}
+
+// Mirrors `feature_availability.rs::compute_x86_entry_features` greatest-fixpoint
+// over the internal call graph for one requested x86-64 feature tag.
+public machine compute_x86_entry_feature_fixpoint(
+    functions: @[FunctionEntryMeta],
+    function_count: u64,
+    call_edges: @[CallEdgeSummary],
+    edge_count: u64,
+    deployment_x86_bits: u32,
+    feature_tag: u8,
+    allow_vec256_entry_proof: bool8,
+    out_proven: @mutable [bool8]
+)
+    requires function_count <= functions.length && edge_count <= call_edges.length && function_count <= out_proven.length
+    reaches none {
+    let feature_bit: u32 = x86_feature_bit(feature_tag);
+    let implied_deploy: u32 = x86_with_implied(deployment_x86_bits);
+    match feature_bit == 0u32 {
+        true -> fill_bools(out_proven, function_count, false, 0u64),
+        false ->
+            match (implied_deploy & feature_bit) != 0u32 {
+                true -> fill_bools(out_proven, function_count, true, 0u64),
+                false -> {
+                    seed_initial(functions, function_count, allow_vec256_entry_proof, out_proven, 0u64);
+                    refine_loop(functions, function_count, call_edges, edge_count, feature_bit, allow_vec256_entry_proof, out_proven, function_count +| 1u64)
+                }
+            }
+    }
+
+    machine fill_bools(
+        out_proven: @mutable [bool8],
+        count: u64,
+        value: bool8,
+        index: u64
+    )
+        requires count <= out_proven.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                out_proven[index] = value;
+                fill_bools(out_proven, count, value, index + 1u64)
+            }
+        }
+    }
+
+    machine seed_initial(
+        functions: @[FunctionEntryMeta],
+        function_count: u64,
+        allow_vec256: bool8,
+        out_proven: @mutable [bool8],
+        index: u64
+    )
+        requires function_count <= functions.length && function_count <= out_proven.length && index <= function_count
+        reaches none
+        terminates by function_count - index {
+        transition index < function_count {
+            false -> {},
+            true -> {
+                let meta: FunctionEntryMeta = functions[index];
+                let local_proof: bool8 = allow_vec256 && meta.entry_executes_vec256;
+                out_proven[index] = local_proof || !meta.externally_entered;
+                seed_initial(functions, function_count, allow_vec256, out_proven, index + 1u64)
+            }
+        }
+    }
+
+    machine refine_loop(
+        functions: @[FunctionEntryMeta],
+        function_count: u64,
+        call_edges: @[CallEdgeSummary],
+        edge_count: u64,
+        feature_bit: u32,
+        allow_vec256: bool8,
+        out_proven: @mutable [bool8],
+        budget: u64
+    )
+        requires function_count <= functions.length && edge_count <= call_edges.length && function_count <= out_proven.length
+        reaches none
+        terminates by budget {
+        transition budget > 0u64 {
+            false -> {},
+            true -> {
+                let changed: bool8 = sweep_edges(functions, function_count, call_edges, edge_count, feature_bit, allow_vec256, out_proven, 0u64, false);
+                match changed {
+                    false -> {},
+                    true -> refine_loop(functions, function_count, call_edges, edge_count, feature_bit, allow_vec256, out_proven, budget - 1u64)
+                }
+            }
+        }
+    }
+
+    machine sweep_edges(
+        functions: @[FunctionEntryMeta],
+        function_count: u64,
+        call_edges: @[CallEdgeSummary],
+        edge_count: u64,
+        feature_bit: u32,
+        allow_vec256: bool8,
+        out_proven: @mutable [bool8],
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires function_count <= functions.length && edge_count <= call_edges.length && function_count <= out_proven.length && index <= edge_count
+        reaches none
+        terminates by edge_count - index {
+        transition index < edge_count {
+            false -> changed,
+            true -> {
+                let edge: CallEdgeSummary = call_edges[index];
+                let next_changed: bool8 = match edge.caller_index < function_count && edge.callee_index < function_count {
+                    false -> changed,
+                    true -> {
+                        let callee_ok: bool8 = out_proven[edge.callee_index];
+                        let callee_local: bool8 = allow_vec256 && functions[edge.callee_index].entry_executes_vec256;
+                        let site_proven: bool8 = (allow_vec256 && edge.site_vec256_or_guard_proven) || (edge.site_features_bits & feature_bit) != 0u32;
+                        let caller_proven: bool8 = out_proven[edge.caller_index];
+                        match callee_ok && !callee_local && !site_proven && !caller_proven {
+                            true -> {
+                                out_proven[edge.callee_index] = false;
+                                true
+                            },
+                            false -> changed
+                        }
+                    }
+                };
+                sweep_edges(functions, function_count, call_edges, edge_count, feature_bit, allow_vec256, out_proven, index + 1u64, next_changed)
+            }
+        }
+    }
+}

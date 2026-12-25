@@ -1,0 +1,580 @@
+// Positive and negative parity tests for `simd_cost/port_model.omg`,
+// `feature_availability.omg`, `function_machine_context.omg`, and `access_footprint.omg`.
+
+use simd_cost.omg as sc;
+use simd_cost/port_model.omg as pm;
+use feature_availability.omg as fa;
+use function_machine_context.omg as fmc;
+use access_footprint.omg as af;
+
+public data Trap {}
+
+public trait AnalysesParityTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_port_model_q12_and_bottlenecks()
+    satisfies AnalysesParityTests::run
+    crashes? Trap {
+    // 3-port load AGU mask: ports 2, 3, 7 -> 1 uop contributes 12 / 3 = 4 twelfth-cycles per port.
+    let load_mask: |pm|::ExecutionPortMask = |pm|::port_mask_union(
+        |pm|::port_mask_union(|pm|::port_mask_single(2u8), |pm|::port_mask_single(3u8)),
+        |pm|::port_mask_single(7u8)
+    );
+    require_true(|pm|::port_mask_port_count(load_mask) == 3u32);
+    require_true(|pm|::port_mask_contains(load_mask, 2u64));
+    require_true(!|pm|::port_mask_contains(load_mask, 12u64));
+    require_true(|pm|::port_mask_is_empty(|pm|::port_mask_single(12u8)));
+
+    let load_entry: |pm|::ScheduleEntry = |pm|::schedule_entry_new(4u16, 2u16, 1u8, load_mask);
+    require_true(|pm|::schedule_entry_per_port_twelfth_cycles(load_entry) == 4u32);
+
+    // 1-port ALU entry: cycles_per_issue_quarter_cycles=4 -> 4 * 3 = 12 twelfth-cycles.
+    let p0: |pm|::ExecutionPortMask = |pm|::port_mask_single(0u8);
+    let alu_entry: |pm|::ScheduleEntry = |pm|::schedule_entry_new(1u16, 4u16, 1u8, p0);
+    require_true(|pm|::schedule_entry_per_port_twelfth_cycles(alu_entry) == 12u32);
+
+    mutable pressure: |pm|::PortPressure = |pm|::port_pressure_new();
+    |pm|::port_pressure_add_entry_repeated(@mutable pressure, load_entry, 3u32);
+    |pm|::port_pressure_add_entry(@mutable pressure, alu_entry);
+    require_true(|pm|::port_pressure_total_uops(@pressure) == 4u32);
+    require_true(|pm|::port_pressure_twelfth_cycles(@pressure, 2u64) == 12u32);
+    require_true(|pm|::port_pressure_twelfth_cycles(@pressure, 0u64) == 12u32);
+    require_true(|pm|::port_pressure_min_for_mask_twelfth_cycles(@pressure, |pm|::port_mask_union(p0, |pm|::port_mask_single(1u8))) == 0u32);
+    require_true(|pm|::port_pressure_max_for_mask_twelfth_cycles(@pressure, load_mask) == 12u32);
+
+    // Issue width 4: frontend = ceil(4*4/4) = 4, port = ceil(12/3) = 4.
+    require_true(|pm|::port_pressure_bottleneck_issue_quarter_cycles(@pressure, 4u32) == 4u32);
+    // Throughput override on p0 adds 8*3 = 24 twelfth-cycles -> max = 36 -> 12 quarter-cycles.
+    |pm|::port_pressure_add_entry_with_throughput(@mutable pressure, alu_entry, 8u16);
+    require_true(|pm|::port_pressure_twelfth_cycles(@pressure, 0u64) == 36u32);
+    require_true(|pm|::port_pressure_bottleneck_issue_quarter_cycles(@pressure, 4u32) == 12u32);
+    // Subtract restores port pressure cleanly without underflow.
+    |pm|::port_pressure_sub_entry(@mutable pressure, alu_entry);
+    require_true(|pm|::port_pressure_twelfth_cycles(@pressure, 0u64) == 24u32);
+}
+
+public machine test_feature_availability_guard_inversion_and_disabled_policy()
+    satisfies AnalysesParityTests::run
+    crashes? Trap {
+    let avx2: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX2 };
+    let avx: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX };
+    let sse2: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_SSE2 };
+    let avx512f: |fa|::CpuFeatureRef = |fa|::CpuFeatureRef::X86_64 { tag: |fa|::X86_FEAT_AVX512F };
+
+    let baseline_policies: |fa|::TargetCpuFeaturePolicies = |fa|::TargetCpuFeaturePolicies {
+        arch: |fa|::POLICY_ARCH_X86_64,
+        guaranteed_bits: |fa|::x86_baseline_bits(),
+        disabled_bits: 0u32
+    };
+
+    // bb0: r0 = probe(Avx2); r1 = CopyI64(r0); cmp0(r1); r2 = MatEq; br0(r2) -> bb1(avx2), bb2(fallback)
+    // bb1: jump bb3
+    // bb2: jump bb3
+    // bb3: return (unguarded join -> baseline only)
+    let insts: [|fa|::FeatInstRow; 4] = [
+        |fa|::FeatInstRow {
+            kind: |fa|::FeatInstKind::CpuFeatureProbe { feature: avx2 },
+            use_count: 0u8,
+            use0: 0u32,
+            def_count: 1u8,
+            def0: 0u32,
+            uses_vec256: false
+        },
+        |fa|::FeatInstRow {
+            kind: |fa|::FeatInstKind::CopyI64,
+            use_count: 1u8,
+            use0: 0u32,
+            def_count: 1u8,
+            def0: 1u32,
+            uses_vec256: false
+        },
+        |fa|::FeatInstRow {
+            kind: |fa|::FeatInstKind::CompareI64Zero,
+            use_count: 1u8,
+            use0: 1u32,
+            def_count: 0u8,
+            def0: 0u32,
+            uses_vec256: false
+        },
+        |fa|::FeatInstRow {
+            kind: |fa|::FeatInstKind::MaterializeBooleanEqual,
+            use_count: 0u8,
+            use0: 0u32,
+            def_count: 1u8,
+            def0: 2u32,
+            uses_vec256: false
+        }
+    ];
+    let edges: [|fa|::FeatEdgeRow; 4] = [
+        |fa|::FeatEdgeRow { target_block: 1u32, binding_start: 0u64, binding_count: 0u64 },
+        |fa|::FeatEdgeRow { target_block: 2u32, binding_start: 0u64, binding_count: 0u64 },
+        |fa|::FeatEdgeRow { target_block: 3u32, binding_start: 0u64, binding_count: 0u64 },
+        |fa|::FeatEdgeRow { target_block: 3u32, binding_start: 0u64, binding_count: 0u64 }
+    ];
+    let bindings: [|fa|::FeatEdgeBinding; 0] = [];
+    let blocks: [|fa|::FeatBlockRow; 4] = [
+        |fa|::FeatBlockRow {
+            block_id: 0u32,
+            inst_start: 0u64,
+            inst_count: 4u64,
+            terminator: |fa|::FeatTermKind::ConditionalBranchZero {
+                inst_kind: |fa|::FeatInstKind::BranchIfZeroI64,
+                use0: 2u32,
+                use_count: 1u8,
+                when_zero_edge: 0u64,
+                when_nonzero_edge: 1u64
+            }
+        },
+        |fa|::FeatBlockRow {
+            block_id: 1u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            terminator: |fa|::FeatTermKind::JumpOrOther {
+                edge_start: 2u64,
+                edge_count: 1u64,
+                direct_call_machine: 0u64,
+                has_direct_call: false
+            }
+        },
+        |fa|::FeatBlockRow {
+            block_id: 2u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            terminator: |fa|::FeatTermKind::JumpOrOther {
+                edge_start: 3u64,
+                edge_count: 1u64,
+                direct_call_machine: 0u64,
+                has_direct_call: false
+            }
+        },
+        |fa|::FeatBlockRow {
+            block_id: 3u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            terminator: |fa|::FeatTermKind::JumpOrOther {
+                edge_start: 0u64,
+                edge_count: 0u64,
+                direct_call_machine: 0u64,
+                has_direct_call: false
+            }
+        }
+    ];
+    let empty_avail: |fa|::BlockAvailabilityEntry = |fa|::BlockAvailabilityEntry { reachable: false, features: |fa|::AvailableFeatures::None };
+    let unknown_fact: |fa|::ProbeFact = |fa|::ProbeFact::Unknown;
+    mutable avail: [|fa|::BlockAvailabilityEntry; 4] = [empty_avail, empty_avail, empty_avail, empty_avail];
+    mutable block_facts: [|fa|::ProbeFact; 12] = [
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact,
+        unknown_fact
+    ];
+    mutable work_facts: [|fa|::ProbeFact; 3] = [unknown_fact, unknown_fact, unknown_fact];
+    mutable edge_facts: [|fa|::ProbeFact; 3] = [unknown_fact, unknown_fact, unknown_fact];
+    mutable worklist: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable queued: [bool8; 4] = [false, false, false, false];
+
+    let status: |fa|::FeatureAnalysisStatus = |fa|::analyze_feature_availability(
+        @blocks[..],
+        4u64,
+        @insts[..],
+        4u64,
+        @edges[..],
+        4u64,
+        @bindings[..],
+        0u64,
+        0u32,
+        4u64,
+        3u64,
+        baseline_policies,
+        |fa|::AvailableFeatures::None,
+        @mutable avail[..],
+        @mutable block_facts[..],
+        @mutable work_facts[..],
+        @mutable edge_facts[..],
+        @mutable worklist[..],
+        @mutable queued[..]
+    );
+    require_true(status.ok);
+    require_true(|fa|::is_feature_available_at_block(@avail[..], 4u64, baseline_policies, 0u32, sse2));
+    require_true(!|fa|::is_feature_available_at_block(@avail[..], 4u64, baseline_policies, 0u32, avx2));
+    require_true(|fa|::is_feature_available_at_block(@avail[..], 4u64, baseline_policies, 1u32, avx2));
+    require_true(|fa|::is_feature_available_at_block(@avail[..], 4u64, baseline_policies, 1u32, avx));
+    require_true(!|fa|::is_feature_available_at_block(@avail[..], 4u64, baseline_policies, 2u32, avx2));
+    require_true(!|fa|::is_feature_available_at_block(@avail[..], 4u64, baseline_policies, 3u32, avx2));
+    require_true(|fa|::is_feature_available_at_block(@avail[..], 4u64, baseline_policies, 3u32, sse2));
+
+    // Negative: Disabled policy strips Avx2 AND Avx512F (since Avx512F implies Avx2).
+    let disabled_policies: |fa|::TargetCpuFeaturePolicies = |fa|::TargetCpuFeaturePolicies {
+        arch: |fa|::POLICY_ARCH_X86_64,
+        guaranteed_bits: |fa|::x86_baseline_bits(),
+        disabled_bits: |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX2)
+    };
+    let seeded_entry: |fa|::AvailableFeatures = |fa|::AvailableFeatures::X86_64 { bits: |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F) };
+    let status_dis: |fa|::FeatureAnalysisStatus = |fa|::analyze_feature_availability(
+        @blocks[..],
+        4u64,
+        @insts[..],
+        4u64,
+        @edges[..],
+        4u64,
+        @bindings[..],
+        0u64,
+        0u32,
+        4u64,
+        3u64,
+        disabled_policies,
+        seeded_entry,
+        @mutable avail[..],
+        @mutable block_facts[..],
+        @mutable work_facts[..],
+        @mutable edge_facts[..],
+        @mutable worklist[..],
+        @mutable queued[..]
+    );
+    require_true(status_dis.ok);
+    require_true(!|fa|::is_feature_available_at_block(@avail[..], 4u64, disabled_policies, 1u32, avx2));
+    require_true(!|fa|::is_feature_available_at_block(@avail[..], 4u64, disabled_policies, 0u32, avx512f));
+
+    // Greatest-fixpoint entry proof: internal callee called from proven site is proven;
+    // adding an unproven external caller revokes it.
+    let funcs: [|fa|::FunctionEntryMeta; 3] = [
+        |fa|::FunctionEntryMeta {
+            machine_id: 1u64,
+            externally_entered: true,
+            entry_executes_vec256: true
+        },
+        |fa|::FunctionEntryMeta {
+            machine_id: 2u64,
+            externally_entered: false,
+            entry_executes_vec256: false
+        },
+        |fa|::FunctionEntryMeta {
+            machine_id: 3u64,
+            externally_entered: true,
+            entry_executes_vec256: false
+        }
+    ];
+    let cedges: [|fa|::CallEdgeSummary; 2] = [
+        |fa|::CallEdgeSummary {
+            caller_index: 0u64,
+            callee_index: 1u64,
+            site_features_bits: 0u32,
+            site_vec256_or_guard_proven: true
+        },
+        |fa|::CallEdgeSummary {
+            caller_index: 2u64,
+            callee_index: 1u64,
+            site_features_bits: 0u32,
+            site_vec256_or_guard_proven: false
+        }
+    ];
+    mutable proven: [bool8; 3] = [false, false, false];
+    |fa|::compute_x86_entry_feature_fixpoint(@funcs[..], 3u64, @cedges[..], 1u64, 0u32, |fa|::X86_FEAT_AVX, true, @mutable proven[..]);
+    require_true(proven[0u64] && proven[1u64] && !proven[2u64]);
+    |fa|::compute_x86_entry_feature_fixpoint(@funcs[..], 3u64, @cedges[..], 2u64, 0u32, |fa|::X86_FEAT_AVX, true, @mutable proven[..]);
+    require_true(proven[0u64] && !proven[1u64] && !proven[2u64]);
+}
+
+public machine test_function_machine_context_capacities_and_mismatch()
+    satisfies AnalysesParityTests::run
+    crashes? Trap {
+    let caps: |fmc|::RegisterCapacities = |fmc|::RegisterCapacities {
+        gpr: 14u16,
+        baseline_vector: 16u16,
+        evex_vector: 32u16,
+        zmm_vector: 32u16
+    };
+    let pol_f: |fa|::TargetCpuFeaturePolicies = |fa|::TargetCpuFeaturePolicies {
+        arch: |fa|::POLICY_ARCH_X86_64,
+        guaranteed_bits: |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F),
+        disabled_bits: 0u32
+    };
+
+    // Negative: profile/env architecture mismatch fails closed.
+    let mismatch: |fmc|::ContextCreateResult = |fmc|::context_derive(
+        |sc|::ARCH_AARCH64,
+        |sc|::ARCH_X86_64,
+        |fmc|::CALLING_POLICY_SYSTEM_V_AMD64,
+        0u32,
+        0u32,
+        pol_f,
+        caps
+    );
+    require_true(!mismatch.ok);
+
+    let ok_res: |fmc|::ContextCreateResult = |fmc|::context_derive(
+        |sc|::ARCH_X86_64,
+        |sc|::ARCH_X86_64,
+        |fmc|::CALLING_POLICY_MICROSOFT_X64,
+        |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F),
+        0u32,
+        pol_f,
+        caps
+    );
+    require_true(ok_res.ok);
+    let ctx: |fmc|::FunctionMachineContext = ok_res.context;
+    require_true(|fmc|::context_is_external_win64(@ctx));
+
+    let avail: [|fa|::BlockAvailabilityEntry; 2] = [
+        |fa|::BlockAvailabilityEntry {
+            reachable: true,
+            features: |fa|::AvailableFeatures::X86_64 {
+                bits: |fa|::x86_with_implied(|fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512F))
+            }
+        },
+        |fa|::BlockAvailabilityEntry {
+            reachable: true,
+            features: |fa|::AvailableFeatures::X86_64 {
+                bits: |fa|::x86_with_implied(|fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512VL))
+            }
+        }
+    ];
+    // Block 0 (AVX-512F only): ZMM gets 32, short EVEX stays 16.
+    require_true(|fmc|::context_vector_capacity_at_block(@ctx, @avail[..], 2u64, 0u32, false, true) == 32u16);
+    require_true(|fmc|::context_vector_capacity_at_block(@ctx, @avail[..], 2u64, 0u32, true, false) == 16u16);
+    // Block 1 (AVX-512VL): short EVEX gets 32, unknown block 99 stays 16.
+    require_true(|fmc|::context_vector_bank_capacity(@ctx, @avail[..], 2u64, 1u32, |fmc|::VECTOR_BANK_SHORT_EVEX) == 32u16);
+    require_true(|fmc|::context_vector_capacity_at_block(@ctx, @avail[..], 2u64, 99u32, false, true) == 16u16);
+}
+
+public machine test_access_footprint_disjointness_and_pointer_induction()
+    satisfies AnalysesParityTests::run
+    crashes? Trap {
+    let excl_params: [|af|::FootprintParamRow; 2] = [
+        |af|::FootprintParamRow {
+            place: 1u64,
+            access: |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+            is_exclusive_view: false
+        },
+        |af|::FootprintParamRow {
+            place: 2u64,
+            access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            is_exclusive_view: false
+        }
+    ];
+    let shared_params: [|af|::FootprintParamRow; 2] = [
+        |af|::FootprintParamRow {
+            place: 1u64,
+            access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            is_exclusive_view: false
+        },
+        |af|::FootprintParamRow {
+            place: 2u64,
+            access: |af|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            is_exclusive_view: false
+        }
+    ];
+    let empty_declared: [u64; 0] = [];
+
+    let write_dst: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 10u32,
+        root: |af|::StorageRootId::StructuralParameter { place: 1u64 },
+        storage_version: 0u32,
+        displacement: |af|::affine_strided(0i64, 16i64),
+        width: 16u32,
+        access: |af|::AccessKind::Write
+    };
+    let read_src: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 11u32,
+        root: |af|::StorageRootId::StructuralParameter { place: 2u64 },
+        storage_version: 0u32,
+        displacement: |af|::affine_strided(0i64, 16i64),
+        width: 16u32,
+        access: |af|::AccessKind::Read
+    };
+    require_true(|af|::footprints_disjoint_same_iteration(@write_dst, @read_src, true, @excl_params[..], 2u64, @empty_declared[..], 0u64));
+    require_true(!|af|::footprints_disjoint_same_iteration(@write_dst, @read_src, true, @shared_params[..], 2u64, @empty_declared[..], 0u64));
+    require_true(!|af|::footprints_disjoint_across_iterations(@write_dst, @read_src, false, @excl_params[..], 2u64, @empty_declared[..], 0u64));
+
+    // Loop-carried overlap: stride 8, [0+8k, 8+8k) vs [8+8k, 16+8k).
+    let root1: |af|::StorageRootId = |af|::StorageRootId::StructuralParameter { place: 1u64 };
+    let prev: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 3u32,
+        root: root1,
+        storage_version: 0u32,
+        displacement: |af|::affine_strided(0i64, 8i64),
+        width: 8u32,
+        access: |af|::AccessKind::Read
+    };
+    let next: |af|::AccessFootprint = |af|::AccessFootprint {
+        instruction: 4u32,
+        root: root1,
+        storage_version: 0u32,
+        displacement: |af|::affine_strided(8i64, 8i64),
+        width: 8u32,
+        access: |af|::AccessKind::Write
+    };
+    require_true(|af|::footprints_disjoint_same_iteration(@prev, @next, false, @excl_params[..], 0u64, @empty_declared[..], 0u64));
+    require_true(!|af|::footprints_disjoint_across_iterations(@prev, @next, false, @excl_params[..], 0u64, @empty_declared[..], 0u64));
+
+    // Pointer-inducted loop: bb0 preheader -> bb1 (v4 = load(v3); store(v2, v4); v5=v2+16; v6=v3+16; backedge).
+    let vregs: [|af|::FootVregRow; 2] = [
+        |af|::FootVregRow {
+            vreg_id: 0u32,
+            origin: |af|::FootVregOrigin::StructuralParameter { place: 1u64 }
+        },
+        |af|::FootVregRow {
+            vreg_id: 1u32,
+            origin: |af|::FootVregOrigin::StructuralParameter { place: 2u64 }
+        }
+    ];
+    let insts: [|af|::FootInstRow; 4] = [
+        |af|::FootInstRow {
+            instruction_id: 1u32,
+            kind: |af|::FootInstKind::LoadBaseOffset { byte_offset: 0i64, width: 16u32, is_descriptor_load0: false },
+            use_count: 1u8,
+            use0: 3u32,
+            use1: 0u32,
+            def_count: 1u8,
+            def0: 4u32,
+            has_mem_access_place: false,
+            mem_access_place: 0u64
+        },
+        |af|::FootInstRow {
+            instruction_id: 2u32,
+            kind: |af|::FootInstKind::StoreBaseOffset { byte_offset: 0i64, width: 16u32 },
+            use_count: 2u8,
+            use0: 2u32,
+            use1: 4u32,
+            def_count: 0u8,
+            def0: 0u32,
+            has_mem_access_place: false,
+            mem_access_place: 0u64
+        },
+        |af|::FootInstRow {
+            instruction_id: 3u32,
+            kind: |af|::FootInstKind::AddressOffset { byte_offset: 16i32 },
+            use_count: 1u8,
+            use0: 2u32,
+            use1: 0u32,
+            def_count: 1u8,
+            def0: 5u32,
+            has_mem_access_place: false,
+            mem_access_place: 0u64
+        },
+        |af|::FootInstRow {
+            instruction_id: 4u32,
+            kind: |af|::FootInstKind::AddressOffset { byte_offset: 16i32 },
+            use_count: 1u8,
+            use0: 3u32,
+            use1: 0u32,
+            def_count: 1u8,
+            def0: 6u32,
+            has_mem_access_place: false,
+            mem_access_place: 0u64
+        }
+    ];
+    let bindings: [|af|::FootEdgeBinding; 4] = [
+        |af|::FootEdgeBinding { argument: 0u32, parameter: 2u32, is_register: true },
+        |af|::FootEdgeBinding { argument: 1u32, parameter: 3u32, is_register: true },
+        |af|::FootEdgeBinding { argument: 5u32, parameter: 2u32, is_register: true },
+        |af|::FootEdgeBinding { argument: 6u32, parameter: 3u32, is_register: true }
+    ];
+    let edges: [|af|::FootEdgeRow; 2] = [
+        |af|::FootEdgeRow { target_block: 1u32, binding_start: 0u64, binding_count: 2u64 },
+        |af|::FootEdgeRow { target_block: 1u32, binding_start: 2u64, binding_count: 2u64 }
+    ];
+    let blocks: [|af|::FootBlockRow; 2] = [
+        |af|::FootBlockRow {
+            block_id: 0u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            edge_start: 0u64,
+            edge_count: 1u64
+        },
+        |af|::FootBlockRow {
+            block_id: 1u32,
+            inst_start: 0u64,
+            inst_count: 4u64,
+            edge_start: 1u64,
+            edge_count: 1u64
+        }
+    ];
+    let loop_blks: [u32; 1] = [1u32];
+    let unknown_val: |af|::TrackedValue = |af|::TrackedValue::Unknown;
+    let empty_unres: |af|::UnresolvedMemoryAccess = |af|::UnresolvedMemoryAccess { instruction: 0u32, access: |af|::AccessKind::Read };
+    mutable in_loop: [bool8; 2] = [false, false];
+    mutable values: [|af|::TrackedValue; 7] = [
+        unknown_val,
+        unknown_val,
+        unknown_val,
+        unknown_val,
+        unknown_val,
+        unknown_val,
+        unknown_val
+    ];
+    mutable loop_def: [bool8; 7] = [false, false, false, false, false, false, false];
+    mutable has_init: [bool8; 7] = [false, false, false, false, false, false, false];
+    mutable init_reg: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable init_amb: [bool8; 7] = [false, false, false, false, false, false, false];
+    mutable out_fps: [|af|::AccessFootprint; 4] = [write_dst, write_dst, write_dst, write_dst];
+    mutable out_unres: [|af|::UnresolvedMemoryAccess; 4] = [empty_unres, empty_unres, empty_unres, empty_unres];
+
+    let st: |af|::LoopFootprintStatus = |af|::analyze_loop_access_footprints(
+        @blocks[..],
+        2u64,
+        @insts[..],
+        4u64,
+        @edges[..],
+        2u64,
+        @bindings[..],
+        4u64,
+        @vregs[..],
+        2u64,
+        true,
+        @excl_params[..],
+        2u64,
+        1u32,
+        @loop_blks[..],
+        1u64,
+        1u32,
+        2u64,
+        7u64,
+        @mutable in_loop[..],
+        @mutable values[..],
+        @mutable loop_def[..],
+        @mutable has_init[..],
+        @mutable init_reg[..],
+        @mutable init_amb[..],
+        @mutable out_fps[..],
+        @mutable out_unres[..]
+    );
+    require_true(st.ok && st.footprint_count == 2u64 && st.unresolved_count == 0u64);
+    require_true(out_fps[0u64].displacement.stride == 16i64 && out_fps[1u64].displacement.stride == 16i64);
+    match st.footprint_count <= 4u64 {
+        true ->
+            require_true(|af|::all_write_conflicts_disjoint_across_iterations(
+                @out_fps[..],
+                st.footprint_count,
+                st.unresolved_count,
+                true,
+                @excl_params[..],
+                2u64,
+                @empty_declared[..],
+                0u64
+            )),
+        false -> require_true(false)
+    };
+}

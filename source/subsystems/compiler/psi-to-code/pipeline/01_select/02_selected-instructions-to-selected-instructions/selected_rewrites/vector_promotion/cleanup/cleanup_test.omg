@@ -1900,3 +1900,111 @@ public machine test_dce_keeps_obligations_off_conditional_branch_with_surviving_
     let fallback: |dls|::TransferRouteDecision = |dls|::route_dce_transferred_provenance(@no_host[..], 0u64, |dls|::TERM_CONDITIONAL_BRANCH, true, false, false);
     require_true(fallback.destination == |dls|::ROUTE_TO_TERMINATOR);
 }
+
+public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruction()
+    satisfies CleanupTests::run
+    crashes? Trap {
+    let inst_ops: [u64; 1] = [101u64];
+    let protected_ops: [u64; 1] = [202u64];
+    let protected_returns: [u32; 1] = [55u32];
+
+    // Positive: ordinary non-call unprotected instruction may host transferred provenance.
+    let ordinary_ok: bool8 = |cl|::is_provenance_transfer_host(
+        |cl|::ProvenanceHostKind::OrdinaryNonCall,
+        10u32,
+        @inst_ops[..],
+        1u64,
+        @protected_ops[..],
+        1u64,
+        @protected_returns[..],
+        1u64
+    );
+    assert_eq_bool(ordinary_ok, true);
+
+    // Negative (#28422): FrameAddress anchor must NOT receive dead provenance.
+    let frame_addr_ok: bool8 = |cl|::is_provenance_transfer_host(
+        |cl|::ProvenanceHostKind::FrameAddress,
+        10u32,
+        @inst_ops[..],
+        0u64,
+        @protected_ops[..],
+        0u64,
+        @protected_returns[..],
+        0u64
+    );
+    assert_eq_bool(frame_addr_ok, false);
+
+    // Negative: CallLike, NormalizedForeignCall, Unknown fail closed.
+    assert_eq_bool(
+        |cl|::is_provenance_transfer_host(
+            |cl|::ProvenanceHostKind::CallLike,
+            10u32,
+            @inst_ops[..],
+            0u64,
+            @protected_ops[..],
+            0u64,
+            @protected_returns[..],
+            0u64
+        ),
+        false
+    );
+    assert_eq_bool(
+        |cl|::is_provenance_transfer_host(
+            |cl|::ProvenanceHostKind::NormalizedForeignCall,
+            10u32,
+            @inst_ops[..],
+            0u64,
+            @protected_ops[..],
+            0u64,
+            @protected_returns[..],
+            0u64
+        ),
+        false
+    );
+    assert_eq_bool(
+        |cl|::is_provenance_transfer_host(|cl|::ProvenanceHostKind::Unknown, 10u32, @inst_ops[..], 0u64, @protected_ops[..], 0u64, @protected_returns[..], 0u64),
+        false
+    );
+
+    // Negative: protected foreign op and protected return-transport instruction refused.
+    let foreign_op: [u64; 1] = [202u64];
+    assert_eq_bool(
+        |cl|::is_provenance_transfer_host(
+            |cl|::ProvenanceHostKind::OrdinaryNonCall,
+            10u32,
+            @foreign_op[..],
+            1u64,
+            @protected_ops[..],
+            1u64,
+            @protected_returns[..],
+            1u64
+        ),
+        false
+    );
+    assert_eq_bool(
+        |cl|::is_provenance_transfer_host(
+            |cl|::ProvenanceHostKind::OrdinaryNonCall,
+            55u32,
+            @inst_ops[..],
+            1u64,
+            @protected_ops[..],
+            1u64,
+            @protected_returns[..],
+            1u64
+        ),
+        false
+    );
+
+    // Integration: when the only surviving instruction in a conditional-branch block
+    // is a FrameAddress anchor, route_dce_transferred_provenance falls back to terminator.
+    let only_anchor: [|dls|::StoreCleanInstruction; 1] = [|dls|::StoreCleanInstruction { instruction_id: 10u32, is_transfer_host: frame_addr_ok, is_removable_local_store: false, is_pure_flag_setter: false,.. }];
+    let routed: |dls|::TransferRouteDecision = |dls|::route_dce_transferred_provenance(
+        @only_anchor[..],
+        1u64,
+        |dls|::TERM_CONDITIONAL_BRANCH,
+        true,
+        false,
+        false
+    );
+    require_true(routed.destination == |dls|::ROUTE_TO_TERMINATOR);
+}

@@ -1,0 +1,1454 @@
+// First-class Stage 01 SSA residency planner for 16-, 32-, and 64-byte SIMD values.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/vector_ssa.rs` 1:1,
+// including `7cef984b` (`MemoryLeafLoad`) and `d1cfb987` (per-chunk staged lane-read cap),
+// using flat caller-owned slices and zero fixed-capacity data arrays.
+
+use admission.omg as adm;
+
+public data VectorCandidate [copy] {
+    place: u64;
+    spec: |adm|::VectorSsaSpec;
+    kind: |adm|::CandidateKind;
+}
+
+public data VectorPlaceDecisionRow [copy] {
+    place: u64;
+    decision: |adm|::VectorResidencyDecision;
+}
+
+public data VectorPromotedRow [copy] {
+    place: u64;
+    spec: |adm|::VectorSsaSpec;
+    slice_offset: u32;
+}
+
+public data PlaceFactRow [copy] {
+    place: u64;
+    escapes_address: bool8;
+    is_float: bool8;
+    is_vector: bool8;
+}
+
+public data VectorMentionRow [copy] {
+    place: u64;
+    block_index: u64;
+    is_terminator: bool8;
+    op_id: u64;
+    is_deferred_establish: bool8;
+    is_deferred_store: bool8;
+    admitted: bool8;
+    reject_reason: |adm|::VectorMemoryReason;
+    lane_read_query: |adm|::ScalarLaneReadQuery;
+}
+
+public data IncomingBlockEdgeRow [copy] {
+    target_block: u64;
+    target_place: u64;
+    pred_block_index: u64;
+    has_binding: bool8;
+    indices_empty: bool8;
+    arg_place: u64;
+    arg_path_empty: bool8;
+    arg_projects_whole_zero: bool8;
+}
+
+public data SimdEdgeRow [copy] {
+    from_place: u64;
+    to_place: u64;
+}
+
+public data VectorPlanSummary [copy] {
+    ok: bool8;
+    promoted_count: u64;
+    decision_count: u64;
+}
+
+public machine is_vector_byte_size(
+    architecture: u8,
+    byte_size: u32
+) -> bool8
+    reaches none {
+    byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32 || (architecture == |adm|::ARCH_AARCH64 && byte_size == 48u32)
+}
+
+public machine block_admits_chunk(
+    architecture: u8,
+    has_128: bool8,
+    has_256: bool8,
+    has_512: bool8,
+    block_x86_features: u32,
+    chunk_bytes: u32
+) -> bool8
+    reaches none {
+    let is_x86: bool8 = architecture == |adm|::ARCH_X86_64;
+    match chunk_bytes == 16u32 {
+        true -> has_128,
+        false ->
+            match chunk_bytes == 32u32 {
+                true -> has_256 && is_x86 && (block_x86_features & |adm|::X86_BIT_AVX) != 0u32,
+                false ->
+                    match chunk_bytes == 64u32 {
+                        true -> has_512 && is_x86 && (block_x86_features & |adm|::X86_BIT_AVX512F) != 0u32,
+                        false -> false
+                    }
+            }
+    }
+}
+
+public data SpecChoice [copy] {
+    found: bool8;
+    spec: |adm|::VectorSsaSpec;
+}
+
+public machine choose_spec(
+    architecture: u8,
+    total_bytes: u32,
+    prefer_64_zmm: bool8,
+    admits_16: bool8,
+    admits_32: bool8,
+    admits_64: bool8
+) -> SpecChoice
+    reaches none {
+    let none: SpecChoice = SpecChoice {
+        found: false,
+        spec: |adm|::VectorSsaSpec { total_bytes: 0u32, chunk_bytes: 0u32 }
+    };
+    match total_bytes == 16u32 {
+        true ->
+            match admits_16 {
+                true -> SpecChoice {
+                        found: true,
+                        spec: |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 }
+                    },
+                false -> none
+            },
+        false ->
+            match total_bytes == 32u32 {
+                true ->
+                    match admits_32 {
+                        true -> SpecChoice {
+                                found: true,
+                                spec: |adm|::VectorSsaSpec { total_bytes: 32u32, chunk_bytes: 32u32 }
+                            },
+                        false ->
+                            match admits_16 {
+                                true -> SpecChoice {
+                                        found: true,
+                                        spec: |adm|::VectorSsaSpec { total_bytes: 32u32, chunk_bytes: 16u32 }
+                                    },
+                                false -> none
+                            }
+                    },
+                false -> choose_wide_spec(architecture, total_bytes, prefer_64_zmm, admits_16, admits_32, admits_64, none)
+            }
+    }
+
+    machine choose_wide_spec(
+        architecture: u8,
+        total_bytes: u32,
+        prefer_64_zmm: bool8,
+        admits_16: bool8,
+        admits_32: bool8,
+        admits_64: bool8,
+        none: SpecChoice
+    ) -> SpecChoice
+        reaches none {
+        match total_bytes == 48u32 {
+            true ->
+                match architecture == |adm|::ARCH_AARCH64 && admits_16 {
+                    true -> SpecChoice {
+                            found: true,
+                            spec: |adm|::VectorSsaSpec { total_bytes: 48u32, chunk_bytes: 16u32 }
+                        },
+                    false -> none
+                },
+            false ->
+                match total_bytes == 64u32 {
+                    false -> none,
+                    true -> choose_64_spec(architecture, prefer_64_zmm, admits_16, admits_32, admits_64, none)
+                }
+        }
+
+        machine choose_64_spec(
+            architecture: u8,
+            prefer_64_zmm: bool8,
+            admits_16: bool8,
+            admits_32: bool8,
+            admits_64: bool8,
+            none: SpecChoice
+        ) -> SpecChoice
+            reaches none {
+            match prefer_64_zmm && admits_64 {
+                true -> SpecChoice {
+                        found: true,
+                        spec: |adm|::VectorSsaSpec { total_bytes: 64u32, chunk_bytes: 64u32 }
+                    },
+                false ->
+                    match admits_32 {
+                        true -> SpecChoice {
+                                found: true,
+                                spec: |adm|::VectorSsaSpec { total_bytes: 64u32, chunk_bytes: 32u32 }
+                            },
+                        false ->
+                            match architecture == |adm|::ARCH_AARCH64 && admits_16 {
+                                true -> SpecChoice {
+                                        found: true,
+                                        spec: |adm|::VectorSsaSpec { total_bytes: 64u32, chunk_bytes: 16u32 }
+                                    },
+                                false -> none
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_decision(
+    decisions: @[VectorPlaceDecisionRow],
+    decision_count: u64,
+    place: u64
+) -> u64
+    requires decision_count <= decisions.length
+    ensures result <= decision_count
+    reaches none {
+    scan(decisions, decision_count, place, 0u64)
+
+    machine scan(
+        decisions: @[VectorPlaceDecisionRow],
+        decision_count: u64,
+        place: u64,
+        index: u64
+    ) -> u64
+        requires decision_count <= decisions.length && index <= decision_count
+        ensures result <= decision_count
+        reaches none
+        terminates by decision_count - index {
+        transition index < decision_count {
+            false -> decision_count,
+            true ->
+                match decisions[index].place == place {
+                    true -> index,
+                    false -> scan(decisions, decision_count, place, index + 1u64)
+                }
+        }
+    }
+}
+
+// Transitive SIMD-participation propagation across copy/wrapper/ref/edge pairs.
+public machine propagate_simd_places(
+    edges: @[SimdEdgeRow],
+    edge_count: u64,
+    places: @mutable [u64],
+    place_count: u64
+) -> u64
+    requires edge_count <= edges.length && place_count <= places.length
+    ensures result <= places.length
+    reaches none {
+    loop_pass(edges, edge_count, places, place_count, places.length +| 1u64)
+
+    machine contains(
+        places: @[u64],
+        count: u64,
+        needle: u64,
+        index: u64
+    ) -> bool8
+        requires count <= places.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> false,
+            true ->
+                match places[index] == needle {
+                    true -> true,
+                    false -> contains (places, count, needle, index + 1u64)
+                }
+        }
+    }
+
+    machine sweep(
+        edges: @[SimdEdgeRow],
+        edge_count: u64,
+        places: @mutable [u64],
+        count: u64,
+        edge_index: u64,
+        added: bool8
+    ) -> u64
+        requires edge_count <= edges.length && count <= places.length && edge_index <= edge_count
+        ensures result <= places.length
+        reaches none
+        terminates by edge_count - edge_index {
+        transition edge_index < edge_count {
+            false -> count,
+            true -> {
+                let edge: SimdEdgeRow = edges[edge_index];
+                let from_in: bool8 = contains (@places[..], count, edge.from_place, 0u64);
+                let to_in: bool8 = contains (@places[..], count, edge.to_place, 0u64);
+                let next_count: u64 = match from_in && !to_in && count < places.length {
+                    true -> {
+                        places[count] = edge.to_place;
+                        count + 1u64
+                    },
+                    false -> count
+                };
+                sweep(edges, edge_count, places, next_count, edge_index + 1u64, added || (next_count > count))
+            }
+        }
+    }
+
+    machine loop_pass(
+        edges: @[SimdEdgeRow],
+        edge_count: u64,
+        places: @mutable [u64],
+        count: u64,
+        budget: u64
+    ) -> u64
+        requires edge_count <= edges.length && count <= places.length
+        ensures result <= places.length
+        reaches none
+        terminates by budget {
+        transition budget > 0u64 {
+            false -> count,
+            true -> {
+                let after: u64 = sweep(edges, edge_count, places, count, 0u64, false);
+                match after > count {
+                    true -> loop_pass(edges, edge_count, places, after, budget - 1u64),
+                    false -> after
+                }
+            }
+        }
+    }
+}
+
+// Fail-closed fixed-point pruning planner mirroring `VectorSsaPlan::analyze`.
+// Caller supplies flat slices and scratch buffers (`rejected`, `reject_reasons`).
+public machine analyze_vector_ssa_plan(
+    architecture: u8,
+    caps: @|adm|::VectorConstraintCaps,
+    block_x86_features: @[u32],
+    block_count: u64,
+    place_facts: @[PlaceFactRow],
+    fact_count: u64,
+    fragment_eligible_places: @[u64],
+    fragment_count: u64,
+    candidates: @[VectorCandidate],
+    candidate_count: u64,
+    mentions: @[VectorMentionRow],
+    mention_count: u64,
+    incoming_edges: @[IncomingBlockEdgeRow],
+    incoming_count: u64,
+    rejected: @mutable [bool8],
+    reject_reasons: @mutable [|adm|::VectorMemoryReason],
+    out_promoted: @mutable [VectorPromotedRow],
+    out_decisions: @mutable [VectorPlaceDecisionRow]
+) -> VectorPlanSummary
+    requires block_count <= block_x86_features.length
+        && fact_count <= place_facts.length
+        && fragment_count <= fragment_eligible_places.length
+        && candidate_count <= candidates.length
+        && mention_count <= mentions.length
+        && incoming_count <= incoming_edges.length
+        && candidate_count <= rejected.length
+        && candidate_count <= reject_reasons.length
+    reaches none {
+    let has_128: bool8 = caps.allow_vector128_copy && (architecture == |adm|::ARCH_X86_64 || architecture == |adm|::ARCH_AARCH64) && caps.has_packed_load_128
+        && caps.has_packed_store_128 && caps.has_packed_copy_128_reg;
+    let has_256: bool8 = architecture == |adm|::ARCH_X86_64 && caps.has_packed_load_256 && caps.has_packed_store_256 && caps.has_packed_copy_256_reg;
+    let has_512: bool8 = architecture == |adm|::ARCH_X86_64 && caps.has_packed_load_512 && caps.has_packed_store_512 && caps.has_packed_copy_512_reg;
+    match !has_128 && !has_256 && !has_512 {
+        true -> emit_all_memory(place_facts, fact_count, |adm|::VectorMemoryReason::TargetLacksVectorSupport, out_decisions),
+        false -> {
+            init_candidates(candidates, candidate_count, place_facts, fact_count, rejected, reject_reasons, 0u64);
+            prune_fixpoint(
+                architecture,
+                has_128,
+                has_256,
+                has_512,
+                caps,
+                block_x86_features,
+                block_count,
+                fragment_eligible_places,
+                fragment_count,
+                candidates,
+                candidate_count,
+                mentions,
+                mention_count,
+                incoming_edges,
+                incoming_count,
+                rejected,
+                reject_reasons,
+                candidate_count +| 1u64
+            );
+            finalize_outputs(candidates, candidate_count, place_facts, fact_count, @rejected[..], @reject_reasons[..], out_promoted, out_decisions)
+        }
+    }
+
+    machine emit_all_memory(
+        place_facts: @[PlaceFactRow],
+        fact_count: u64,
+        reason: |adm|::VectorMemoryReason,
+        out_decisions: @mutable [VectorPlaceDecisionRow]
+    ) -> VectorPlanSummary
+        requires fact_count <= place_facts.length
+        reaches none {
+        step(place_facts, fact_count, reason, out_decisions, 0u64, 0u64)
+
+        machine step(
+            place_facts: @[PlaceFactRow],
+            fact_count: u64,
+            reason: |adm|::VectorMemoryReason,
+            out_decisions: @mutable [VectorPlaceDecisionRow],
+            index: u64,
+            written: u64
+        ) -> VectorPlanSummary
+            requires fact_count <= place_facts.length && index <= fact_count
+            reaches none
+            terminates by fact_count - index {
+            transition index < fact_count {
+                false -> VectorPlanSummary { ok: true, promoted_count: 0u64, decision_count: written },
+                true -> {
+                    let fact: PlaceFactRow = place_facts[index];
+                    match !fact.escapes_address && fact.is_vector {
+                        false -> step(place_facts, fact_count, reason, out_decisions, index + 1u64, written),
+                        true ->
+                            match written < out_decisions.length {
+                                false -> VectorPlanSummary { ok: false, promoted_count: 0u64, decision_count: written },
+                                true -> {
+                                    out_decisions[written] = VectorPlaceDecisionRow {
+                                        place: fact.place,
+                                        decision: |adm|::VectorResidencyDecision::MemoryRequired { reason: reason }
+                                    };
+                                    step(place_facts, fact_count, reason, out_decisions, index + 1u64, written + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine u64_contains(
+        values: @[u64],
+        count: u64,
+        needle: u64,
+        index: u64
+    ) -> bool8
+        requires count <= values.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> false,
+            true ->
+                match values[index] == needle {
+                    true -> true,
+                    false -> u64_contains(values, count, needle, index + 1u64)
+                }
+        }
+    }
+
+    machine place_escapes(
+        place_facts: @[PlaceFactRow],
+        fact_count: u64,
+        place: u64,
+        index: u64
+    ) -> bool8
+        requires fact_count <= place_facts.length && index <= fact_count
+        reaches none
+        terminates by fact_count - index {
+        transition index < fact_count {
+            false -> false,
+            true ->
+                match place_facts[index].place == place {
+                    true -> place_facts[index].escapes_address,
+                    false -> place_escapes(place_facts, fact_count, place, index + 1u64)
+                }
+        }
+    }
+
+    machine count_place_candidates(
+        candidates: @[VectorCandidate],
+        candidate_count: u64,
+        place: u64,
+        index: u64,
+        hits: u64
+    ) -> u64
+        requires candidate_count <= candidates.length && index <= candidate_count
+        reaches none
+        terminates by candidate_count - index {
+        transition index < candidate_count {
+            false -> hits,
+            true -> {
+                let next_hits: u64 = match candidates[index].place == place {
+                    true -> hits +| 1u64,
+                    false -> hits
+                };
+                count_place_candidates(candidates, candidate_count, place, index + 1u64, next_hits)
+            }
+        }
+    }
+
+    machine init_candidates(
+        candidates: @[VectorCandidate],
+        candidate_count: u64,
+        place_facts: @[PlaceFactRow],
+        fact_count: u64,
+        rejected: @mutable [bool8],
+        reject_reasons: @mutable [|adm|::VectorMemoryReason],
+        index: u64
+    )
+        requires candidate_count <= candidates.length
+            && fact_count <= place_facts.length
+            && candidate_count <= rejected.length
+            && candidate_count <= reject_reasons.length
+            && index <= candidate_count
+        reaches none
+        terminates by candidate_count - index {
+        transition index < candidate_count {
+            false -> {},
+            true -> {
+                let place: u64 = candidates[index].place;
+                let escaped: bool8 = place_escapes(place_facts, fact_count, place, 0u64);
+                let dup: bool8 = count_place_candidates(candidates, candidate_count, place, 0u64, 0u64) > 1u64;
+                match escaped {
+                    true -> {
+                        rejected[index] = true;
+                        reject_reasons[index] = |adm|::VectorMemoryReason::AddressEscaped;
+                    },
+                    false ->
+                        match dup {
+                            true -> {
+                                rejected[index] = true;
+                                reject_reasons[index] = |adm|::VectorMemoryReason::DuplicateCandidateDefinition;
+                            },
+                            false -> {
+                                rejected[index] = false;
+                                reject_reasons[index] = |adm|::VectorMemoryReason::NonVectorProducerInstruction;
+                            }
+                        }
+                };
+                init_candidates(candidates, candidate_count, place_facts, fact_count, rejected, reject_reasons, index + 1u64)
+            }
+        }
+    }
+
+    machine lookup_active(
+        candidates: @[VectorCandidate],
+        candidate_count: u64,
+        rejected: @[bool8],
+        place: u64,
+        index: u64
+    ) -> u64
+        requires candidate_count <= candidates.length && candidate_count <= rejected.length && index <= candidate_count
+        ensures result <= candidate_count
+        reaches none
+        terminates by candidate_count - index {
+        transition index < candidate_count {
+            false -> candidate_count,
+            true ->
+                match !rejected[index] && candidates[index].place == place {
+                    true -> index,
+                    false -> lookup_active(candidates, candidate_count, rejected, place, index + 1u64)
+                }
+        }
+    }
+
+    machine check_source_compat(
+        candidate: VectorCandidate,
+        candidates: @[VectorCandidate],
+        candidate_count: u64,
+        rejected: @[bool8],
+        fragment_places: @[u64],
+        fragment_count: u64
+    ) -> |adm|::AdmissionDecision
+        requires candidate_count <= candidates.length && candidate_count <= rejected.length && fragment_count <= fragment_places.length
+        reaches none {
+        let spec: |adm|::VectorSsaSpec = candidate.spec;
+        match candidate.kind {
+            |adm|::CandidateKind::DeferredLocal { def_block as _, source_place } -> {
+                let src_idx: u64 = lookup_active(candidates, candidate_count, rejected, source_place, 0u64);
+                match src_idx < candidate_count && |adm|::spec_equals(candidates[src_idx].spec, spec) {
+                    true -> |adm|::admit_ok(),
+                    false -> |adm|::admit_err(|adm|::VectorMemoryReason::IncompatibleSourceSpec)
+                }
+            },
+            |adm|::CandidateKind::SharedRefAlias { def_block as _, def_op as _, source_place, byte_offset } -> {
+                let src_idx: u64 = lookup_active(candidates, candidate_count, rejected, source_place, 0u64);
+                match src_idx < candidate_count && |adm|::vector_slice_compatible(candidates[src_idx].spec, spec, byte_offset) {
+                    true -> |adm|::admit_ok(),
+                    false -> |adm|::admit_err(|adm|::VectorMemoryReason::IncompatibleSourceSpec)
+                }
+            },
+            |adm|::CandidateKind::WrapperRecord { def_block as _, def_op as _, source_place } -> {
+                let src_idx: u64 = lookup_active(candidates, candidate_count, rejected, source_place, 0u64);
+                match src_idx < candidate_count && !|adm|::spec_equals(candidates[src_idx].spec, spec) {
+                    true -> |adm|::admit_err(|adm|::VectorMemoryReason::IncompatibleSourceSpec),
+                    false -> |adm|::admit_ok()
+                }
+            },
+            |adm|::CandidateKind::MultiFieldVectorRecord { def_block as _, def_op as _, field_count, field_source0 as _, field_source1 as _, field_source2 as _, field_source3 as _ } ->
+                check_multi_fields(candidate.kind, field_count as u64, spec, candidates, candidate_count, rejected, fragment_places, fragment_count, 0u64),
+            |adm|::CandidateKind::LeafCopy { def_block as _, def_op as _, source_place, byte_offset } -> {
+                let src_idx: u64 = lookup_active(candidates, candidate_count, rejected, source_place, 0u64);
+                match src_idx < candidate_count {
+                    true ->
+                        match |adm|::vector_slice_compatible(candidates[src_idx].spec, spec, byte_offset) {
+                            true -> |adm|::admit_ok(),
+                            false -> |adm|::admit_err(|adm|::VectorMemoryReason::IncompatibleSourceSpec)
+                        },
+                    false ->
+                        match byte_offset != 0u32 && u64_contains(fragment_places, fragment_count, source_place, 0u64) {
+                            true -> |adm|::admit_err(|adm|::VectorMemoryReason::FragmentScalarizedSource),
+                            false -> |adm|::admit_ok()
+                        }
+                }
+            },
+            // 7cef984b: MemoryLeafLoad requires source_place to remain memory-backed.
+            |adm|::CandidateKind::MemoryLeafLoad { def_block as _, def_op as _, source_place } -> {
+                let src_idx: u64 = lookup_active(candidates, candidate_count, rejected, source_place, 0u64);
+                match src_idx < candidate_count {
+                    true -> |adm|::admit_err(|adm|::VectorMemoryReason::MemoryBackedSourceRequired),
+                    false -> |adm|::admit_ok()
+                }
+            },
+            |adm|::CandidateKind::PackedOp { def_block as _, def_op as _ } -> |adm|::admit_ok(),
+            |adm|::CandidateKind::HomogeneousSplat { def_block as _, def_op as _, lane_bytes as _ } -> |adm|::admit_ok(),
+            |adm|::CandidateKind::Gpr64Pair { def_block as _, def_op as _ } -> |adm|::admit_ok(),
+            |adm|::CandidateKind::ZeroedVector { def_block as _, def_op as _ } -> |adm|::admit_ok(),
+            |adm|::CandidateKind::BlockParameter { block_index as _, source_block as _ } -> |adm|::admit_ok(),
+            |adm|::CandidateKind::EntryVector128 -> |adm|::admit_ok()
+        }
+
+        machine check_multi_fields(
+            kind: |adm|::CandidateKind,
+            field_count: u64,
+            spec: |adm|::VectorSsaSpec,
+            candidates: @[VectorCandidate],
+            candidate_count: u64,
+            rejected: @[bool8],
+            fragment_places: @[u64],
+            fragment_count: u64,
+            field_index: u64
+        ) -> |adm|::AdmissionDecision
+            requires candidate_count <= candidates.length
+                && candidate_count <= rejected.length
+                && fragment_count <= fragment_places.length
+                && field_index <= field_count
+            reaches none
+            terminates by field_count - field_index {
+            transition field_index < field_count {
+                false -> |adm|::admit_ok(),
+                true -> {
+                    let field_src: u64 = |adm|::multi_field_source_at(kind, field_index);
+                    let src_idx: u64 = lookup_active(candidates, candidate_count, rejected, field_src, 0u64);
+                    match src_idx < candidate_count {
+                        true -> {
+                            let src_spec: |adm|::VectorSsaSpec = candidates[src_idx].spec;
+                            match src_spec.total_bytes == spec.chunk_bytes && src_spec.chunk_bytes == spec.chunk_bytes {
+                                false -> |adm|::admit_err(|adm|::VectorMemoryReason::IncompatibleSourceSpec),
+                                true ->
+                                    check_multi_fields(
+                                        kind,
+                                        field_count,
+                                        spec,
+                                        candidates,
+                                        candidate_count,
+                                        rejected,
+                                        fragment_places,
+                                        fragment_count,
+                                        field_index + 1u64
+                                    )
+                            }
+                        },
+                        false ->
+                            match u64_contains(fragment_places, fragment_count, field_src, 0u64) {
+                                true -> |adm|::admit_err(|adm|::VectorMemoryReason::FragmentScalarizedSource),
+                                false ->
+                                    check_multi_fields(
+                                        kind,
+                                        field_count,
+                                        spec,
+                                        candidates,
+                                        candidate_count,
+                                        rejected,
+                                        fragment_places,
+                                        fragment_count,
+                                        field_index + 1u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_block_param_edges(
+        architecture: u8,
+        has_128: bool8,
+        has_256: bool8,
+        has_512: bool8,
+        block_x86_features: @[u32],
+        block_count: u64,
+        candidate: VectorCandidate,
+        source_block: u64,
+        candidates: @[VectorCandidate],
+        candidate_count: u64,
+        rejected: @[bool8],
+        incoming_edges: @[IncomingBlockEdgeRow],
+        incoming_count: u64
+    ) -> |adm|::AdmissionDecision
+        requires block_count <= block_x86_features.length
+            && candidate_count <= candidates.length
+            && candidate_count <= rejected.length
+            && incoming_count <= incoming_edges.length
+        reaches none {
+        step(
+            architecture,
+            has_128,
+            has_256,
+            has_512,
+            block_x86_features,
+            block_count,
+            candidate,
+            source_block,
+            candidates,
+            candidate_count,
+            rejected,
+            incoming_edges,
+            incoming_count,
+            0u64,
+            0u64
+        )
+
+        machine step(
+            architecture: u8,
+            has_128: bool8,
+            has_256: bool8,
+            has_512: bool8,
+            block_x86_features: @[u32],
+            block_count: u64,
+            candidate: VectorCandidate,
+            source_block: u64,
+            candidates: @[VectorCandidate],
+            candidate_count: u64,
+            rejected: @[bool8],
+            incoming_edges: @[IncomingBlockEdgeRow],
+            incoming_count: u64,
+            edge_idx: u64,
+            seen_count: u64
+        ) -> |adm|::AdmissionDecision
+            requires block_count <= block_x86_features.length
+                && candidate_count <= candidates.length
+                && candidate_count <= rejected.length
+                && incoming_count <= incoming_edges.length
+                && edge_idx <= incoming_count
+            reaches none
+            terminates by incoming_count - edge_idx {
+            transition edge_idx < incoming_count {
+                false ->
+                    match seen_count > 0u64 {
+                        true -> |adm|::admit_ok(),
+                        false -> |adm|::admit_err(|adm|::VectorMemoryReason::UnsupportedIncomingBlockEdge)
+                    },
+                true -> {
+                    let edge: IncomingBlockEdgeRow = incoming_edges[edge_idx];
+                    match edge.target_block == source_block && edge.target_place == candidate.place {
+                        false ->
+                            step(
+                                architecture,
+                                has_128,
+                                has_256,
+                                has_512,
+                                block_x86_features,
+                                block_count,
+                                candidate,
+                                source_block,
+                                candidates,
+                                candidate_count,
+                                rejected,
+                                incoming_edges,
+                                incoming_count,
+                                edge_idx + 1u64,
+                                seen_count
+                            ),
+                        true -> {
+                            let edge_ok: |adm|::AdmissionDecision = check_one_incoming_edge(
+                                architecture,
+                                has_128,
+                                has_256,
+                                has_512,
+                                block_x86_features,
+                                block_count,
+                                candidate,
+                                candidates,
+                                candidate_count,
+                                rejected,
+                                edge
+                            );
+                            match edge_ok.admitted {
+                                false -> edge_ok,
+                                true ->
+                                    step(
+                                        architecture,
+                                        has_128,
+                                        has_256,
+                                        has_512,
+                                        block_x86_features,
+                                        block_count,
+                                        candidate,
+                                        source_block,
+                                        candidates,
+                                        candidate_count,
+                                        rejected,
+                                        incoming_edges,
+                                        incoming_count,
+                                        edge_idx + 1u64,
+                                        seen_count +| 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine check_one_incoming_edge(
+                architecture: u8,
+                has_128: bool8,
+                has_256: bool8,
+                has_512: bool8,
+                block_x86_features: @[u32],
+                block_count: u64,
+                candidate: VectorCandidate,
+                candidates: @[VectorCandidate],
+                candidate_count: u64,
+                rejected: @[bool8],
+                edge: IncomingBlockEdgeRow
+            ) -> |adm|::AdmissionDecision
+                requires block_count <= block_x86_features.length && candidate_count <= candidates.length && candidate_count <= rejected.length
+                reaches none {
+                let pred_ok: bool8 = edge.pred_block_index < block_count && block_admits_chunk(
+                    architecture,
+                    has_128,
+                    has_256,
+                    has_512,
+                    block_x86_features[edge.pred_block_index],
+                    candidate.spec.chunk_bytes
+                );
+                match pred_ok {
+                    false -> |adm|::admit_err(|adm|::VectorMemoryReason::UnsupportedBlockVectorFeature),
+                    true ->
+                        match edge.has_binding && edge.indices_empty {
+                            false -> |adm|::admit_err(|adm|::VectorMemoryReason::UnsupportedIncomingBlockEdge),
+                            true -> {
+                                let arg_idx: u64 = lookup_active(candidates, candidate_count, rejected, edge.arg_place, 0u64);
+                                match arg_idx < candidate_count {
+                                    true ->
+                                        match |adm|::spec_equals(candidates[arg_idx].spec, candidate.spec) && edge.arg_path_empty {
+                                            true -> |adm|::admit_ok(),
+                                            false -> |adm|::admit_err(|adm|::VectorMemoryReason::IncompatibleSourceSpec)
+                                        },
+                                    false ->
+                                        match edge.arg_projects_whole_zero {
+                                            true -> |adm|::admit_ok(),
+                                            false -> |adm|::admit_err(|adm|::VectorMemoryReason::UnsupportedIncomingBlockEdge)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_mentions(
+        architecture: u8,
+        has_128: bool8,
+        has_256: bool8,
+        has_512: bool8,
+        caps: @|adm|::VectorConstraintCaps,
+        block_x86_features: @[u32],
+        block_count: u64,
+        candidate: VectorCandidate,
+        mentions: @[VectorMentionRow],
+        mention_count: u64
+    ) -> |adm|::AdmissionDecision
+        requires block_count <= block_x86_features.length && mention_count <= mentions.length
+        reaches none {
+        step(architecture, has_128, has_256, has_512, caps, block_x86_features, block_count, candidate, mentions, mention_count, 0u64, 0u32, 0u32, 0u32, 0u32)
+
+        machine step(
+            architecture: u8,
+            has_128: bool8,
+            has_256: bool8,
+            has_512: bool8,
+            caps: @|adm|::VectorConstraintCaps,
+            block_x86_features: @[u32],
+            block_count: u64,
+            candidate: VectorCandidate,
+            mentions: @[VectorMentionRow],
+            mention_count: u64,
+            mention_idx: u64,
+            staged0: u32,
+            staged1: u32,
+            staged2: u32,
+            staged3: u32
+        ) -> |adm|::AdmissionDecision
+            requires block_count <= block_x86_features.length && mention_count <= mentions.length && mention_idx <= mention_count
+            reaches none
+            terminates by mention_count - mention_idx {
+            transition mention_idx < mention_count {
+                false -> |adm|::admit_ok(),
+                true -> {
+                    let row: VectorMentionRow = mentions[mention_idx];
+                    match row.place == candidate.place {
+                        false ->
+                            step(
+                                architecture,
+                                has_128,
+                                has_256,
+                                has_512,
+                                caps,
+                                block_x86_features,
+                                block_count,
+                                candidate,
+                                mentions,
+                                mention_count,
+                                mention_idx + 1u64,
+                                staged0,
+                                staged1,
+                                staged2,
+                                staged3
+                            ),
+                        true -> {
+                            let feat_ok: bool8 = row.block_index < block_count && block_admits_chunk(
+                                architecture,
+                                has_128,
+                                has_256,
+                                has_512,
+                                block_x86_features[row.block_index],
+                                candidate.spec.chunk_bytes
+                            );
+                            match feat_ok {
+                                false -> |adm|::admit_err(|adm|::VectorMemoryReason::UnsupportedBlockVectorFeature),
+                                true ->
+                                    check_one_mention(
+                                        architecture,
+                                        has_128,
+                                        has_256,
+                                        has_512,
+                                        caps,
+                                        block_x86_features,
+                                        block_count,
+                                        candidate,
+                                        row,
+                                        mentions,
+                                        mention_count,
+                                        mention_idx,
+                                        staged0,
+                                        staged1,
+                                        staged2,
+                                        staged3
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_one_mention(
+            architecture: u8,
+            has_128: bool8,
+            has_256: bool8,
+            has_512: bool8,
+            caps: @|adm|::VectorConstraintCaps,
+            block_x86_features: @[u32],
+            block_count: u64,
+            candidate: VectorCandidate,
+            row: VectorMentionRow,
+            mentions: @[VectorMentionRow],
+            mention_count: u64,
+            mention_idx: u64,
+            staged0: u32,
+            staged1: u32,
+            staged2: u32,
+            staged3: u32
+        ) -> |adm|::AdmissionDecision
+            requires block_count <= block_x86_features.length && mention_count <= mentions.length && mention_idx < mention_count
+            reaches none {
+            let is_def: bool8 = !row.is_terminator && |adm|::is_defining_mention(candidate.kind, row.op_id, row.is_deferred_establish, row.is_deferred_store);
+            match is_def {
+                true ->
+                    step(
+                        architecture,
+                        has_128,
+                        has_256,
+                        has_512,
+                        caps,
+                        block_x86_features,
+                        block_count,
+                        candidate,
+                        mentions,
+                        mention_count,
+                        mention_idx + 1u64,
+                        staged0,
+                        staged1,
+                        staged2,
+                        staged3
+                    ),
+                false ->
+                    match row.admitted {
+                        false -> |adm|::admit_err(row.reject_reason),
+                        true -> {
+                            // d1cfb987 (#28621): reject >1 staged scalar lane read on any single vector chunk.
+                            let staged: |adm|::StagedLaneReadResult = |adm|::staged_scalar_lane_read_chunk(
+                                architecture,
+                                @row.lane_read_query,
+                                candidate.place,
+                                candidate.spec,
+                                caps
+                            );
+                            match staged.staged {
+                                false ->
+                                    step(
+                                        architecture,
+                                        has_128,
+                                        has_256,
+                                        has_512,
+                                        caps,
+                                        block_x86_features,
+                                        block_count,
+                                        candidate,
+                                        mentions,
+                                        mention_count,
+                                        mention_idx + 1u64,
+                                        staged0,
+                                        staged1,
+                                        staged2,
+                                        staged3
+                                    ),
+                                true -> {
+                                    let ns0: u32 = match staged.chunk_index == 0u64 {
+                                        true -> staged0 +| 1u32,
+                                        false -> staged0
+                                    };
+                                    let ns1: u32 = match staged.chunk_index == 1u64 {
+                                        true -> staged1 +| 1u32,
+                                        false -> staged1
+                                    };
+                                    let ns2: u32 = match staged.chunk_index == 2u64 {
+                                        true -> staged2 +| 1u32,
+                                        false -> staged2
+                                    };
+                                    let ns3: u32 = match staged.chunk_index == 3u64 {
+                                        true -> staged3 +| 1u32,
+                                        false -> staged3
+                                    };
+                                    let exceeded: bool8 = ns0 > 1u32 || ns1 > 1u32 || ns2 > 1u32 || ns3 > 1u32;
+                                    match exceeded {
+                                        true -> |adm|::admit_err(|adm|::VectorMemoryReason::UnsupportedScalarLaneRead),
+                                        false ->
+                                            step(
+                                                architecture,
+                                                has_128,
+                                                has_256,
+                                                has_512,
+                                                caps,
+                                                block_x86_features,
+                                                block_count,
+                                                candidate,
+                                                mentions,
+                                                mention_count,
+                                                mention_idx + 1u64,
+                                                ns0,
+                                                ns1,
+                                                ns2,
+                                                ns3
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine prune_fixpoint(
+        architecture: u8,
+        has_128: bool8,
+        has_256: bool8,
+        has_512: bool8,
+        caps: @|adm|::VectorConstraintCaps,
+        block_x86_features: @[u32],
+        block_count: u64,
+        fragment_places: @[u64],
+        fragment_count: u64,
+        candidates: @[VectorCandidate],
+        candidate_count: u64,
+        mentions: @[VectorMentionRow],
+        mention_count: u64,
+        incoming_edges: @[IncomingBlockEdgeRow],
+        incoming_count: u64,
+        rejected: @mutable [bool8],
+        reject_reasons: @mutable [|adm|::VectorMemoryReason],
+        budget: u64
+    )
+        requires block_count <= block_x86_features.length
+            && fragment_count <= fragment_places.length
+            && candidate_count <= candidates.length
+            && mention_count <= mentions.length
+            && incoming_count <= incoming_edges.length
+            && candidate_count <= rejected.length
+            && candidate_count <= reject_reasons.length
+        reaches none
+        terminates by budget {
+        transition budget > 0u64 {
+            false -> {},
+            true -> {
+                let changed: bool8 = sweep(
+                    architecture,
+                    has_128,
+                    has_256,
+                    has_512,
+                    caps,
+                    block_x86_features,
+                    block_count,
+                    fragment_places,
+                    fragment_count,
+                    candidates,
+                    candidate_count,
+                    mentions,
+                    mention_count,
+                    incoming_edges,
+                    incoming_count,
+                    rejected,
+                    reject_reasons,
+                    0u64,
+                    false
+                );
+                match changed {
+                    true ->
+                        prune_fixpoint(
+                            architecture,
+                            has_128,
+                            has_256,
+                            has_512,
+                            caps,
+                            block_x86_features,
+                            block_count,
+                            fragment_places,
+                            fragment_count,
+                            candidates,
+                            candidate_count,
+                            mentions,
+                            mention_count,
+                            incoming_edges,
+                            incoming_count,
+                            rejected,
+                            reject_reasons,
+                            budget - 1u64
+                        ),
+                    false -> {}
+                }
+            }
+        }
+
+        machine sweep(
+            architecture: u8,
+            has_128: bool8,
+            has_256: bool8,
+            has_512: bool8,
+            caps: @|adm|::VectorConstraintCaps,
+            block_x86_features: @[u32],
+            block_count: u64,
+            fragment_places: @[u64],
+            fragment_count: u64,
+            candidates: @[VectorCandidate],
+            candidate_count: u64,
+            mentions: @[VectorMentionRow],
+            mention_count: u64,
+            incoming_edges: @[IncomingBlockEdgeRow],
+            incoming_count: u64,
+            rejected: @mutable [bool8],
+            reject_reasons: @mutable [|adm|::VectorMemoryReason],
+            entry_idx: u64,
+            changed: bool8
+        ) -> bool8
+            requires block_count <= block_x86_features.length
+                && fragment_count <= fragment_places.length
+                && candidate_count <= candidates.length
+                && mention_count <= mentions.length
+                && incoming_count <= incoming_edges.length
+                && candidate_count <= rejected.length
+                && candidate_count <= reject_reasons.length
+                && entry_idx <= candidate_count
+            reaches none
+            terminates by candidate_count - entry_idx {
+            transition entry_idx < candidate_count {
+                false -> changed,
+                true -> {
+                    let next_changed: bool8 = match rejected[entry_idx] {
+                        true -> changed,
+                        false -> {
+                            let cand: VectorCandidate = candidates[entry_idx];
+                            let src_dec: |adm|::AdmissionDecision = check_source_compat(
+                                cand,
+                                candidates,
+                                candidate_count,
+                                @rejected[..],
+                                fragment_places,
+                                fragment_count
+                            );
+                            let edge_dec: |adm|::AdmissionDecision = match src_dec.admitted {
+                                false -> src_dec,
+                                true ->
+                                    match cand.kind {
+                                        |adm|::CandidateKind::BlockParameter { block_index as _, source_block } ->
+                                            check_block_param_edges(
+                                                architecture,
+                                                has_128,
+                                                has_256,
+                                                has_512,
+                                                block_x86_features,
+                                                block_count,
+                                                cand,
+                                                source_block,
+                                                candidates,
+                                                candidate_count,
+                                                @rejected[..],
+                                                incoming_edges,
+                                                incoming_count
+                                            ),
+                                        |adm|::CandidateKind::PackedOp { def_block as _, def_op as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::DeferredLocal { def_block as _, source_place as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::WrapperRecord { def_block as _, def_op as _, source_place as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::MultiFieldVectorRecord { def_block as _, def_op as _, field_count as _, field_source0 as _, field_source1 as _, field_source2 as _, field_source3 as _ } ->
+                                            |adm|::admit_ok(),
+                                        |adm|::CandidateKind::LeafCopy { def_block as _, def_op as _, source_place as _, byte_offset as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::MemoryLeafLoad { def_block as _, def_op as _, source_place as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::HomogeneousSplat { def_block as _, def_op as _, lane_bytes as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::Gpr64Pair { def_block as _, def_op as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::ZeroedVector { def_block as _, def_op as _ } -> |adm|::admit_ok(),
+                                        |adm|::CandidateKind::SharedRefAlias { def_block as _, def_op as _, source_place as _, byte_offset as _ } ->
+                                            |adm|::admit_ok(),
+                                        |adm|::CandidateKind::EntryVector128 -> |adm|::admit_ok()
+                                    }
+                            };
+                            let final_dec: |adm|::AdmissionDecision = match edge_dec.admitted {
+                                false -> edge_dec,
+                                true ->
+                                    check_mentions(
+                                        architecture,
+                                        has_128,
+                                        has_256,
+                                        has_512,
+                                        caps,
+                                        block_x86_features,
+                                        block_count,
+                                        cand,
+                                        mentions,
+                                        mention_count
+                                    )
+                            };
+                            match final_dec.admitted {
+                                true -> changed,
+                                false -> {
+                                    rejected[entry_idx] = true;
+                                    reject_reasons[entry_idx] = final_dec.reason;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    sweep(
+                        architecture,
+                        has_128,
+                        has_256,
+                        has_512,
+                        caps,
+                        block_x86_features,
+                        block_count,
+                        fragment_places,
+                        fragment_count,
+                        candidates,
+                        candidate_count,
+                        mentions,
+                        mention_count,
+                        incoming_edges,
+                        incoming_count,
+                        rejected,
+                        reject_reasons,
+                        entry_idx + 1u64,
+                        next_changed
+                    )
+                }
+            }
+        }
+    }
+
+    machine finalize_outputs(
+        candidates: @[VectorCandidate],
+        candidate_count: u64,
+        place_facts: @[PlaceFactRow],
+        fact_count: u64,
+        rejected: @[bool8],
+        reject_reasons: @[|adm|::VectorMemoryReason],
+        out_promoted: @mutable [VectorPromotedRow],
+        out_decisions: @mutable [VectorPlaceDecisionRow]
+    ) -> VectorPlanSummary
+        requires candidate_count <= candidates.length
+            && fact_count <= place_facts.length
+            && candidate_count <= rejected.length
+            && candidate_count <= reject_reasons.length
+        reaches none {
+        let after_cands: VectorPlanSummary = write_candidates(
+            candidates,
+            candidate_count,
+            rejected,
+            reject_reasons,
+            out_promoted,
+            out_decisions,
+            0u64,
+            0u64,
+            0u64,
+            true
+        );
+        write_unseen_facts(place_facts, fact_count, out_decisions, after_cands.promoted_count, after_cands.decision_count, 0u64, after_cands.ok)
+
+        machine slice_offset_of(
+            kind: |adm|::CandidateKind
+        ) -> u32
+            reaches none {
+            match kind {
+                |adm|::CandidateKind::SharedRefAlias { def_block as _, def_op as _, source_place as _, byte_offset } -> byte_offset,
+                |adm|::CandidateKind::PackedOp { def_block as _, def_op as _ } -> 0u32,
+                |adm|::CandidateKind::DeferredLocal { def_block as _, source_place as _ } -> 0u32,
+                |adm|::CandidateKind::WrapperRecord { def_block as _, def_op as _, source_place as _ } -> 0u32,
+                |adm|::CandidateKind::MultiFieldVectorRecord { def_block as _, def_op as _, field_count as _, field_source0 as _, field_source1 as _, field_source2 as _, field_source3 as _ } ->
+                    0u32,
+                |adm|::CandidateKind::LeafCopy { def_block as _, def_op as _, source_place as _, byte_offset as _ } -> 0u32,
+                |adm|::CandidateKind::MemoryLeafLoad { def_block as _, def_op as _, source_place as _ } -> 0u32,
+                |adm|::CandidateKind::HomogeneousSplat { def_block as _, def_op as _, lane_bytes as _ } -> 0u32,
+                |adm|::CandidateKind::Gpr64Pair { def_block as _, def_op as _ } -> 0u32,
+                |adm|::CandidateKind::ZeroedVector { def_block as _, def_op as _ } -> 0u32,
+                |adm|::CandidateKind::BlockParameter { block_index as _, source_block as _ } -> 0u32,
+                |adm|::CandidateKind::EntryVector128 -> 0u32
+            }
+        }
+
+        machine write_candidates(
+            candidates: @[VectorCandidate],
+            candidate_count: u64,
+            rejected: @[bool8],
+            reject_reasons: @[|adm|::VectorMemoryReason],
+            out_promoted: @mutable [VectorPromotedRow],
+            out_decisions: @mutable [VectorPlaceDecisionRow],
+            index: u64,
+            prom_len: u64,
+            dec_len: u64,
+            ok: bool8
+        ) -> VectorPlanSummary
+            requires candidate_count <= candidates.length
+                && candidate_count <= rejected.length
+                && candidate_count <= reject_reasons.length
+                && index <= candidate_count
+                && dec_len <= out_decisions.length
+            ensures result.decision_count <= out_decisions.length
+            reaches none
+            terminates by candidate_count - index {
+            transition index < candidate_count {
+                false -> VectorPlanSummary { ok: ok, promoted_count: prom_len, decision_count: dec_len },
+                true -> {
+                    let cand: VectorCandidate = candidates[index];
+                    match rejected[index] {
+                        true ->
+                            match dec_len < out_decisions.length {
+                                true -> {
+                                    out_decisions[dec_len] = VectorPlaceDecisionRow {
+                                        place: cand.place,
+                                        decision: |adm|::VectorResidencyDecision::MemoryRequired { reason: reject_reasons[index] }
+                                    };
+                                    write_candidates(
+                                        candidates,
+                                        candidate_count,
+                                        rejected,
+                                        reject_reasons,
+                                        out_promoted,
+                                        out_decisions,
+                                        index + 1u64,
+                                        prom_len,
+                                        dec_len + 1u64,
+                                        ok
+                                    )
+                                },
+                                false -> VectorPlanSummary { ok: false, promoted_count: prom_len, decision_count: dec_len }
+                            },
+                        false ->
+                            match prom_len < out_promoted.length && dec_len < out_decisions.length {
+                                true -> {
+                                    out_promoted[prom_len] = VectorPromotedRow {
+                                        place: cand.place,
+                                        spec: cand.spec,
+                                        slice_offset: slice_offset_of(cand.kind)
+                                    };
+                                    out_decisions[dec_len] = VectorPlaceDecisionRow {
+                                        place: cand.place,
+                                        decision: |adm|::VectorResidencyDecision::RegisterSsa { spec: cand.spec }
+                                    };
+                                    write_candidates(
+                                        candidates,
+                                        candidate_count,
+                                        rejected,
+                                        reject_reasons,
+                                        out_promoted,
+                                        out_decisions,
+                                        index + 1u64,
+                                        prom_len + 1u64,
+                                        dec_len + 1u64,
+                                        ok
+                                    )
+                                },
+                                false -> VectorPlanSummary { ok: false, promoted_count: prom_len, decision_count: dec_len }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine write_unseen_facts(
+            place_facts: @[PlaceFactRow],
+            fact_count: u64,
+            out_decisions: @mutable [VectorPlaceDecisionRow],
+            prom_len: u64,
+            dec_len: u64,
+            index: u64,
+            ok: bool8
+        ) -> VectorPlanSummary
+            requires fact_count <= place_facts.length && index <= fact_count && dec_len <= out_decisions.length
+            reaches none
+            terminates by fact_count - index {
+            transition index < fact_count {
+                false -> VectorPlanSummary { ok: ok, promoted_count: prom_len, decision_count: dec_len },
+                true -> {
+                    let fact: PlaceFactRow = place_facts[index];
+                    let needs_default: bool8 = !fact.escapes_address && fact.is_vector && lookup_decision(@out_decisions[..], dec_len, fact.place) == dec_len;
+                    match needs_default {
+                        false -> write_unseen_facts(place_facts, fact_count, out_decisions, prom_len, dec_len, index + 1u64, ok),
+                        true ->
+                            match dec_len < out_decisions.length {
+                                true -> {
+                                    out_decisions[dec_len] = VectorPlaceDecisionRow {
+                                        place: fact.place,
+                                        decision: |adm|::VectorResidencyDecision::MemoryRequired {
+                                            reason: |adm|::VectorMemoryReason::NonVectorProducerInstruction
+                                        }
+                                    };
+                                    write_unseen_facts(place_facts, fact_count, out_decisions, prom_len, dec_len + 1u64, index + 1u64, ok)
+                                },
+                                false -> VectorPlanSummary { ok: false, promoted_count: prom_len, decision_count: dec_len }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

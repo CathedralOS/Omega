@@ -1,0 +1,422 @@
+// Direct packed vector register emission planning helpers for loads, stores,
+// splats, zeroes, and GPR pairs.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/vector_ssa/emission.rs` 1:1.
+
+use admission.omg as adm;
+
+const U32_MAX_VAL: u32 = 4294967295u32;
+
+public data PackedVectorChunk [copy] {
+    place: u64;
+    byte_offset: u32;
+    byte_width: u32;
+    register_id: u32;
+}
+
+public data PlannedVectorOp [copy] {
+    case Load128(byte_offset: u32, cursor: u32, needs_displaced_ptr: bool8);
+    case Load256(byte_offset: u32, cursor: u32, needs_displaced_ptr: bool8);
+    case Load512(byte_offset: u32, cursor: u32, needs_displaced_ptr: bool8);
+    case Store128(byte_offset: u32, register_id: u32, needs_displaced_ptr: bool8);
+    case Store256(byte_offset: u32, register_id: u32, needs_displaced_ptr: bool8);
+    case Store512(byte_offset: u32, register_id: u32, needs_displaced_ptr: bool8);
+    case BroadcastGpr(width_bits: u16, lane_bytes: u8, half_width: bool8);
+    case FromGpr64Pair(lo_vreg: u32, hi_vreg: u32, zero_extend_high: bool8);
+    case MaterializeZero(width_bits: u16);
+}
+
+public data EmissionPlanResult [copy] {
+    ok: bool8;
+    op_count: u64;
+}
+
+public data Gpr64PairInput [copy] {
+    lo_vreg: u32;
+    hi_vreg: u32;
+    hi_is_const_zero: bool8;
+    hi_is_entry_or_block_param: bool8;
+}
+
+public machine vector_scalar_bits(
+    chunk_bytes: u32
+) -> u16
+    reaches none {
+    match chunk_bytes == 16u32 {
+        true -> 128u16,
+        false ->
+            match chunk_bytes == 32u32 {
+                true -> 256u16,
+                false ->
+                    match chunk_bytes == 64u32 {
+                        true -> 512u16,
+                        false -> 0u16
+                    }
+            }
+    }
+}
+
+public machine plan_load_into_packed_vectors(
+    base_offset: u32,
+    spec: |adm|::VectorSsaSpec,
+    max_direct_displacement: u32,
+    caps: @|adm|::VectorConstraintCaps,
+    out_ops: @mutable [PlannedVectorOp]
+) -> EmissionPlanResult
+    reaches none {
+    let fail: EmissionPlanResult = EmissionPlanResult { ok: false, op_count: 0u64 };
+    let key_ok: bool8 = match spec.chunk_bytes == 16u32 {
+        true -> caps.has_packed_load_128,
+        false ->
+            match spec.chunk_bytes == 32u32 {
+                true -> caps.has_packed_load_256,
+                false ->
+                    match spec.chunk_bytes == 64u32 {
+                        true -> caps.has_packed_load_512,
+                        false -> false
+                    }
+            }
+    };
+    let count: u64 = |adm|::spec_chunk_count(spec);
+    match key_ok && count > 0u64 && count <= |adm|::MAX_VECTOR_CHUNKS && count <= out_ops.length {
+        false -> fail,
+        true -> emit_loop(base_offset, spec.chunk_bytes, max_direct_displacement, count, out_ops, 0u64)
+    }
+
+    machine emit_loop(
+        base_offset: u32,
+        chunk_bytes: u32,
+        max_direct_displacement: u32,
+        count: u64,
+        out_ops: @mutable [PlannedVectorOp],
+        chunk_idx: u64
+    ) -> EmissionPlanResult
+        requires count <= |adm|::MAX_VECTOR_CHUNKS && count <= out_ops.length && chunk_idx <= count
+        reaches none
+        terminates by count - chunk_idx {
+        transition chunk_idx < count {
+            false -> EmissionPlanResult { ok: true, op_count: count },
+            true -> {
+                let cursor_u64: u64 = chunk_idx * (chunk_bytes as u64);
+                let offset_u64: u64 = (base_offset as u64) + cursor_u64;
+                match offset_u64 <= (U32_MAX_VAL as u64) {
+                    false -> EmissionPlanResult { ok: false, op_count: chunk_idx },
+                    true -> {
+                        let cursor: u32 = cursor_u64 as u32;
+                        let offset: u32 = offset_u64 as u32;
+                        let needs_disp: bool8 = offset > max_direct_displacement;
+                        let op: PlannedVectorOp = match chunk_bytes == 16u32 {
+                            true -> PlannedVectorOp::Load128 {
+                                    byte_offset: offset,
+                                    cursor: cursor,
+                                    needs_displaced_ptr: needs_disp
+                                },
+                            false ->
+                                match chunk_bytes == 32u32 {
+                                    true -> PlannedVectorOp::Load256 {
+                                            byte_offset: offset,
+                                            cursor: cursor,
+                                            needs_displaced_ptr: needs_disp
+                                        },
+                                    false -> PlannedVectorOp::Load512 {
+                                            byte_offset: offset,
+                                            cursor: cursor,
+                                            needs_displaced_ptr: needs_disp
+                                        }
+                                }
+                        };
+                        out_ops[chunk_idx] = op;
+                        emit_loop(base_offset, chunk_bytes, max_direct_displacement, count, out_ops, chunk_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Collects chunks for `src_place`, sorts them by `byte_offset`, verifies exact
+// contiguous coverage `[0, byte_size)`, and emits store ops (failing closed on gaps/overlaps).
+public machine plan_store_from_packed_vectors(
+    all_chunks: @[PackedVectorChunk],
+    all_count: u64,
+    src_place: u64,
+    base_offset: u32,
+    byte_size: u32,
+    max_direct_displacement: u32,
+    caps: @|adm|::VectorConstraintCaps,
+    scratch: @mutable [PackedVectorChunk],
+    out_ops: @mutable [PlannedVectorOp]
+) -> EmissionPlanResult
+    requires all_count <= all_chunks.length
+    reaches none {
+    let fail: EmissionPlanResult = EmissionPlanResult { ok: false, op_count: 0u64 };
+    match scratch.length < |adm|::MAX_VECTOR_CHUNKS {
+        true -> fail,
+        false -> {
+            let collected: EmissionPlanResult = collect(all_chunks, all_count, src_place, scratch, 0u64, 0u64);
+            match !collected.ok {
+                true -> fail,
+                false ->
+                    match collected.op_count == 0u64 {
+                        true -> EmissionPlanResult { ok: true, op_count: 0u64 },
+                        false -> {
+                            sort_by_offset(scratch, collected.op_count, 1u64);
+                            let cov_ok: bool8 = check_coverage(@scratch[..], collected.op_count, byte_size, 0u64, 0u64);
+                            match cov_ok && collected.op_count <= out_ops.length {
+                                false -> fail,
+                                true -> emit_stores(@scratch[..], collected.op_count, base_offset, max_direct_displacement, caps, out_ops, 0u64)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine collect(
+        all_chunks: @[PackedVectorChunk],
+        all_count: u64,
+        src_place: u64,
+        scratch: @mutable [PackedVectorChunk],
+        index: u64,
+        len: u64
+    ) -> EmissionPlanResult
+        requires all_count <= all_chunks.length && scratch.length >= |adm|::MAX_VECTOR_CHUNKS && index <= all_count && len <= |adm|::MAX_VECTOR_CHUNKS
+        ensures result.op_count <= |adm|::MAX_VECTOR_CHUNKS
+        reaches none
+        terminates by all_count - index {
+        transition index < all_count {
+            false -> EmissionPlanResult { ok: true, op_count: len },
+            true -> {
+                let chunk: PackedVectorChunk = all_chunks[index];
+                match chunk.place == src_place {
+                    false -> collect(all_chunks, all_count, src_place, scratch, index + 1u64, len),
+                    true ->
+                        match len < |adm|::MAX_VECTOR_CHUNKS {
+                            false -> EmissionPlanResult { ok: false, op_count: len },
+                            true -> {
+                                scratch[len] = chunk;
+                                collect(all_chunks, all_count, src_place, scratch, index + 1u64, len + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sort_by_offset(
+        scratch: @mutable [PackedVectorChunk],
+        len: u64,
+        cursor: u64
+    )
+        requires len <= scratch.length && cursor <= len
+        reaches none
+        terminates by len - cursor {
+        transition cursor < len {
+            false -> {},
+            true -> {
+                insert_back(scratch, len, cursor);
+                sort_by_offset(scratch, len, cursor + 1u64)
+            }
+        }
+
+        machine insert_back(
+            scratch: @mutable [PackedVectorChunk],
+            len: u64,
+            pos: u64
+        )
+            requires len <= scratch.length && pos < len
+            reaches none
+            terminates by pos {
+            transition pos > 0u64 {
+                false -> {},
+                true -> {
+                    let prev: u64 = pos - 1u64;
+                    match scratch[prev].byte_offset > scratch[pos].byte_offset {
+                        false -> {},
+                        true -> {
+                            let tmp: PackedVectorChunk = scratch[prev];
+                            scratch[prev] = scratch[pos];
+                            scratch[pos] = tmp;
+                            insert_back(scratch, len, prev)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_coverage(
+        scratch: @[PackedVectorChunk],
+        len: u64,
+        byte_size: u32,
+        index: u64,
+        covered: u64
+    ) -> bool8
+        requires len <= scratch.length && index <= len
+        reaches none
+        terminates by len - index {
+        transition index < len {
+            false -> covered == (byte_size as u64),
+            true -> {
+                let chunk: PackedVectorChunk = scratch[index];
+                match (chunk.byte_offset as u64) == covered && chunk.byte_width > 0u32 {
+                    false -> false,
+                    true -> {
+                        let next_cov: u64 = covered +| (chunk.byte_width as u64);
+                        match next_cov <= (U32_MAX_VAL as u64) {
+                            false -> false,
+                            true -> check_coverage(scratch, len, byte_size, index + 1u64, next_cov)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_stores(
+        scratch: @[PackedVectorChunk],
+        len: u64,
+        base_offset: u32,
+        max_direct_displacement: u32,
+        caps: @|adm|::VectorConstraintCaps,
+        out_ops: @mutable [PlannedVectorOp],
+        index: u64
+    ) -> EmissionPlanResult
+        requires len <= scratch.length && len <= out_ops.length && index <= len
+        reaches none
+        terminates by len - index {
+        transition index < len {
+            false -> EmissionPlanResult { ok: true, op_count: len },
+            true -> {
+                let chunk: PackedVectorChunk = scratch[index];
+                let store_ok: bool8 = match chunk.byte_width == 16u32 {
+                    true -> caps.has_packed_store_128,
+                    false ->
+                        match chunk.byte_width == 32u32 {
+                            true -> caps.has_packed_store_256,
+                            false ->
+                                match chunk.byte_width == 64u32 {
+                                    true -> caps.has_packed_store_512,
+                                    false -> false
+                                }
+                        }
+                };
+                let offset_u64: u64 = (base_offset as u64) + (chunk.byte_offset as u64);
+                match store_ok && offset_u64 <= (U32_MAX_VAL as u64) {
+                    false -> EmissionPlanResult { ok: false, op_count: index },
+                    true -> {
+                        let offset: u32 = offset_u64 as u32;
+                        let needs_disp: bool8 = offset > max_direct_displacement;
+                        let op: PlannedVectorOp = match chunk.byte_width == 16u32 {
+                            true -> PlannedVectorOp::Store128 {
+                                    byte_offset: offset,
+                                    register_id: chunk.register_id,
+                                    needs_displaced_ptr: needs_disp
+                                },
+                            false ->
+                                match chunk.byte_width == 32u32 {
+                                    true -> PlannedVectorOp::Store256 {
+                                            byte_offset: offset,
+                                            register_id: chunk.register_id,
+                                            needs_displaced_ptr: needs_disp
+                                        },
+                                    false -> PlannedVectorOp::Store512 {
+                                            byte_offset: offset,
+                                            register_id: chunk.register_id,
+                                            needs_displaced_ptr: needs_disp
+                                        }
+                                }
+                        };
+                        out_ops[index] = op;
+                        emit_stores(scratch, len, base_offset, max_direct_displacement, caps, out_ops, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_splat_into_packed_vectors(
+    spec: |adm|::VectorSsaSpec,
+    lane_bytes: u8,
+    caps: @|adm|::VectorConstraintCaps,
+    out_ops: @mutable [PlannedVectorOp]
+) -> EmissionPlanResult
+    reaches none {
+    let bits: u16 = vector_scalar_bits(spec.chunk_bytes);
+    let key_ok: bool8 = match spec.chunk_bytes == 16u32 {
+        true -> caps.has_broadcast_gpr_128,
+        false ->
+            match spec.chunk_bytes == 32u32 {
+                true -> caps.has_broadcast_gpr_256,
+                false ->
+                    match spec.chunk_bytes == 64u32 {
+                        true -> caps.has_broadcast_gpr_512,
+                        false -> false
+                    }
+            }
+    };
+    match key_ok && bits > 0u16 && out_ops.length >= 1u64 {
+        false -> EmissionPlanResult { ok: false, op_count: 0u64 },
+        true -> {
+            out_ops[0u64] = PlannedVectorOp::BroadcastGpr { width_bits: bits, lane_bytes: lane_bytes, half_width: false };
+            EmissionPlanResult { ok: true, op_count: 1u64 }
+        }
+    }
+}
+
+public machine plan_gpr64_pair_into_packed_vectors(
+    spec: |adm|::VectorSsaSpec,
+    pairs: @[Gpr64PairInput],
+    pair_count: u64,
+    caps: @|adm|::VectorConstraintCaps,
+    out_ops: @mutable [PlannedVectorOp]
+) -> EmissionPlanResult
+    requires pair_count <= pairs.length
+    reaches none {
+    let count: u64 = |adm|::spec_chunk_count(spec);
+    match spec.chunk_bytes == 16u32 && caps.has_from_gpr64_pair && pair_count == count && count <= out_ops.length {
+        false -> EmissionPlanResult { ok: false, op_count: 0u64 },
+        true -> emit_pairs(pairs, count, caps.has_from_gpr64_zero_extend, out_ops, 0u64)
+    }
+
+    machine emit_pairs(
+        pairs: @[Gpr64PairInput],
+        count: u64,
+        has_zext: bool8,
+        out_ops: @mutable [PlannedVectorOp],
+        index: u64
+    ) -> EmissionPlanResult
+        requires count <= pairs.length && count <= out_ops.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> EmissionPlanResult { ok: true, op_count: count },
+            true -> {
+                let pair: Gpr64PairInput = pairs[index];
+                let zext: bool8 = has_zext && pair.hi_is_const_zero && !pair.hi_is_entry_or_block_param;
+                out_ops[index] = PlannedVectorOp::FromGpr64Pair {
+                    lo_vreg: pair.lo_vreg,
+                    hi_vreg: pair.hi_vreg,
+                    zero_extend_high: zext
+                };
+                emit_pairs(pairs, count, has_zext, out_ops, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine plan_zero_into_packed_vectors(
+    spec: |adm|::VectorSsaSpec,
+    caps: @|adm|::VectorConstraintCaps,
+    out_ops: @mutable [PlannedVectorOp]
+) -> EmissionPlanResult
+    reaches none {
+    let bits: u16 = vector_scalar_bits(spec.chunk_bytes);
+    match |adm|::supports_materialize_zero(spec.chunk_bytes, caps) && bits > 0u16 && out_ops.length >= 1u64 {
+        false -> EmissionPlanResult { ok: false, op_count: 0u64 },
+        true -> {
+            out_ops[0u64] = PlannedVectorOp::MaterializeZero { width_bits: bits };
+            EmissionPlanResult { ok: true, op_count: 1u64 }
+        }
+    }
+}

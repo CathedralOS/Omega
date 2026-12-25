@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use dataflow/dataflow_test.omg as dt;
 use auto_vectorize/auto_vectorize_test.omg as avt;
+use analyses_parity_test.omg as apt;
 
 machine build(
     builder: @mutable BuildPlan
@@ -15,4 +16,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "recovery" }));
     _ = builder.tests.group::<|dt|::DataflowTests::run, |dt|::with_dataflow_bufs>();
     _ = builder.tests.group::<|avt|::AutoVectorizeAnalysisTests::run>();
+    _ = builder.tests.group::<|apt|::AnalysesParityTests::run>();
 }
