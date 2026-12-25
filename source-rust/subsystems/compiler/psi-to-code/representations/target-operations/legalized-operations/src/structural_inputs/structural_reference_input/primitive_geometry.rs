@@ -103,8 +103,44 @@ pub fn primitive_store(
         path,
         scalar,
         declarations,
-        primitive_geometry,
+        contiguous_primitive_store_geometry,
     )
+}
+
+fn contiguous_primitive_store_geometry(
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    scalar: ScalarType,
+    declarations: &NativeGeometry<'_>,
+) -> Option<(u32, u32, Vec<RuntimeElement>)> {
+    if let Some(geometry) = primitive_geometry(root, path, scalar, declarations) {
+        return Some(geometry);
+    }
+    let (StructuralPathSegment::Field(_), carrier) = path.split_last()? else {
+        return None;
+    };
+    let field = terminal_semantics::runtime_structural_field(declarations.iter(), root, path)?;
+    if matches!(
+        field.storage.as_ref(),
+        Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
+    ) || field.field_type.scalar_type() != Some(scalar)
+        || field
+            .storage
+            .as_ref()
+            .and_then(|storage| storage.stored_scalar())
+            .is_some_and(|stored| stored != scalar)
+    {
+        return None;
+    }
+    let expected_bytes = scalar_shape(scalar)
+        .map(|shape| shape.byte_size)
+        .or_else(|| {
+            target_vocabulary::arithmetic::wide_fixed_integer(scalar)
+                .map(|int| u32::from(int.bits().div_ceil(8)))
+        })?;
+    let (offset, bytes, elements) =
+        inline_scalar_field_geometry(root, carrier, field.id, scalar, declarations)?;
+    (bytes == expected_bytes).then_some((offset, bytes, elements))
 }
 
 pub(super) fn primitive_access_geometry(
@@ -361,4 +397,108 @@ pub fn primitive_array_shape(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        AuthoredFieldStorage, IntegerSign, IntegerType, PlaceId, StructuralCaseId,
+        StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralParameterDeclaration,
+        StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn primitive_store_resolves_sum_case_scalar_and_rejects_mismatched_stored_scalar() {
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let sum_id = StructuralTypeId::new(1).unwrap();
+        let case_id = StructuralCaseId::new(1).unwrap();
+        let declarations = vec![StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: sum_id,
+            identity: TerminalIdentityIndex(1),
+            shape: StructuralTypeShape::Sum {
+                cases: vec![
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: case_id,
+                        identity: TerminalIdentityIndex(2),
+                        fields: vec![
+                            StructuralFieldDeclaration {
+                                declaration_identity: Default::default(),
+                                inline_carrier: None,
+                                id: StructuralFieldId::new(1).unwrap(),
+                                identity: TerminalIdentityIndex(3),
+                                relevance: BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Scalar(u64_scalar),
+                                storage: None,
+                            },
+                            StructuralFieldDeclaration {
+                                declaration_identity: Default::default(),
+                                inline_carrier: None,
+                                id: StructuralFieldId::new(2).unwrap(),
+                                identity: TerminalIdentityIndex(4),
+                                relevance: BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Scalar(u64_scalar),
+                                storage: Some(AuthoredFieldStorage::Scalar {
+                                    byte_offset: 16,
+                                    stored_scalar: Some(u8_scalar),
+                                }),
+                            },
+                        ],
+                    },
+                    StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(2).unwrap(),
+                        identity: TerminalIdentityIndex(5),
+                        fields: Vec::new(),
+                    },
+                ],
+            },
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+        }];
+        let geometry =
+            NativeGeometry::new(&declarations, target::NativeTarget::linux_x64()).unwrap();
+        let destination =
+            operation_operands::structural_stores::StructuralScalarStoreDestination::Parameter(
+                StructuralParameterDeclaration {
+                    place: PlaceId::new(1).unwrap(),
+                    position: 0,
+                    structural_type: sum_id,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::MutableBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                },
+            );
+        let direct_path = [
+            StructuralPathSegment::Case(case_id),
+            StructuralPathSegment::Field(TerminalIdentityIndex(3)),
+        ];
+        let access = primitive_store(&destination, &direct_path, u64_scalar, &geometry)
+            .expect("direct u64 sum case field should resolve for primitive_store");
+        assert_eq!(access.byte_offset, 8);
+        assert_eq!(access.byte_size, 8);
+        assert!(access.elements.is_empty());
+
+        let mismatched_path = [
+            StructuralPathSegment::Case(case_id),
+            StructuralPathSegment::Field(TerminalIdentityIndex(4)),
+        ];
+        assert!(primitive_store(&destination, &mismatched_path, u64_scalar, &geometry).is_none());
+    }
 }
