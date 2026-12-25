@@ -180,37 +180,36 @@ impl Difference {
         }
 
         for (op, placed) in block.instructions.iter().zip(body) {
-            let (dest, inputs, family) = match op.kind {
-                Kind::CopyI64 => {
-                    let [value] = op.provenance.values[..] else {
-                        return Err("copy provenance");
-                    };
-                    let index = values
-                        .iter()
-                        .position(|&id| id == value)
-                        .ok_or("copy provenance")?;
-                    if !op.provenance.operations.is_empty()
-                        || !op.provenance.obligations.is_empty()
-                        || !op.provenance.edges.is_empty()
-                        || (index == 2) != live[2].is_some()
-                    {
-                        return Err("copy provenance");
-                    }
-                    (index, 1, MachineAlternativeFamily::CopyI64)
-                }
-                Kind::ExactSubtractI64 {
-                    obligation,
-                    accepted_fact: fact,
-                } if live[2].is_none()
-                    && obligation == self.obligation
-                    && fact == accepted_fact
-                    && op.provenance.operations == [self.operation]
-                    && op.provenance.values == provenance
-                    && op.provenance.obligations == [self.obligation] =>
+            let (dest, inputs, family) = if matches!(op.kind, Kind::CopyI64) {
+                let [value] = op.provenance.values[..] else {
+                    return Err("copy provenance");
+                };
+                let index = values
+                    .iter()
+                    .position(|&id| id == value)
+                    .ok_or("copy provenance")?;
+                if !op.provenance.operations.is_empty()
+                    || !op.provenance.obligations.is_empty()
+                    || !op.provenance.edges.is_empty()
+                    || (index == 2) != live[2].is_some()
                 {
-                    (2, 2, MachineAlternativeFamily::ExactSubtractI64)
+                    return Err("copy provenance");
                 }
-                _ => return Err("operation or evidence"),
+                (index, 1, MachineAlternativeFamily::CopyI64)
+            } else if let Kind::ExactSubtractI64 {
+                obligation,
+                accepted_fact: fact,
+            } = op.kind
+                && live[2].is_none()
+                && obligation == self.obligation
+                && fact == accepted_fact
+                && op.provenance.operations == [self.operation]
+                && op.provenance.values == provenance
+                && op.provenance.obligations == [self.obligation]
+            {
+                (2, 2, MachineAlternativeFamily::ExactSubtractI64)
+            } else {
+                return Err("operation or evidence");
             };
             if op.operands.len() != inputs + 1
                 || placed.operands.len() != inputs + 1
