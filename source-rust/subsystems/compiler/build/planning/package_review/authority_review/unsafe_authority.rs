@@ -122,7 +122,7 @@ pub(in crate::planning::package_review) fn attach_admitted_paths_resolved(
             Some(dep) => ReviewedUnsafeAdmission::Dependency {
                 requester: dep.requester,
                 target: dep.target,
-                alias: Arc::from(dep.alias.as_str()),
+                alias: Arc::from(dep.alias.as_ref()),
             },
         };
         let path = ReviewedUnsafePath { admission, calls };
@@ -195,7 +195,7 @@ mod tests {
                 dependency: Some(AdmittingDependency {
                     requester: Some(package),
                     target: dependency_target,
-                    alias: "sys".to_owned(),
+                    alias: "sys".into(),
                 }),
                 calls: vec![TargetMachineCallable::Boundary(boundary)],
             },

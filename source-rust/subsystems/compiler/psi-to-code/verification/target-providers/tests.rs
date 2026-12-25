@@ -558,7 +558,7 @@ fn component_and_native_projection_retain_the_same_complete_closed_roster() {
             installation.candidate,
             module.interfaces.provider_candidates[*position].candidate
         );
-        assert_eq!(installation.provider_declaration, "FirstMap");
+        assert_eq!(installation.provider_declaration.as_ref(), "FirstMap");
     }
     selected.provider_declaration = None;
     assert!(selected_provider_candidate_rows(&selected, &module).is_err());

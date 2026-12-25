@@ -52,8 +52,6 @@
 1 source-rust/subsystems/compiler/psi/access/extents/src/lib.rs
 1 source-rust/subsystems/compiler/psi/access/policies/diagnostic.rs
 14 source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/error.rs
-1 source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/call_paths.rs
-2 source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs
 14 source-rust/subsystems/compiler/psi/identities/applications/src/const_value.rs
 3 source-rust/subsystems/compiler/psi/identities/applications/src/opaque_representations.rs
 1 source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/framing.rs

@@ -268,8 +268,8 @@ impl SelectedCheckedCandidate<'_, '_> {
             psi_provider_selections::ProviderInstallationSelection {
                 boundary: candidate.boundary,
                 candidate: candidate.candidate,
-                provider_identity: self.selected.provider_type.clone(),
-                provider_declaration: self.owner.to_owned(),
+                provider_identity: self.selected.provider_type.as_str().into(),
+                provider_declaration: self.owner.into(),
             }
         })
     }

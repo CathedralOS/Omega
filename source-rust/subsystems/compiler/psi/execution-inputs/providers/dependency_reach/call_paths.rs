@@ -18,7 +18,7 @@ pub struct AdmittedUnsafeCall {
 pub struct AdmittingDependency {
     pub requester: Option<PackageKeyIdentity>,
     pub target: PackageKeyIdentity,
-    pub alias: String,
+    pub alias: Box<str>,
 }
 
 #[derive(Clone, Copy)]

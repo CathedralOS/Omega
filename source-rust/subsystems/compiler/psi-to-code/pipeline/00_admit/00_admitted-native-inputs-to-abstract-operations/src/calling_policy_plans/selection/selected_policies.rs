@@ -161,8 +161,8 @@ fn admit_calling_policy_providers(
                     selections.push(psi_provider_selections::ProviderInstallationSelection {
                         boundary: candidate.boundary,
                         candidate: candidate.candidate,
-                        provider_declaration: name.to_owned(),
-                        provider_identity: identity.to_owned(),
+                        provider_declaration: name.into(),
+                        provider_identity: identity.into(),
                     });
                 }
             }

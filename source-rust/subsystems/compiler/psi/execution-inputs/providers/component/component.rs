@@ -874,8 +874,8 @@ mod tests {
                 .unwrap();
         let selection = ProviderInstallationSelection {
             boundary: boundary_id,
-            provider_identity: "pkg::Impl::run".to_owned(),
-            provider_declaration: "pkg::Impl".to_owned(),
+            provider_identity: "pkg::Impl::run".into(),
+            provider_declaration: "pkg::Impl".into(),
             candidate: candidate_id,
         };
         (artifact, boundary_id, selection)

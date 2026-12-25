@@ -221,12 +221,12 @@ fn admit_export(
             .identities
             .text(candidate.provider_identity)
             .ok_or("component export lost its provider identity")?
-            .to_owned(),
+            .into(),
         provider_declaration: module
             .identities
             .text(candidate.provider_declaration.identity())
             .ok_or("component export lost its selecting declaration")?
-            .to_owned(),
+            .into(),
         candidate: candidate.candidate,
     };
     let admitted = psi_provider_selections::admit_component_provider(
