@@ -295,14 +295,7 @@ machine visit(
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                                 false -> {
                                     let peer_forwarded: Value = match inst.op == |ir|::OP_CALL {
-                                        true -> {
-                                            let cid: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
-                                            match cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
-                                                    && !program.residual_ensures[cid - 1u64] && program.machines[cid - 1u64].return_type == inst.type_id {
-                                                true -> peer_identity_source_value(program, facts, cid - 1u64, id, inst, goal, item, 0u64),
-                                                false -> Value { .. }
-                                            }
-                                        },
+                                        true -> forward_peer_call_value(program, facts, id, inst, goal, item),
                                         false -> Value { .. }
                                     };
                                     transition peer_forwarded.id != 0u32 {
@@ -1273,6 +1266,23 @@ machine identity_source_value(
     }
 }
 
+machine forward_peer_call_value(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    id: u64,
+    inst: |ir|::LoweredInst,
+    goal: |ir|::EnsuresFieldBound,
+    item: Value
+) -> Value {
+    let cid: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+    let valid_callee: bool8 = cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+        && !program.residual_ensures[cid - 1u64] && program.machines[cid - 1u64].return_type == inst.type_id;
+    match valid_callee {
+        true -> peer_identity_source_value(program, facts, cid - 1u64, id, inst, goal, item, 0u64),
+        false -> Value { .. }
+    }
+}
+
 machine peer_identity_source_value(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1962,6 +1972,29 @@ public machine proves_lower(
         }
     }
 
+    machine forward_lower_field_call_arg(
+        program: @|ir|::LoweredProgram,
+        recv_id: u64,
+        field_off: u32,
+        strict: bool8,
+        lim: u64
+    ) -> u32
+        requires lim <= program.ensures_field_bounds.length {
+        transition recv_id > 0u64 && recv_id <= program.insts.length && program.insts[recv_id - 1u64].op == |ir|::OP_CALL {
+            false -> 0u32,
+            true -> {
+                let call_row: |ir|::LoweredInst = program.insts[recv_id - 1u64];
+                let cid: u64 = |ir|::find_machine_by_spec(program, call_row.arg_a) as u64;
+                let valid_callee: bool8 = cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
+                    && !program.residual_ensures[cid - 1u64];
+                match valid_callee {
+                    true -> find_callee_lower_field_arg(program, cid - 1u64, field_off, call_row, strict, 0u64, lim),
+                    false -> 0u32
+                }
+            }
+        }
+    }
+
     machine find_callee_lower_field_arg(
         program: @|ir|::LoweredProgram,
         callee_slot: u64,
@@ -2076,27 +2109,14 @@ public machine proves_lower(
                                     drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, slot, fuel - 1u64),
                                 inst.op == |ir|::OP_BLOCK_PARAM -> {
                                     let def_block: u64 = |flow|::val_def_block_at(workspace, id - 1u64) as u64;
-                                    transition def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= |flow|::MAX_MACHINE_BLOCKS {
-                                        false -> false,
-                                        true -> {
-                                            let next_count: u64 = push_scalar_inputs(program, workspace, owner, def_block, id, item.strict, work, slot, 0u64);
-                                            transition next_count > slot {
-                                                true ->
-                                                    drain_scalar_lower(
-                                                        program,
-                                                        facts,
-                                                        workspace,
-                                                        verdict,
-                                                        owner,
-                                                        owner_id,
-                                                        param_local,
-                                                        work,
-                                                        next_count,
-                                                        fuel - 1u64
-                                                    ),
-                                                false -> false
-                                            }
-                                        }
+                                    let next_count: u64 = match def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= |flow|::MAX_MACHINE_BLOCKS {
+                                        true -> push_scalar_inputs(program, workspace, owner, def_block, id, item.strict, work, slot, 0u64),
+                                        false -> 0u64
+                                    };
+                                    transition next_count > slot {
+                                        true ->
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, next_count, fuel - 1u64),
+                                        false -> false
                                     }
                                 },
                                 inst.op == |ir|::OP_CALL -> {
@@ -2149,18 +2169,7 @@ public machine proves_lower(
                                         true -> program.ensures_field_bound_count,
                                         false -> program.ensures_field_bounds.length
                                     };
-                                    let forwarded: u32 = match recv_id > 0u64 && recv_id <= program.insts.length && program.insts[recv_id - 1u64].op == |ir|::OP_CALL {
-                                        false -> 0u32,
-                                        true -> {
-                                            let call_row: |ir|::LoweredInst = program.insts[recv_id - 1u64];
-                                            let cid: u64 = |ir|::find_machine_by_spec(program, call_row.arg_a) as u64;
-                                            match cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length && cid <= program.residual_ensures.length
-                                                    && !program.residual_ensures[cid - 1u64] {
-                                                true -> find_callee_lower_field_arg(program, cid - 1u64, inst.arg_b, call_row, item.strict, 0u64, lim),
-                                                false -> 0u32
-                                            }
-                                        }
-                                    };
+                                    let forwarded: u32 = forward_lower_field_call_arg(program, recv_id, inst.arg_b, item.strict, lim);
                                     transition forwarded != 0u32 {
                                         true -> {
                                             work[slot] = LowerScalarWork { id: forwarded, block: block_local, strict: item.strict };

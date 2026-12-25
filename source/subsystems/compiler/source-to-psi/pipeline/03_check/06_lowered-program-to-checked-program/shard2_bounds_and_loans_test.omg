@@ -3158,7 +3158,8 @@ machine build_contains_args_field_diff_program(
         },
         strict: false,
         has_const_bound: false,
-        const_bound: 0u64
+        const_bound: 0u64,
+        ..
     };
     program.result_bool_guard_count = 1u64;
 

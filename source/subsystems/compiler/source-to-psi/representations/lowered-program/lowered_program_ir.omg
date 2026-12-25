@@ -355,6 +355,10 @@ public const MAX_ENTRY_GUARDS: u64 = 16384u64;
 // Conditional Boolean postcondition (`ensures !result || <predicate>`):
 // proved on non-false returns and assumed at call sites where the call
 // result is known to be `true` along a dominating branch.
+public const RBG_KIND_BOOL_GUARD: u8 = 0u8;
+public const RBG_KIND_CONST_SET: u8 = 1u8;
+public const RBG_KIND_ENTRY_COND_ORDER: u8 = 2u8;
+
 public const MAX_RESULT_BOOL_GUARDS: u64 = 1024u64;
 public data ResultBoolGuard [copy] {
     owner: u64;
@@ -366,6 +370,13 @@ public data ResultBoolGuard [copy] {
     // carries an unsigned constant bound in `const_bound`.
     has_const_bound: bool8;
     const_bound: u64;
+    // Discriminates `RBG_KIND_BOOL_GUARD` (0), `RBG_KIND_CONST_SET` (1), and
+    // `RBG_KIND_ENTRY_COND_ORDER` (2) sharing the single `result_bool_guards` table.
+    row_kind: u8;
+    entry_flag_local: u32;
+    entry_flag_value: bool8;
+    const_set_count: u8;
+    const_set_values: [u64; 8];
 }
 
 // A Boolean value parameter can be constrained on normal returns.
@@ -633,8 +644,6 @@ public data ResultSumBound [copy] {
     is_upper: bool8;
 }
 
-public const MAX_RESULT_CONST_SETS: u64 = 512u64;
-
 // Finite unsigned constant-set postcondition: `result == c0 || result == c1 || ...`.
 public data ResultConstSet [copy] {
     owner: u64;
@@ -642,8 +651,6 @@ public data ResultConstSet [copy] {
     count: u8;
     values: [u64; 8];
 }
-
-public const MAX_ENTRY_COND_ORDERS: u64 = 512u64;
 
 // Conditional entry ordering guard: `requires (!flag || lower <= upper)` (or `flag || ...`).
 public data EntryCondOrder [copy] {
@@ -1228,10 +1235,6 @@ public data LoweredProgram {
     result_upper_bound_count: u64;
     result_sum_bounds: [ResultSumBound; MAX_RESULT_SUM_BOUNDS];
     result_sum_bound_count: u64;
-    result_const_sets: [ResultConstSet; MAX_RESULT_CONST_SETS];
-    result_const_set_count: u64;
-    entry_cond_orders: [EntryCondOrder; MAX_ENTRY_COND_ORDERS];
-    entry_cond_order_count: u64;
     result_bool_guards: [ResultBoolGuard; MAX_RESULT_BOOL_GUARDS];
     result_bool_guard_count: u64;
     result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
@@ -1804,8 +1807,6 @@ machine clear_result_upper_param(
     program.result_upper_param_is_length = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
     program.result_upper_bound_count = 0u64;
     program.result_sum_bound_count = 0u64;
-    program.result_const_set_count = 0u64;
-    program.entry_cond_order_count = 0u64;
     program.result_bool_guard_count = 0u64;
 }
 
@@ -1837,7 +1838,8 @@ public machine append_result_bool_guard_ext(
                 predicate: predicate,
                 strict: strict,
                 has_const_bound: has_const_bound,
-                const_bound: const_bound
+                const_bound: const_bound,
+                ..
             };
             program.result_bool_guard_count = slot + 1u64;
             true
@@ -2460,8 +2462,6 @@ machine init_lowered_program_with_extents(
     program.result_field_identity_count = 0u64;
     program.result_upper_bound_count = 0u64;
     program.result_sum_bound_count = 0u64;
-    program.result_const_set_count = 0u64;
-    program.entry_cond_order_count = 0u64;
     program.result_bool_guard_count = 0u64;
     program.result_lower_bound_count = 0u64;
     program.boundary_result_range_indexed_count = 0u64;
@@ -6043,12 +6043,19 @@ public machine append_result_const_set(
     program: @mutable LoweredProgram,
     row: ResultConstSet
 ) -> bool8 {
-    let slot: u64 = program.result_const_set_count;
-    transition row.owner >= MAX_LOWERED_MACHINES || row.count < 2u8 || row.count > 8u8 || slot >= MAX_RESULT_CONST_SETS {
+    let slot: u64 = program.result_bool_guard_count;
+    transition row.owner >= MAX_LOWERED_MACHINES || row.count < 2u8 || row.count > 8u8 || slot >= MAX_RESULT_BOOL_GUARDS {
         true -> false,
         false -> {
-            program.result_const_sets[slot] = row;
-            program.result_const_set_count = slot + 1u64;
+            program.result_bool_guards[slot] = ResultBoolGuard {
+                owner: row.owner,
+                carrier: row.carrier,
+                row_kind: RBG_KIND_CONST_SET,
+                const_set_count: row.count,
+                const_set_values: row.values,
+                ..
+            };
+            program.result_bool_guard_count = slot + 1u64;
             true
         }
     }
@@ -6058,12 +6065,20 @@ public machine append_entry_cond_order(
     program: @mutable LoweredProgram,
     row: EntryCondOrder
 ) -> bool8 {
-    let slot: u64 = program.entry_cond_order_count;
-    transition row.owner >= MAX_LOWERED_MACHINES || row.flag_local == 0u32 || row.lower.local == 0u32 || row.upper.local == 0u32 || slot >= MAX_ENTRY_COND_ORDERS {
+    let slot: u64 = program.result_bool_guard_count;
+    transition row.owner >= MAX_LOWERED_MACHINES || row.flag_local == 0u32 || row.lower.local == 0u32 || row.upper.local == 0u32 || slot >= MAX_RESULT_BOOL_GUARDS {
         true -> false,
         false -> {
-            program.entry_cond_orders[slot] = row;
-            program.entry_cond_order_count = slot + 1u64;
+            program.result_bool_guards[slot] = ResultBoolGuard {
+                owner: row.owner,
+                predicate: ScalarGuard::Ordered { lower: row.lower, upper: row.upper, upper_prefix: 0u32 },
+                strict: row.strict,
+                row_kind: RBG_KIND_ENTRY_COND_ORDER,
+                entry_flag_local: row.flag_local,
+                entry_flag_value: row.flag_value,
+                ..
+            };
+            program.result_bool_guard_count = slot + 1u64;
             true
         }
     }

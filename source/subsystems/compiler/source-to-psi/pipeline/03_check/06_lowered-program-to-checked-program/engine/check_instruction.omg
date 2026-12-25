@@ -3310,9 +3310,9 @@ machine direct_nonzero_guard(
             true -> false,
             false -> {
                 let col_local: u32 = |branch_bounds|::stable_local(program, program.insts[did - 1u64].arg_a);
-                let clim: u64 = match program.entry_cond_order_count <= |lpir|::MAX_ENTRY_COND_ORDERS {
-                    true -> program.entry_cond_order_count,
-                    false -> |lpir|::MAX_ENTRY_COND_ORDERS
+                let clim: u64 = match program.result_bool_guard_count <= |lpir|::MAX_RESULT_BOOL_GUARDS {
+                    true -> program.result_bool_guard_count,
+                    false -> |lpir|::MAX_RESULT_BOOL_GUARDS
                 };
                 transition col_local == 0u32 {
                     true -> false,
@@ -3365,17 +3365,20 @@ machine direct_nonzero_guard(
             slot: u64,
             clim: u64
         ) -> bool8
-            requires glimit <= program.guards.length && slot <= clim && clim <= |lpir|::MAX_ENTRY_COND_ORDERS
+            requires glimit <= program.guards.length && slot <= clim && clim <= |lpir|::MAX_RESULT_BOOL_GUARDS
             terminates by clim - slot {
             transition slot >= clim || machine_idx == 0u32 {
                 true -> false,
                 false -> {
-                    let row: |lpir|::EntryCondOrder = program.entry_cond_orders[slot];
+                    let rbg: |lpir|::ResultBoolGuard = program.result_bool_guards[slot];
                     let owner: u64 = (machine_idx as u64) - 1u64;
-                    let shape_ok: bool8 = row.owner == owner && row.upper.local == col_local && row.upper.field == 0u32 && row.upper.is_length
-                        && row.lower.field == 0u32 && !row.lower.is_length && row.lower.local != 0u32;
-                    let ok: bool8 = shape_ok && branch_proves_bool_local(row.flag_local, !row.flag_value, branches, dominators, 0u64) && (row.strict
-                        || local_strictly_positive_by_guard(program, machine_idx, row.lower.local, 0u64, glimit));
+                    let ok: bool8 = rbg.row_kind == |lpir|::RBG_KIND_ENTRY_COND_ORDER && rbg.owner == owner && match rbg.predicate {
+                        |lpir|::ScalarGuard::Ordered { lower, upper,.. } ->
+                            upper.local == col_local && upper.field == 0u32 && upper.is_length && lower.field == 0u32 && !lower.is_length && lower.local != 0u32
+                                && branch_proves_bool_local(rbg.entry_flag_local, !rbg.entry_flag_value, branches, dominators, 0u64) && (rbg.strict
+                                || local_strictly_positive_by_guard(program, machine_idx, lower.local, 0u64, glimit)),
+                        _ -> false
+                    };
                     transition ok {
                         true -> true,
                         false -> scan_cond_col_ord(program, machine_idx, col_local, glimit, branches, dominators, slot + 1u64, clim)

@@ -1668,6 +1668,54 @@ machine proves_exact_param_offset_bound(
             }
         }
 
+        machine peel_exact_sum_hit(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            ret_ty: u32,
+            callee: |lpir|::LoweredMachine,
+            row: |lpir|::LoweredInst,
+            shit: u64,
+            param_local: u32,
+            is_length: bool8,
+            rem_off: u64,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            next_fuel: u64
+        ) -> bool8 {
+            transition shit == 0u64 || shit > program.result_sum_bounds.length {
+                true -> false,
+                false -> {
+                    let srb: |lpir|::ResultSumBound = program.result_sum_bounds[shit - 1u64];
+                    let boff: u64 = ((srb.base_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                    let aoff: u64 = ((srb.add_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                    let bpos: u64 = (row.arg_b as u64) +| boff;
+                    let apos: u64 = (row.arg_b as u64) +| aoff;
+                    transition bpos < program.args.length && apos < program.args.length {
+                        false -> false,
+                        true -> {
+                            let add_k: u64 = exact_sum_add_le(workspace, verdict, program.args[apos], srb.add_is_length, rem_off);
+                            transition add_k <= rem_off {
+                                true ->
+                                    peel_exact_chain(
+                                        program,
+                                        facts,
+                                        workspace,
+                                        ret_ty,
+                                        program.args[bpos],
+                                        param_local,
+                                        is_length,
+                                        rem_off - add_k,
+                                        verdict,
+                                        next_fuel
+                                    ),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         machine peel_exact_chain(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
@@ -1730,44 +1778,20 @@ machine proves_exact_param_offset_bound(
                                                 0u64,
                                                 sum_lim
                                             );
-                                            transition shit == 0u64 || shit > program.result_sum_bounds.length {
-                                                true -> false,
-                                                false -> {
-                                                    let srb: |lpir|::ResultSumBound = program.result_sum_bounds[shit - 1u64];
-                                                    let boff: u64 = ((srb.base_local as u64) -| (callee.param_start as u64)) -| 1u64;
-                                                    let aoff: u64 = ((srb.add_local as u64) -| (callee.param_start as u64)) -| 1u64;
-                                                    let bpos: u64 = (row.arg_b as u64) +| boff;
-                                                    let apos: u64 = (row.arg_b as u64) +| aoff;
-                                                    transition bpos < program.args.length && apos < program.args.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            let add_k: u64 = exact_sum_add_le(
-                                                                workspace,
-                                                                verdict,
-                                                                program.args[apos],
-                                                                srb.add_is_length,
-                                                                rem_off
-                                                            );
-                                                            transition add_k <= rem_off {
-                                                                true ->
-                                                                    peel_exact_chain(
-                                                                        program,
-                                                                        facts,
-                                                                        workspace,
-                                                                        ret_ty,
-                                                                        program.args[bpos],
-                                                                        param_local,
-                                                                        is_length,
-                                                                        rem_off - add_k,
-                                                                        verdict,
-                                                                        fuel - 1u64
-                                                                    ),
-                                                                false -> false
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            peel_exact_sum_hit(
+                                                program,
+                                                facts,
+                                                workspace,
+                                                ret_ty,
+                                                callee,
+                                                row,
+                                                shit,
+                                                param_local,
+                                                is_length,
+                                                rem_off,
+                                                verdict,
+                                                fuel - 1u64
+                                            )
                                         },
                                         false -> {
                                             let rub: |lpir|::ResultUpperBound = program.result_upper_bounds[hit - 1u64];
@@ -4095,8 +4119,8 @@ machine proves_all_result_bool_guards(
                 true -> false,
                 false -> {
                     let crow: |lpir|::ResultBoolGuard = program.result_bool_guards[slot];
-                    let ok: bool8 = crow.owner == callee_slot && (!goal.strict || crow.strict) && goal.has_const_bound == crow.has_const_bound
-                        && (!goal.has_const_bound || goal.const_bound == crow.const_bound) && match goal.predicate {
+                    let ok: bool8 = crow.row_kind == |lpir|::RBG_KIND_BOOL_GUARD && crow.owner == callee_slot && (!goal.strict || crow.strict)
+                        && goal.has_const_bound == crow.has_const_bound && (!goal.has_const_bound || goal.const_bound == crow.const_bound) && match goal.predicate {
                         |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                             upper_prefix == 0u32 && match crow.predicate {
                                 |lpir|::ScalarGuard::Ordered { lower as c_lo, upper as c_hi, upper_prefix as c_pre } ->
@@ -4163,7 +4187,7 @@ machine proves_all_result_bool_guards(
                     true -> raw_br,
                     false -> workspace.branches.length
                 };
-                let ok: bool8 = match row.owner == owner {
+                let ok: bool8 = match row.row_kind == |lpir|::RBG_KIND_BOOL_GUARD && row.owner == owner {
                     false -> true,
                     true ->
                         call_proves_bool_guard(program, facts, value_id, row, limit) || match row.predicate {
@@ -5101,6 +5125,7 @@ machine proves_ensures_field_bounds(
         transition yes == no {
             true -> false,
             false -> {
+                let invalid_op: u8 = 255u8;
                 let raw_op: u8 = match yes {
                     true -> op,
                     false ->
@@ -5109,7 +5134,7 @@ machine proves_ensures_field_bounds(
                             |lpir|::OP_LE -> |lpir|::OP_GT,
                             |lpir|::OP_GT -> |lpir|::OP_LE,
                             |lpir|::OP_GE -> |lpir|::OP_LT,
-                            _ -> 0u8
+                            _ -> invalid_op
                         }
                 };
                 let eff_op: u8 = match flipped {
@@ -5121,7 +5146,7 @@ machine proves_ensures_field_bounds(
                             |lpir|::OP_GT -> |lpir|::OP_LT,
                             |lpir|::OP_GE -> |lpir|::OP_LE,
                             |lpir|::OP_EQ -> |lpir|::OP_EQ,
-                            _ -> 0u8
+                            _ -> invalid_op
                         }
                 };
                 let want_eq: bool8 = !strict && lower == upper;
@@ -7018,26 +7043,13 @@ machine proves_all_result_sum_bounds(
                                             true -> {
                                                 let edge_lo: u64 = workspace.pred_offsets[def_slot - 1u64];
                                                 let edge_hi: u64 = workspace.pred_offsets[def_slot];
-                                                transition edge_lo <= edge_hi && edge_hi <= workspace.pred_sources.length {
-                                                    false -> false,
-                                                    true -> {
-                                                        let pushed: u64 = push_sum_phi_arms(
-                                                            program,
-                                                            workspace,
-                                                            owner_row,
-                                                            eid,
-                                                            edge_lo,
-                                                            edge_hi,
-                                                            stack,
-                                                            next_top,
-                                                            false
-                                                        );
-                                                        transition pushed > next_top && pushed <= 16u64 {
-                                                            true ->
-                                                                drain_upper_sum(program, facts, workspace, owner_row, row, verdict, stack, pushed, fuel - 1u64),
-                                                            false -> false
-                                                        }
-                                                    }
+                                                let pushed: u64 = match edge_lo <= edge_hi && edge_hi <= workspace.pred_sources.length {
+                                                    true -> push_sum_phi_arms(program, workspace, owner_row, eid, edge_lo, edge_hi, stack, next_top, false),
+                                                    false -> 0u64
+                                                };
+                                                transition pushed > next_top && pushed <= 16u64 {
+                                                    true -> drain_upper_sum(program, facts, workspace, owner_row, row, verdict, stack, pushed, fuel - 1u64),
+                                                    false -> false
                                                 }
                                             }
                                         }
@@ -7514,9 +7526,9 @@ machine proves_all_result_const_sets(
     value_id: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    let limit: u64 = match program.result_const_set_count <= |lpir|::MAX_RESULT_CONST_SETS {
-        true -> program.result_const_set_count,
-        false -> |lpir|::MAX_RESULT_CONST_SETS
+    let limit: u64 = match program.result_bool_guard_count <= |lpir|::MAX_RESULT_BOOL_GUARDS {
+        true -> program.result_bool_guard_count,
+        false -> |lpir|::MAX_RESULT_BOOL_GUARDS
     };
     transition machine_id == 0u32 || owner_slot >= program.machines.length || limit == 0u64 {
         true -> true,
@@ -7673,15 +7685,22 @@ machine proves_all_result_const_sets(
         idx: u64,
         limit: u64
     ) -> bool8
-        requires idx <= limit && limit <= |lpir|::MAX_RESULT_CONST_SETS
+        requires idx <= limit && limit <= |lpir|::MAX_RESULT_BOOL_GUARDS
         terminates by limit - idx {
         transition idx >= limit {
             true -> true,
             false -> {
-                let row: |lpir|::ResultConstSet = program.result_const_sets[idx];
+                let rbg: |lpir|::ResultBoolGuard = program.result_bool_guards[idx];
+                let row: |lpir|::ResultConstSet = |lpir|::ResultConstSet {
+                    owner: rbg.owner,
+                    carrier: rbg.carrier,
+                    count: rbg.const_set_count,
+                    values: rbg.const_set_values
+                };
                 let cnt: u64 = row.count as u64;
                 transition {
-                    row.owner != owner_slot -> scan_rows(program, workspace, owner_slot, owner_row, value_id, verdict, idx + 1u64, limit),
+                    rbg.row_kind != |lpir|::RBG_KIND_CONST_SET || row.owner != owner_slot ->
+                        scan_rows(program, workspace, owner_slot, owner_row, value_id, verdict, idx + 1u64, limit),
                     cnt < 2u64 || cnt > row.values.length -> false,
                     _ -> {
                         mutable stack: [u32; 16];
@@ -7703,9 +7722,9 @@ public machine call_result_const_set_range(
     program: @|lpir|::LoweredProgram,
     callee_slot: u64
 ) -> |cverdict|::Interval {
-    let limit: u64 = match program.result_const_set_count <= |lpir|::MAX_RESULT_CONST_SETS {
-        true -> program.result_const_set_count,
-        false -> |lpir|::MAX_RESULT_CONST_SETS
+    let limit: u64 = match program.result_bool_guard_count <= |lpir|::MAX_RESULT_BOOL_GUARDS {
+        true -> program.result_bool_guard_count,
+        false -> |lpir|::MAX_RESULT_BOOL_GUARDS
     };
     scan(program, callee_slot, 0u64, limit, |cverdict|::Interval { .. })
 
@@ -7742,14 +7761,20 @@ public machine call_result_const_set_range(
         limit: u64,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires idx <= limit && limit <= |lpir|::MAX_RESULT_CONST_SETS
+        requires idx <= limit && limit <= |lpir|::MAX_RESULT_BOOL_GUARDS
         terminates by limit - idx {
         transition idx >= limit {
             true -> acc,
             false -> {
-                let row: |lpir|::ResultConstSet = program.result_const_sets[idx];
+                let rbg: |lpir|::ResultBoolGuard = program.result_bool_guards[idx];
+                let row: |lpir|::ResultConstSet = |lpir|::ResultConstSet {
+                    owner: rbg.owner,
+                    carrier: rbg.carrier,
+                    count: rbg.const_set_count,
+                    values: rbg.const_set_values
+                };
                 let cnt: u64 = row.count as u64;
-                let next: |cverdict|::Interval = match row.owner == callee_slot && cnt >= 2u64 && cnt <= row.values.length {
+                let next: |cverdict|::Interval = match rbg.row_kind == |lpir|::RBG_KIND_CONST_SET && row.owner == callee_slot && cnt >= 2u64 && cnt <= row.values.length {
                     false -> acc,
                     true -> {
                         let cur: |cverdict|::Interval = span_of(row, 1u64, cnt, row.values[0], row.values[0]);
