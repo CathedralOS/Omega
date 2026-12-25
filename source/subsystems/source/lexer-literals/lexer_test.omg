@@ -587,4 +587,16 @@ public machine lex_identifier_windows(
     check_identifier_boundary("aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ_09bQ8aZ+", 34, stream);
     require_true(|windows|::identifier_end("!Z_1abcde23456xy+0123", 1) == 16);
     require_true(|windows|::identifier_end("", 0) == 0);
+    // Zero-borrow SWAR edge checks: adjacent space+'!' (32,33), tab+non-ws, non-ASCII, quote/escape, and newline boundaries.
+    require_true(|windows|::whitespace_end(" !       ", 0) == 1);
+    require_true(|windows|::whitespace_end("        !       ", 0) == 8);
+    require_true(|windows|::whitespace_end("\t\n\r    x", 0) == 7);
+    require_true(|windows|::skip_quoted_chunks("abcdefgh\"ijklmno", 0) == 8);
+    require_true(|windows|::skip_quoted_chunks("abcdefg\\ijklmno", 0) == 7);
+    require_true(|windows|::skip_line_comment("01234567\nabcdef", 0) == 9);
+    require_true(|windows|::skip_line_comment_before_newline("01234567\nabcdef", 0) == 8);
+    let non_ascii_ident: [u8; 10] = [
+        97u8, 98u8, 99u8, 0xe1u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8
+    ];
+    require_true(|windows|::identifier_end(@non_ascii_ident[..], 0) == 3);
 }

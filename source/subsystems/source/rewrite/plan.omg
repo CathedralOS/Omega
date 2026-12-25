@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 /*
 Source/rewrite/plan.omg:
 1:1 Omega port of the token-exact, comment-preserving source span planner and
@@ -7,7 +8,6 @@ anchors, caller-owned line-start slices with O(log L) line/column lookup, and
 proved termination throughout (zero `terminates?`).
 */
 
-use {omega_source_text}/source_text.omg as st;
 use {wire}/codec_bytes.omg as cb;
 use tokens.omg as lex;
 
@@ -97,7 +97,7 @@ machine bytes_equal(
     right: @[u8]
 ) -> bool8
     reaches none {
-    |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
+    |slice_ops|::bytes_equal(left, right)
 }
 
 machine token_end(

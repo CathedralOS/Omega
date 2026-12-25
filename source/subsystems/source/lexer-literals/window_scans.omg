@@ -1,73 +1,67 @@
-// Hosted token windows only. Alpha ingest uses identifiers.omg directly.
+// Portable 8-byte SWAR token window scans using only `{omega}/language/core/`.
+// Zero `{hardware}` dependency so `source/subsystems/source` stays target-neutral.
 use identifiers.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/numeric/integer.omg as int_ops;
-use {hardware}/simd/simd.omg;
-use {hardware}/simd/mask.omg;
-use {hardware}/simd/u8x16.omg;
 
-machine load_window(
-    source: @[u8],
-    byte_index: u64
-) -> |simd|::Lanes<u8, 16>
-    requires byte_index <= source.length, source.length - byte_index >= 16 {
-    let window: @[u8] = @source[byte_index..byte_index + 16];
-    |simd|::Lanes {
-        values: [
-            window[0],
-            window[1],
-            window[2],
-            window[3],
-            window[4],
-            window[5],
-            window[6],
-            window[7],
-            window[8],
-            window[9],
-            window[10],
-            window[11],
-            window[12],
-            window[13],
-            window[14],
-            window[15]
-        ]
+const LO_BITS: u64 = 0x0101010101010101u64;
+const LO7_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;
+const HI_BITS: u64 = 0x8080808080808080u64;
+const CASE_BITS: u64 = 0x2020202020202020u64;
+
+// Zero-borrow exact per-lane byte equality: bit 7 of lane `k` is 1 iff byte `k` == `target`.
+machine eq_byte_mask(
+    word: u64,
+    target: u8
+) -> u64
+    reaches none {
+    let splat: u64 = (target as u64) *% LO_BITS;
+    let diff: u64 = word ^ splat;
+    let non_zero: u64 = (((diff & LO7_BITS) +% LO7_BITS) | diff) & HI_BITS;
+    non_zero ^ HI_BITS
+}
+
+// Zero-borrow exact per-lane ASCII range test for `0 <= lo_bound <= hi_bound <= 127`.
+// Bit 7 of lane `k` is 1 iff `lo_bound <= byte_k <= hi_bound`. Non-ASCII bytes yield 0.
+machine in_ascii_range_mask(
+    word: u64,
+    lo_bound: u8,
+    hi_bound: u8
+) -> u64
+    requires lo_bound <= hi_bound && hi_bound <= 127u8
+    reaches none {
+    let ascii: u64 = word & LO7_BITS;
+    let ge_lo: u64 = ascii +% (((128u8 - lo_bound) as u64) *% LO_BITS);
+    let gt_hi: u64 = ascii +% (((127u8 - hi_bound) as u64) *% LO_BITS);
+    (ge_lo & (gt_hi ^ HI_BITS) & (word ^ HI_BITS)) & HI_BITS
+}
+
+// Each lane `k` in `0..8` sets bit `8*k + 7` on match.
+machine first_matching_position(
+    cursor: u64,
+    window_end: u64,
+    mask: u64
+) -> u64
+    requires cursor <= window_end, window_end - cursor >= 8u64, mask != 0u64
+    ensures result >= cursor && result <= window_end
+    reaches none {
+    let lane: u64 = (|int_ops|::trailing_zeros_u64(mask) as u64) >> 3u64;
+    let position: u64 = cursor +| lane;
+    transition lane < 8u64 && position >= cursor && position < window_end {
+        true -> position,
+        false -> cursor
     }
 }
 
-machine equal_bytes(
-    chunk: @|simd|::Lanes<u8, 16>,
-    byte: u8
-) -> |mask|::Mask<u8, 16> {
-    let repeated: |simd|::Lanes<u8, 16> = |u8x16|::splat(byte);
-    |u8x16|::cmp_eq(chunk, @repeated)
-}
-
-// Subtracting the lower bound wraps smaller bytes above the accepted span.
-machine in_range(
-    chunk: @|simd|::Lanes<u8, 16>,
-    first: u8,
-    span: u8
-) -> |mask|::Mask<u8, 16> {
-    let base: |simd|::Lanes<u8, 16> = |u8x16|::splat(first);
-    let limit: |simd|::Lanes<u8, 16> = |u8x16|::splat(span);
-    let offset: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_sub(chunk, @base);
-    let clamped: |simd|::Lanes<u8, 16> = |u8x16|::min(@offset, @limit);
-    |u8x16|::cmp_eq(@offset, @clamped)
-}
-
 machine identifier_stops(
-    source: @[u8],
-    byte_index: u64
+    word: u64
 ) -> u64
-    requires byte_index <= source.length, source.length - byte_index >= 16 {
-    let chunk: |simd|::Lanes<u8, 16> = load_window(source, byte_index);
-    let case_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(32);
-    let lower: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@chunk, @case_bit);
-    let letters: |mask|::Mask<u8, 16> = in_range(@lower, 97, 25);
-    let digits: |mask|::Mask<u8, 16> = in_range(@chunk, 48, 9);
-    let underscore: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 95);
-    let alphanumeric: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@letters, @digits);
-    let accepted: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@alphanumeric, @underscore);
-    (|mask|::to_bitmask_u8x16(@accepted)) ^ 65535u64
+    reaches none {
+    let lower: u64 = word | CASE_BITS;
+    let letters: u64 = in_ascii_range_mask(lower, 97u8, 122u8);
+    let digits: u64 = in_ascii_range_mask(word, 48u8, 57u8);
+    let underscore: u64 = eq_byte_mask(word, 95u8);
+    (letters | digits | underscore) ^ HI_BITS
 }
 
 public machine identifier_end(
@@ -76,54 +70,29 @@ public machine identifier_end(
 ) -> u64
     requires byte_index <= source.length
     ensures result >= byte_index && result <= source.length
+    reaches none
     terminates by source.length - byte_index {
-    transition source.length - byte_index >= 16 {
+    transition source.length - byte_index >= 8u64 {
         true -> {
-            let stops: u64 = identifier_stops(source, byte_index);
+            let word: u64 = |byte_obs|::load_u64_le(source, byte_index);
+            let stops: u64 = identifier_stops(word);
             transition stops != 0u64 {
                 true -> first_matching_position(byte_index, source.length, stops),
-                false -> identifier_end(source, byte_index + 16)
+                false -> identifier_end(source, byte_index + 8u64)
             }
         },
         false -> |identifiers|::identifier_end(source, byte_index)
     }
 }
 
-// Both whitespace and quoted strings check CR and LF. The two other
-// bytes to match are space/tab or quote/backslash.
+// Both whitespace and quoted strings check CR and LF plus two caller-selected bytes.
 machine line_break_or_pair_mask(
-    source: @[u8],
-    byte_index: u64,
+    word: u64,
     first: u8,
     second: u8
 ) -> u64
-    requires byte_index <= source.length, source.length - byte_index >= 16 {
-    let chunk: |simd|::Lanes<u8, 16> = load_window(source, byte_index);
-    let newline: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 10);
-    let carriage_return: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 13);
-    let first_match: |mask|::Mask<u8, 16> = equal_bytes(@chunk, first);
-    let second_match: |mask|::Mask<u8, 16> = equal_bytes(@chunk, second);
-    let breaks: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@newline, @carriage_return);
-    let pair: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@first_match, @second_match);
-    let matched: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@breaks, @pair);
-    |mask|::to_bitmask_u8x16(@matched)
-}
-
-// The low 16 bits each select one byte. A mask outside the current
-// window leaves the cursor at its first byte.
-machine first_matching_position(
-    cursor: u64,
-    window_end: u64,
-    mask: u64
-) -> u64
-    requires cursor <= window_end, window_end - cursor >= 16, mask != 0
-    ensures result >= cursor && result <= window_end {
-    let lane: u64 = |int_ops|::trailing_zeros_u64(mask) as u64;
-    let position: u64 = cursor +| lane;
-    transition lane < 16 && position >= cursor && position < window_end {
-        true -> position,
-        false -> cursor
-    }
+    reaches none {
+    eq_byte_mask(word, 10u8) | eq_byte_mask(word, 13u8) | eq_byte_mask(word, first) | eq_byte_mask(word, second)
 }
 
 public machine whitespace_end(
@@ -132,20 +101,22 @@ public machine whitespace_end(
 ) -> u64
     requires byte_index <= source.length
     ensures result >= byte_index && result <= source.length
+    reaches none
     terminates by source.length - byte_index {
     transition {
-        source.length - byte_index >= 16 -> {
-            let stops: u64 = line_break_or_pair_mask(source, byte_index, 32, 9) ^ 65535u64;
+        source.length - byte_index >= 8u64 -> {
+            let word: u64 = |byte_obs|::load_u64_le(source, byte_index);
+            let stops: u64 = line_break_or_pair_mask(word, 32u8, 9u8) ^ HI_BITS;
             transition stops != 0u64 {
                 true -> first_matching_position(byte_index, source.length, stops),
-                _ -> whitespace_end(source, byte_index + 16)
+                false -> whitespace_end(source, byte_index + 8u64)
             }
         },
         byte_index < source.length -> {
             let byte: u8 = source[byte_index];
-            transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {
-                true -> whitespace_end(source, byte_index + 1),
-                _ -> byte_index
+            transition byte == 32u8 || byte == 10u8 || byte == 13u8 || byte == 9u8 {
+                true -> whitespace_end(source, byte_index + 1u64),
+                false -> byte_index
             }
         },
         _ -> byte_index
@@ -158,16 +129,45 @@ public machine skip_quoted_chunks(
 ) -> u64
     requires cursor <= source.length
     ensures result >= cursor && result <= source.length
+    reaches none
     terminates by source.length - cursor {
-    transition source.length - cursor < 16 {
+    transition source.length - cursor < 8u64 {
         true -> cursor,
         false -> {
-            let stops: u64 = line_break_or_pair_mask(source, cursor, 34, 92);
-            transition stops == 0 {
-                true -> skip_quoted_chunks(source, cursor + 16),
+            let word: u64 = |byte_obs|::load_u64_le(source, cursor);
+            let stops: u64 = line_break_or_pair_mask(word, 34u8, 92u8);
+            transition stops == 0u64 {
+                true -> skip_quoted_chunks(source, cursor + 8u64),
                 false -> first_matching_position(cursor, source.length, stops)
             }
         }
+    }
+}
+
+public machine skip_line_comment_before_newline(
+    source: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    reaches none
+    terminates by source.length - byte_index {
+    transition {
+        source.length - byte_index >= 8u64 -> {
+            let word: u64 = |byte_obs|::load_u64_le(source, byte_index);
+            let stops: u64 = eq_byte_mask(word, 10u8);
+            transition stops != 0u64 {
+                true -> first_matching_position(byte_index, source.length, stops),
+                false -> skip_line_comment_before_newline(source, byte_index + 8u64)
+            }
+        },
+        byte_index < source.length -> {
+            transition source[byte_index] == 10u8 {
+                true -> byte_index,
+                false -> skip_line_comment_before_newline(source, byte_index + 1u64)
+            }
+        },
+        _ -> byte_index
     }
 }
 
@@ -177,31 +177,10 @@ public machine skip_line_comment(
 ) -> u64
     requires byte_index <= source.length
     ensures result >= byte_index && result <= source.length
-    terminates by source.length - byte_index {
-    transition {
-        source.length - byte_index >= 16 -> {
-            let chunk: |simd|::Lanes<u8, 16> = load_window(source, byte_index);
-            let newline: |mask|::Mask<u8, 16> = equal_bytes(@chunk, 10);
-            let mask: u64 = |mask|::to_bitmask_u8x16(@newline);
-            transition mask != 0u64 {
-                true -> {
-                    let position: u64 = first_matching_position(byte_index, source.length, mask);
-                    transition position < source.length {
-                        true -> position + 1,
-                        false -> source.length
-                    }
-                },
-                _ -> skip_line_comment(source, byte_index + 16)
-            }
-        },
-        byte_index < source.length -> {
-            transition source[byte_index] == 10 {
-                true -> {
-                    byte_index + 1
-                },
-                _ -> skip_line_comment(source, byte_index + 1)
-            }
-        },
-        _ -> byte_index
+    reaches none {
+    let newline_pos: u64 = skip_line_comment_before_newline(source, byte_index);
+    transition newline_pos < source.length {
+        true -> newline_pos + 1u64,
+        false -> source.length
     }
 }

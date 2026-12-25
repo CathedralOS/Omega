@@ -1,6 +1,6 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 // Code token spans for rewrite planning. Skip trivia and preserve the exact
 // source offsets of words, literals and punctuation. See rewrite/tokens.rs.
-use {omega_source_text}/source_text.omg as st;
 
 public const TOK_OTHER: u16 = 0u16;
 public const TOK_IDENT: u16 = 1u16;
@@ -50,12 +50,7 @@ machine word_equals(
     right: @[u8]
 ) -> bool8
     reaches none {
-    left.length == right.length && |st|::source_bytes_eq(
-        left,
-        |st|::SourceByteRange { start: 0u64, end: left.length },
-        right,
-        |st|::SourceByteRange { start: 0u64, end: right.length }
-    )
+    |slice_ops|::bytes_equal(left, right)
 }
 
 machine classify_word(

@@ -1,7 +1,24 @@
 // Match std::str::from_utf8. The first bad sequence spans valid_up_to..span_end.
 // An invalid continuation starts a new sequence, so exclude it from the span.
 // At EOF include every byte of an incomplete sequence.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega_source_text}/source_text.omg as st;
+
+const UTF8_LO7_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;
+const UTF8_HI_BITS: u64 = 0x8080808080808080u64;
+const UTF8_LF_SPLAT: u64 = 0x0a0a0a0a0a0a0a0au64;
+
+machine is_ascii_no_lf_word(
+    bytes: @[u8],
+    offset: u64
+) -> bool8
+    requires offset <= bytes.length && bytes.length - offset >= 8u64
+    reaches none {
+    let word: u64 = |byte_obs|::load_u64_le(bytes, offset);
+    let diff_lf: u64 = word ^ UTF8_LF_SPLAT;
+    let non_lf: u64 = (((diff_lf & UTF8_LO7_BITS) +% UTF8_LO7_BITS) | diff_lf) & UTF8_HI_BITS;
+    (word & UTF8_HI_BITS) == 0u64 && (non_lf ^ UTF8_HI_BITS) == 0u64
+}
 
 public data Utf8ValidationOutcome [copy] {
     ok: bool8;
@@ -38,34 +55,34 @@ public machine validate_utf8_at(
 // suffixes after `offset`.
 machine compute_line_column_loop(
     bytes: @[u8],
-    limit: u64,
     byte_index: u64,
     line_number: u64,
     column_number: u64
 ) -> SourcePosition
-    requires limit <= bytes.length
-    requires limit < 18446744073709551615u64
-    requires byte_index <= limit
+    requires bytes.length < 18446744073709551615u64
+    requires byte_index <= bytes.length
     requires line_number >= 1u64
     requires line_number <= byte_index + 1u64
     requires column_number >= 1u64
     requires column_number <= byte_index + 1u64
-    terminates by limit - byte_index {
-    match byte_index < limit {
-        false -> SourcePosition { line: line_number, column: column_number },
-        true -> {
+    terminates by bytes.length - byte_index {
+    transition {
+        bytes.length - byte_index >= 8u64 && column_number <= 18446744073709551607u64 && is_ascii_no_lf_word(bytes, byte_index) ->
+            compute_line_column_loop(bytes, byte_index + 8u64, line_number, column_number + 8u64),
+        byte_index < bytes.length -> {
             let current_byte: u8 = bytes[byte_index];
             match current_byte == 10u8 {
-                true -> compute_line_column_loop(bytes, limit, byte_index + 1u64, line_number + 1u64, 1u64),
+                true -> compute_line_column_loop(bytes, byte_index + 1u64, line_number + 1u64, 1u64),
                 false -> {
                     let next_column: u64 = match (current_byte & 192u8) != 128u8 {
                         true -> column_number + 1u64,
                         false -> column_number
                     };
-                    compute_line_column_loop(bytes, limit, byte_index + 1u64, line_number, next_column)
+                    compute_line_column_loop(bytes, byte_index + 1u64, line_number, next_column)
                 }
             }
-        }
+        },
+        _ -> SourcePosition { line: line_number, column: column_number }
     }
 }
 
@@ -78,7 +95,7 @@ public machine line_column_at_offset(
         false -> bytes.length
     };
     match clamped_offset < 18446744073709551615u64 {
-        true -> compute_line_column_loop(bytes, clamped_offset, 0u64, 1u64, 1u64),
+        true -> compute_line_column_loop(@bytes[0..clamped_offset], 0u64, 1u64, 1u64),
         false -> SourcePosition { line: 1u64, column: 1u64 }
     }
 }
