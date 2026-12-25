@@ -167,7 +167,7 @@ pub(crate) fn emit_wasm_module(
                 is_memory64,
                 &mut locals,
                 &mut body,
-            );
+            )?;
             emit_component_run_epilogue(entry_meta.sig.results.first().copied(), &mut body);
 
             let run_func_idx = imported_count + functions.len() as u32;
@@ -207,7 +207,7 @@ pub(crate) fn emit_wasm_module(
                 is_memory64,
                 &mut locals,
                 &mut body,
-            );
+            )?;
             emit_core_start_epilogue(
                 entry_meta.sig.results.first().copied(),
                 import_plan.proc_exit_func(),
@@ -573,7 +573,7 @@ fn emit_entry_call_with_materialized_args(
     is_memory64: bool,
     locals: &mut Vec<ValType>,
     body: &mut Vec<Instruction>,
-) {
+) -> Result<(), Vec<Diagnostic>> {
     let scalar_count = entry_fn.map_or(0, |function| function.parameters.len());
     let struct_types: Vec<StructuralTypeId> = entry_fn
         .map(|function| {
@@ -592,7 +592,7 @@ fn emit_entry_call_with_materialized_args(
         is_memory64,
         locals,
         body,
-    );
+    )
 }
 
 fn emit_entry_call_with_materialized_params(
@@ -603,7 +603,7 @@ fn emit_entry_call_with_materialized_params(
     is_memory64: bool,
     locals: &mut Vec<ValType>,
     body: &mut Vec<Instruction>,
-) {
+) -> Result<(), Vec<Diagnostic>> {
     let addr_ty = if is_memory64 {
         ValType::I64
     } else {
@@ -730,7 +730,7 @@ fn emit_entry_call_with_materialized_params(
 
     for (param_idx, param_ty) in entry_meta.sig.params.iter().enumerate() {
         if param_idx < scalar_count {
-            body.push(zero_value_instruction(*param_ty));
+            body.push(zero_value_instruction(*param_ty)?);
         } else if let Some(frame_idx) = frame_local
             && let Some(slot) = slots.get(param_idx - scalar_count)
         {
@@ -745,7 +745,7 @@ fn emit_entry_call_with_materialized_params(
                 }
             }
         } else {
-            body.push(zero_value_instruction(*param_ty));
+            body.push(zero_value_instruction(*param_ty)?);
         }
     }
 
@@ -762,6 +762,7 @@ fn emit_entry_call_with_materialized_params(
         }
         body.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
     }
+    Ok(())
 }
 
 fn emit_component_run_epilogue(result_vt: Option<ValType>, body: &mut Vec<Instruction>) {
@@ -792,10 +793,22 @@ fn emit_core_start_epilogue(
 ) {
     if let Some(ret_vt) = result_vt {
         if let Some(proc_exit_idx) = proc_exit_func {
-            if ret_vt == ValType::I64 {
-                body.push(Instruction::I32WrapI64);
+            match ret_vt {
+                ValType::I32 => {
+                    body.push(Instruction::Call(proc_exit_idx));
+                }
+                ValType::I64 => {
+                    body.push(Instruction::I32WrapI64);
+                    body.push(Instruction::Call(proc_exit_idx));
+                }
+                ValType::F32
+                | ValType::F64
+                | ValType::V128
+                | ValType::FuncRef
+                | ValType::ExternRef => {
+                    body.push(Instruction::Drop);
+                }
             }
-            body.push(Instruction::Call(proc_exit_idx));
         } else {
             match ret_vt {
                 ValType::I32 => {
@@ -820,13 +833,16 @@ fn emit_core_start_epilogue(
     }
 }
 
-fn zero_value_instruction(param_ty: ValType) -> Instruction {
+fn zero_value_instruction(param_ty: ValType) -> Result<Instruction, Vec<Diagnostic>> {
     match param_ty {
-        ValType::I32 => Instruction::I32Const(0),
-        ValType::I64 => Instruction::I64Const(0),
-        ValType::F32 => Instruction::F32Const(0),
-        ValType::F64 => Instruction::F64Const(0),
-        ValType::V128 | ValType::FuncRef | ValType::ExternRef => Instruction::I32Const(0),
+        ValType::I32 => Ok(Instruction::I32Const(0)),
+        ValType::I64 => Ok(Instruction::I64Const(0)),
+        ValType::F32 => Ok(Instruction::F32Const(0)),
+        ValType::F64 => Ok(Instruction::F64Const(0)),
+        ValType::V128 => Ok(crate::wasm::simd::v128_const([0u8; 16])),
+        ValType::FuncRef | ValType::ExternRef => Err(vec![Diagnostic::error(format!(
+            "WebAssembly entry wrapper cannot synthesize default value for reference parameter type {param_ty:?}"
+        ))]),
     }
 }
 
@@ -1019,7 +1035,8 @@ mod tests {
                 is_mem64,
                 &mut locals,
                 &mut body,
-            );
+            )
+            .expect("entry wrapper should materialize Extent args");
             assert_eq!(locals, vec![addr_ty]);
             assert!(
                 body.contains(&if is_mem64 {
@@ -1217,5 +1234,105 @@ mod tests {
 
         assert_eq!(exported_idx, 5);
         assert!(functions.is_empty());
+    }
+
+    #[test]
+    fn start_epilogue_and_zero_value_handle_floats_v128_and_reject_refs() {
+        use crate::wasm::codec::module::{Import, ImportDesc, Limits, MemoryType};
+        use crate::wasm::validate::ExpectedWasmImport;
+
+        for is_memory64 in [false, true] {
+            for return_type in [ValType::F32, ValType::F64] {
+                let mut module = WasmModule::default();
+                module.memories.push(MemoryType {
+                    limits: Limits {
+                        min: 1,
+                        max: None,
+                        is_memory64,
+                        is_shared: false,
+                    },
+                });
+                let proc_exit_type = module.intern_type(FuncType {
+                    params: vec![ValType::I32],
+                    results: Vec::new(),
+                });
+                let entry_type = module.intern_type(FuncType {
+                    params: vec![ValType::V128],
+                    results: vec![return_type],
+                });
+                let start_type = module.intern_type(FuncType {
+                    params: Vec::new(),
+                    results: Vec::new(),
+                });
+                module.imports.push(Import {
+                    provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                        "wasi_snapshot_preview1",
+                        "proc_exit",
+                    ),
+                    module: std::sync::Arc::from("wasi_snapshot_preview1"),
+                    name: std::sync::Arc::from("proc_exit"),
+                    desc: ImportDesc::Func(proc_exit_type),
+                });
+                let return_const = match return_type {
+                    ValType::F32 => Instruction::F32Const(0),
+                    ValType::F64 => Instruction::F64Const(0),
+                    ValType::I32
+                    | ValType::I64
+                    | ValType::V128
+                    | ValType::FuncRef
+                    | ValType::ExternRef => unreachable!("test loop covers F32 and F64 only"),
+                };
+                module.functions.push(DefinedFunction {
+                    type_idx: entry_type,
+                    name: Some(std::sync::Arc::from("entry")),
+                    locals: Vec::new(),
+                    body: vec![return_const],
+                });
+                let mut start_body = vec![
+                    zero_value_instruction(ValType::V128)
+                        .expect("V128 zero value must emit v128.const"),
+                    Instruction::Call(1),
+                ];
+                emit_core_start_epilogue(Some(return_type), Some(0), &mut start_body);
+                module.functions.push(DefinedFunction {
+                    type_idx: start_type,
+                    name: Some(std::sync::Arc::from("_start")),
+                    locals: Vec::new(),
+                    body: start_body,
+                });
+                module.exports.push(Export {
+                    name: std::sync::Arc::from("_start"),
+                    kind: ExportKind::Func,
+                    index: 2,
+                });
+                validate_wasm_binary(
+                    &module.encode(),
+                    &ValidationContract {
+                        expect_memory64: is_memory64,
+                        expected_imports: vec![ExpectedWasmImport {
+                            module: std::sync::Arc::from("wasi_snapshot_preview1"),
+                            name: std::sync::Arc::from("proc_exit"),
+                            params: vec![ValType::I32],
+                            results: Vec::new(),
+                        }],
+                    },
+                )
+                .expect("_start with V128 arg, float return, and imported proc_exit must validate");
+            }
+        }
+
+        assert_eq!(
+            zero_value_instruction(ValType::V128).expect("V128 zero value"),
+            crate::wasm::simd::v128_const([0u8; 16])
+        );
+        for reference_type in [ValType::FuncRef, ValType::ExternRef] {
+            let diagnostics = zero_value_instruction(reference_type)
+                .expect_err("reference parameter types must fail closed");
+            assert!(
+                diagnostics[0].message.contains("reference parameter type"),
+                "unexpected diagnostic: {}",
+                diagnostics[0].message
+            );
+        }
     }
 }

@@ -330,8 +330,7 @@ pub(crate) fn validate_macho_loader_fixups_for_segment(
     let mut linkedit = None;
     let mut signature = None;
     let mut dyld_info = None;
-    let mut dylibs: [Option<&[u8]>; 15] = [None; 15];
-    let mut dylib_count = 0usize;
+    let mut dylibs: Vec<&[u8]> = Vec::new();
     for _ in 0..word(bytes, 16)? {
         let command_size = word(commands, cursor.checked_add(4).ok_or_else(invalid)?)? as usize;
         if command_size < 8 || !command_size.is_multiple_of(8) {
@@ -356,14 +355,13 @@ pub(crate) fn validate_macho_loader_fixups_for_segment(
                 segment_count += 1;
             }
             0xc => {
-                if command_size < 32 || dylib_count == dylibs.len() || word(command, 8)? != 24 {
+                if command_size < 32 || word(command, 8)? != 24 {
                     return Err(invalid());
                 }
                 let mut path = Stream {
                     remaining: region(command, 24, command_size - 24)?,
                 };
-                dylibs[dylib_count] = Some(path.terminated_bytes()?);
-                dylib_count += 1;
+                dylibs.push(path.terminated_bytes()?);
             }
             0x8000_0022 => {
                 if command_size != 48 || dyld_info.replace(command).is_some() {
@@ -442,11 +440,29 @@ pub(crate) fn validate_macho_loader_fixups_for_segment(
     };
     for pointer in imports {
         validate_slot(final_data, pointer.data_offset, previous_end)?;
-        let ordinal = bind_stream.byte()?;
-        if ordinal & 0xf0 != 0x10 || ordinal & 0xf == 0 {
-            return Err(invalid());
-        }
-        let install_name = dylibs[usize::from((ordinal & 0xf) - 1)].ok_or_else(invalid)?;
+        let opcode_byte = bind_stream.byte()?;
+        let dylib_ordinal = match opcode_byte & 0xf0 {
+            0x10 => {
+                let immediate = usize::from(opcode_byte & 0x0f);
+                if immediate == 0 {
+                    return Err(invalid());
+                }
+                immediate
+            }
+            0x20 => {
+                if (opcode_byte & 0x0f) != 0 {
+                    return Err(invalid());
+                }
+                let decoded = bind_stream.unsigned()?;
+                if decoded <= 0x0f {
+                    return Err(invalid());
+                }
+                decoded
+            }
+            _ => return Err(invalid()),
+        };
+        let dylib_index = dylib_ordinal.checked_sub(1).ok_or_else(invalid)?;
+        let install_name = dylibs.get(dylib_index).copied().ok_or_else(invalid)?;
         bind_stream.require(0x40)?; // SET_SYMBOL, no weak/special flags.
         if install_name != pointer.install_name
             || bind_stream.terminated_bytes()? != pointer.symbol

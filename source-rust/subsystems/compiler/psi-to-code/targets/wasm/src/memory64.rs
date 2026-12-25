@@ -110,8 +110,19 @@ pub fn emit_wasm_memory_grow(
             Instruction::LocalGet(old_pages_i64),
             Instruction::LocalGet(delta_local),
             Instruction::I64Add,
+            Instruction::LocalTee(new_end_addr),
+            // A full 2^48-page wasm64 memory reaches byte end 2^64, which wraps
+            // to 0 on `i64.shl 16`; clamp to `u64::MAX` (`-1` as `i64`) so
+            // `$__heap_cursor` never moves backward.
+            Instruction::I64Const(1i64 << 48),
+            Instruction::I64GeU,
+            Instruction::If(BlockType::Val(ValType::I64)),
+            Instruction::I64Const(-1),
+            Instruction::Else,
+            Instruction::LocalGet(new_end_addr),
             Instruction::I64Const(16),
             Instruction::I64Shl,
+            Instruction::End,
             Instruction::LocalTee(new_end_addr),
             Instruction::GlobalGet(GLOBAL_HEAP_CURSOR),
             Instruction::I64GtU,
@@ -125,4 +136,124 @@ pub fn emit_wasm_memory_grow(
     }
 
     out.push(Instruction::End);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wasm::codec::module::{
+        ConstExpr, DefinedFunction, FuncType, Global, GlobalType, Limits, MemoryType, WasmModule,
+    };
+    use crate::wasm::validate::{ValidationContract, validate_wasm_binary};
+
+    fn build_memory_grow_module(is_memory64: bool) -> (Vec<u8>, Vec<Instruction>) {
+        let addr_type = if is_memory64 {
+            ValType::I64
+        } else {
+            ValType::I32
+        };
+        let make_zero_const = || {
+            if is_memory64 {
+                ConstExpr::i64(0)
+            } else {
+                ConstExpr::i32(0)
+            }
+        };
+        let mut body = Vec::new();
+        emit_wasm_memory_grow(is_memory64, 0, 1, 2, &mut body);
+        let mut module = WasmModule::default();
+        let func_type_index = module.intern_type(FuncType {
+            params: vec![ValType::I64],
+            results: vec![ValType::I64],
+        });
+        module.memories.push(MemoryType {
+            limits: Limits {
+                min: 1,
+                max: None,
+                is_memory64,
+                is_shared: false,
+            },
+        });
+        module.globals.push(Global {
+            ty: GlobalType {
+                val_type: addr_type,
+                mutable: true,
+            },
+            init: make_zero_const(),
+        });
+        module.globals.push(Global {
+            ty: GlobalType {
+                val_type: addr_type,
+                mutable: true,
+            },
+            init: make_zero_const(),
+        });
+        module.functions.push(DefinedFunction {
+            type_idx: func_type_index,
+            name: None,
+            locals: vec![ValType::I64, addr_type],
+            body: body.clone(),
+        });
+        (module.encode(), body)
+    }
+
+    #[test]
+    fn memory_grow_validates_and_clamps_wasm64_shift_wraparound() {
+        let (wasm32_bytes, _wasm32_body) = build_memory_grow_module(false);
+        let (wasm64_bytes, wasm64_body) = build_memory_grow_module(true);
+
+        validate_wasm_binary(
+            &wasm32_bytes,
+            &ValidationContract {
+                expect_memory64: false,
+                expected_imports: Vec::new(),
+            },
+        )
+        .expect("wasm32 memory.grow module must validate");
+        validate_wasm_binary(
+            &wasm64_bytes,
+            &ValidationContract {
+                expect_memory64: true,
+                expected_imports: Vec::new(),
+            },
+        )
+        .expect("wasm64 memory.grow module must validate");
+
+        let clamp_position = wasm64_body
+            .iter()
+            .position(|instruction| *instruction == Instruction::I64Const(1i64 << 48))
+            .expect("wasm64 memory.grow must compare page count against 1 << 48");
+        let shift_position = wasm64_body
+            .iter()
+            .position(|instruction| *instruction == Instruction::I64Shl)
+            .expect("wasm64 memory.grow must shift non-clamped page counts");
+        assert!(
+            clamp_position < shift_position,
+            "wasm64 2^48-page clamp must run before i64.shl 16"
+        );
+        assert_eq!(wasm64_body[clamp_position + 1], Instruction::I64GeU);
+
+        assert!(
+            validate_wasm_binary(
+                &wasm64_bytes,
+                &ValidationContract {
+                    expect_memory64: false,
+                    expected_imports: Vec::new(),
+                },
+            )
+            .is_err(),
+            "wasm64 memory.grow module must be rejected under wasm32 contract"
+        );
+        assert!(
+            validate_wasm_binary(
+                &wasm32_bytes,
+                &ValidationContract {
+                    expect_memory64: true,
+                    expected_imports: Vec::new(),
+                },
+            )
+            .is_err(),
+            "wasm32 memory.grow module must be rejected under wasm64 contract"
+        );
+    }
 }

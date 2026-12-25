@@ -10,7 +10,7 @@ use arena::Handle;
 use calling_conventions::{MachineRegister, MachineState, MachineStateSet};
 use image::{
     FinalExecutableRegionOrigin, FinalImage, FinalImageImport, FinalImageImportPlan,
-    FinalImageLayout, FinalImageRelocation, FinalImageSymbol,
+    FinalImageLayout, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
 };
 use native_object::SymbolKind;
 use target::{
@@ -361,42 +361,144 @@ fn repeated_normalized_identity_rejects_without_image_mutation() {
 }
 
 #[test]
-fn excessive_dylib_ordinals_reject_before_image_mutation() {
-    let mut image = crate::test_support::image(NativeTarget::macos_arm64(), Default::default());
-    for index in 0..15 {
-        let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-            name: format!("diagnostic-{index}").into(),
-            kind: SymbolKind::Import,
+fn more_than_fifteen_dylibs_emit_canonical_uleb_bind_ordinals_on_arm64_and_x86_64() {
+    for (target, profile, relocation_kind, isa) in [
+        (
+            NativeTarget::macos_arm64(),
+            TargetProfile::MacosArm64,
+            native_object::RelocationKind::Aarch64Branch26,
+            MachoIsa::Aarch64,
+        ),
+        (
+            NativeTarget::macos_x64(),
+            TargetProfile::MacosX64,
+            native_object::RelocationKind::X86_64Relative32,
+            MachoIsa::X86_64,
+        ),
+    ] {
+        let mut text = Vec::new();
+        for _ in 0..16 {
+            match relocation_kind {
+                native_object::RelocationKind::Aarch64Branch26 => {
+                    text.extend_from_slice(&0x9400_0000u32.to_le_bytes());
+                }
+                native_object::RelocationKind::X86_64Relative32 => {
+                    text.extend_from_slice(&[0xe8, 0, 0, 0, 0]);
+                }
+                native_object::RelocationKind::Aarch64Page21
+                | native_object::RelocationKind::Aarch64PageOffset12
+                | native_object::RelocationKind::Absolute64 => unreachable!(),
+            }
+        }
+        match relocation_kind {
+            native_object::RelocationKind::Aarch64Branch26 => {
+                text.extend_from_slice(&0xd65f_03c0u32.to_le_bytes());
+            }
+            native_object::RelocationKind::X86_64Relative32 => {
+                text.push(0xc3);
+            }
+            native_object::RelocationKind::Aarch64Page21
+            | native_object::RelocationKind::Aarch64PageOffset12
+            | native_object::RelocationKind::Absolute64 => unreachable!(),
+        }
+        let text_size = text.len();
+        let mut image = crate::test_support::image(
+            target,
+            image::FinalImageMemory {
+                text,
+                ..Default::default()
+            },
+        );
+        image.symbol_table.entry_symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "entry".into(),
+            section: FinalImageSection::Text,
+            size: text_size,
+            kind: SymbolKind::Function,
             ..FinalImageSymbol::default()
         });
-        let locator = normalize_foreign_locator(
-            ForeignLocatorCandidate::MachODylibSymbol {
-                install_name: format!("/tmp/libomega-{index}.dylib").into_bytes(),
-                symbol: format!("_entry_{index}").into_bytes(),
-            },
-            TargetProfile::MacosArm64,
-        )
-        .expect("valid distinct locator");
-        image.symbol_table.imports.insert(FinalImageImport {
-            symbol_handle: symbol,
-            import: FinalImageImportPlan::Normalized((locator).into()),
-        });
-        image::test_support::install_imports(&mut image);
-        image
-            .relocation_table
-            .relocations
-            .insert(FinalImageRelocation {
-                symbol_handle: symbol,
-                ..FinalImageRelocation::default()
+        for index in 0..16u32 {
+            let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
+                name: format!("diagnostic-{index}").into(),
+                kind: SymbolKind::Import,
+                ..FinalImageSymbol::default()
             });
+            let locator = normalize_foreign_locator(
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: format!("/tmp/libomega-{index}.dylib").into_bytes(),
+                    symbol: format!("_entry_{index}").into_bytes(),
+                },
+                profile,
+            )
+            .expect("valid distinct locator");
+            image.symbol_table.imports.insert(FinalImageImport {
+                symbol_handle: symbol,
+                import: FinalImageImportPlan::Normalized(locator.into()),
+            });
+            image::test_support::install_imports(&mut image);
+            let reloc_offset = match relocation_kind {
+                native_object::RelocationKind::Aarch64Branch26 => (index as usize) * 4,
+                native_object::RelocationKind::X86_64Relative32 => (index as usize) * 5 + 1,
+                native_object::RelocationKind::Aarch64Page21
+                | native_object::RelocationKind::Aarch64PageOffset12
+                | native_object::RelocationKind::Absolute64 => unreachable!(),
+            };
+            image
+                .relocation_table
+                .relocations
+                .insert(FinalImageRelocation {
+                    section: FinalImageSection::Text,
+                    offset: reloc_offset,
+                    byte_width: 4,
+                    symbol_handle: symbol,
+                    kind: relocation_kind,
+                    addend: 0,
+                });
+        }
+
+        let mut thunk_probe = image.clone();
+        let installed = install_import_thunks(&mut thunk_probe, isa, MachoPlatform::Macos)
+            .expect("17 dylib ordinals must install cleanly");
+        assert_eq!(installed.dylibs.len(), 17);
+        assert_eq!(installed.thunks.len(), 16);
+        assert_eq!(installed.thunks[13].dylib_ordinal, 15);
+        assert_eq!(installed.thunks[14].dylib_ordinal, 16);
+        assert_eq!(installed.thunks[15].dylib_ordinal, 17);
+
+        let mut encoded_bind = Vec::new();
+        write_macho_bind_info_for_segment(&mut encoded_bind, &installed.thunks, 2)
+            .expect("17-dylib bind stream must encode");
+        assert_eq!(
+            encoded_bind.len(),
+            super::bind_info_size(&installed.thunks),
+            "bind_info_size must match exact unpadded written byte length"
+        );
+        for ordinal in 2u8..=15 {
+            assert!(
+                encoded_bind.contains(&(0x10 | ordinal)),
+                "ordinal {ordinal} must use BIND_OPCODE_SET_DYLIB_ORDINAL_IMM"
+            );
+        }
+        assert!(
+            encoded_bind.windows(2).any(|window| window == [0x20, 0x10]),
+            "ordinal 16 must encode canonically as [0x20, 0x10]"
+        );
+        assert!(
+            encoded_bind.windows(2).any(|window| window == [0x20, 0x11]),
+            "ordinal 17 must encode canonically as [0x20, 0x11]"
+        );
+
+        let output = crate::emit_macho_executable(image)
+            .expect("17-dylib Mach-O executable must emit and self-validate");
+        image::verify_macho64_image(&output.bytes)
+            .expect("emitted 17-dylib Mach-O executable must pass verify_macho64_image");
+        super::validate_macho_import_binding_pairing(
+            &output.final_text_bytes,
+            &output.executable_regions,
+            &output.data_regions,
+            target,
+        )
+        .expect("emitted 17-dylib thunks and slots must pair cleanly");
     }
-    let before = image.clone();
-
-    let diagnostic = install_import_thunks(&mut image, MachoIsa::Aarch64, MachoPlatform::Macos)
-        .expect_err("sixteen image-local dylib ordinals exceed IMM encoding");
-
-    assert!(diagnostic.message.contains("supports at most 15"));
-    assert_eq!(image, before);
 }
 
 #[test]
@@ -409,20 +511,41 @@ fn bind_info_rejects_invalid_ordinal_and_empty_or_nul_symbol() {
         library: b"/usr/lib/libSystem.B.dylib".to_vec(),
         dylib_ordinal: 1,
     };
-    assert!(
-        write_macho_bind_info_for_segment(&mut Vec::new(), std::slice::from_ref(&valid_thunk), 2)
-            .is_ok()
+    let mut imm_bytes = Vec::new();
+    write_macho_bind_info_for_segment(&mut imm_bytes, std::slice::from_ref(&valid_thunk), 2)
+        .expect("ordinal 1 encodes via IMM");
+    assert_eq!(
+        imm_bytes.len(),
+        super::bind_info_size(std::slice::from_ref(&valid_thunk))
     );
+    assert_eq!(imm_bytes[0], 0x11);
+
+    let mut ordinal_16 = valid_thunk.clone();
+    ordinal_16.dylib_ordinal = 16;
+    let mut uleb16_bytes = Vec::new();
+    write_macho_bind_info_for_segment(&mut uleb16_bytes, std::slice::from_ref(&ordinal_16), 2)
+        .expect("ordinal 16 encodes via ULEB");
+    assert_eq!(
+        uleb16_bytes.len(),
+        super::bind_info_size(std::slice::from_ref(&ordinal_16))
+    );
+    assert_eq!(&uleb16_bytes[..2], &[0x20, 0x10]);
+
+    let mut ordinal_300 = valid_thunk.clone();
+    ordinal_300.dylib_ordinal = 300;
+    let mut uleb300_bytes = Vec::new();
+    write_macho_bind_info_for_segment(&mut uleb300_bytes, std::slice::from_ref(&ordinal_300), 2)
+        .expect("ordinal 300 encodes via multi-byte ULEB");
+    assert_eq!(
+        uleb300_bytes.len(),
+        super::bind_info_size(std::slice::from_ref(&ordinal_300))
+    );
+    assert_eq!(&uleb300_bytes[..3], &[0x20, 0xac, 0x02]);
 
     let mut zero_ordinal = valid_thunk.clone();
     zero_ordinal.dylib_ordinal = 0;
     let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[zero_ordinal], 2).unwrap_err();
-    assert!(err.message.contains("dylib ordinal"));
-
-    let mut high_ordinal = valid_thunk.clone();
-    high_ordinal.dylib_ordinal = 16;
-    let err = write_macho_bind_info_for_segment(&mut Vec::new(), &[high_ordinal], 2).unwrap_err();
-    assert!(err.message.contains("dylib ordinal"));
+    assert!(err.message.contains("dylib ordinal 0"));
 
     let mut empty_sym = valid_thunk.clone();
     empty_sym.bind_symbol.clear();
