@@ -201,91 +201,41 @@ machine check_lifetime_args_loop(
     }
 }
 
+machine projection_header_err(
+    status: u64
+) -> ProjectionHeaderResult {
+    ProjectionHeaderResult {
+        status: status,
+        algebra_kind: ALGEBRA_NONE,
+        algebra_param_identity: 0u64,
+        algebra_result_identity: 0u64,
+        domain_symbol: 0u64,
+        domain_semantic_id: 0u64
+    }
+}
+
 public machine check_projection_header(
     input: ProjectionHeaderInput,
     machine_lifetimes: @[u64],
     owner_lifetimes: @[u64]
 ) -> ProjectionHeaderResult {
-    let err_foreign: ProjectionHeaderResult = ProjectionHeaderResult {
-        status: CP_ERR_FOREIGN_IDENTITY,
-        algebra_kind: ALGEBRA_NONE,
-        algebra_param_identity: 0u64,
-        algebra_result_identity: 0u64,
-        domain_symbol: 0u64,
-        domain_semantic_id: 0u64
-    };
-    let err_violation: ProjectionHeaderResult = ProjectionHeaderResult {
-        status: CP_ERR_VIOLATION,
-        algebra_kind: ALGEBRA_NONE,
-        algebra_param_identity: 0u64,
-        algebra_result_identity: 0u64,
-        domain_symbol: 0u64,
-        domain_semantic_id: 0u64
-    };
-    let err_unsupported: ProjectionHeaderResult = ProjectionHeaderResult {
-        status: CP_ERR_UNSUPPORTED,
-        algebra_kind: ALGEBRA_NONE,
-        algebra_param_identity: 0u64,
-        algebra_result_identity: 0u64,
-        domain_symbol: 0u64,
-        domain_semantic_id: 0u64
-    };
-
-    match !input.machine_present {
-        true -> err_foreign,
-        false ->
-            match !input.served {
-                true -> err_unsupported,
-                false ->
-                    match input.attached_domain_symbol != input.domain_symbol {
-                        true -> err_foreign,
-                        false ->
-                            match !input.domain_same_package {
-                                true -> err_violation,
-                                false ->
-                                    match input.domain_type_param_count > 0u64 || input.domain_index_arg_count > 0u64 {
-                                        true -> err_unsupported,
-                                        false ->
-                                            match input.conformance_count == 0u64 {
-                                                true -> err_foreign,
-                                                false ->
-                                                    match input.conformance_count > 1u64 {
-                                                        true -> err_unsupported,
-                                                        false -> {
-                                                            let edge: ConformanceEdge = input.first_conformance;
-                                                            match !edge.has_resolved_trait || !edge.requirement_matches_resolved {
-                                                                true -> err_foreign,
-                                                                false ->
-                                                                    match edge.trait_vocab != VOCAB_CONTENT || !edge.requirement_is_project || edge.has_alias
-                                                                            || edge.has_via || edge.has_external_binding || edge.trait_lifetime_arg_count > 0u64 {
-                                                                        true -> err_violation,
-                                                                        false ->
-                                                                            match edge.applied_substitution_count != 2u64 {
-                                                                                true -> err_foreign,
-                                                                                false ->
-                                                                                    match input.subject_param_count != 1u64 || !input.subject_is_shared_ref {
-                                                                                        true -> err_violation,
-                                                                                        false ->
-                                                                                            match !input.owner_identity_valid {
-                                                                                                true -> err_foreign,
-                                                                                                false ->
-                                                                                                    check_projection_header_carrier(
-                                                                                                        input,
-                                                                                                        machine_lifetimes,
-                                                                                                        owner_lifetimes
-                                                                                                    )
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let edge: ConformanceEdge = input.first_conformance;
+    let edge_shape_bad: bool8 = edge.trait_vocab != VOCAB_CONTENT || !edge.requirement_is_project || edge.has_alias || edge.has_via || edge.has_external_binding
+        || edge.trait_lifetime_arg_count > 0u64;
+    match {
+        !input.machine_present -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        !input.served -> projection_header_err(CP_ERR_UNSUPPORTED),
+        input.attached_domain_symbol != input.domain_symbol -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        !input.domain_same_package -> projection_header_err(CP_ERR_VIOLATION),
+        input.domain_type_param_count > 0u64 || input.domain_index_arg_count > 0u64 -> projection_header_err(CP_ERR_UNSUPPORTED),
+        input.conformance_count == 0u64 -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        input.conformance_count > 1u64 -> projection_header_err(CP_ERR_UNSUPPORTED),
+        !edge.has_resolved_trait || !edge.requirement_matches_resolved -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        edge_shape_bad -> projection_header_err(CP_ERR_VIOLATION),
+        edge.applied_substitution_count != 2u64 -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        input.subject_param_count != 1u64 || !input.subject_is_shared_ref -> projection_header_err(CP_ERR_VIOLATION),
+        !input.owner_identity_valid -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        _ -> check_projection_header_carrier(input, machine_lifetimes, owner_lifetimes)
     }
 }
 
@@ -294,23 +244,6 @@ machine check_projection_header_carrier(
     machine_lifetimes: @[u64],
     owner_lifetimes: @[u64]
 ) -> ProjectionHeaderResult {
-    let err_foreign: ProjectionHeaderResult = ProjectionHeaderResult {
-        status: CP_ERR_FOREIGN_IDENTITY,
-        algebra_kind: ALGEBRA_NONE,
-        algebra_param_identity: 0u64,
-        algebra_result_identity: 0u64,
-        domain_symbol: 0u64,
-        domain_semantic_id: 0u64
-    };
-    let err_violation: ProjectionHeaderResult = ProjectionHeaderResult {
-        status: CP_ERR_VIOLATION,
-        algebra_kind: ALGEBRA_NONE,
-        algebra_param_identity: 0u64,
-        algebra_result_identity: 0u64,
-        domain_symbol: 0u64,
-        domain_semantic_id: 0u64
-    };
-
     let carrier_ok: bool8 = match input.carrier_is_generic_lifetime_data {
         true ->
             match input.carrier_data_matches_base && input.carrier_data_type_param_count == 0u64 && input.carrier_data_lifetime_count == input.owner_lifetime_arg_count
@@ -320,60 +253,28 @@ machine check_projection_header_carrier(
             },
         false -> input.machine_lifetime_count == 0u64 && input.domain_target_identity_valid && input.owner_identity == input.domain_target_identity
     };
-
     let target_missing: bool8 = !input.carrier_is_generic_lifetime_data && input.machine_lifetime_count == 0u64 && !input.domain_target_identity_valid;
-    match target_missing {
-        true -> err_foreign,
-        false ->
-            match input.subject_is_const || input.subject_is_mutable || input.subject_is_erased {
-                true -> err_violation,
-                false ->
-                    match !input.referee_identity_valid {
-                        true -> err_foreign,
-                        false ->
-                            match input.referee_identity != input.owner_identity || !carrier_ok {
-                                true -> err_violation,
-                                false ->
-                                    match !input.algebra_identity_valid || !input.return_identity_valid {
-                                        true -> err_foreign,
-                                        false ->
-                                            match input.algebra_identity != input.return_identity {
-                                                true -> err_violation,
-                                                false ->
-                                                    match !input.algebra_is_generic {
-                                                        true -> err_violation,
-                                                        false ->
-                                                            match input.algebra_type_arg_count != 1u64 {
-                                                                true -> err_foreign,
-                                                                false ->
-                                                                    match input.algebra_lifetime_arg_count > 0u64 {
-                                                                        true -> err_violation,
-                                                                        false -> {
-                                                                            let kind: u64 = content_algebra_kind(input.algebra_base_vocab);
-                                                                            match kind == ALGEBRA_NONE {
-                                                                                true -> err_violation,
-                                                                                false ->
-                                                                                    match !input.algebra_param_identity_valid {
-                                                                                        true -> err_foreign,
-                                                                                        false ->
-                                                                                            ProjectionHeaderResult {
-                                                                                                status: CP_OK,
-                                                                                                algebra_kind: kind,
-                                                                                                algebra_param_identity: input.algebra_param_identity,
-                                                                                                algebra_result_identity: input.algebra_identity,
-                                                                                                domain_symbol: input.domain_symbol,
-                                                                                                domain_semantic_id: input.domain_semantic_id
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+    let kind: u64 = content_algebra_kind(input.algebra_base_vocab);
+    match {
+        target_missing -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        input.subject_is_const || input.subject_is_mutable || input.subject_is_erased -> projection_header_err(CP_ERR_VIOLATION),
+        !input.referee_identity_valid -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        input.referee_identity != input.owner_identity || !carrier_ok -> projection_header_err(CP_ERR_VIOLATION),
+        !input.algebra_identity_valid || !input.return_identity_valid -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        input.algebra_identity != input.return_identity -> projection_header_err(CP_ERR_VIOLATION),
+        !input.algebra_is_generic -> projection_header_err(CP_ERR_VIOLATION),
+        input.algebra_type_arg_count != 1u64 -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        input.algebra_lifetime_arg_count > 0u64 -> projection_header_err(CP_ERR_VIOLATION),
+        kind == ALGEBRA_NONE -> projection_header_err(CP_ERR_VIOLATION),
+        !input.algebra_param_identity_valid -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        _ ->
+            ProjectionHeaderResult {
+                status: CP_OK,
+                algebra_kind: kind,
+                algebra_param_identity: input.algebra_param_identity,
+                algebra_result_identity: input.algebra_identity,
+                domain_symbol: input.domain_symbol,
+                domain_semantic_id: input.domain_semantic_id
             }
     }
 }
@@ -384,59 +285,18 @@ public machine check_contract_projection(
     owner_lifetimes: @[u64],
     expected_algebra_identity: u64
 ) -> ProjectionHeaderResult {
-    match !input.machine_is_entered {
-        true ->
-            ProjectionHeaderResult {
-                status: CP_ERR_VIOLATION,
-                algebra_kind: ALGEBRA_NONE,
-                algebra_param_identity: 0u64,
-                algebra_result_identity: 0u64,
-                domain_symbol: 0u64,
-                domain_semantic_id: 0u64
-            },
-        false ->
-            match !input.machine_present {
-                true ->
-                    ProjectionHeaderResult {
-                        status: CP_ERR_FOREIGN_IDENTITY,
-                        algebra_kind: ALGEBRA_NONE,
-                        algebra_param_identity: 0u64,
-                        algebra_result_identity: 0u64,
-                        domain_symbol: 0u64,
-                        domain_semantic_id: 0u64
-                    },
-                false ->
-                    match input.domain_projection_count != 1u64 || !input.domain_unique_projection_matches {
-                        true ->
-                            ProjectionHeaderResult {
-                                status: CP_ERR_VIOLATION,
-                                algebra_kind: ALGEBRA_NONE,
-                                algebra_param_identity: 0u64,
-                                algebra_result_identity: 0u64,
-                                domain_symbol: 0u64,
-                                domain_semantic_id: 0u64
-                            },
-                        false -> {
-                            let hdr: ProjectionHeaderResult = check_projection_header(input, machine_lifetimes, owner_lifetimes);
-                            match hdr.status != CP_OK {
-                                true -> hdr,
-                                false ->
-                                    match hdr.algebra_result_identity != expected_algebra_identity {
-                                        true ->
-                                            ProjectionHeaderResult {
-                                                status: CP_ERR_VIOLATION,
-                                                algebra_kind: ALGEBRA_NONE,
-                                                algebra_param_identity: 0u64,
-                                                algebra_result_identity: 0u64,
-                                                domain_symbol: 0u64,
-                                                domain_semantic_id: 0u64
-                                            },
-                                        false -> hdr
-                                    }
-                            }
-                        }
-                    }
+    match {
+        !input.machine_is_entered -> projection_header_err(CP_ERR_VIOLATION),
+        !input.machine_present -> projection_header_err(CP_ERR_FOREIGN_IDENTITY),
+        input.domain_projection_count != 1u64 || !input.domain_unique_projection_matches -> projection_header_err(CP_ERR_VIOLATION),
+        _ -> {
+            let hdr: ProjectionHeaderResult = check_projection_header(input, machine_lifetimes, owner_lifetimes);
+            match {
+                hdr.status != CP_OK -> hdr,
+                hdr.algebra_result_identity != expected_algebra_identity -> projection_header_err(CP_ERR_VIOLATION),
+                _ -> hdr
             }
+        }
     }
 }
 
@@ -473,121 +333,68 @@ machine find_body_field_loop(
     }
 }
 
+machine projection_body_err(
+    status: u64,
+    algebra_kind: u64
+) -> ProjectionBodyResult {
+    ProjectionBodyResult {
+        status: status,
+        algebra_kind: algebra_kind,
+        interval_is_empty: false,
+        first_expr_id: 0u64,
+        second_expr_id: 0u64
+    }
+}
+
 public machine check_closed_projection_body(
     header: ProjectionHeaderResult,
     body: ProjectionBodyInput,
     fields: @[BodyFieldEntry]
 ) -> ProjectionBodyResult {
-    let err_foreign: ProjectionBodyResult = ProjectionBodyResult {
-        status: CP_ERR_FOREIGN_IDENTITY,
-        algebra_kind: header.algebra_kind,
-        interval_is_empty: false,
-        first_expr_id: 0u64,
-        second_expr_id: 0u64
-    };
-    let err_violation: ProjectionBodyResult = ProjectionBodyResult {
-        status: CP_ERR_VIOLATION,
-        algebra_kind: header.algebra_kind,
-        interval_is_empty: false,
-        first_expr_id: 0u64,
-        second_expr_id: 0u64
-    };
-
-    match body.has_termination_premises || body.has_ranking_witness {
-        true -> err_violation,
-        false -> {
-            let effect_free: bool8 = body.supply_is_checked_body && body.purpose_is_runtime && !body.structural_type_equations_pending && body.admitted_same_stack_bytes == 0u64
-                && body.body_is_present && body.body_is_complete && body.type_param_count == 0u64 && body.conformance_bound_count == 0u64 && body.declared_type_equation_count == 0u64
-                && body.asm_target_is_any && body.owned_data_count == 0u64 && body.invoke_count == 0u64 && body.machine_contract_count == 0u64
-                && body.state_contract_count == 0u64 && !body.suspends && !body.blocks && !body.has_spelling && !body.has_lexical_region_origin
-                && !body.service_reach_is_installation_bound && !body.service_reach_nonempty;
-            match !effect_free {
-                true -> err_violation,
+    let effect_free: bool8 = body.supply_is_checked_body && body.purpose_is_runtime && !body.structural_type_equations_pending && body.admitted_same_stack_bytes == 0u64
+        && body.body_is_present && body.body_is_complete && body.type_param_count == 0u64 && body.conformance_bound_count == 0u64 && body.declared_type_equation_count == 0u64
+        && body.asm_target_is_any && body.owned_data_count == 0u64 && body.invoke_count == 0u64 && body.machine_contract_count == 0u64 && body.state_contract_count == 0u64
+        && !body.suspends && !body.blocks && !body.has_spelling && !body.has_lexical_region_origin && !body.service_reach_is_installation_bound
+        && !body.service_reach_nonempty;
+    let literal_invalid: bool8 = body.zero_omitted_fields || body.has_case_symbol_or_name || (body.has_application_type && body.application_type_identity != header.algebra_result_identity)
+        || !body.constructor_definition_exists;
+    match {
+        body.has_termination_premises || body.has_ranking_witness || !effect_free -> projection_body_err(CP_ERR_VIOLATION, header.algebra_kind),
+        !body.has_returned_expr -> projection_body_err(CP_ERR_VIOLATION, header.algebra_kind),
+        !body.returned_expr_valid -> projection_body_err(CP_ERR_FOREIGN_IDENTITY, header.algebra_kind),
+        !body.returned_is_struct_literal -> projection_body_err(CP_ERR_VIOLATION, header.algebra_kind),
+        body.has_application_type && !body.application_type_identity_valid -> projection_body_err(CP_ERR_FOREIGN_IDENTITY, header.algebra_kind),
+        literal_invalid -> projection_body_err(CP_ERR_VIOLATION, header.algebra_kind),
+        body.subject_param_count != 1u64 -> projection_body_err(CP_ERR_FOREIGN_IDENTITY, header.algebra_kind),
+        header.algebra_kind == ALGEBRA_COUNTED_QUANTITY && fields.length == 1u64 -> {
+            let mag: BodyFieldLookup = find_body_field_loop(fields, FIELD_NAME_MAGNITUDE, 0u64, 0u64, 0u64);
+            match mag.status != CP_OK {
+                true -> projection_body_err(CP_ERR_FOREIGN_IDENTITY, header.algebra_kind),
                 false ->
-                    match !body.has_returned_expr {
-                        true -> err_violation,
-                        false ->
-                            match !body.returned_expr_valid {
-                                true -> err_foreign,
-                                false ->
-                                    match !body.returned_is_struct_literal {
-                                        true -> err_violation,
-                                        false ->
-                                            match body.has_application_type && !body.application_type_identity_valid {
-                                                true -> err_foreign,
-                                                false ->
-                                                    match body.zero_omitted_fields || body.has_case_symbol_or_name || (body.has_application_type
-                                                            && body.application_type_identity != header.algebra_result_identity) || !body.constructor_definition_exists {
-                                                        true -> err_violation,
-                                                        false ->
-                                                            match body.subject_param_count != 1u64 {
-                                                                true -> err_foreign,
-                                                                false ->
-                                                                    match header.algebra_kind == ALGEBRA_COUNTED_QUANTITY && fields.length == 1u64 {
-                                                                        true -> {
-                                                                            let mag: BodyFieldLookup = find_body_field_loop(
-                                                                                fields,
-                                                                                FIELD_NAME_MAGNITUDE,
-                                                                                0u64,
-                                                                                0u64,
-                                                                                0u64
-                                                                            );
-                                                                            match mag.status != CP_OK {
-                                                                                true -> err_foreign,
-                                                                                false ->
-                                                                                    ProjectionBodyResult {
-                                                                                        status: CP_OK,
-                                                                                        algebra_kind: ALGEBRA_COUNTED_QUANTITY,
-                                                                                        interval_is_empty: false,
-                                                                                        first_expr_id: mag.expr_id,
-                                                                                        second_expr_id: 0u64
-                                                                                    }
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            match header.algebra_kind == ALGEBRA_INTERVAL_SET && fields.length == 2u64 {
-                                                                                true -> {
-                                                                                    let lo: BodyFieldLookup = find_body_field_loop(
-                                                                                        fields,
-                                                                                        FIELD_NAME_START,
-                                                                                        0u64,
-                                                                                        0u64,
-                                                                                        0u64
-                                                                                    );
-                                                                                    match lo.status != CP_OK {
-                                                                                        true -> err_foreign,
-                                                                                        false -> {
-                                                                                            let hi: BodyFieldLookup = find_body_field_loop(
-                                                                                                fields,
-                                                                                                FIELD_NAME_END,
-                                                                                                0u64,
-                                                                                                0u64,
-                                                                                                0u64
-                                                                                            );
-                                                                                            match hi.status != CP_OK {
-                                                                                                true -> err_foreign,
-                                                                                                false ->
-                                                                                                    ProjectionBodyResult {
-                                                                                                        status: CP_OK,
-                                                                                                        algebra_kind: ALGEBRA_INTERVAL_SET,
-                                                                                                        interval_is_empty: lo.expr_id == hi.expr_id,
-                                                                                                        first_expr_id: lo.expr_id,
-                                                                                                        second_expr_id: hi.expr_id
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                },
-                                                                                false -> err_violation
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                    ProjectionBodyResult {
+                        status: CP_OK,
+                        algebra_kind: ALGEBRA_COUNTED_QUANTITY,
+                        interval_is_empty: false,
+                        first_expr_id: mag.expr_id,
+                        second_expr_id: 0u64
                     }
             }
-        }
+        },
+        header.algebra_kind == ALGEBRA_INTERVAL_SET && fields.length == 2u64 -> {
+            let lo: BodyFieldLookup = find_body_field_loop(fields, FIELD_NAME_START, 0u64, 0u64, 0u64);
+            let hi: BodyFieldLookup = find_body_field_loop(fields, FIELD_NAME_END, 0u64, 0u64, 0u64);
+            match lo.status != CP_OK || hi.status != CP_OK {
+                true -> projection_body_err(CP_ERR_FOREIGN_IDENTITY, header.algebra_kind),
+                false ->
+                    ProjectionBodyResult {
+                        status: CP_OK,
+                        algebra_kind: ALGEBRA_INTERVAL_SET,
+                        interval_is_empty: lo.expr_id == hi.expr_id,
+                        first_expr_id: lo.expr_id,
+                        second_expr_id: hi.expr_id
+                    }
+            }
+        },
+        _ -> projection_body_err(CP_ERR_VIOLATION, header.algebra_kind)
     }
 }

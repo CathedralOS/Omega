@@ -183,63 +183,21 @@ public machine normalize_content_equation(
 public machine classify_content_term(
     spec: ContentTermSpec
 ) -> ContentTermResult {
-    match spec.kind == EXPR_OTHER {
-        true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-        false ->
-            match !spec.call_valid {
-                true -> ContentTermResult { status: CC_FOREIGN, version: VERSION_CURRENT },
-                false ->
-                    match spec.kind == EXPR_SEPARATE {
-                        true ->
-                            match spec.arg_count < 2u64 {
-                                true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-                                false -> ContentTermResult { status: CC_OK, version: VERSION_CURRENT }
-                            },
-                        false ->
-                            match spec.kind == EXPR_RESIDUAL {
-                                true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-                                false ->
-                                    match spec.arg_count != 1u64 {
-                                        true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-                                        false ->
-                                            match spec.subject_is_old && spec.old_arg_count != 1u64 {
-                                                true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-                                                false ->
-                                                    match !spec.borrow_handle_valid {
-                                                        true -> ContentTermResult { status: CC_FOREIGN, version: VERSION_CURRENT },
-                                                        false ->
-                                                            match !spec.is_borrow || !spec.borrow_is_shared {
-                                                                true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-                                                                false ->
-                                                                    match !spec.borrow_target_valid {
-                                                                        true -> ContentTermResult { status: CC_FOREIGN, version: VERSION_CURRENT },
-                                                                        false ->
-                                                                            match !spec.projected_is_record {
-                                                                                true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-                                                                                false ->
-                                                                                    match spec.subject_is_old && spec.subject_is_result {
-                                                                                        true ->
-                                                                                            ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
-                                                                                        false ->
-                                                                                            match spec.subject_is_old {
-                                                                                                true ->
-                                                                                                    ContentTermResult { status: CC_OK, version: VERSION_ENTRY },
-                                                                                                false ->
-                                                                                                    ContentTermResult {
-                                                                                                        status: CC_OK,
-                                                                                                        version: VERSION_CURRENT
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        spec.kind == EXPR_OTHER -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        !spec.call_valid -> ContentTermResult { status: CC_FOREIGN, version: VERSION_CURRENT },
+        spec.kind == EXPR_SEPARATE && spec.arg_count < 2u64 -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        spec.kind == EXPR_SEPARATE -> ContentTermResult { status: CC_OK, version: VERSION_CURRENT },
+        spec.kind == EXPR_RESIDUAL -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        spec.arg_count != 1u64 -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        spec.subject_is_old && spec.old_arg_count != 1u64 -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        !spec.borrow_handle_valid -> ContentTermResult { status: CC_FOREIGN, version: VERSION_CURRENT },
+        !spec.is_borrow || !spec.borrow_is_shared -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        !spec.borrow_target_valid -> ContentTermResult { status: CC_FOREIGN, version: VERSION_CURRENT },
+        !spec.projected_is_record -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        spec.subject_is_old && spec.subject_is_result -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
+        spec.subject_is_old -> ContentTermResult { status: CC_OK, version: VERSION_ENTRY },
+        _ -> ContentTermResult { status: CC_OK, version: VERSION_CURRENT }
     }
 }
 
@@ -263,6 +221,139 @@ public machine find_child_selector_loop(
     }
 }
 
+data ContentPathStepOut [copy] {
+    advance: bool8;
+    status: u64;
+    segment: PathSegmentOut;
+    next_carrier: u64;
+    next_has_selected_case: bool8;
+    next_selected_case_carrier: u64;
+}
+
+machine content_path_miss(
+    status: u64
+) -> ContentPathResult
+    ensures result.segment_count == 0u64 {
+    ContentPathResult {
+        status: status,
+        matched: false,
+        tip_carrier: 0u64,
+        segment_count: 0u64
+    }
+}
+
+machine content_path_step_stop(
+    status: u64
+) -> ContentPathStepOut {
+    ContentPathStepOut {
+        advance: false,
+        status: status,
+        segment: PathSegmentOut { kind: 0u64, name_or_index: 0u64 },
+        next_carrier: 0u64,
+        next_has_selected_case: false,
+        next_selected_case_carrier: 0u64
+    }
+}
+
+machine resolve_content_field_step(
+    carriers: @[PathCarrierRow],
+    children: @[PathChildRow],
+    lookup_carrier: u64,
+    selector_id: u64
+) -> ContentPathStepOut {
+    match lookup_carrier >= carriers.length {
+        true -> content_path_step_stop(CC_OK),
+        false -> {
+            let lc: PathCarrierRow = carriers[lookup_carrier];
+            let child_start: u64 = lc.child_start;
+            let child_count: u64 = lc.child_len;
+            match child_start > children.length || child_count > children.length - child_start {
+                true -> content_path_step_stop(CC_OK),
+                false -> {
+                    let end: u64 = child_start + child_count;
+                    let found: u64 = find_child_selector_loop(children, child_start, end, selector_id);
+                    match found >= end || found >= children.length {
+                        true -> content_path_step_stop(CC_OK),
+                        false -> {
+                            let ch: PathChildRow = children[found];
+                            match !ch.is_record_value {
+                                true -> content_path_step_stop(CC_OK),
+                                false ->
+                                    ContentPathStepOut {
+                                        advance: true,
+                                        status: CC_OK,
+                                        segment: PathSegmentOut { kind: SEG_FIELD, name_or_index: ch.name_id },
+                                        next_carrier: ch.child_carrier,
+                                        next_has_selected_case: false,
+                                        next_selected_case_carrier: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_content_one_step(
+    carriers: @[PathCarrierRow],
+    children: @[PathChildRow],
+    step: PathStepRow,
+    carrier: u64,
+    has_selected_case: bool8,
+    selected_case_carrier: u64
+) -> ContentPathStepOut {
+    match {
+        step.kind == STEP_REFERENT -> content_path_step_stop(CC_UNSUPPORTED),
+        carrier >= carriers.length -> content_path_step_stop(CC_FOREIGN),
+        _ -> {
+            let cur_carrier: PathCarrierRow = carriers[carrier];
+            match {
+                step.kind == STEP_CASE && !has_selected_case ->
+                    match cur_carrier.kind != CARRIER_SUM || cur_carrier.child_start > children.length || cur_carrier.child_len > children.length - cur_carrier.child_start {
+                        true -> content_path_step_stop(CC_OK),
+                        false -> {
+                            let end: u64 = cur_carrier.child_start + cur_carrier.child_len;
+                            let found: u64 = find_child_selector_loop(children, cur_carrier.child_start, end, step.selector_id);
+                            match found >= end || found >= children.length {
+                                true -> content_path_step_stop(CC_OK),
+                                false -> {
+                                    let ch: PathChildRow = children[found];
+                                    ContentPathStepOut {
+                                        advance: true,
+                                        status: CC_OK,
+                                        segment: PathSegmentOut { kind: SEG_CASE, name_or_index: ch.name_id },
+                                        next_carrier: carrier,
+                                        next_has_selected_case: true,
+                                        next_selected_case_carrier: ch.child_carrier
+                                    }
+                                }
+                            }
+                        }
+                    },
+                step.kind == STEP_FIELD -> {
+                    let lookup_carrier: u64 = match has_selected_case {
+                        true -> selected_case_carrier,
+                        false -> carrier
+                    };
+                    resolve_content_field_step(carriers, children, lookup_carrier, step.selector_id)
+                },
+                step.kind == STEP_FIXED_INDEX && !has_selected_case && cur_carrier.kind == CARRIER_FIXED_ARRAY && step.selector_id < cur_carrier.array_len ->
+                    ContentPathStepOut {
+                        advance: true,
+                        status: CC_OK,
+                        segment: PathSegmentOut { kind: SEG_FIXED_INDEX, name_or_index: step.selector_id },
+                        next_carrier: cur_carrier.array_element,
+                        next_has_selected_case: false,
+                        next_selected_case_carrier: 0u64
+                    },
+                _ -> content_path_step_stop(CC_OK)
+            }
+        }
+    }
+}
+
 public machine resolve_content_path_loop(
     carriers: @[PathCarrierRow],
     children: @[PathChildRow],
@@ -280,12 +371,7 @@ public machine resolve_content_path_loop(
     match idx >= steps.length {
         true ->
             match has_selected_case {
-                true -> ContentPathResult {
-                        status: CC_OK,
-                        matched: false,
-                        tip_carrier: 0u64,
-                        segment_count: 0u64
-                    },
+                true -> content_path_miss(CC_OK),
                 false -> ContentPathResult {
                         status: CC_OK,
                         matched: true,
@@ -294,135 +380,22 @@ public machine resolve_content_path_loop(
                     }
             },
         false -> {
-            let st: PathStepRow = steps[idx];
-            match st.kind == STEP_REFERENT {
-                true -> ContentPathResult {
-                        status: CC_UNSUPPORTED,
-                        matched: false,
-                        tip_carrier: 0u64,
-                        segment_count: 0u64
-                    },
-                false ->
-                    match carrier >= carriers.length {
-                        true -> ContentPathResult {
-                                status: CC_FOREIGN,
-                                matched: false,
-                                tip_carrier: 0u64,
-                                segment_count: 0u64
-                            },
-                        false -> {
-                            let c: PathCarrierRow = carriers[carrier];
-                            match st.kind == STEP_CASE && !has_selected_case {
-                                true ->
-                                    match c.kind != CARRIER_SUM || c.child_start > children.length || c.child_len > children.length - c.child_start {
-                                        true -> ContentPathResult {
-                                                status: CC_OK,
-                                                matched: false,
-                                                tip_carrier: 0u64,
-                                                segment_count: 0u64
-                                            },
-                                        false -> {
-                                            let end: u64 = c.child_start + c.child_len;
-                                            let found: u64 = find_child_selector_loop(children, c.child_start, end, st.selector_id);
-                                            match found >= end || found >= children.length {
-                                                true -> ContentPathResult {
-                                                        status: CC_OK,
-                                                        matched: false,
-                                                        tip_carrier: 0u64,
-                                                        segment_count: 0u64
-                                                    },
-                                                false -> {
-                                                    let ch: PathChildRow = children[found];
-                                                    out_segs[idx] = PathSegmentOut { kind: SEG_CASE, name_or_index: ch.name_id };
-                                                    resolve_content_path_loop(carriers, children, steps, idx + 1u64, carrier, true, ch.child_carrier, out_segs)
-                                                }
-                                            }
-                                        }
-                                    },
-                                false ->
-                                    match st.kind == STEP_FIELD {
-                                        true -> {
-                                            let lookup_carrier: u64 = match has_selected_case {
-                                                true -> selected_case_carrier,
-                                                false -> carrier
-                                            };
-                                            match lookup_carrier >= carriers.length {
-                                                true -> ContentPathResult {
-                                                        status: CC_OK,
-                                                        matched: false,
-                                                        tip_carrier: 0u64,
-                                                        segment_count: 0u64
-                                                    },
-                                                false -> {
-                                                    let lc: PathCarrierRow = carriers[lookup_carrier];
-                                                    let child_start: u64 = lc.child_start;
-                                                    let child_count: u64 = lc.child_len;
-                                                    match child_start > children.length || child_count > children.length - child_start {
-                                                        true -> ContentPathResult {
-                                                                status: CC_OK,
-                                                                matched: false,
-                                                                tip_carrier: 0u64,
-                                                                segment_count: 0u64
-                                                            },
-                                                        false -> {
-                                                            let end: u64 = child_start + child_count;
-                                                            let found: u64 = find_child_selector_loop(children, child_start, end, st.selector_id);
-                                                            match found >= end || found >= children.length {
-                                                                true ->
-                                                                    ContentPathResult {
-                                                                        status: CC_OK,
-                                                                        matched: false,
-                                                                        tip_carrier: 0u64,
-                                                                        segment_count: 0u64
-                                                                    },
-                                                                false -> {
-                                                                    let ch: PathChildRow = children[found];
-                                                                    match !ch.is_record_value {
-                                                                        true ->
-                                                                            ContentPathResult {
-                                                                                status: CC_OK,
-                                                                                matched: false,
-                                                                                tip_carrier: 0u64,
-                                                                                segment_count: 0u64
-                                                                            },
-                                                                        false -> {
-                                                                            out_segs[idx] = PathSegmentOut { kind: SEG_FIELD, name_or_index: ch.name_id };
-                                                                            resolve_content_path_loop(
-                                                                                carriers,
-                                                                                children,
-                                                                                steps,
-                                                                                idx + 1u64,
-                                                                                ch.child_carrier,
-                                                                                false,
-                                                                                0u64,
-                                                                                out_segs
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false ->
-                                            match st.kind == STEP_FIXED_INDEX && !has_selected_case && c.kind == CARRIER_FIXED_ARRAY && st.selector_id < c.array_len {
-                                                true -> {
-                                                    out_segs[idx] = PathSegmentOut { kind: SEG_FIXED_INDEX, name_or_index: st.selector_id };
-                                                    resolve_content_path_loop(carriers, children, steps, idx + 1u64, c.array_element, false, 0u64, out_segs)
-                                                },
-                                                false -> ContentPathResult {
-                                                        status: CC_OK,
-                                                        matched: false,
-                                                        tip_carrier: 0u64,
-                                                        segment_count: 0u64
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+            let step_out: ContentPathStepOut = resolve_content_one_step(carriers, children, steps[idx], carrier, has_selected_case, selected_case_carrier);
+            match !step_out.advance {
+                true -> content_path_miss(step_out.status),
+                false -> {
+                    out_segs[idx] = step_out.segment;
+                    resolve_content_path_loop(
+                        carriers,
+                        children,
+                        steps,
+                        idx + 1u64,
+                        step_out.next_carrier,
+                        step_out.next_has_selected_case,
+                        step_out.next_selected_case_carrier,
+                        out_segs
+                    )
+                }
             }
         }
     }
