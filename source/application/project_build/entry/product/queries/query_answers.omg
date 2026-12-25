@@ -37,10 +37,10 @@ public data Answer [copy] {
     case Described(record: |contents|::Description, written: u64);
 }
 
-machine text<'a>(
-    pool: @'a [u8],
+machine text(
+    pool: @[u8],
     part: |custody|::TextSpan
-) -> @'a [u8] {
+) -> @[u8] {
     transition part.start <= pool.length && part.len <= pool.length - part.start {
         true -> @pool[part.start..part.start + part.len],
         false -> @pool[..0]

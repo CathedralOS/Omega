@@ -181,6 +181,7 @@ machine build(
     _ = builder.tests.group::<|paths|::PathRequestTests::run>();
     _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|committed|::ChildCommitmentTests::run, |committed|::with_scratch>();
+    _ = builder.tests.group::<|successors|::SnapshotRangeTests::run>();
     _ = builder.tests.group::<|successors|::SuccessorPlanTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|entered|::BundledEntryTests::run>();
     _ = builder.tests.group::<|consumed|::BundledConsumptionTests::run>();

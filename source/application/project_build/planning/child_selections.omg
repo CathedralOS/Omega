@@ -136,10 +136,10 @@ machine span_ok(
     span.offset <= retained.used && span.length <= retained.used - span.offset
 }
 
-machine span_bytes<'pool>(
-    retained: @'pool Retained,
+machine span_bytes(
+    retained: @Retained,
     span: |views|::FieldSpan
-) -> @'pool [u8] {
+) -> @[u8] {
     transition span.offset <= retained.text.length && span.length <= retained.text.length - span.offset && span.offset <= retained.used && span.length <= retained.used - span.offset {
         true -> @retained.text[span.offset..span.offset + span.length],
         false -> ""

@@ -4903,7 +4903,8 @@ machine prepare_after_admission(
                 true ->
                     |packages|::finish_application(
                         @mutable child.query.inputs.packages,
-                        |packages|::Issuer::Local { directory: root },
+                        |packages|::Issuer::Local,
+                        root,
                         @execution.dependencies.host,
                         @buffers.root_session.activation,
                         @child.candidates,

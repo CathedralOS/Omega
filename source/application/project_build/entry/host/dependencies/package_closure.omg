@@ -26,11 +26,13 @@ public data Status [copy] {
 }
 
 // Local issuers resolve from a canonical directory. A request already
-// carries verified PM keys and member-relative inventory ranges.
-public data Issuer<'input> [copy] {
-    case Local(directory: @'input [u8]);
-    case Installed(directory: u64, package_key: [u8; 32], text: @'input [u8]);
-    case Request(bytes: @'input [u8], count: u64, member: |children|::Member);
+// carries verified PM keys and member-relative inventory ranges. The caller
+// supplies the directory, installed name, or whole request as issuer_bytes.
+// No view into that storage is retained in the closure.
+public data Issuer [copy] {
+    case Local;
+    case Installed(directory: u64, package_key: [u8; 32]);
+    case Request(count: u64, member: |children|::Member);
 }
 
 // Snapshot text is a package root in the request. It is never a host path.
@@ -489,63 +491,70 @@ machine connect(
     }
 }
 
-data Package<'input> [copy] {
+public data Snapshot [copy] {
     case Unavailable;
     case Invalid;
-    case Found(key: |graph|::PackageKeyDigest, root: Root, text: @'input [u8]);
+    case Found(key: |graph|::PackageKeyDigest, root: Root, start: u64, limit: u64);
 }
 
-machine snapshot<'input>(
-    bytes: @'input [u8],
+// Resolve a snapshot into a checked byte range without retaining a borrow.
+public machine snapshot(
+    byte_count: u64,
     count: u64,
     member: |children|::Member
-) -> Package<'input> {
+) -> Snapshot {
     match member {
         |children|::Member::Snapshot { first, end, root, limit, package_key } ->
             match {
-                first >= end || end > count || root >= limit || limit > bytes.length -> Package::Invalid,
-                !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) -> Package::Invalid,
+                first >= end || end > count || root >= limit || limit > byte_count -> Snapshot::Invalid,
+                !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) -> Snapshot::Invalid,
                 _ ->
-                    Package::Found {
+                    Snapshot::Found {
                         key: |graph|::PackageKeyDigest { bytes: package_key },
                         root: Root::Snapshot { first: first, end: end },
-                        text: @bytes[root..limit]
+                        start: root,
+                        limit: limit
                     }
             },
-        _ -> Package::Unavailable
+        _ -> Snapshot::Unavailable
     }
 }
 
 // A requester owns the next set of edges. Copy its location while the
 // selected issuer still supplies the backing bytes.
-machine requester<'input>(
+machine requester(
     result: @mutable Closure,
-    issuer: Issuer<'input>,
+    issuer: Issuer,
+    issuer_bytes: @[u8],
     name: @[u8]
 ) -> Status {
     transition issuer {
-        Issuer::Request { bytes, count, member } ->
-            match snapshot(bytes, count, member) {
-                Package::Invalid -> Status::Invalid,
-                Package::Unavailable -> Status::Unavailable,
-                Package::Found { key, root, text } -> remember(result, key, root, text)
+        Issuer::Request { count, member } ->
+            match snapshot(issuer_bytes.length, count, member) {
+                Snapshot::Invalid -> Status::Invalid,
+                Snapshot::Unavailable -> Status::Unavailable,
+                Snapshot::Found { key, root, start, limit } ->
+                    match start < limit && limit <= issuer_bytes.length {
+                        true -> remember(result, key, root, @issuer_bytes[start..limit]),
+                        false -> Status::Invalid
+                    }
             },
-        Issuer::Installed { directory, package_key, text } ->
-            match |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) && text.length != 0 {
+        Issuer::Installed { directory, package_key } ->
+            match |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) && issuer_bytes.length != 0 {
                 false -> Status::Invalid,
-                true -> remember(result, |graph|::PackageKeyDigest { bytes: package_key }, Root::Bundled { directory: directory }, text)
+                true -> remember(result, |graph|::PackageKeyDigest { bytes: package_key }, Root::Bundled { directory: directory }, issuer_bytes)
             },
-        Issuer::Local { directory } ->
-            match directory.length == 0 || |paths|::root_prefix_length(directory) == 0 {
+        Issuer::Local ->
+            match issuer_bytes.length == 0 || |paths|::root_prefix_length(issuer_bytes) == 0 {
                 true -> Status::Unavailable,
                 false ->
                     remember(
                         result,
                         |graph|::PackageKeyDigest {
-                            bytes: |identity|::package_key_identity_local_project(name, directory)
+                            bytes: |identity|::package_key_identity_local_project(name, issuer_bytes)
                         },
                         Root::Path,
-                        directory
+                        issuer_bytes
                     )
             }
     }
@@ -567,9 +576,10 @@ machine requester<'input>(
     }
 }
 
-machine bind<'input>(
+machine bind(
     result: @mutable Closure,
-    issuer: Issuer<'input>,
+    issuer: Issuer,
+    issuer_bytes: @[u8],
     owner: |graph|::PackageKeyDigest,
     selected: |planner|::DependencyIdentity,
     source: |children|::Captured,
@@ -583,19 +593,23 @@ machine bind<'input>(
         |planner|::DependencyIdentity::Acquired { digest } -> {
             let target: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: digest };
             match issuer {
-                Issuer::Request { bytes, count,.. } -> {
+                Issuer::Request { count,.. } -> {
                     let chosen: |children|::Member = match source {
                         |children|::Captured::Path { member,.. } -> member,
                         |children|::Captured::Bundled { member } -> member
                     };
-                    match snapshot(bytes, count, chosen) {
-                        Package::Found { key, root, text } ->
-                            match |views|::view_bytes_equal(@key.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..]) {
-                                true -> connect(result, owner, target, root, text, pool, alias),
+                    match snapshot(issuer_bytes.length, count, chosen) {
+                        Snapshot::Found { key, root, start, limit } ->
+                            match start < limit && limit <= issuer_bytes.length && |views|::view_bytes_equal(
+                                    @key.bytes[..],
+                                    |views|::FieldSpan { offset: 0, length: 32 },
+                                    @digest[..]
+                                ) {
+                                true -> connect(result, owner, target, root, @issuer_bytes[start..limit], pool, alias),
                                 false -> Connect::Invalid
                             },
-                        Package::Unavailable -> Connect::Unavailable,
-                        Package::Invalid -> Connect::Invalid
+                        Snapshot::Unavailable -> Connect::Unavailable,
+                        Snapshot::Invalid -> Connect::Invalid
                     }
                 },
                 Issuer::Installed { .. } ->
@@ -616,7 +630,7 @@ machine bind<'input>(
                             },
                         |children|::Captured::Path { .. } -> Connect::Invalid
                     },
-                Issuer::Local { .. } ->
+                Issuer::Local ->
                     match source {
                         |children|::Captured::Bundled { member } ->
                             match member {
@@ -647,10 +661,11 @@ machine bind<'input>(
     }
 }
 
-public machine retain<'input>(
+public machine retain(
     result: @mutable Closure,
     name: @[u8],
-    issuer: Issuer<'input>,
+    issuer: Issuer,
+    issuer_bytes: @[u8],
     host: @|requests|::Host,
     work: @|children|::Workspace,
     batch: |ceilings|::Batch
@@ -664,10 +679,11 @@ public machine retain<'input>(
             Status::Invalid,
         name.length == 0 || host.used > host.text.length || work.used > work.names.length -> Status::Invalid,
         _ -> {
-            let status: Status = requester(result, issuer, name);
+            let status: Status = requester(result, issuer, issuer_bytes, name);
             let owner: |graph|::PackageKeyDigest = result.root;
             match status {
-                Status::Pending -> edges(result, issuer, owner, @host.text[..host.used], @work.names[..work.used], work, @host.dependencies[..count], batch, 0),
+                Status::Pending ->
+                    edges(result, issuer, issuer_bytes, owner, @host.text[..host.used], @work.names[..work.used], work, @host.dependencies[..count], batch, 0),
                 _ -> status
             }
         }
@@ -676,7 +692,8 @@ public machine retain<'input>(
 
     machine edges(
         result: @mutable Closure,
-        issuer: Issuer<'input>,
+        issuer: Issuer,
+        issuer_bytes: @[u8],
         owner: |graph|::PackageKeyDigest,
         issued: @[u8],
         names: @[u8],
@@ -693,8 +710,32 @@ public machine retain<'input>(
             _ -> {
                 let binding: |staged|::SuccessorBinding = work.bindings[index];
                 let written: Connect = match binding.explicit {
-                    true -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, issued, binding.name),
-                    false -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, names, binding.name)
+                    true ->
+                        bind(
+                            result,
+                            issuer,
+                            issuer_bytes,
+                            owner,
+                            work.keys[index],
+                            work.sources[index],
+                            work.prepared[index].package_name,
+                            names,
+                            issued,
+                            binding.name
+                        ),
+                    false ->
+                        bind(
+                            result,
+                            issuer,
+                            issuer_bytes,
+                            owner,
+                            work.keys[index],
+                            work.sources[index],
+                            work.prepared[index].package_name,
+                            names,
+                            names,
+                            binding.name
+                        )
                 };
                 transition written {
                     Connect::Unavailable -> Status::Unavailable,
@@ -703,7 +744,7 @@ public machine retain<'input>(
                     Connect::Connected { alias_offset } -> {
                         transition !|ceilings|::bind(@mutable result.ceilings, batch, rows[index], alias_offset) {
                             true -> Status::Invalid,
-                            false -> edges(result, issuer, owner, issued, names, work, rows, batch, index + 1)
+                            false -> edges(result, issuer, issuer_bytes, owner, issued, names, work, rows, batch, index + 1)
                         }
                     }
                 }
@@ -753,16 +794,17 @@ public machine validate(
 
 // Join the final checked issuer only after entry and target validation.
 // The normalized plan owns the name. The command owns the canonical root.
-public machine finish_application<'input>(
+public machine finish_application(
     result: @mutable Closure,
-    issuer: Issuer<'input>,
+    issuer: Issuer,
+    issuer_bytes: @[u8],
     host: @|requests|::Host,
     activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status {
-    finish(result, issuer, host, activation_buffers, work, plan, plan_buffers, true, false)
+    finish(result, issuer, issuer_bytes, host, activation_buffers, work, plan, plan_buffers, true, false)
 }
 
 // Registered tests can use ordinary package imports. Unlike an Application,
@@ -777,7 +819,7 @@ public machine finish_test_package(
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, Issuer::Local { directory: directory }, host, activation_buffers, work, plan, plan_buffers, false, false),
+        true -> finish(result, Issuer::Local, directory, host, activation_buffers, work, plan, plan_buffers, false, false),
         false -> Status::Invalid
     };
     result.status = status;
@@ -796,16 +838,17 @@ public machine finish_checked_package(
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status {
     let status: Status = match |paths|::canonical_host_root(directory) {
-        true -> finish(result, Issuer::Local { directory: directory }, host, activation_buffers, work, plan, plan_buffers, false, true),
+        true -> finish(result, Issuer::Local, directory, host, activation_buffers, work, plan, plan_buffers, false, true),
         false -> Status::Invalid
     };
     result.status = status;
     status
 }
 
-machine finish<'input>(
+machine finish(
     result: @mutable Closure,
-    issuer: Issuer<'input>,
+    issuer: Issuer,
+    issuer_bytes: @[u8],
     host: @|requests|::Host,
     activation_buffers: @|tickets|::ActivationBuffers,
     work: @|children|::Workspace,
@@ -832,7 +875,7 @@ machine finish<'input>(
         _ -> {
             retain_requests(result, host, activation_buffers, application);
             match |ceilings|::capture(@mutable result.ceilings, host) {
-                |ceilings|::Capture::Saved { batch } -> retain(result, @plan_text[start..start + size], issuer, host, work, batch),
+                |ceilings|::Capture::Saved { batch } -> retain(result, @plan_text[start..start + size], issuer, issuer_bytes, host, work, batch),
                 |ceilings|::Capture::Invalid -> {
                     result.status = Status::Invalid;
                 },

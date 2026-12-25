@@ -324,9 +324,9 @@ public machine leave(
                                         @stack.text[base..stack.used],
                                         |closure|::Issuer::Installed {
                                             directory: frame.bundled_directory,
-                                            package_key: frame.bundled_key,
-                                            text: @stack.text[base..stack.used]
+                                            package_key: frame.bundled_key
                                         },
+                                        @stack.text[base..stack.used],
                                         issuer,
                                         siblings,
                                         frame.ceilings
@@ -335,7 +335,8 @@ public machine leave(
                                     |closure|::retain(
                                         packages,
                                         @stack.text[base..stack.used],
-                                        |closure|::Issuer::Local { directory: @stack.text[root..base] },
+                                        |closure|::Issuer::Local,
+                                        @stack.text[root..base],
                                         issuer,
                                         siblings,
                                         frame.ceilings

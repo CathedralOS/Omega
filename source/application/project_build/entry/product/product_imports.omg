@@ -226,9 +226,9 @@ public machine request_operand(
     }
 }
 
-public machine selected_path<'request>(
-    selected: @'request |authored|::EntryImports
-) -> @'request [u8] {
+public machine selected_path(
+    selected: @|authored|::EntryImports
+) -> @[u8] {
     transition {
         selected.count != 1 || selected.package_count != 0 -> "",
         _ ->

@@ -430,7 +430,8 @@ machine check_provider_package(
                     |fixture|::check(|codec|::patch_bytes(|planner|::plan_text_mut(@mutable lp), 0, "demo"));
                     |fixture|::check(|packages|::finish_application(
                         @mutable graph,
-                        |packages|::Issuer::Local { directory: "/project" },
+                        |packages|::Issuer::Local,
+                        "/project",
                         host,
                         @local_act_bufs,
                         @work,
