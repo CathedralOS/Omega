@@ -11,51 +11,15 @@ use simd/u8x16.omg;
 public machine to_u8x16(
     input: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    |simd|::Lanes {
-        values: [
-            |convert|::narrow_i8_to_u8_wrapping(input.values[0]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[1]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[2]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[3]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[4]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[5]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[6]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[7]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[8]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[9]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[10]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[11]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[12]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[13]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[14]),
-            |convert|::narrow_i8_to_u8_wrapping(input.values[15])
-        ]
-    }
+    let raw: @[u8; 16] = @input.values as @[u8; 16];
+    |simd|::Lanes { values: $raw }
 }
 
 public machine from_u8x16(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<i8, 16> {
-    |simd|::Lanes {
-        values: [
-            |convert|::narrow_u8_to_i8_wrapping(input.values[0]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[1]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[2]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[3]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[4]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[5]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[6]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[7]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[8]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[9]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[10]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[11]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[12]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[13]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[14]),
-            |convert|::narrow_u8_to_i8_wrapping(input.values[15])
-        ]
-    }
+    let raw: @[i8; 16] = @input.values as @[i8; 16];
+    |simd|::Lanes { values: $raw }
 }
 
 public machine load(
