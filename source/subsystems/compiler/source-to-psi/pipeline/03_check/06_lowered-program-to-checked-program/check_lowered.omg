@@ -20,11 +20,60 @@ use engine/machine_checks.omg;
 
 // `used` is false only in fresh zero-filled storage. A second check in
 // the same scratch is refused rather than reading stale tables.
-public data MachineCheckScratch {
+public data MachineCheckScratch [linear] {
     used: bool8;
     states: |check_workspace|::LocalStateTable;
     workspace: |check_workspace|::MachineCheckWorkspace;
     waits: |waiting_guarantees|::Waiting;
+}
+
+public data MachineCheckScratchCreateOutcome {
+    case Ok(scratch: MachineCheckScratch);
+    case Failed;
+}
+
+public machine machine_check_scratch_create(
+) -> MachineCheckScratchCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |check_workspace|::local_state_table_create() {
+        |check_workspace|::LocalStateTableCreateOutcome::Failed -> MachineCheckScratchCreateOutcome::Failed,
+        |check_workspace|::LocalStateTableCreateOutcome::Ok { states } -> {
+            transition |check_workspace|::workspace_create() {
+                |check_workspace|::WorkspaceCreateOutcome::Failed -> {
+                    |check_workspace|::local_state_table_release(move states);
+                    MachineCheckScratchCreateOutcome::Failed
+                },
+                |check_workspace|::WorkspaceCreateOutcome::Ok { workspace } -> {
+                    transition |waiting_guarantees|::waiting_create() {
+                        |waiting_guarantees|::WaitingCreateOutcome::Failed -> {
+                            |check_workspace|::workspace_release(move workspace);
+                            |check_workspace|::local_state_table_release(move states);
+                            MachineCheckScratchCreateOutcome::Failed
+                        },
+                        |waiting_guarantees|::WaitingCreateOutcome::Ok { waits } ->
+                            MachineCheckScratchCreateOutcome::Ok {
+                                scratch: MachineCheckScratch {
+                                    used: false,
+                                    states: move states,
+                                    workspace: move workspace,
+                                    waits: move waits
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine machine_check_scratch_release(
+    scratch: MachineCheckScratch
+)
+    reaches |vm|::OsPageMemory {
+    let { used as _, states, workspace, waits } = move scratch;
+    |waiting_guarantees|::waiting_release(move waits);
+    |check_workspace|::workspace_release(move workspace);
+    |check_workspace|::local_state_table_release(move states);
 }
 
 public machine is_admitted(
@@ -36,7 +85,8 @@ public machine is_admitted(
 public machine check_lowered_program(
     program: @|lpir|::LoweredProgram,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
+)
+    reaches |vm|::OsPageMemory {
     let machine_count: u64 = program.machine_count as u64;
     transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
         true -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict),
@@ -65,7 +115,8 @@ public machine check_lowered_program_in_with_policy(
     scratch: @mutable MachineCheckScratch,
     index_expansion_terms: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
+)
+    reaches |vm|::OsPageMemory {
     let machine_count: u64 = program.machine_count as u64;
     transition index_expansion_terms == 0u64 {
         true -> {
@@ -102,7 +153,8 @@ public machine check_lowered_program_in(
     program: @|lpir|::LoweredProgram,
     scratch: @mutable MachineCheckScratch,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
+)
+    reaches |vm|::OsPageMemory {
     check_lowered_program_in_with_policy(program, scratch, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, verdict);
 }
 
@@ -118,7 +170,7 @@ public machine finalize_proof_read_deps(
         false ->
             |prd|::proof_read_finalize_reverse_csr(
                 workspace.proof_read_recorder.machine_count,
-                @workspace.proof_read_edges[..],
+                |check_workspace|::proof_read_edges_slice(workspace),
                 workspace.proof_read_recorder.edge_count,
                 rev_offsets,
                 rev_cursors,
@@ -134,7 +186,8 @@ public machine check_lowered_program_in_with_deps(
     rev_offsets: @mutable [u32],
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
-) -> |prd|::ProofReadFinalizeResult {
+) -> |prd|::ProofReadFinalizeResult
+    reaches |vm|::OsPageMemory {
     let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     check_lowered_program_in(program, scratch, verdict);
     transition |cverdict|::is_ok(verdict) && (program.machine_count as u64) <= |lpir|::MAX_LOWERED_MACHINES {
@@ -158,7 +211,8 @@ public machine check_lowered_program_in_with_prior_deps_and_policy(
     rev_offsets: @mutable [u32],
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
-) -> |prd|::ProofReadFinalizeResult {
+) -> |prd|::ProofReadFinalizeResult
+    reaches |vm|::OsPageMemory {
     let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     let machine_count: u64 = program.machine_count as u64;
     transition index_expansion_terms == 0u64 {
@@ -227,7 +281,8 @@ public machine check_lowered_program_in_with_prior_and_deps(
     rev_offsets: @mutable [u32],
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
-) -> |prd|::ProofReadFinalizeResult {
+) -> |prd|::ProofReadFinalizeResult
+    reaches |vm|::OsPageMemory {
     check_lowered_program_in_with_prior_deps_and_policy(
         program,
         scratch,
@@ -262,7 +317,8 @@ public machine check_lowered_program_in_with_prior_and_deps_raw_with_policy(
     rev_offsets: @mutable [u32],
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
-) -> PriorDepCheckResult {
+) -> PriorDepCheckResult
+    reaches |vm|::OsPageMemory {
     let prior_hdr: |csr|::CsrHeader = |csr|::CsrHeader {
         row_count: prior_abi_rev_row_count,
         item_count: prior_abi_rev_item_count
@@ -299,7 +355,8 @@ public machine check_lowered_program_in_with_prior_and_deps_raw(
     rev_offsets: @mutable [u32],
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
-) -> PriorDepCheckResult {
+) -> PriorDepCheckResult
+    reaches |vm|::OsPageMemory {
     check_lowered_program_in_with_prior_and_deps_raw_with_policy(
         program,
         scratch,
@@ -322,20 +379,41 @@ public machine check_lowered_program_with_deps(
     rev_offsets: @mutable [u32],
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
-) -> |prd|::ProofReadFinalizeResult {
+) -> |prd|::ProofReadFinalizeResult
+    reaches |vm|::OsPageMemory {
     let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     let machine_count: u64 = program.machine_count as u64;
-    transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+    let admitted_tables: bool8 = admit_tables(program, verdict);
+    transition admitted_tables && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
         false -> |prd|::ProofReadFinalizeResult {
                 status: |prd|::READ_DEP_ERR_COUNT_MISMATCH,
                 rev_csr: empty_hdr
             },
         true -> {
-            mutable states: |check_workspace|::LocalStateTable;
-            mutable workspace: |check_workspace|::MachineCheckWorkspace;
-            mutable waits: |waiting_guarantees|::Waiting;
-            |machine_checks|::check_machines_with(program, @program.types, machine_count, @mutable states, @mutable workspace, @mutable waits, verdict);
-            finalize_proof_read_deps(@workspace, rev_offsets, rev_cursors, rev_items)
+            transition machine_check_scratch_create() {
+                MachineCheckScratchCreateOutcome::Failed -> {
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+                    |prd|::ProofReadFinalizeResult {
+                        status: |prd|::READ_DEP_ERR_COUNT_MISMATCH,
+                        rev_csr: empty_hdr
+                    }
+                },
+                MachineCheckScratchCreateOutcome::Ok { scratch as owned_scratch } -> {
+                    mutable scratch: MachineCheckScratch = move owned_scratch;
+                    |machine_checks|::check_machines_with(
+                        program,
+                        @program.types,
+                        machine_count,
+                        @mutable scratch.states,
+                        @mutable scratch.workspace,
+                        @mutable scratch.waits,
+                        verdict
+                    );
+                    let res: |prd|::ProofReadFinalizeResult = finalize_proof_read_deps(@scratch.workspace, rev_offsets, rev_cursors, rev_items);
+                    machine_check_scratch_release(move scratch);
+                    res
+                }
+            }
         }
     }
 }
@@ -346,7 +424,8 @@ public machine check_lowered_program_with_deps(
 machine admit_tables(
     program: @|lpir|::LoweredProgram,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     |cverdict|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
     let machine_count: u64 = program.machine_count as u64;
     transition !|lpir|::is_ok(program) {

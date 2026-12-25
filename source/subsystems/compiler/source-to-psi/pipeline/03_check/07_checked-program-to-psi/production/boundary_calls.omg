@@ -175,8 +175,9 @@ machine declaration_scope(
     transition {
         scope == |symbols|::ROOT_SYMBOL -> true,
         scope == 0 || scope > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
-        resolved.symbol_kind[slot] != |symbols|::KIND_MODULE || |symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_MODULE_IN_BUILD_SCOPE) -> false,
-        resolved.module_filename[slot] != 0 -> true,
+        |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MODULE || |symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_MODULE_IN_BUILD_SCOPE) ->
+            false,
+        |symbols|::module_filename_at(resolved, slot) != 0 -> true,
         |symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_MODULE_IS_TOOLCHAIN) -> true,
         _ -> {
             let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
@@ -203,17 +204,17 @@ machine bound_nonwaiting_provider(
     transition {
         remaining == 0 || member == 0 -> false,
         _ -> {
-            let row: |ir|::BoundaryProviderSelection = program.boundary_provider_selections[remaining - 1];
+            let row: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(program, remaining - 1);
             transition row.requirement_member != member || row.receiver != receiver {
                 true -> bound_nonwaiting_provider(typed, program, member, receiver, remaining - 1),
                 false -> {
                     let machine_id: u64 = row.provider_machine as u64;
                     transition {
-                        machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machines.length || machine_id > program.machine_requirement.length ->
+                        machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machines.length || machine_id > program.machine_meta.length ->
                             false,
-                        program.machine_requirement[machine_id - 1] != member -> false,
+                        |ir|::machine_requirement_at(program, machine_id - 1) != member -> false,
                         _ -> {
-                            let impl_symbol: u64 = program.machines[machine_id - 1].sym_id as u64;
+                            let impl_symbol: u64 = |ir|::machines_at(program, machine_id - 1).sym_id as u64;
                             let impl_slot: u64 = impl_symbol -| 1;
                             transition {
                                 impl_symbol == 0 || impl_slot >= |types|::MAX_SYMBOLS -> false,
@@ -362,9 +363,9 @@ machine owner_of(
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > |types|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 && (primitive || core_memory || applied || row.member_arguments != 0) -> 0,
-        (primitive || core_memory) && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
-        !primitive && !core_memory && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
-        !core_memory && !applied && (row.member_arguments != 0 || resolved.parameter_count[id - 1] != 0) -> 0,
+        (primitive || core_memory) && |symbols|::symbol_kind_at(resolved, id - 1) != |symbols|::KIND_MACHINE -> 0,
+        !primitive && !core_memory && |symbols|::symbol_kind_at(resolved, id - 1) != |symbols|::KIND_STATE -> 0,
+        !core_memory && !applied && (row.member_arguments != 0 || |symbols|::parameter_count_at(resolved, id - 1) != 0) -> 0,
         !core_memory && (|symbols|::lifetime_count_at(resolved, id - 1) != 0 && !independent_result(typed, shape, input)) -> 0,
         |types|::waiting_at(typed, id - 1).block_modality == |semantics|::MODALITY_MUST -> 0,
         |types|::waiting_at(typed, id - 1).block_modality != |semantics|::MODALITY_NEVER && !caller_may_block -> 0,
@@ -372,7 +373,7 @@ machine owner_of(
         |types|::waiting_at(typed, id - 1).suspend_modality != |semantics|::MODALITY_NEVER && (program.boundary_provider_selection_count > program.boundary_provider_selections.length || !bound_nonwaiting_provider(typed, program, row.symbol, row.receiver, program.boundary_provider_selection_count)) ->
             0,
         core_memory ->
-            match |types|::boundary_owner_at(typed, id - 1) == 0 && declaration_scope(resolved, resolved.symbol_parent[id - 1]) {
+            match |types|::boundary_owner_at(typed, id - 1) == 0 && declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, id - 1)) {
                 true -> row.symbol,
                 false -> 0
             },
@@ -382,12 +383,13 @@ machine owner_of(
             transition {
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.parameter_count.length -> 0,
                 |symbols|::lifetime_count_at(resolved, index) != 0 -> 0,
-                row.receiver == 0 && resolved.parameter_count[index] != 0 -> 0,
-                row.receiver != 0 && (|types|::type_kind(@typed.pool, row.receiver) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, row.receiver) != owner || resolved.parameter_count[index] != |types|::type_data_c(@typed.pool, row.receiver)) ->
+                row.receiver == 0 && |symbols|::parameter_count_at(resolved, index) != 0 -> 0,
+                row.receiver != 0 && (|types|::type_kind(@typed.pool, row.receiver) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, row.receiver) != owner || |symbols|::parameter_count_at(resolved, index) != |types|::type_data_c(@typed.pool, row.receiver)) ->
                     0,
-                (primitive && service != owner) || (!primitive && resolved.symbol_parent[id - 1] != owner) || !declaration_scope(resolved, resolved.symbol_parent[index]) ->
+                (primitive && service != owner) || (!primitive && |symbols|::symbol_parent_at(resolved, id - 1) != owner) || !declaration_scope(resolved, |symbols|::symbol_parent_at(resolved, index)) ->
                     0,
-                resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) -> 0,
+                |symbols|::symbol_kind_at(resolved, index) != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
+                    0,
                 _ -> owner
             }
         }
@@ -408,7 +410,7 @@ public machine selection_request(
     transition {
         !catalog.collect_requests || occurrence == 0 || key >= typed.selections.length -> |requests|::Request::Unsupported,
         _ -> {
-            let prepare: bool8 = application == typed.selections[key].prepare;
+            let prepare: bool8 = application == |types|::selection_at(typed, key).prepare;
             transition |requests|::selected_requirement(resolved, typed, occurrence, application) {
                 |requests|::Requirement::Invalid -> |requests|::Request::Unsupported,
                 |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, @mutable catalog.requests.service_names),
@@ -449,9 +451,8 @@ machine native_request(
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
     catalog: @mutable Catalog
-) -> |requests|::Request
-    requires slot < program.insts.length {
-    let inst: |ir|::LoweredInst = program.insts[slot];
+) -> |requests|::Request {
+    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     let id: u64 = inst.selection as u64;
     let first: u64 = inst.arg_b as u64;
     let absent: |requests|::Request = |requests|::Request::Unsupported;
@@ -460,11 +461,11 @@ machine native_request(
         machine_id == 0 || machine_id > program.machines.length || machine_id >(program.machine_count as u64) -> absent,
         first >= program.args.length || first >= program.arg_count -> absent,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1);
             transition action {
                 |native|::Action::Absent -> absent,
                 |native|::Action::Prepare -> {
-                    let author: |syntax|::Origin = |queries|::author_of(resolved, program.machines[machine_id - 1].sym_id);
+                    let author: |syntax|::Origin = |queries|::author_of(resolved, |ir|::machines_at(program, machine_id - 1).sym_id);
                     mutable saved: |types|::ProductOperands = row.operands;
                     transition {
                         author.source_id != saved.source_span.source_id || author.span.start >= author.span.end || author.span.end > saved.source_span.span.start ->
@@ -485,7 +486,7 @@ machine native_request(
                     }
                 },
                 |native|::Action::Commit { ty, locator } -> {
-                    let activation: u64 = program.args[first] as u64;
+                    let activation: u64 = |ir|::args_at(program, first) as u64;
                     let at: u64 = |roots|::lookup(program, activation, inst.selection, row.prepare, @catalog.pending_native);
                     let storage_id: u64 = |native|::declared_storage(input, boundary, map, ty, locator);
                     transition {
@@ -520,7 +521,7 @@ public machine is_process_exit_call(
     transition inst.op != |ir|::OP_BOUNDARY_CALL || application == 0 || application > typed.boundary_applications.length {
         true -> false,
         false -> {
-            let member: u32 = typed.boundary_applications[application - 1].symbol;
+            let member: u32 = |types|::boundary_application_at(typed, application - 1).symbol;
             let slot: u64 = (member as u64) -| 1;
             let owner: u32 = match member != 0 && slot < |types|::MAX_SYMBOLS {
                 true -> |types|::boundary_owner_at(typed, slot),
@@ -539,9 +540,8 @@ public machine declare_process_exit(
     caller_may_block: bool8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
-) -> u64
-    requires slot < program.insts.length {
-    let inst: |ir|::LoweredInst = program.insts[slot];
+) -> u64 {
+    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     let application: u64 = inst.arg_a as u64;
     let signature: u32 = |types|::applied_boundary_signature(typed, inst.arg_a);
     let table: u64 = input.boundary_machine_count;
@@ -552,7 +552,7 @@ public machine declare_process_exit(
             0,
         inst.selection != 0 -> 0,
         _ -> {
-            let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
+            let row: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
             let unit_shape: |machine_results|::Shape = |machine_results|::Shape {
                 source: inst.type_id as u32,
                 carrier: |scalar|::unit_result_type(),
@@ -561,7 +561,7 @@ public machine declare_process_exit(
             let owner: u32 = owner_of(resolved, typed, program, row, false, caller_may_block, unit_shape, input);
             let param_slot: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
             let param_ty: u32 = match param_slot < typed.pool.args.length && param_slot < (typed.pool.args_count as u64) {
-                true -> typed.pool.args[param_slot],
+                true -> |types|::pool_arg_at(@typed.pool, param_slot),
                 false -> |types|::TYPE_NONE
             };
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, param_ty);
@@ -606,9 +606,8 @@ public machine emit(
     moves: @|checked_verdict|::SparseU32MoveTable,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
-) -> |args|::Emitted
-    requires slot < program.insts.length {
-    let inst: |ir|::LoweredInst = program.insts[slot];
+) -> |args|::Emitted {
+    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     let application: u64 = inst.arg_a as u64;
     let signature: u32 = |types|::applied_boundary_signature(typed, inst.arg_a);
     let table: u64 = input.boundary_machine_count;
@@ -630,7 +629,7 @@ public machine emit(
         !|codec|::has_room(input, target, input.ops.length) || !|codec|::has_room(input, index, input.struct_ops.length) -> |args|::Emitted { .. },
         target >= input.ops.length || index >= input.struct_ops.length -> |args|::Emitted { .. },
         _ -> {
-            let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
+            let row: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
             let provider: |providers|::Action = match catalog.collect_requests && inst.selection != 0 {
                 true -> |requests|::provider_action(resolved, typed, inst.selection, inst.arg_a),
                 false -> |providers|::Action::Absent
@@ -931,9 +930,9 @@ machine publish_requirement(
 ) -> bool8 {
     transition {
         requirement == 0 -> true,
-        requirement > rows.counts.length -> false,
+        requirement > rows.rows.length -> false,
         _ -> {
-            let count: u64 = rows.counts[requirement - 1];
+            let count: u64 = |ir|::service_row_count(rows, requirement - 1);
             transition {
                 count == 0 -> true,
                 count > |ir|::MAX_SERVICE_REACH -> false,
@@ -999,12 +998,12 @@ public machine publish_reach(
                     transition !publish_row(@program.entries, resolved, source, false, catalog, input) {
                         true -> false,
                         false -> {
-                            input.machines[slot].promises.authored_reaches = program.reach.authored[source];
+                            input.machines[slot].promises.authored_reaches = |ir|::service_row_authored(@program.reach, source);
                             input.machines[slot].first_service_reach = first;
-                            input.machines[slot].service_reach_count = program.reach.counts[source];
-                            input.machines[slot].promises.authored_invokes = program.entries.authored[source];
+                            input.machines[slot].service_reach_count = |ir|::service_row_count(@program.reach, source);
+                            input.machines[slot].promises.authored_invokes = |ir|::service_row_authored(@program.entries, source);
                             input.machines[slot].first_synchronous_entry = entries;
-                            input.machines[slot].synchronous_entry_count = program.entries.counts[source];
+                            input.machines[slot].synchronous_entry_count = |ir|::service_row_count(@program.entries, source);
                             publish_reach(program, resolved, entry, numbering, catalog, input, slot + 1)
                         }
                     }
@@ -1023,7 +1022,7 @@ machine publish_row(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8
     requires slot < |ir|::MAX_LOWERED_MACHINES {
-    let count: u64 = rows.counts[slot];
+    let count: u64 = |ir|::service_row_count(rows, slot);
     transition {
         count == 0 -> true,
         count > |ir|::MAX_SERVICE_REACH -> false,
@@ -1074,9 +1073,9 @@ machine mark_services(
             let owner: u64 = row[at];
             transition {
                 owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_kind.length -> false,
-                !|symbols|::symbol_flag_at(resolved, owner - 1, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) || resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT ->
+                !|symbols|::symbol_flag_at(resolved, owner - 1, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) || |symbols|::symbol_kind_at(resolved, owner - 1) != |symbols|::KIND_TRAIT ->
                     false,
-                resolved.parameter_count[owner - 1] != 0 || |symbols|::lifetime_count_at(resolved, owner - 1) != 0 -> false,
+                |symbols|::parameter_count_at(resolved, owner - 1) != 0 || |symbols|::lifetime_count_at(resolved, owner - 1) != 0 -> false,
                 _ -> {
                     let id: u64 = service(resolved, owner as u32, 0u32, catalog, input);
                     transition {
@@ -1137,7 +1136,7 @@ machine publish_parents(
         slot >= catalog.owners.length || slot >= catalog.owner_receivers.length || slot >= input.services.length -> false,
         applied -> {
             let owner: u64 = catalog.owners[slot] as u64;
-            let row: u64 = lookup(@program.service_closures[..], owner, program.service_closure_count);
+            let row: u64 = lookup(|ir|::service_closures_slice(program), owner, program.service_closure_count);
             transition applied_parentless(program, resolved, owner, row) {
                 false -> false,
                 true -> {
@@ -1148,26 +1147,30 @@ machine publish_parents(
             }
         },
         _ -> {
-            let row: u64 = lookup(@program.service_closures[..], catalog.owners[slot] as u64, program.service_closure_count);
+            let row: u64 = lookup(|ir|::service_closures_slice(program), catalog.owners[slot] as u64, program.service_closure_count);
             let first: u64 = input.service_parent_count;
             mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
             transition {
                 row == 0 || row > program.service_closures.length -> false,
-                !mark_services(@program.service_closures[row - 1].symbols[..], program.service_closures[row - 1].count, resolved, catalog, input, @mutable selected[..], 0) ->
-                    false,
-                !selected[slot] -> false,
                 _ -> {
-                    selected[slot] = false;
-                    let service_limit: u64 = match input.service_count <= selected.length {
-                        true -> input.service_count,
-                        false -> selected.length
-                    };
-                    transition append_marked(@selected[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
-                        false -> false,
-                        true -> {
-                            input.services[slot].first_parent = first;
-                            input.services[slot].parent_count = input.service_parent_count -| first;
-                            publish_parents(program, resolved, catalog, input, slot + 1)
+                    let closure_row: |ir|::ServiceClosure = |ir|::service_closures_at(program, row - 1);
+                    transition {
+                        !mark_services(@closure_row.symbols[..], closure_row.count, resolved, catalog, input, @mutable selected[..], 0) -> false,
+                        !selected[slot] -> false,
+                        _ -> {
+                            selected[slot] = false;
+                            let service_limit: u64 = match input.service_count <= selected.length {
+                                true -> input.service_count,
+                                false -> selected.length
+                            };
+                            transition append_marked(@selected[..service_limit], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
+                                false -> false,
+                                true -> {
+                                    input.services[slot].first_parent = first;
+                                    input.services[slot].parent_count = input.service_parent_count -| first;
+                                    publish_parents(program, resolved, catalog, input, slot + 1)
+                                }
+                            }
                         }
                     }
                 }
@@ -1185,11 +1188,10 @@ machine publish_parents(
             resolved,
             owner - 1,
             |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT
-        ) && resolved.symbol_kind[owner - 1] == |symbols|::KIND_TRAIT && (resolved.parameter_count[owner - 1] != 0 || |symbols|::lifetime_count_at(
-            resolved,
-            owner - 1
-        ) != 0);
-        let no_extra_parents: bool8 = row == 0 || (row <= program.service_closures.length && program.service_closures[row - 1].count == 1 && program.service_closures[row - 1].symbols[0] == owner);
+        ) && |symbols|::symbol_kind_at(resolved, owner - 1) == |symbols|::KIND_TRAIT && (|symbols|::parameter_count_at(resolved, owner - 1) != 0
+            || |symbols|::lifetime_count_at(resolved, owner - 1) != 0);
+        let no_extra_parents: bool8 = row == 0 || (row <= program.service_closures.length && |ir|::service_closures_at(program, row - 1).count == 1
+            && |ir|::service_closures_at(program, row - 1).symbols[0] == owner);
         generic_trait && no_extra_parents
     }
 

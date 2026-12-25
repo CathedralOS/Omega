@@ -13,6 +13,7 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as boundary_exec;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use production/root_bindings.omg as roots;
 use production/build_requests.omg as requests;
 use production/product_queries.omg as queries;
 use publish_canonical_psiart.omg as publisher;
@@ -22,8 +23,183 @@ use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine s07_make_types(
+) -> |facts|::LoweredTypes
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |facts|::lowered_types_create() {
+        |facts|::LoweredTypesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |facts|::LoweredTypesCreateOutcome::Ok { types as owned } -> {
+            mutable t: |facts|::LoweredTypes = move owned;
+            _ = |declarations|::ensure_publication_symbol_capacity(@mutable t.publication, 64u64);
+            _ = |facts|::ensure_type_pool_capacity(@mutable t.pool, 64u64);
+            _ = |facts|::ensure_type_args_capacity(@mutable t.pool, 64u64);
+            move t
+        }
+    }
+}
+
+machine s07_make_publication(
+) -> |declarations|::Publication
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |declarations|::publication_create() {
+        |declarations|::PublicationCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |declarations|::PublicationCreateOutcome::Ok { publication as owned } -> {
+            mutable pub_t: |declarations|::Publication = move owned;
+            _ = |declarations|::ensure_publication_symbol_capacity(@mutable pub_t, 64u64);
+            move pub_t
+        }
+    }
+}
+
+machine s07_make_name_pool(
+) -> |declarations|::NamePool
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |declarations|::name_pool_create() {
+        |declarations|::NamePoolCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |declarations|::NamePoolCreateOutcome::Ok { pool as owned } -> move owned
+    }
+}
+
+machine s07_set_pub_kind(
+    pub_t: @mutable |declarations|::Publication,
+    slot: u64,
+    v: u8
+) {
+    let s: @mutable [u8] = |declarations|::symbol_kind_mut_slice(pub_t);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pub_parent(
+    pub_t: @mutable |declarations|::Publication,
+    slot: u64,
+    v: u32
+) {
+    let s: @mutable [u32] = |declarations|::symbol_parent_mut_slice(pub_t);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pub_param_count(
+    pub_t: @mutable |declarations|::Publication,
+    slot: u64,
+    v: u32
+) {
+    let s: @mutable [u32] = |declarations|::parameter_count_mut_slice(pub_t);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pub_decl_index(
+    pub_t: @mutable |declarations|::Publication,
+    slot: u64,
+    v: u32
+) {
+    let s: @mutable [u32] = |declarations|::symbol_decl_index_mut_slice(pub_t);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pool_kind(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    v: u8
+) {
+    let s: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pool_a(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    v: u32
+) {
+    let s: @mutable [u32] = |facts|::pool_data_a_mut_slice(pool);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pool_b(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    v: u32
+) {
+    let s: @mutable [u32] = |facts|::pool_data_b_mut_slice(pool);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pool_c(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    v: u32
+) {
+    let s: @mutable [u32] = |facts|::pool_data_c_mut_slice(pool);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
+machine s07_set_pool_arg(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    v: u32
+) {
+    let s: @mutable [u32] = |facts|::pool_args_mut_slice(pool);
+    match slot < s.length {
+        true -> {
+            s[slot] = v;
+        },
+        false -> {}
+    }
+}
+
 public trait CheckedProgramToPsiTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -43,6 +219,7 @@ machine require_ok(
 // that exceeds the publication tables.
 public machine test_stage07_separates_capacity_from_invalid_programs()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let limit: u64 = |codec|::CANONICAL_MAX_MACHINES;
     require_ok(|publisher|::program_size_status(0) == |publisher|::CANONICAL_PUB_EMPTY);
@@ -56,6 +233,7 @@ public machine test_stage07_separates_capacity_from_invalid_programs()
 
 public machine test_provider_scope_matches_the_published_target()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
     custody.requested_target_id = 4;
@@ -73,6 +251,7 @@ public machine test_provider_scope_matches_the_published_target()
 
 public machine test_selection_custody_checks_the_whole_portable_identity()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable semantic: |closed_module|::TerminalPsiIdentity;
     semantic.vocabulary_marker = 143;
@@ -102,65 +281,69 @@ public machine test_selection_custody_checks_the_whole_portable_identity()
 // An otherwise identical declaration without the installed role must fail.
 public machine test_extend_reach_requires_installed_declaration_roles()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable types: |facts|::LoweredTypes;
+    mutable types: |facts|::LoweredTypes = s07_make_types();
     types.symbol_count = 6;
     types.publication.symbol_count = 6;
     types.publication.build_plan = 2;
     types.publication.request_protocol = 5;
-    types.publication.symbol_parent[5] = 5;
-    types.publication.symbol_kind[5] = |declarations|::KIND_STATE;
+    s07_set_pub_parent(@mutable types.publication, 5, 5);
+    s07_set_pub_kind(@mutable types.publication, 5, |declarations|::KIND_STATE);
     _ = |facts|::set_boundary_owner(@mutable types, 5, 5);
     types.pool.count = 23;
     types.pool.args_count = 3;
-    types.pool.args[0] = 22;
-    types.pool.args[1] = 20;
-    types.pool.args[2] = 21;
-    types.pool.kind[21] = |facts|::TY_KIND_REFERENCE;
-    types.pool.data_a[21] = 19;
-    types.pool.data_b[21] = |facts|::REF_ACCESS_SHARED;
-    types.pool.kind[22] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[22] = 0;
-    types.pool.data_b[22] = 3;
-    types.pool.data_c[22] = 20;
+    s07_set_pool_arg(@mutable types.pool, 0, 22);
+    s07_set_pool_arg(@mutable types.pool, 1, 20);
+    s07_set_pool_arg(@mutable types.pool, 2, 21);
+    s07_set_pool_kind(@mutable types.pool, 21, |facts|::TY_KIND_REFERENCE);
+    s07_set_pool_a(@mutable types.pool, 21, 19);
+    s07_set_pool_b(@mutable types.pool, 21, |facts|::REF_ACCESS_SHARED);
+    s07_set_pool_kind(@mutable types.pool, 22, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 22, 0);
+    s07_set_pool_b(@mutable types.pool, 22, 3);
+    s07_set_pool_c(@mutable types.pool, 22, 20);
     record(@mutable types, 1, |facts|::ROLE_BUILD_PLAN);
     record(@mutable types, 2, |facts|::ROLE_DEPENDENCY_OPTIONS);
     record(@mutable types, 3, |facts|::ROLE_BOUNDARY_SERVICE_REFERENCE);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ExtendReach, 6, 23) in |requests|::Request::ExtendReach);
     _ = |declarations|::set_build_role(@mutable types.publication, 3u64, 0u8);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ExtendReach, 6, 23) in |requests|::Request::Unsupported);
+    |facts|::lowered_types_release(move types);
 
     machine record(
         types: @mutable |facts|::LoweredTypes,
         slot: u64,
         role: u8
     )
+        reaches |vm|::OsPageMemory
         requires slot <= 3 {
-        types.publication.symbol_kind[slot] = |declarations|::KIND_DATA;
-        types.publication.symbol_parent[slot] = |declarations|::ROOT_SYMBOL;
+        s07_set_pub_kind(@mutable types.publication, slot, |declarations|::KIND_DATA);
+        s07_set_pub_parent(@mutable types.publication, slot, |declarations|::ROOT_SYMBOL);
         _ = |declarations|::set_build_prelude_data(@mutable types.publication, slot, true);
         _ = |declarations|::set_build_role(@mutable types.publication, slot, role);
-        types.pool.kind[slot + 17] = |facts|::TY_KIND_DATA;
-        types.pool.data_a[slot + 17] = (slot + 1) as u32;
+        s07_set_pool_kind(@mutable types.pool, slot + 17, |facts|::TY_KIND_DATA);
+        s07_set_pool_a(@mutable types.pool, slot + 17, (slot + 1) as u32);
     }
 }
 
 public machine test_aud5_build_request_and_filesystem_classifications()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable types: |facts|::LoweredTypes;
+    mutable types: |facts|::LoweredTypes = s07_make_types();
     types.symbol_count = 12;
     types.publication.symbol_count = 12;
     types.publication.build_plan = 2;
     types.publication.request_protocol = 5;
     types.publication.filesystem_protocol = 7;
     // Member 6 belongs to BuildRequestOperations (5).
-    types.publication.symbol_parent[9] = 5;
-    types.publication.symbol_kind[9] = |declarations|::KIND_STATE;
+    s07_set_pub_parent(@mutable types.publication, 9, 5);
+    s07_set_pub_kind(@mutable types.publication, 9, |declarations|::KIND_STATE);
     _ = |facts|::set_boundary_owner(@mutable types, 9, 5);
     // Member 8 belongs to BuildFilesystemOperations (7).
-    types.publication.symbol_parent[10] = 7;
-    types.publication.symbol_kind[10] = |declarations|::KIND_STATE;
+    s07_set_pub_parent(@mutable types.publication, 10, 7);
+    s07_set_pub_kind(@mutable types.publication, 10, |declarations|::KIND_STATE);
     _ = |facts|::set_boundary_owner(@mutable types, 10, 7);
 
     // Record data symbols in slots 1..6 (type ids 19..24).
@@ -177,66 +360,66 @@ public machine test_aud5_build_request_and_filesystem_classifications()
     record(@mutable types, 8, |facts|::ROLE_OUTPUT_RECEIPT);
 
     // Shared @BuildPlan = ty 30, shared @[u8] = ty 31.
-    types.pool.kind[29] = |facts|::TY_KIND_REFERENCE;
-    types.pool.data_a[29] = 19;
-    types.pool.data_b[29] = |facts|::REF_ACCESS_SHARED;
-    types.pool.kind[30] = |facts|::TY_KIND_REFERENCE;
-    types.pool.data_a[30] = 32;
-    types.pool.data_b[30] = |facts|::REF_ACCESS_SHARED;
-    types.pool.kind[31] = |facts|::TY_KIND_SLICE;
-    types.pool.data_a[31] = |facts|::TYPE_U8;
+    s07_set_pool_kind(@mutable types.pool, 29, |facts|::TY_KIND_REFERENCE);
+    s07_set_pool_a(@mutable types.pool, 29, 19);
+    s07_set_pool_b(@mutable types.pool, 29, |facts|::REF_ACCESS_SHARED);
+    s07_set_pool_kind(@mutable types.pool, 30, |facts|::TY_KIND_REFERENCE);
+    s07_set_pool_a(@mutable types.pool, 30, 32);
+    s07_set_pool_b(@mutable types.pool, 30, |facts|::REF_ACCESS_SHARED);
+    s07_set_pool_kind(@mutable types.pool, 31, |facts|::TY_KIND_SLICE);
+    s07_set_pool_a(@mutable types.pool, 31, |facts|::TYPE_U8);
 
     // 1. ArtifactOnly(builder: @BuildPlan) -> unit
-    types.pool.args[0] = 30;
-    types.pool.kind[39] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[39] = 0;
-    types.pool.data_b[39] = 1;
-    types.pool.data_c[39] = |facts|::TYPE_UNIT;
+    s07_set_pool_arg(@mutable types.pool, 0, 30);
+    s07_set_pool_kind(@mutable types.pool, 39, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 39, 0);
+    s07_set_pool_b(@mutable types.pool, 39, 1);
+    s07_set_pool_c(@mutable types.pool, 39, |facts|::TYPE_UNIT);
     types.pool.args_count = 1;
     types.pool.count = 40;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ArtifactOnly, 10, 40) in |requests|::Request::ArtifactOnly);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateBinding, 10, 40) in |requests|::Request::Unsupported);
 
     // 2. InheritNetwork() -> DependencyOptions
-    types.pool.kind[40] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[40] = 0;
-    types.pool.data_b[40] = 0;
-    types.pool.data_c[40] = 20;
+    s07_set_pool_kind(@mutable types.pool, 40, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 40, 0);
+    s07_set_pool_b(@mutable types.pool, 40, 0);
+    s07_set_pool_c(@mutable types.pool, 40, 20);
     types.pool.count = 41;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::InheritNetwork, 10, 41) in |requests|::Request::InheritNetwork);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ArtifactOnly, 10, 41) in |requests|::Request::Unsupported);
 
     // 3. ValidateBinding(builder: @BuildPlan, binding: PackageBinding) -> unit
-    types.pool.args[1] = 30;
-    types.pool.args[2] = 21;
-    types.pool.kind[41] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[41] = 1;
-    types.pool.data_b[41] = 2;
-    types.pool.data_c[41] = |facts|::TYPE_UNIT;
+    s07_set_pool_arg(@mutable types.pool, 1, 30);
+    s07_set_pool_arg(@mutable types.pool, 2, 21);
+    s07_set_pool_kind(@mutable types.pool, 41, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 41, 1);
+    s07_set_pool_b(@mutable types.pool, 41, 2);
+    s07_set_pool_c(@mutable types.pool, 41, |facts|::TYPE_UNIT);
     types.pool.args_count = 3;
     types.pool.count = 42;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateBinding, 10, 42) in |requests|::Request::ValidateBinding);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateDependency, 10, 42) in |requests|::Request::Unsupported);
 
     // 4. ValidateDependency(builder: @BuildPlan, registered: DependencyRegistration) -> unit
-    types.pool.args[3] = 30;
-    types.pool.args[4] = 22;
-    types.pool.kind[42] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[42] = 3;
-    types.pool.data_b[42] = 2;
-    types.pool.data_c[42] = |facts|::TYPE_UNIT;
+    s07_set_pool_arg(@mutable types.pool, 3, 30);
+    s07_set_pool_arg(@mutable types.pool, 4, 22);
+    s07_set_pool_kind(@mutable types.pool, 42, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 42, 3);
+    s07_set_pool_b(@mutable types.pool, 42, 2);
+    s07_set_pool_c(@mutable types.pool, 42, |facts|::TYPE_UNIT);
     types.pool.args_count = 5;
     types.pool.count = 43;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateDependency, 10, 43) in |requests|::Request::ValidateDependency);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ValidateBinding, 10, 43) in |requests|::Request::Unsupported);
 
     // 5. FilesystemRequire(builder: @BuildPlan, name: @[u8]) -> RequiredOutput
-    types.pool.args[5] = 30;
-    types.pool.args[6] = 31;
-    types.pool.kind[43] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[43] = 5;
-    types.pool.data_b[43] = 2;
-    types.pool.data_c[43] = 23;
+    s07_set_pool_arg(@mutable types.pool, 5, 30);
+    s07_set_pool_arg(@mutable types.pool, 6, 31);
+    s07_set_pool_kind(@mutable types.pool, 43, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 43, 5);
+    s07_set_pool_b(@mutable types.pool, 43, 2);
+    s07_set_pool_c(@mutable types.pool, 43, 23);
     types.pool.args_count = 7;
     types.pool.count = 44;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemRequire, 11, 44) in |requests|::Request::FilesystemRequire);
@@ -244,49 +427,52 @@ public machine test_aud5_build_request_and_filesystem_classifications()
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemRequire, 10, 44) in |requests|::Request::Unsupported);
 
     // 6. FilesystemComplete(builder: @BuildPlan, obligation: RequiredOutput, file: BuildPath) -> OutputReceipt
-    types.pool.args[7] = 30;
-    types.pool.args[8] = 23;
-    types.pool.args[9] = 24;
-    types.pool.kind[44] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[44] = 7;
-    types.pool.data_b[44] = 3;
-    types.pool.data_c[44] = 26;
+    s07_set_pool_arg(@mutable types.pool, 7, 30);
+    s07_set_pool_arg(@mutable types.pool, 8, 23);
+    s07_set_pool_arg(@mutable types.pool, 9, 24);
+    s07_set_pool_kind(@mutable types.pool, 44, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 44, 7);
+    s07_set_pool_b(@mutable types.pool, 44, 3);
+    s07_set_pool_c(@mutable types.pool, 44, 26);
     types.pool.args_count = 10;
     types.pool.count = 45;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemComplete, 11, 45) in |requests|::Request::FilesystemComplete);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 45) in |requests|::Request::Unsupported);
 
     // 7. FilesystemFail(builder: @BuildPlan, obligation: RequiredOutput, diagnostic: @[u8]) -> unit
-    types.pool.args[10] = 30;
-    types.pool.args[11] = 23;
-    types.pool.args[12] = 31;
-    types.pool.kind[45] = |facts|::TY_KIND_MACHINE;
-    types.pool.data_a[45] = 10;
-    types.pool.data_b[45] = 3;
-    types.pool.data_c[45] = |facts|::TYPE_UNIT;
+    s07_set_pool_arg(@mutable types.pool, 10, 30);
+    s07_set_pool_arg(@mutable types.pool, 11, 23);
+    s07_set_pool_arg(@mutable types.pool, 12, 31);
+    s07_set_pool_kind(@mutable types.pool, 45, |facts|::TY_KIND_MACHINE);
+    s07_set_pool_a(@mutable types.pool, 45, 10);
+    s07_set_pool_b(@mutable types.pool, 45, 3);
+    s07_set_pool_c(@mutable types.pool, 45, |facts|::TYPE_UNIT);
     types.pool.args_count = 13;
     types.pool.count = 46;
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 46) in |requests|::Request::FilesystemFail);
     _ = |declarations|::set_build_role(@mutable types.publication, 5u64, 0u8);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::FilesystemFail, 11, 46) in |requests|::Request::Unsupported);
+    |facts|::lowered_types_release(move types);
 
     machine record(
         types: @mutable |facts|::LoweredTypes,
         slot: u64,
         role: u8
     )
+        reaches |vm|::OsPageMemory
         requires slot <= 8 {
-        types.publication.symbol_kind[slot] = |declarations|::KIND_DATA;
-        types.publication.symbol_parent[slot] = |declarations|::ROOT_SYMBOL;
+        s07_set_pub_kind(@mutable types.publication, slot, |declarations|::KIND_DATA);
+        s07_set_pub_parent(@mutable types.publication, slot, |declarations|::ROOT_SYMBOL);
         _ = |declarations|::set_build_prelude_data(@mutable types.publication, slot, true);
         _ = |declarations|::set_build_role(@mutable types.publication, slot, role);
-        types.pool.kind[slot + 17] = |facts|::TY_KIND_DATA;
-        types.pool.data_a[slot + 17] = (slot + 1) as u32;
+        s07_set_pool_kind(@mutable types.pool, slot + 17, |facts|::TY_KIND_DATA);
+        s07_set_pool_a(@mutable types.pool, slot + 17, (slot + 1) as u32);
     }
 }
 
 public machine test_multi_arg_generic_and_address_storage_twins()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Positive & negative twins for fixed_storage_scalar with `address`.
     require_ok(|applications|::fixed_storage_scalar(|facts|::TYPE_ADDRESS) == |facts|::TYPE_ADDRESS);
@@ -294,44 +480,44 @@ public machine test_multi_arg_generic_and_address_storage_twins()
 
     // Build a 2-arg generic record `Pair<A, B>` (sym 1) with nominal tags `TagA` (sym 2), `TagB` (sym 3),
     // and inner 1-arg generic `Wrap<T>` (sym 4).
-    mutable types: |facts|::LoweredTypes;
+    mutable types: |facts|::LoweredTypes = s07_make_types();
     types.symbol_count = 7;
     types.publication.symbol_count = 7;
 
     // Sym 1: Pair<A, B> with generic params A (sym 5, decl 0) and B (sym 6, decl 1).
-    types.publication.symbol_kind[0] = |declarations|::KIND_DATA;
-    types.publication.symbol_parent[0] = |declarations|::ROOT_SYMBOL;
+    s07_set_pub_kind(@mutable types.publication, 0, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 0, |declarations|::ROOT_SYMBOL);
     _ = |declarations|::set_parameter_start(@mutable types.publication, 0u64, 1u32);
-    types.publication.parameter_count[0] = 2u32;
+    s07_set_pub_param_count(@mutable types.publication, 0, 2u32);
     _ = |facts|::set_data_parameters(@mutable types, 0u64, |facts|::DataParameters { arguments: 2u32, lifetimes: 0u32 });
 
     // Sym 2: TagA, Sym 3: TagB.
-    types.publication.symbol_kind[1] = |declarations|::KIND_DATA;
-    types.publication.symbol_parent[1] = |declarations|::ROOT_SYMBOL;
-    types.publication.symbol_kind[2] = |declarations|::KIND_DATA;
-    types.publication.symbol_parent[2] = |declarations|::ROOT_SYMBOL;
+    s07_set_pub_kind(@mutable types.publication, 1, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 1, |declarations|::ROOT_SYMBOL);
+    s07_set_pub_kind(@mutable types.publication, 2, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 2, |declarations|::ROOT_SYMBOL);
 
     // Sym 4: Wrap<T> with generic param T (sym 7, decl 2).
-    types.publication.symbol_kind[3] = |declarations|::KIND_DATA;
-    types.publication.symbol_parent[3] = |declarations|::ROOT_SYMBOL;
+    s07_set_pub_kind(@mutable types.publication, 3, |declarations|::KIND_DATA);
+    s07_set_pub_parent(@mutable types.publication, 3, |declarations|::ROOT_SYMBOL);
     _ = |declarations|::set_parameter_start(@mutable types.publication, 3u64, 3u32);
-    types.publication.parameter_count[3] = 1u32;
+    s07_set_pub_param_count(@mutable types.publication, 3, 1u32);
     _ = |facts|::set_data_parameters(@mutable types, 3u64, |facts|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
 
     // Sym 5: generic param A of Pair (decl_index = 0).
-    types.publication.symbol_kind[4] = |declarations|::KIND_GENERIC_PARAM;
-    types.publication.symbol_parent[4] = 1u32;
-    types.publication.symbol_decl_index[4] = 0u32;
+    s07_set_pub_kind(@mutable types.publication, 4, |declarations|::KIND_GENERIC_PARAM);
+    s07_set_pub_parent(@mutable types.publication, 4, 1u32);
+    s07_set_pub_decl_index(@mutable types.publication, 4, 0u32);
 
     // Sym 6: generic param B of Pair (decl_index = 1).
-    types.publication.symbol_kind[5] = |declarations|::KIND_GENERIC_PARAM;
-    types.publication.symbol_parent[5] = 1u32;
-    types.publication.symbol_decl_index[5] = 1u32;
+    s07_set_pub_kind(@mutable types.publication, 5, |declarations|::KIND_GENERIC_PARAM);
+    s07_set_pub_parent(@mutable types.publication, 5, 1u32);
+    s07_set_pub_decl_index(@mutable types.publication, 5, 1u32);
 
     // Sym 7: generic param T of Wrap (decl_index = 2).
-    types.publication.symbol_kind[6] = |declarations|::KIND_GENERIC_PARAM;
-    types.publication.symbol_parent[6] = 4u32;
-    types.publication.symbol_decl_index[6] = 2u32;
+    s07_set_pub_kind(@mutable types.publication, 6, |declarations|::KIND_GENERIC_PARAM);
+    s07_set_pub_parent(@mutable types.publication, 6, 4u32);
+    s07_set_pub_decl_index(@mutable types.publication, 6, 2u32);
     _ = |declarations|::set_first_member(@mutable types.publication, 0u64, 5u32);
     _ = |declarations|::set_next_member(@mutable types.publication, 4u64, 6u32);
     _ = |declarations|::set_first_member(@mutable types.publication, 3u64, 7u32);
@@ -340,46 +526,46 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     // 20 = TagA, 21 = TagB, 22 = Pair<TagA, TagB>, 23 = Pair<TagA> (bad arity),
     // 24 = GenericParam(B), 25 = Wrap<B> (declared field), 26 = Wrap<TagB> (applied field), 27 = Wrap<TagA> (mismatch).
     types.pool.count = 27;
-    types.pool.kind[19] = |facts|::TY_KIND_DATA;
-    types.pool.data_a[19] = 2u32;
-    types.pool.kind[20] = |facts|::TY_KIND_DATA;
-    types.pool.data_a[20] = 3u32;
+    s07_set_pool_kind(@mutable types.pool, 19, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable types.pool, 19, 2u32);
+    s07_set_pool_kind(@mutable types.pool, 20, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable types.pool, 20, 3u32);
 
-    types.pool.args[0] = 20u32;
-    types.pool.args[1] = 21u32;
-    types.pool.args[2] = 20u32;
-    types.pool.args[3] = 24u32;
-    types.pool.args[4] = 21u32;
-    types.pool.args[5] = 20u32;
+    s07_set_pool_arg(@mutable types.pool, 0, 20u32);
+    s07_set_pool_arg(@mutable types.pool, 1, 21u32);
+    s07_set_pool_arg(@mutable types.pool, 2, 20u32);
+    s07_set_pool_arg(@mutable types.pool, 3, 24u32);
+    s07_set_pool_arg(@mutable types.pool, 4, 21u32);
+    s07_set_pool_arg(@mutable types.pool, 5, 20u32);
     types.pool.args_count = 6;
 
-    types.pool.kind[21] = |facts|::TY_KIND_GENERIC_INSTANCE;
-    types.pool.data_a[21] = 1u32;
-    types.pool.data_b[21] = 0u32;
-    types.pool.data_c[21] = 2u32;
+    s07_set_pool_kind(@mutable types.pool, 21, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 21, 1u32);
+    s07_set_pool_b(@mutable types.pool, 21, 0u32);
+    s07_set_pool_c(@mutable types.pool, 21, 2u32);
 
-    types.pool.kind[22] = |facts|::TY_KIND_GENERIC_INSTANCE;
-    types.pool.data_a[22] = 1u32;
-    types.pool.data_b[22] = 2u32;
-    types.pool.data_c[22] = 1u32;
+    s07_set_pool_kind(@mutable types.pool, 22, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 22, 1u32);
+    s07_set_pool_b(@mutable types.pool, 22, 2u32);
+    s07_set_pool_c(@mutable types.pool, 22, 1u32);
 
-    types.pool.kind[23] = |facts|::TY_KIND_GENERIC_PARAM;
-    types.pool.data_a[23] = 6u32;
+    s07_set_pool_kind(@mutable types.pool, 23, |facts|::TY_KIND_GENERIC_PARAM);
+    s07_set_pool_a(@mutable types.pool, 23, 6u32);
 
-    types.pool.kind[24] = |facts|::TY_KIND_GENERIC_INSTANCE;
-    types.pool.data_a[24] = 4u32;
-    types.pool.data_b[24] = 3u32;
-    types.pool.data_c[24] = 1u32;
+    s07_set_pool_kind(@mutable types.pool, 24, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 24, 4u32);
+    s07_set_pool_b(@mutable types.pool, 24, 3u32);
+    s07_set_pool_c(@mutable types.pool, 24, 1u32);
 
-    types.pool.kind[25] = |facts|::TY_KIND_GENERIC_INSTANCE;
-    types.pool.data_a[25] = 4u32;
-    types.pool.data_b[25] = 4u32;
-    types.pool.data_c[25] = 1u32;
+    s07_set_pool_kind(@mutable types.pool, 25, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 25, 4u32);
+    s07_set_pool_b(@mutable types.pool, 25, 4u32);
+    s07_set_pool_c(@mutable types.pool, 25, 1u32);
 
-    types.pool.kind[26] = |facts|::TY_KIND_GENERIC_INSTANCE;
-    types.pool.data_a[26] = 4u32;
-    types.pool.data_b[26] = 5u32;
-    types.pool.data_c[26] = 1u32;
+    s07_set_pool_kind(@mutable types.pool, 26, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable types.pool, 26, 4u32);
+    s07_set_pool_b(@mutable types.pool, 26, 5u32);
+    s07_set_pool_c(@mutable types.pool, 26, 1u32);
 
     // Positive twin: 2-arg `Pair<TagA, TagB>` is a valid record with 2 arguments.
     require_ok(|applications|::is_record(@types.publication, @types, 22u32));
@@ -396,10 +582,12 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     require_ok(!|applications|::direct_argument(@types.publication, @types, 22u32, 24u32, 20u32));
     require_ok(|applications|::direct_argument(@types.publication, @types, 22u32, 25u32, 26u32));
     require_ok(!|applications|::direct_argument(@types.publication, @types, 22u32, 25u32, 27u32));
+    |facts|::lowered_types_release(move types);
 }
 
 public machine test_erased_field_and_independent_structural_twins()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable input: |codec|::CanonicalPublishInput;
     let rname: u64 = |codec|::push_name_bytes(@mutable input, "root::ErasedRec");
@@ -513,6 +701,7 @@ machine check_resident(
 
 public machine test_stage07_core_resident_primitives_and_discharge()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bindings: |declarations|::Primitives;
     // Distinct declaration symbols can select the same resident operation.
@@ -657,6 +846,7 @@ public machine test_stage07_core_resident_primitives_and_discharge()
 
 public machine test_stage07_linear_record_call_arguments()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let linear_row: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
         multiplicity: |decl_tags|::MULTIPLICITY_LINEAR,
@@ -689,6 +879,7 @@ public machine test_stage07_linear_record_call_arguments()
 
 public machine test_stage07_promote_multiplicity_and_linear_composite_twins()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Unrestricted parent inherits linear or affine multiplicity from child fields.
     require_ok(|storage_types|::promote_multiplicity(|decl_tags|::MULTIPLICITY_UNRESTRICTED, |decl_tags|::MULTIPLICITY_LINEAR) == |decl_tags|::MULTIPLICITY_LINEAR);
@@ -713,20 +904,20 @@ public machine test_stage07_promote_multiplicity_and_linear_composite_twins()
 
 public machine test_stage07_erased_data_type_and_plain_linear_retire_twins()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable typed: |facts|::LoweredTypes = |facts|::LoweredTypes { .. };
+    mutable typed: |facts|::LoweredTypes = s07_make_types();
     let tok_sym: u32 = 41u32;
     let plain_sym: u32 = 42u32;
-    typed.pool.kind[0] = |facts|::TY_KIND_DATA;
-    typed.pool.data_a[0] = tok_sym;
-    typed.pool.kind[1] = |facts|::TY_KIND_DATA;
-    typed.pool.data_a[1] = plain_sym;
-    typed.pool.kind[2] = |facts|::TY_KIND_GENERIC_INSTANCE;
-    typed.pool.data_a[2] = tok_sym;
-    typed.pool.kind[3] = |facts|::TY_KIND_MATHEMATICAL_INTEGER;
+    s07_set_pool_kind(@mutable typed.pool, 0, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable typed.pool, 0, tok_sym);
+    s07_set_pool_kind(@mutable typed.pool, 1, |facts|::TY_KIND_DATA);
+    s07_set_pool_a(@mutable typed.pool, 1, plain_sym);
+    s07_set_pool_kind(@mutable typed.pool, 2, |facts|::TY_KIND_GENERIC_INSTANCE);
+    s07_set_pool_a(@mutable typed.pool, 2, tok_sym);
+    s07_set_pool_kind(@mutable typed.pool, 3, |facts|::TY_KIND_MATHEMATICAL_INTEGER);
     typed.pool.count = 4u32;
-    typed.erased_data[0] = tok_sym;
-    typed.erased_data_count = 1u64;
+    _ = |facts|::push_erased_data(@mutable typed, tok_sym);
 
     // Positive twins: erased nominal data, generic instance of erased data, and math integer.
     require_ok(|facts|::is_erased_data_symbol(@typed, tok_sym));
@@ -738,10 +929,12 @@ public machine test_stage07_erased_data_type_and_plain_linear_retire_twins()
     require_ok(!|facts|::is_erased_data_symbol(@typed, 0u32));
     require_ok(!|facts|::is_erased_data_type(@typed, 2u32));
     require_ok(!|facts|::is_erased_data_type(@typed, 0u32));
+    |facts|::lowered_types_release(move typed);
 }
 
 public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Two canonical machines inside one flat wire buffer:
     // machine 0: header [0..4], full body [0..8]
@@ -879,8 +1072,9 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
 
 public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless_states()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable resolved: |declarations|::Publication;
+    mutable resolved: |declarations|::Publication = s07_make_publication();
     resolved.symbol_count = 3u32;
     let span_machine: |declarations|::Origin = |declarations|::Origin {
         source_id: 1u64,
@@ -894,9 +1088,9 @@ public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless
         source_id: 1u64,
         span: |declarations|::Range { start: 40u64, end: 52u64 }
     };
-    resolved.symbol_kind[0] = |declarations|::KIND_MACHINE;
-    resolved.symbol_kind[1] = |declarations|::KIND_STATE;
-    resolved.symbol_kind[2] = |declarations|::KIND_STATE;
+    s07_set_pub_kind(@mutable resolved, 0, |declarations|::KIND_MACHINE);
+    s07_set_pub_kind(@mutable resolved, 1, |declarations|::KIND_STATE);
+    s07_set_pub_kind(@mutable resolved, 2, |declarations|::KIND_STATE);
     _ = |declarations|::set_has_body(@mutable resolved, 1u64, true);
     _ = |declarations|::set_has_body(@mutable resolved, 2u64, false);
     _ = |declarations|::set_machine_origin(@mutable resolved, 0u64, span_machine);
@@ -909,10 +1103,12 @@ public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless
     require_ok(nested.source_id == 1u64 && nested.span.start == 20u64 && nested.span.end == 36u64);
     let bodyless: |declarations|::Origin = |queries|::author_of(@resolved, 3u32);
     require_ok(bodyless.source_id == 0u64 && bodyless.span.start == 0u64 && bodyless.span.end == 0u64);
+    |declarations|::publication_release(move resolved);
 }
 
 public machine test_discard_result_skips_affine_record_consumed_by_structural_array()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable input: |codec|::CanonicalPublishInput;
     input.structural_type_count = 2u64;
@@ -979,23 +1175,20 @@ public machine test_discard_result_skips_affine_record_consumed_by_structural_ar
 
 public machine test_service_audit_and_exclusion_requests_twins()
     satisfies CheckedProgramToPsiTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable typed: |facts|::LoweredTypes;
+    mutable typed: |facts|::LoweredTypes = s07_make_types();
     typed.selection_count = 1u64;
-    typed.selections[0].operands.source_span.span.start = 1u64;
-    typed.selections[0].operands.source_span.span.end = 4u64;
-    typed.selections[0].operands.subject.written.start = 5u64;
-    typed.selections[0].operands.subject.written.end = 10u64;
-    typed.selections[0].operands.subject.name = 1u32;
-    typed.selection_names.count = 1u32;
-    typed.selection_names.starts[0] = 0u32;
-    typed.selection_names.lengths[0] = 3u16;
-    typed.selection_names.bytes[0] = 112u8;
-    typed.selection_names.bytes[1] = 107u8;
-    typed.selection_names.bytes[2] = 103u8;
-    typed.selection_names.byte_len = 3u32;
+    let pkg_name: u32 = |declarations|::intern_name(@mutable typed.selection_names, "pkg");
+    mutable sel0: |facts|::BuildSelection = |facts|::BuildSelection { .. };
+    sel0.operands.source_span.span.start = 1u64;
+    sel0.operands.source_span.span.end = 4u64;
+    sel0.operands.subject.written.start = 5u64;
+    sel0.operands.subject.written.end = 10u64;
+    sel0.operands.subject.name = pkg_name;
+    _ = |facts|::set_selection_at(@mutable typed, 0u64, sel0);
 
-    mutable names: |declarations|::NamePool;
+    mutable names: |roots|::CompanionNames;
     // Positive twins: Prepare/Select ServiceAudit and ServiceExclusion keep subject name.
     require_ok(|requests|::service_audit(@typed, 1u32, true, @mutable names) in |requests|::Request::PrepareServiceAudit);
     require_ok(|requests|::service_audit(@typed, 1u32, false, @mutable names) in |requests|::Request::SelectServiceAudit);
@@ -1007,7 +1200,9 @@ public machine test_service_audit_and_exclusion_requests_twins()
     require_ok(|requests|::service_exclusion(@typed, 0u32, false, @mutable names) in |requests|::Request::Unsupported);
 
     // Negative twin 2: unexpected provider operand fails closed.
-    typed.selections[0].operands.provider.name = 1u32;
+    sel0.operands.provider.name = pkg_name;
+    _ = |facts|::set_selection_at(@mutable typed, 0u64, sel0);
     require_ok(|requests|::service_audit(@typed, 1u32, true, @mutable names) in |requests|::Request::Unsupported);
     require_ok(|requests|::service_exclusion(@typed, 1u32, false, @mutable names) in |requests|::Request::Unsupported);
+    |facts|::lowered_types_release(move typed);
 }

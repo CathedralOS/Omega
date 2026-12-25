@@ -218,8 +218,7 @@ public machine establish(
     places: @mutable [|projection|::Place],
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool8
-    requires slot < program.insts.length {
+) -> bool8 {
     establish_with_window(typed, program, slot, producer, places, map, input, false)
 }
 
@@ -231,8 +230,7 @@ public machine establish_for_subslice(
     places: @mutable [|projection|::Place],
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool8
-    requires slot < program.insts.length {
+) -> bool8 {
     establish_with_window(typed, program, slot, producer, places, map, input, true)
 }
 
@@ -245,9 +243,8 @@ machine establish_with_window(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput,
     allow_window: bool8
-) -> bool8
-    requires slot < program.insts.length {
-    let inst: |ir|::LoweredInst = program.insts[slot];
+) -> bool8 {
+    let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     let base: u64 = inst.arg_a as u64;
     let at: u64 = base -| 1;
     let slice: u32 = |types|::type_data_a(@typed.pool, inst.type_id as u32);
@@ -261,7 +258,7 @@ machine establish_with_window(
         (access_kind != |types|::REF_ACCESS_SHARED && !mutable_view) || |types|::type_data_c(@typed.pool, inst.type_id as u32) != 0 -> false,
         |types|::type_kind(@typed.pool, slice) != |types|::TY_KIND_SLICE -> false,
         _ -> {
-            let array_ty: u32 = |types|::reference_carrier(@typed.pool, program.insts[at].type_id as u32);
+            let array_ty: u32 = |types|::reference_carrier(@typed.pool, |ir|::insts_at(program, at).type_id as u32);
             let source: |projection|::Place = places[at];
             let element: u32 = |types|::type_data_a(@typed.pool, slice);
             let index: u64 = (element as u64) -| 1;
@@ -402,10 +399,10 @@ machine release_arguments(
         count == 0 -> producer,
         start >= program.args.length -> 0,
         _ -> {
-            let value: u64 = program.args[start] as u64;
+            let value: u64 = |ir|::args_at(program, start) as u64;
             transition {
                 value == 0 || value > program.insts.length || value > places.length -> 0,
-                program.insts[value - 1].op != |ir|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(program.insts[value - 1].op, places[value - 1], input) ->
+                |ir|::insts_at(program, value - 1).op != |ir|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(|ir|::insts_at(program, value - 1).op, places[value - 1], input) ->
                     release_arguments(program, start + 1, count - 1, places, input, producer),
                 _ -> {
                     let after: u64 = release_view(input, producer, places[value - 1]);

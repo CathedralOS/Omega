@@ -1109,16 +1109,24 @@ public machine policy_body_create(
     reaches |vm|::OsPageMemory {
     transition |lowering|::policy_program_create() {
         |lowering|::PolicyProgramCreateOutcome::Failed -> PolicyBodyCreateOutcome::Failed,
-        |lowering|::PolicyProgramCreateOutcome::Ok { body as lowered } ->
-            PolicyBodyCreateOutcome::Ok {
-                body: PolicyBody {
-                    entry_id: 0u32,
-                    verdict: zero_value::<|checked|::CheckedProgramVerdict>(),
-                    source_id: 0u64,
-                    generation: 0u32,
-                    lowered: move lowered
-                }
+        |lowering|::PolicyProgramCreateOutcome::Ok { body as lowered } -> {
+            transition |checked|::verdict_create() {
+                |checked|::VerdictCreateOutcome::Failed -> {
+                    |lowering|::policy_program_release(move lowered);
+                    PolicyBodyCreateOutcome::Failed
+                },
+                |checked|::VerdictCreateOutcome::Ok { verdict } ->
+                    PolicyBodyCreateOutcome::Ok {
+                        body: PolicyBody {
+                            entry_id: 0u32,
+                            verdict: move verdict,
+                            source_id: 0u64,
+                            generation: 0u32,
+                            lowered: move lowered
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -1128,11 +1136,12 @@ public machine policy_body_release(
     reaches |vm|::OsPageMemory {
     let {
         entry_id as _,
-        verdict as _,
+        verdict,
         source_id as _,
         generation as _,
         lowered
     } = move body;
+    |checked|::verdict_release(move verdict);
     |lowering|::policy_program_release(move lowered);
 }
 

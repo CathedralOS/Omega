@@ -64,7 +64,7 @@ machine emit_replacement(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
-    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let scalar: bool8 = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::owned_call_type(
         @typed.pool,
         inst.type_id as u32

@@ -1,3 +1,4 @@
+use {build_entry}/publication_inputs.omg as retained_inputs;
 // declarations.rs::admit_test_groups. A Build and a Product have separate
 // symbol tables. Only registrations from this returned activation may use
 // the author symbol from Build and the requirement symbol from Product.
@@ -17,7 +18,6 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -25,12 +25,12 @@ machine same_operand(
     original: |types|::ProductOperand,
     names: @|symbols|::NamePool,
     saved: |types|::ProductOperand,
-    retained: @|facts|::NamePool
+    retained: @|retained_inputs|::CompanionNames
 ) -> bool8 {
     transition {
         original.applied || saved.applied || original.written.start != saved.written.start || original.written.end != saved.written.end -> false,
         original.name == 0 -> saved.name == 0,
-        _ -> |symbols|::name_equals(names, original.name, |facts|::path(retained, saved.name)) == true
+        _ -> |symbols|::name_equals(names, original.name, |retained_inputs|::path(retained, saved.name)) == true
     }
 }
 
@@ -40,7 +40,7 @@ machine formation(
     typed: @|types|::TypedSyntaxSideTable,
     generation: u32,
     saved: |types|::ProductOperands,
-    names: @|facts|::NamePool,
+    names: @|retained_inputs|::CompanionNames,
     end: u64,
     found: u64
 ) -> u64

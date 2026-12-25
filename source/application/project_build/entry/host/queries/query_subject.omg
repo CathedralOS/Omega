@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use publication_inputs.omg as retained_inputs;
 // The publication owns the written operand. Select its declaration in the
 // admitted Product before encoding typed identities. The final reply must
@@ -69,7 +69,7 @@ public machine select_in_scope(
                             items,
                             members,
                             |retained_inputs|::operands(query.operand),
-                            |facts|::path(@publication.service_names, query.operand.subject.name)
+                            |companion_names|::path(@publication.service_names, query.operand.subject.name)
                         )
                     );
                     let symbol: u32 = |answers|::selected_in_scope(@query, @publication.service_names, alias, product, module_scope);

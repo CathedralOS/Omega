@@ -1,5 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {lowered_program_names}/publication_facts.omg as facts;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // The launcher has authenticated the source companion and module together.
 // Services and unsafe selections share the activation's tickets. Pair by
 // source occurrence in the emitted machine and check both the operation
@@ -153,7 +153,7 @@ machine pair(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     machine_sorted: bool8,
     index: u64,
     prepared: u64,
@@ -186,7 +186,7 @@ machine install_pair(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     machine_sorted: bool8,
     row: |source|::Call
 ) -> bool8

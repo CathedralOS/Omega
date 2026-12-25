@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use publication_inputs.omg as retained_inputs;
 // A suspended query names a source page in the checked Build. Only its
 // own publication can supply the name pool for the deferred operand.
@@ -48,7 +48,7 @@ public machine project(
                 items,
                 members,
                 |retained_inputs|::operands(query.operand),
-                |facts|::path(@publication.service_names, query.operand.subject.name),
+                |companion_names|::path(@publication.service_names, query.operand.subject.name),
                 output
             )
     }

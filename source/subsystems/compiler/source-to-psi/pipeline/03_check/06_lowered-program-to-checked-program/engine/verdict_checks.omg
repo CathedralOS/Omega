@@ -35,8 +35,7 @@ machine record_unproved_arithmetic(
 machine finalize_canonical_verdict(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-)
-    requires workspace.unproved_count <= |cverdict|::MAX_CHECKED_VALUES {
+) {
     let refusal_kind: u8 = verdict.refusal.kind;
     let has_structural: bool8 = refusal_kind != |cverdict|::CHECK_REFUSAL_NONE;
     let count: u64 = workspace.unproved_count;

@@ -200,7 +200,7 @@ machine build_effect_nodes(
     transition machine_index == machine_count {
         true -> edge_count,
         false -> {
-            let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
+            let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_index);
             let scanned: EdgeScanResult = scan_machine_blocks(
                 program,
                 machine_index,
@@ -212,7 +212,7 @@ machine build_effect_nodes(
             );
             nodes[machine_index] = |rw_analysis|::MachineEffectNode {
                 rewritable: !scanned.incomplete,
-                may_diverge: scanned.incomplete || program.progress[machine_index].may_diverge,
+                may_diverge: scanned.incomplete || |lowered_ir|::progress_at(program, machine_index).may_diverge,
                 // Until headers.index binds a checked contract, neither
                 // waiting axis can be ruled out.
                 may_suspend: true,
@@ -253,9 +253,13 @@ machine direct_call_may_invoke(
     callee: u64
 ) -> bool8 {
     match {
-        callee >= program.machines.length || callee >= program.entries.counts.length || caller >= program.callback_symbols.length -> true,
-        program.entries.authored[callee] || program.entries.counts[callee] != 0 -> true,
-        _ -> program.callback_symbols[caller] != 0 && program.callback_symbols[caller] == program.machines[callee].sym_id
+        callee >= program.machines.length || callee >= |lowered_ir|::MAX_LOWERED_MACHINES || caller >= program.machine_meta.length -> true,
+        |lowered_ir|::service_row_authored(@program.entries, callee) || |lowered_ir|::service_row_count(@program.entries, callee) != 0 -> true,
+        _ ->
+            |lowered_ir|::callback_symbol_at(program, caller) != 0 && |lowered_ir|::callback_symbol_at(program, caller) == |lowered_ir|::machines_at(
+                program,
+                callee
+            ).sym_id
     }
 }
 
@@ -279,7 +283,7 @@ machine scan_block_instructions(
             transition inst_index >= program.inst_count as u64 || inst_index >= program.insts.length {
                 true -> incomplete_scan(state.edge_count),
                 false -> {
-                    let instruction: |lowered_ir|::LoweredInst = program.insts[inst_index];
+                    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, inst_index);
                     let next_state: EdgeScanResult = match {
                         instruction.op == |lowered_ir|::OP_BOUNDARY_CALL || instruction.op == |lowered_ir|::OP_INDIRECT_CALL ->
                             incomplete_scan(state.edge_count),
@@ -331,7 +335,7 @@ machine scan_machine_blocks(
             transition block_index >= program.block_count as u64 || block_index >= program.blocks.length {
                 true -> incomplete_scan(state.edge_count),
                 false -> {
-                    let block_row: |lowered_ir|::LoweredBlock = program.blocks[block_index];
+                    let block_row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, block_index);
                     let kind: u8 = block_row.terminator_kind;
                     let crashes: bool8 = kind == |lowered_ir|::TERM_CRASH;
                     let cause: u64 = match crashes {
@@ -479,7 +483,16 @@ machine collect_headers(
             let next: u64 = match {
                 header.symbol == 0 || header.slot >= nodes.length -> candidate_count,
                 first == 0 || start >= end || end > roots.clauses.used as u64 || end > roots.clauses.items.length -> candidate_count,
-                _ -> collect_clauses(@|machines|::clause_items_slice(@roots.clauses)[start..end], header, 0, nodes[header.slot], rule_mask, candidates, candidate_count)
+                _ ->
+                    collect_clauses(
+                        @|machines|::clause_items_slice(@roots.clauses)[start..end],
+                        header,
+                        0,
+                        nodes[header.slot],
+                        rule_mask,
+                        candidates,
+                        candidate_count
+                    )
             };
             collect_headers(roots, table, nodes, root + 1, rule_mask, candidates, next)
         }

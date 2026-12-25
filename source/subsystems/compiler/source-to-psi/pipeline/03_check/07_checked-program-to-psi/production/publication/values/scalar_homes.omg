@@ -23,7 +23,7 @@ machine lend_integer(
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    let loan: |lowered_ir|::LoweredInst = program.insts[slot];
+    let loan: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let source: u64 = loan.arg_a as u64;
     let access: u8 = |storage|::borrow_access(loan.arg_b);
     let ty: u32 = |typed_table|::type_data_a(@typed.pool, loan.type_id as u32);
@@ -31,7 +31,7 @@ machine lend_integer(
         source == 0 || source <= block || source > slot || loan.imm_u64 != 0 -> invalid,
         access == 0 || |typed_table|::type_data_b(@typed.pool, loan.type_id as u32) != loan.arg_b -> invalid,
         _ -> {
-            let base: |lowered_ir|::LoweredInst = program.insts[source - 1];
+            let base: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, source - 1);
             let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
             transition {
                 // A query needs the path into the original home. Materializing
@@ -82,16 +82,17 @@ machine scalar_home(
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS, source > 0 && source <= |lowered_ir|::MAX_LOWERED_INSTS {
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    let base: |lowered_ir|::LoweredInst = program.insts[source - 1];
+    let base: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, source - 1);
     let local: u64 = (base.arg_a as u64) -| 1;
     let value: u64 = workspace.val_remap[source - 1];
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
     transition {
         base.op != |lowered_ir|::OP_LOAD_LOCAL && base.op != |lowered_ir|::OP_PARAM -> invalid,
-        base.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 -> invalid,
-        program.locals[local].type_id != ty || base.type_id != ty || value == 0 || !|scalar_body|::same_type(carrier, workspace.val_types[source - 1]) ->
+        base.arg_a == 0 || local < first || local - first >= count || local >= program.locals.length || local >= program.local_count as u64 || local >= workspace.local_places.length || local >= workspace.local_val.length ->
             invalid,
-        access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_OWNED && !program.locals[local].is_mutable -> invalid,
+        |lowered_ir|::locals_at(program, local).type_id != ty || base.type_id != ty || value == 0 || !|scalar_body|::same_type(carrier, workspace.val_types[source - 1]) ->
+            invalid,
+        access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_OWNED && !|lowered_ir|::locals_at(program, local).is_mutable -> invalid,
         _ -> {
             let home: |projection|::Place = workspace.local_places[local];
             let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
@@ -99,7 +100,7 @@ machine scalar_home(
             transition {
                 storage == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 !fresh && (home.storage != storage || home.access != |declaration|::ACCESS_OWNED) -> invalid,
-                fresh && (workspace.local_val[local] != value || (program.locals[local].is_mutable && !state.entry_block)) -> invalid,
+                fresh && (workspace.local_val[local] != value || (|lowered_ir|::locals_at(program, local).is_mutable && !state.entry_block)) -> invalid,
                 _ -> {
                     let cell: u64 = match fresh {
                         true -> |canonical_publish|::push_primitive_local(@mutable workspace.input, state.next_op_id, storage, value),
@@ -119,7 +120,7 @@ machine scalar_home(
                                         access: |declaration|::ACCESS_OWNED,
                                         ..
                                     };
-                                    match program.locals[local].is_mutable {
+                                    match |lowered_ir|::locals_at(program, local).is_mutable {
                                         true -> {
                                             workspace.local_val[local] = 0;
                                         },
@@ -150,11 +151,11 @@ machine read_scalar_home(
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS && local < |lowered_ir|::MAX_LOWERED_LOCALS {
     let home: |projection|::Place = workspace.local_places[local];
-    let ty: u32 = program.insts[slot].type_id as u32;
+    let ty: u32 = |lowered_ir|::insts_at(program, slot).type_id as u32;
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
     let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: carrier };
     transition {
-        program.locals[local].type_id != ty || !program.locals[local].is_mutable || !|storage|::value_scalar(carrier) ->
+        |lowered_ir|::locals_at(program, local).type_id != ty || !|lowered_ir|::locals_at(program, local).is_mutable || !|storage|::value_scalar(carrier) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         home.access != |declaration|::ACCESS_OWNED || |projection|::whole(home) == 0 ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),

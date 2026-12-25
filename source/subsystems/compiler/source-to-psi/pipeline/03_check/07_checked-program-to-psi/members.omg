@@ -26,9 +26,9 @@ public machine case_destination(
     transition {
         write.op != |ir|::OP_FIELD_WRITE || source < 3 || source > slot || slot >= program.insts.length || slot >= program.inst_count as u64 -> Roster { .. },
         _ -> {
-            let load: |ir|::LoweredInst = program.insts[source - 1];
-            let binding: |ir|::LoweredInst = program.insts[source - 2];
-            let constructor: |ir|::LoweredInst = program.insts[source - 3];
+            let load: |ir|::LoweredInst = |ir|::insts_at(program, source - 1);
+            let binding: |ir|::LoweredInst = |ir|::insts_at(program, source - 2);
+            let constructor: |ir|::LoweredInst = |ir|::insts_at(program, source - 3);
             transition {
                 load.op != |ir|::OP_LOAD_LOCAL || load.arg_a == 0 || load.arg_a != binding.arg_a -> Roster { .. },
                 binding.op != |ir|::OP_STORE_LOCAL || binding.arg_b as u64 != source - 2 || binding.type_id != load.type_id -> Roster { .. },
@@ -49,7 +49,7 @@ public machine case_destination(
         transition {
             remaining == 0 || remaining > program.blocks.length -> false,
             _ -> {
-                let block: |ir|::LoweredBlock = program.blocks[remaining - 1];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, remaining - 1);
                 let first: u64 = block.inst_start as u64;
                 transition first <= start && last < first + (block.inst_count as u64) {
                     true -> true,
@@ -69,7 +69,7 @@ public machine case_destination(
             end <= first -> true,
             end > program.insts.length -> false,
             _ -> {
-                let operation: u8 = program.insts[end - 1].op;
+                let operation: u8 = |ir|::insts_at(program, end - 1).op;
                 transition operation == |ir|::OP_CONST_INT || operation == |ir|::OP_CONST_UINT || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_LOAD_LOCAL {
                     true -> pure_operands(program, first, end - 1),
                     false -> false
@@ -119,9 +119,9 @@ public machine roster(
         terminates by remaining {
         transition {
             remaining == 0 || index >= program.cases.length || at >= input.structural_case_count || at >= input.structural_cases.length -> Roster { .. },
-            (program.cases[index].symbol as u64) != symbol -> select_case(program, input, symbol, index + 1, at + 1, remaining - 1),
+            (|ir|::cases_at(program, index).symbol as u64) != symbol -> select_case(program, input, symbol, index + 1, at + 1, remaining - 1),
             _ -> {
-                let source: |ir|::SourceCase = program.cases[index];
+                let source: |ir|::SourceCase = |ir|::cases_at(program, index);
                 let selected: |codec|::PublishedStructuralCase = input.structural_cases[at];
                 Roster {
                     valid: selected.id != 0 && selected.field_count == (source.count as u64),

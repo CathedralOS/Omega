@@ -28,7 +28,7 @@ machine find_result_lower_slot(
     transition offset == limit {
         true -> limit,
         false ->
-            match program.result_lower_bounds[offset].owner == owner {
+            match |ir|::result_lower_bounds_at(program, offset).owner == owner {
                 true -> offset,
                 false -> find_result_lower_slot(program, owner, offset + 1u64, limit)
             }
@@ -47,7 +47,7 @@ machine find_result_lower_slot_for_param(
     transition offset == limit {
         true -> limit,
         false -> {
-            let row: |ir|::ResultLowerBound = program.result_lower_bounds[offset];
+            let row: |ir|::ResultLowerBound = |ir|::result_lower_bounds_at(program, offset);
             match row.owner == owner && (row.param_local == param_local || row.param_local == 0u32) {
                 true -> offset,
                 false -> find_result_lower_slot_for_param(program, owner, param_local, offset + 1u64, limit)
@@ -61,18 +61,18 @@ machine ensure_result_lower_slot_for_param(
     owner: u64,
     param_local: u32
 ) -> u64 {
-    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
         true -> program.result_lower_bound_count,
-        false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+        false ->
+            match program.result_lower_bounds.length <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+                true -> program.result_lower_bounds.length,
+                false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+            }
     };
     let found: u64 = find_result_lower_slot_for_param(program, owner, param_local, 0u64, limit);
     transition {
         found < limit -> found,
-        limit < |ir|::MAX_RESULT_LOWER_BOUNDS && limit < program.result_lower_bounds.length -> {
-            program.result_lower_bounds[limit] = |ir|::ResultLowerBound { owner: owner, .. };
-            program.result_lower_bound_count = limit + 1u64;
-            limit
-        },
+        limit < |ir|::MAX_RESULT_LOWER_BOUNDS && |ir|::append_result_lower_bound(program, |ir|::ResultLowerBound { owner: owner,.. }) -> limit,
         _ -> |ir|::MAX_RESULT_LOWER_BOUNDS
     }
 }
@@ -81,18 +81,18 @@ machine ensure_result_lower_slot(
     program: @mutable |ir|::LoweredProgram,
     owner: u64
 ) -> u64 {
-    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+    let limit: u64 = match program.result_lower_bound_count <= |ir|::MAX_RESULT_LOWER_BOUNDS && program.result_lower_bound_count <= program.result_lower_bounds.length {
         true -> program.result_lower_bound_count,
-        false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+        false ->
+            match program.result_lower_bounds.length <= |ir|::MAX_RESULT_LOWER_BOUNDS {
+                true -> program.result_lower_bounds.length,
+                false -> |ir|::MAX_RESULT_LOWER_BOUNDS
+            }
     };
     let found: u64 = find_result_lower_slot(program, owner, 0u64, limit);
     transition {
         found < limit -> found,
-        limit < |ir|::MAX_RESULT_LOWER_BOUNDS && limit < program.result_lower_bounds.length -> {
-            program.result_lower_bounds[limit] = |ir|::ResultLowerBound { owner: owner, .. };
-            program.result_lower_bound_count = limit + 1u64;
-            limit
-        },
+        limit < |ir|::MAX_RESULT_LOWER_BOUNDS && |ir|::append_result_lower_bound(program, |ir|::ResultLowerBound { owner: owner,.. }) -> limit,
         _ -> |ir|::MAX_RESULT_LOWER_BOUNDS
     }
 }
@@ -106,8 +106,10 @@ machine is_result_expr(
     handle: |rel|::PageHandle
 ) -> bool8 {
     let slot: u64 = (handle.arena_index as u64) -| 1u64;
-    handle.arena_index > 0u32 && handle.generation == generation && slot < resolved.result_owner.length && slot < typed.expr_types.length && |tside|::expr_types_get(typed, slot) == carrier
-        && |rside|::result_owner_get(resolved, slot) != 0u32 && |rside|::result_owner_get(resolved, slot) == target.sym_id
+    handle.arena_index > 0u32 && handle.generation == generation && slot < resolved.result_owner.length && slot < typed.expr_types.length && |tside|::expr_types_get(
+        typed,
+        slot
+    ) == carrier && |rside|::result_owner_get(resolved, slot) != 0u32 && |rside|::result_owner_get(resolved, slot) == target.sym_id
 }
 
 machine find_unsigned_param_local(
@@ -131,8 +133,8 @@ machine find_unsigned_param_local(
             };
             let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, index - 1));
             let id: u64 = local as u64;
-            transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                    && program.locals[id - 1].type_id == carrier {
+            transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
+                    && |ir|::locals_at(program, id - 1).type_id == carrier {
                 true -> local,
                 false -> |ir|::LOCAL_NONE
             }
@@ -174,8 +176,8 @@ machine has_literal_u64(
 ) -> bool8 {
     let slot: u64 = (handle.arena_index as u64) -| 1u64;
     handle.arena_index > 0u32 && handle.generation == generation && slot < tables.expressions.nodes.length && slot < typed.expr_types.length && slot < prepared.expr_const.length
-        && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|tside|::expr_types_get(typed, slot) == carrier || |tside|::expr_types_get(typed, slot) == |tside|::TYPE_UNTYPED_INT)
-        && |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT
+        && (|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Integer) && (|tside|::expr_types_get(typed, slot) == carrier
+        || |tside|::expr_types_get(typed, slot) == |tside|::TYPE_UNTYPED_INT) && |pside|::expr_const_get(prepared, slot).kind == |pside|::CONST_UINT
 }
 
 public machine retain_result_lower_param(
@@ -211,12 +213,14 @@ public machine retain_result_lower_param(
             transition slot >= |ir|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
                 true -> false,
                 false -> {
-                    let existing: |ir|::ResultLowerBound = program.result_lower_bounds[slot];
+                    let existing: |ir|::ResultLowerBound = |ir|::result_lower_bounds_at(program, slot);
                     transition existing.param_local != 0u32 && existing.param_local != param_local {
                         true -> false,
                         false -> {
-                            program.result_lower_bounds[slot].param_local = param_local;
-                            program.result_lower_bounds[slot].allow_zero_param = existing.allow_zero_param || allow_zero;
+                            let mut_slice_1: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
+                            mut_slice_1[slot].param_local = param_local;
+                            let mut_slice_2: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
+                            mut_slice_2[slot].allow_zero_param = existing.allow_zero_param || allow_zero;
                             true
                         }
                     }
@@ -382,9 +386,11 @@ public machine retain_result_zero_or_lower(
                 transition slot >= |ir|::MAX_RESULT_LOWER_BOUNDS || slot >= program.result_lower_bounds.length {
                     true -> false,
                     false -> {
-                        let existing: |ir|::ResultLowerBound = program.result_lower_bounds[slot];
-                        program.result_lower_bounds[slot].has_zero_or_const = true;
-                        program.result_lower_bounds[slot].zero_or_const_min = match existing.has_zero_or_const && existing.zero_or_const_min > min_val {
+                        let existing: |ir|::ResultLowerBound = |ir|::result_lower_bounds_at(program, slot);
+                        let mut_slice_3: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
+                        mut_slice_3[slot].has_zero_or_const = true;
+                        let mut_slice_4: @mutable [|ir|::ResultLowerBound] = |ir|::result_lower_bounds_mut_slice(program);
+                        mut_slice_4[slot].zero_or_const_min = match existing.has_zero_or_const && existing.zero_or_const_min > min_val {
                             true -> existing.zero_or_const_min,
                             false -> min_val
                         };
@@ -611,8 +617,14 @@ public machine retain_result_bool_guard_disjunction(
                             },
                             false -> {
                                 let rhs: |ir|::GuardSubject = leaf_subject(tables, resolved, typed, prepared, program, param_target, high_slot);
-                                let lhs_is_const: bool8 = lhs.local == 0u32 && low_slot < prepared.expr_const.length && |pside|::expr_const_get(prepared, low_slot).kind == |pside|::CONST_UINT;
-                                let rhs_is_const: bool8 = rhs.local == 0u32 && high_slot < prepared.expr_const.length && |pside|::expr_const_get(prepared, high_slot).kind == |pside|::CONST_UINT;
+                                let lhs_is_const: bool8 = lhs.local == 0u32 && low_slot < prepared.expr_const.length && |pside|::expr_const_get(
+                                    prepared,
+                                    low_slot
+                                ).kind == |pside|::CONST_UINT;
+                                let rhs_is_const: bool8 = rhs.local == 0u32 && high_slot < prepared.expr_const.length && |pside|::expr_const_get(
+                                    prepared,
+                                    high_slot
+                                ).kind == |pside|::CONST_UINT;
                                 match {
                                     lhs.local != 0u32 && rhs.local != 0u32 ->
                                         |ir|::append_result_bool_guard_ext(
@@ -693,7 +705,10 @@ public machine retain_result_upper_param(
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
     let lhs_slot: u64 = (lhs.arena_index as u64) -| 1u64;
     let lhs_is_res: bool8 = lhs.arena_index > 0u32 && lhs.generation == generation && lhs_slot < resolved.result_owner.length && lhs_slot < typed.expr_types.length
-        && |tside|::expr_types_get(typed, lhs_slot) == carrier && |rside|::result_owner_get(resolved, lhs_slot) != 0u32 && |rside|::result_owner_get(resolved, lhs_slot) == target.sym_id;
+        && |tside|::expr_types_get(typed, lhs_slot) == carrier && |rside|::result_owner_get(resolved, lhs_slot) != 0u32 && |rside|::result_owner_get(
+        resolved,
+        lhs_slot
+    ) == target.sym_id;
     let direct: bool8 = direct_le || direct_lt || (is_eq && lhs_is_res);
     let reversed: bool8 = reversed_ge || reversed_gt || (is_eq && !lhs_is_res);
     let strict: bool8 = direct_lt || reversed_gt;
@@ -707,7 +722,10 @@ public machine retain_result_upper_param(
     };
     let res_slot: u64 = (res_handle.arena_index as u64) -| 1u64;
     let is_res: bool8 = res_handle.arena_index > 0u32 && res_handle.generation == generation && res_slot < resolved.result_owner.length && res_slot < typed.expr_types.length
-        && |tside|::expr_types_get(typed, res_slot) == carrier && |rside|::result_owner_get(resolved, res_slot) != 0u32 && |rside|::result_owner_get(resolved, res_slot) == target.sym_id;
+        && |tside|::expr_types_get(typed, res_slot) == carrier && |rside|::result_owner_get(resolved, res_slot) != 0u32 && |rside|::result_owner_get(
+        resolved,
+        res_slot
+    ) == target.sym_id;
     let direct_target: UpperParamTarget = match_param_target(
         tables,
         resolved,
@@ -726,7 +744,7 @@ public machine retain_result_upper_param(
         false -> match_param_plus_const(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
     };
     transition {
-        (!direct && !reversed) || owner >= program.result_upper_param.length || owner >= program.result_upper_param_is_length.length -> false,
+        (!direct && !reversed) || owner >= program.machine_meta.length || owner >= program.machine_meta.length -> false,
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
         !is_res -> false,
         resolved_target.param_local == |ir|::LOCAL_NONE ->
@@ -881,7 +899,7 @@ public machine retain_result_upper_param(
                         );
                         let pid: u64 = subj.local as u64;
                         match subj.local != 0u32 && subj.field != 0u32 && !subj.is_length && pid <= (program.local_count as u64) && pid <= program.locals.length
-                                && program.locals[pid - 1u64].is_param && !program.locals[pid - 1u64].is_mutable {
+                                && |ir|::locals_at(program, pid - 1u64).is_param && !|ir|::locals_at(program, pid - 1u64).is_mutable {
                             true -> subj,
                             false -> |ir|::GuardSubject { .. }
                         }
@@ -934,17 +952,19 @@ public machine retain_result_upper_param(
             program: @|ir|::LoweredProgram
         ) -> UpperParamTarget {
             let idx: u64 = handle.arena_index as u64;
-            transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > typed.expr_types.length || |tside|::expr_types_get(typed, idx - 1u64) != carrier
-                    || owner >= program.machines.length {
+            transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > typed.expr_types.length || |tside|::expr_types_get(
+                    typed,
+                    idx - 1u64
+                ) != carrier || owner >= program.machines.length {
                 true -> UpperParamTarget { .. },
                 false -> {
                     mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
-                    let mrow: |ir|::LoweredMachine = program.machines[owner];
+                    let mrow: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                     let ok: bool8 = |pb_lin|::extract_ensures_field_path(tables, resolved, typed, prepared, idx - 1u64, mrow, program, false, @mutable probe);
                     let pid: u64 = probe.param_local as u64;
                     transition ok && probe.param_local != 0u32 && probe.prefix_depth == 2u64 && !probe.has_index && probe.suffix_depth == 0u64
-                            && pid <= (program.local_count as u64) && pid <= program.locals.length && program.locals[pid - 1u64].is_param && !program.locals[pid - 1u64].is_mutable
-                            && probe.prefix_offsets[0] < 4294967295u32 && probe.prefix_offsets[1] < 4294967295u32 {
+                            && pid <= (program.local_count as u64) && pid <= program.locals.length && |ir|::locals_at(program, pid - 1u64).is_param
+                            && !|ir|::locals_at(program, pid - 1u64).is_mutable && probe.prefix_offsets[0] < 4294967295u32 && probe.prefix_offsets[1] < 4294967295u32 {
                         true ->
                             UpperParamTarget {
                                 param_local: probe.param_local,
@@ -1055,8 +1075,8 @@ public machine retain_result_upper_param(
                 };
                 let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, index - 1));
                 let id: u64 = local as u64;
-                transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                        && !program.locals[id - 1].is_mutable && program.locals[id - 1].type_id == carrier {
+                transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
+                        && !|ir|::locals_at(program, id - 1).is_mutable && |ir|::locals_at(program, id - 1).type_id == carrier {
                     true -> local,
                     false -> |ir|::LOCAL_NONE
                 }
@@ -1084,8 +1104,8 @@ public machine retain_result_upper_param(
                     false -> {
                         let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, recv - 1));
                         let id: u64 = local as u64;
-                        transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                                && program.locals[id - 1].type_id == |pb_root|::substituted_expr_type(
+                        transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
+                                && |ir|::locals_at(program, id - 1).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
@@ -1345,8 +1365,8 @@ public machine retain_result_sentinel_or_upper(
                     false -> {
                         let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, recv - 1u64));
                         let id: u64 = local as u64;
-                        match id > 0u64 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1u64].is_param
-                                && program.locals[id - 1u64].type_id == |pb_root|::substituted_expr_type(
+                        match id > 0u64 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1u64).is_param
+                                && |ir|::locals_at(program, id - 1u64).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
@@ -1457,8 +1477,8 @@ public machine retain_parameters(
                     false -> {
                         let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, recv - 1));
                         let id: u64 = local as u64;
-                        transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                                && program.locals[id - 1].type_id == |pb_root|::substituted_expr_type(
+                        transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
+                                && |ir|::locals_at(program, id - 1).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
@@ -1507,7 +1527,7 @@ public machine retain_parameters(
                 let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, slot));
                 let id: u64 = local as u64;
                 let loc_ty: u32 = match id > 0 && id <= program.locals.length {
-                    true -> program.locals[id - 1].type_id as u32,
+                    true -> |ir|::locals_at(program, id - 1).type_id as u32,
                     false -> |tside|::TYPE_NONE
                 };
                 let ty_ok: bool8 = loc_ty == carrier || (widened && carrier == |tside|::TYPE_U64 && |tside|::type_kind(@typed.pool, loc_ty) == |tside|::TY_KIND_INT
@@ -1515,8 +1535,8 @@ public machine retain_parameters(
                     @typed.pool,
                     loc_ty
                 ) < 64u32);
-                transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                        && (!widened || !program.locals[id - 1].is_mutable) && ty_ok {
+                transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param
+                        && (!widened || !|ir|::locals_at(program, id - 1).is_mutable) && ty_ok {
                     true -> local,
                     false -> |ir|::LOCAL_NONE
                 }
@@ -1591,9 +1611,9 @@ public machine mark_conjunction(
 ) {
     transition target {
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
-            transition postcondition && machine_index < program.guarantees.length {
+            transition postcondition && machine_index < program.machine_meta.length {
                 true -> {
-                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                    _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
                 },
                 false -> {}
             }

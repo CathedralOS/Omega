@@ -101,7 +101,7 @@ public machine plan(
             false -> {
                 let source: u64 = first + left - 1;
                 order[left - 1] = left - 1;
-                let block: |ir|::LoweredBlock = program.blocks[source];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, source);
                 let ordered: bool8 = successors(block, first, count, source, incoming, true);
                 dependencies(program, first, count, left - 1, incoming, order, forward && ordered)
             }
@@ -128,7 +128,7 @@ public machine plan(
                     _ -> {
                         order[offset] = next;
                         incoming[next] = |scalar|::MAX_BLOCKS + 1;
-                        let block: |ir|::LoweredBlock = program.blocks[first + next];
+                        let block: |ir|::LoweredBlock = |ir|::blocks_at(program, first + next);
                         let _ordered: bool8 = successors(block, first, count, first + next, incoming, false);
                         schedule(program, first, count, offset + 1, incoming, order)
                     }
@@ -205,7 +205,7 @@ public machine plan(
             offset == count -> emitted,
             slot >= program.blocks.length || source >= layout.starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
             _ -> {
-                let block: |ir|::LoweredBlock = program.blocks[slot];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
                 let start: u64 = block.inst_start as u64;
                 let end: u64 = start + block.inst_count as u64;
                 transition end > program.insts.length || end > program.inst_count as u64 {
@@ -230,7 +230,7 @@ public machine plan(
         terminates by end {
         transition {
             end <= start -> count,
-            logical(program.insts[end - 1].op) -> continuations(program, start, end - 1, count +| 1),
+            logical(|ir|::insts_at(program, end - 1).op) -> continuations(program, start, end - 1, count +| 1),
             _ -> continuations(program, start, end - 1, count)
         }
     }

@@ -235,7 +235,7 @@ public machine select_entry(
             slot == count && selected == 0 && unbound -> count,
             slot == count -> selected,
             _ -> {
-                let row: |lowered_ir|::LoweredMachine = program.machines[slot];
+                let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, slot);
                 transition {
                     !matches_entry(program, row.sym_id, name, unbound) -> select(program, name, unbound, slot + 1, count, selected),
                     !unbound && (selected != 0 || row.param_count != 0 || row.block_count == 0) -> 0u64,
@@ -254,7 +254,7 @@ public machine select_application_entry(
     entry_name: @[u8]
 ) -> u64 {
     let entry: u64 = select_entry(program, entry_name);
-    transition entry != 0 && entry_name.length != 0 && entry <= program.machines.length && program.machines[entry - 1].return_type == |typed_table|::TYPE_UNIT
+    transition entry != 0 && entry_name.length != 0 && entry <= program.machines.length && |lowered_ir|::machines_at(program, entry - 1).return_type == |typed_table|::TYPE_UNIT
             && direct_execution(program) {
         true -> entry,
         false -> 0
@@ -283,7 +283,7 @@ machine direct_execution(
         transition {
             remaining == 0 -> !suspends_anywhere || ((program.inst_count as u64) <= program.insts.length && internal(typed, program, program.inst_count as u64)),
             _ -> {
-                let symbol: u64 = program.machines[remaining - 1].sym_id as u64;
+                let symbol: u64 = |lowered_ir|::machines_at(program, remaining - 1).sym_id as u64;
                 let index: u64 = symbol -| 1;
                 transition {
                     symbol == 0 || index >= |typed_table|::MAX_SYMBOLS -> false,
@@ -308,8 +308,8 @@ machine direct_execution(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            program.insts[remaining - 1].op == |lowered_ir|::OP_BOUNDARY_CALL -> {
-                transition bound_internal_provider(typed, program, program.insts[remaining - 1].arg_a) {
+            |lowered_ir|::insts_at(program, remaining - 1).op == |lowered_ir|::OP_BOUNDARY_CALL -> {
+                transition bound_internal_provider(typed, program, |lowered_ir|::insts_at(program, remaining - 1).arg_a) {
                     true -> internal(typed, program, remaining - 1),
                     false -> false
                 }
@@ -328,8 +328,8 @@ machine direct_execution(
             application == 0 || app_slot >= typed.boundary_applications.length || program.boundary_provider_selection_count > program.boundary_provider_selections.length ->
                 false,
             _ -> {
-                let member: u32 = typed.boundary_applications[app_slot].symbol;
-                let receiver: u32 = typed.boundary_applications[app_slot].receiver;
+                let member: u32 = |typed_table|::boundary_application_at(typed, app_slot).symbol;
+                let receiver: u32 = |typed_table|::boundary_application_at(typed, app_slot).receiver;
                 member != 0 && has_nonwaiting_selection(typed, program, member, receiver, program.boundary_provider_selection_count)
             }
         }
@@ -347,17 +347,17 @@ machine direct_execution(
         transition {
             remaining == 0 -> false,
             _ -> {
-                let row: |lowered_ir|::BoundaryProviderSelection = program.boundary_provider_selections[remaining - 1];
+                let row: |lowered_ir|::BoundaryProviderSelection = |lowered_ir|::boundary_provider_selections_at(program, remaining - 1);
                 transition row.requirement_member != member || row.receiver != receiver {
                     true -> has_nonwaiting_selection(typed, program, member, receiver, remaining - 1),
                     false -> {
                         let machine_id: u64 = row.provider_machine as u64;
                         transition {
-                            machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machines.length || machine_id > program.machine_requirement.length ->
+                            machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machines.length || machine_id > program.machine_meta.length ->
                                 false,
-                            program.machine_requirement[machine_id - 1] != member -> false,
+                            |lowered_ir|::machine_requirement_at(program, machine_id - 1) != member -> false,
                             _ -> {
-                                let impl_sym: u64 = program.machines[machine_id - 1].sym_id as u64;
+                                let impl_sym: u64 = |lowered_ir|::machines_at(program, machine_id - 1).sym_id as u64;
                                 let impl_slot: u64 = impl_sym -| 1;
                                 transition {
                                     impl_sym == 0 || impl_slot >= |typed_table|::MAX_SYMBOLS -> false,
@@ -551,7 +551,7 @@ public machine publish_checked_test(
     let slot: u64 = (machine_id as u64) -| 1;
     transition {
         status != CANONICAL_PUB_OK -> failed_custody_result(status, 0, 0),
-        !test_edge(resolved, program, slot, requirement) || slot >= program.machines.length || program.machines[slot].param_count != 0 ->
+        !test_edge(resolved, program, slot, requirement) || slot >= program.machines.length || |lowered_ir|::machines_at(program, slot).param_count != 0 ->
             failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         !direct_execution(program) -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         _ ->
@@ -574,8 +574,8 @@ machine closed_unit(
     program: @|lowered_ir|::LoweredProgram,
     slot: u64
 ) -> bool8 {
-    slot < program.machines.length && program.machines[slot].return_type == |typed_table|::TYPE_UNIT && slot < program.residual_requires.length
-        && !program.residual_requires[slot] && slot < program.residual_ensures.length && !program.residual_ensures[slot]
+    slot < program.machines.length && |lowered_ir|::machines_at(program, slot).return_type == |typed_table|::TYPE_UNIT && slot < program.machine_meta.length
+        && !|lowered_ir|::residual_requires_at(program, slot) && slot < program.machine_meta.length && !|lowered_ir|::residual_ensures_at(program, slot)
 }
 
 machine test_edge(
@@ -585,8 +585,11 @@ machine test_edge(
     requirement: u32
 ) -> bool8 {
     let member: u64 = (requirement as u64) -| 1;
-    requirement > |resolved_table|::ROOT_SYMBOL && requirement <= resolved.symbol_count && member < resolved.symbol_kind.length && resolved.symbol_kind[member] == |resolved_table|::KIND_STATE
-        && slot < program.machine_requirement.length && program.machine_requirement[slot] == requirement && closed_unit(program, slot)
+    requirement > |resolved_table|::ROOT_SYMBOL && requirement <= resolved.symbol_count && member < resolved.symbol_kind.length && |resolved_table|::symbol_kind_at(
+        resolved,
+        member
+    ) == |resolved_table|::KIND_STATE && slot < program.machine_meta.length && |lowered_ir|::machine_requirement_at(program, slot) == requirement
+        && closed_unit(program, slot)
 }
 
 // Only an ordinary Product file may own the pair. An imported file has
@@ -602,19 +605,17 @@ machine same_test_file(
         body >= |resolved_table|::MAX_SYMBOLS || runner >= |resolved_table|::MAX_SYMBOLS -> false,
         |resolved_table|::machine_origin_at(resolved, body).source_id != |resolved_table|::machine_origin_at(resolved, runner).source_id -> false,
         _ -> {
-            let scope: u32 = resolved.symbol_parent[body];
+            let scope: u32 = |resolved_table|::symbol_parent_at(resolved, body);
             let slot: u64 = (scope as u64) -| 1;
             transition {
-                scope != resolved.symbol_parent[runner] || scope == 0 || scope > resolved.symbol_count || slot >= |resolved_table|::MAX_SYMBOLS -> false,
+                scope != |resolved_table|::symbol_parent_at(resolved, runner) || scope == 0 || scope > resolved.symbol_count || slot >= |resolved_table|::MAX_SYMBOLS ->
+                    false,
                 |resolved_table|::symbol_flag_at(resolved, slot, |resolved_table|::PUB_FLAG_MODULE_IN_BUILD_SCOPE) -> false,
                 scope == |resolved_table|::ROOT_SYMBOL -> true,
                 _ ->
-                    resolved.symbol_kind[slot] == |resolved_table|::KIND_MODULE && resolved.symbol_parent[slot] == 0 && resolved.symbol_name[slot] == 0
-                        && resolved.module_filename[slot] != 0 && !|resolved_table|::symbol_flag_at(
-                        resolved,
-                        slot,
-                        |resolved_table|::PUB_FLAG_MODULE_IS_TOOLCHAIN
-                    )
+                    |resolved_table|::symbol_kind_at(resolved, slot) == |resolved_table|::KIND_MODULE && |resolved_table|::symbol_parent_at(resolved, slot) == 0
+                        && |resolved_table|::symbol_name_at(resolved, slot) == 0 && |resolved_table|::module_filename_at(resolved, slot) != 0
+                        && !|resolved_table|::symbol_flag_at(resolved, slot, |resolved_table|::PUB_FLAG_MODULE_IS_TOOLCHAIN)
             }
         }
     }
@@ -634,7 +635,7 @@ machine test_inputs(
         row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
         |resolved_table|::machine_attached_data_at(resolved, slot) != 0 || |typed_table|::boundary_owner_at(typed, slot) != 0 -> false,
         _ -> {
-            let signature: u32 = typed.sym_types[slot] as u32;
+            let signature: u32 = |typed_table|::sym_type_at(typed, slot) as u32;
             let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
             let local: u64 = row.param_start as u64;
             transition {
@@ -646,9 +647,11 @@ machine test_inputs(
                 argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) || local >= program.locals.length || local >= (program.local_count as u64) ->
                     false,
                 _ -> {
-                    let borrow: u32 = typed.pool.args[argument];
-                    program.locals[local].is_param && program.locals[local].type_id == borrow && |typed_table|::type_kind(@typed.pool, borrow) == |typed_table|::TY_KIND_REFERENCE
-                        && |typed_table|::type_data_b(@typed.pool, borrow) == |typed_table|::REF_ACCESS_MUTABLE
+                    let borrow: u32 = |typed_table|::pool_arg_at(@typed.pool, argument);
+                    |lowered_ir|::locals_at(program, local).is_param && |lowered_ir|::locals_at(program, local).type_id == borrow && |typed_table|::type_kind(
+                        @typed.pool,
+                        borrow
+                    ) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(@typed.pool, borrow) == |typed_table|::REF_ACCESS_MUTABLE
                 }
             }
         }
@@ -677,11 +680,13 @@ public machine valid_test_adapter(
         check_callable(resolved, program, verdict, adapter_id, adapter_symbol) != CANONICAL_PUB_OK -> false,
         !same_test_file(resolved, machine_symbol, adapter_symbol) -> false,
         !test_edge(resolved, program, test, requirement) || !closed_unit(program, runner) -> false,
-        runner >= program.callback_symbols.length || program.callback_symbols[runner] != machine_symbol -> false,
-        runner >= program.machine_requirement.length || program.machine_requirement[runner] != 0 -> false,
-        test >= program.machines.length || runner >= program.machines.length || program.machines[test].spec_id == program.machines[runner].spec_id -> false,
-        program.reach.counts[test] != 0 || program.reach.counts[runner] != 0 -> false,
-        !test_inputs(resolved, typed, program, program.machines[test], false) || !test_inputs(resolved, typed, program, program.machines[runner], true) -> false,
+        runner >= program.machine_meta.length || |lowered_ir|::callback_symbol_at(program, runner) != machine_symbol -> false,
+        runner >= program.machine_meta.length || |lowered_ir|::machine_requirement_at(program, runner) != 0 -> false,
+        test >= program.machines.length || runner >= program.machines.length || |lowered_ir|::machines_at(program, test).spec_id == |lowered_ir|::machines_at(program, runner).spec_id ->
+            false,
+        |lowered_ir|::service_row_count(@program.reach, test) != 0 || |lowered_ir|::service_row_count(@program.reach, runner) != 0 -> false,
+        !test_inputs(resolved, typed, program, |lowered_ir|::machines_at(program, test), false) || !test_inputs(resolved, typed, program, |lowered_ir|::machines_at(program, runner), true) ->
+            false,
         _ -> direct_execution(program) && |test_invocation|::required(program, adapter_id, machine_id)
     }
 }
@@ -736,8 +741,8 @@ machine check_callable(
                 true -> CANONICAL_PUB_LOWERING_REFUSED,
                 false ->
                     match id == 0 || machine_id > program.machine_count || id > program.machines.length || symbol == 0 || machine_symbol > resolved.symbol_count
-                            || symbol > resolved.symbol_kind.length || resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_MACHINE || program.machines[id - 1].sym_id != machine_symbol
-                            || program.machines[id - 1].block_count == 0 {
+                            || symbol > resolved.symbol_kind.length || |resolved_table|::symbol_kind_at(resolved, symbol - 1) != |resolved_table|::KIND_MACHINE
+                            || |lowered_ir|::machines_at(program, id - 1).sym_id != machine_symbol || |lowered_ir|::machines_at(program, id - 1).block_count == 0 {
                         true -> CANONICAL_PUB_INVALID_ENTRY,
                         false -> CANONICAL_PUB_OK
                     }

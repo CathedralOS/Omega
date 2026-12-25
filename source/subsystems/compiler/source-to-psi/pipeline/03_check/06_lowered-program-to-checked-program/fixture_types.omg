@@ -1,10 +1,12 @@
 // Small synthetic programs use dense IDs in the same order as Stage 05.
 // Build only the rows required by a checker test.
 use {lowered_program_names}/lowered_types.omg as facts;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine seed(
     output: @mutable |facts|::LoweredTypes
-) {
+)
+    reaches |vm|::OsPageMemory {
     output.pool.count = 0;
     output.pool.args_count = 0;
     output.pool.length_count = 0;
@@ -35,25 +37,62 @@ public machine intern_type(
     first: u32,
     second: u32,
     third: u32
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let index: u64 = pool.count as u64;
-    transition index < pool.kind.length {
-        false -> 0u32,
-        true -> {
-            let found: u32 = locate(pool, kind, first, second, third, 0, index);
-            transition found != 0 {
-                true -> found,
+    let found: u32 = locate(pool, kind, first, second, third, 0, index);
+    transition found != 0 {
+        true -> found,
+        false -> {
+            transition index >= 4294967294u64 || !|facts|::ensure_type_pool_capacity(pool, index + 1u64) {
+                true -> 0u32,
                 false -> {
-                    pool.kind[index] = kind;
+                    let ks: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
+                    match index < ks.length {
+                        true -> {
+                            ks[index] = kind;
+                        },
+                        false -> {}
+                    };
                     let layout: |facts|::PrimitiveGeometry = match kind == |facts|::TY_KIND_INT && (second == 8 || second == 16 || second == 32 || second == 64) {
                         true -> |facts|::PrimitiveGeometry::Known { size: (second as u64) >> 3, align: (second as u64) >> 3 },
                         false -> |facts|::PrimitiveGeometry::Unknown
                     };
-                    pool.standalone[index] = layout;
-                    pool.fields[index] = layout;
-                    pool.data_a[index] = first;
-                    pool.data_b[index] = second;
-                    pool.data_c[index] = third;
+                    let st: @mutable [|facts|::PrimitiveGeometry] = |facts|::pool_standalone_mut_slice(pool);
+                    match index < st.length {
+                        true -> {
+                            st[index] = layout;
+                        },
+                        false -> {}
+                    };
+                    let fl: @mutable [|facts|::PrimitiveGeometry] = |facts|::pool_fields_mut_slice(pool);
+                    match index < fl.length {
+                        true -> {
+                            fl[index] = layout;
+                        },
+                        false -> {}
+                    };
+                    let da: @mutable [u32] = |facts|::pool_data_a_mut_slice(pool);
+                    match index < da.length {
+                        true -> {
+                            da[index] = first;
+                        },
+                        false -> {}
+                    };
+                    let db: @mutable [u32] = |facts|::pool_data_b_mut_slice(pool);
+                    match index < db.length {
+                        true -> {
+                            db[index] = second;
+                        },
+                        false -> {}
+                    };
+                    let dc: @mutable [u32] = |facts|::pool_data_c_mut_slice(pool);
+                    match index < dc.length {
+                        true -> {
+                            dc[index] = third;
+                        },
+                        false -> {}
+                    };
                     pool.count = (index + 1) as u32;
                     pool.count
                 }
@@ -73,8 +112,9 @@ public machine intern_type(
         requires index <= count
         terminates by count - index {
         transition {
-            index >= count || index >= pool.kind.length -> 0u32,
-            pool.kind[index] == kind && pool.data_a[index] == first && pool.data_b[index] == second && pool.data_c[index] == third -> (index + 1) as u32,
+            index >= count || index >= pool.kind.length || index >= 4294967294u64 -> 0u32,
+            |facts|::pool_kind_at(pool, index) == kind && |facts|::pool_data_a_at(pool, index) == first && |facts|::pool_data_b_at(pool, index) == second && |facts|::pool_data_c_at(pool, index) == third ->
+                (index + 1) as u32,
             _ -> locate(pool, kind, first, second, third, index + 1, count)
         }
     }
@@ -83,7 +123,8 @@ public machine intern_type(
 public machine intern_boolean(
     pool: @mutable |facts|::TypePool,
     width: u64
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     intern_type(pool, |facts|::TY_KIND_BOOL, 0, (width & 4294967295u64) as u32, (width >> 32u64) as u32)
 }
 
@@ -91,12 +132,19 @@ public machine intern_array(
     pool: @mutable |facts|::TypePool,
     element: u32,
     length: |facts|::FixedArrayLength
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let index: u64 = pool.length_count as u64;
-    transition index < pool.lengths.length {
-        false -> 0u32,
-        true -> {
-            pool.lengths[index] = length;
+    transition index >= 4294967294u64 || !|facts|::ensure_type_lengths_capacity(pool, index + 1u64) {
+        true -> 0u32,
+        false -> {
+            let ls: @mutable [|facts|::FixedArrayLength] = |facts|::pool_lengths_mut_slice(pool);
+            match index < ls.length {
+                true -> {
+                    ls[index] = length;
+                },
+                false -> {}
+            };
             pool.length_count = (index + 1) as u32;
             intern_type(pool, |facts|::TY_KIND_ARRAY, element, (index + 1) as u32, 0)
         }
@@ -106,12 +154,19 @@ public machine intern_array(
 public machine append_type_arg(
     pool: @mutable |facts|::TypePool,
     argument: u32
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let index: u64 = pool.args_count as u64;
-    transition index < pool.args.length {
-        false -> false,
-        true -> {
-            pool.args[index] = argument;
+    transition index >= 4294967294u64 || !|facts|::ensure_type_args_capacity(pool, index + 1u64) {
+        true -> false,
+        false -> {
+            let args: @mutable [u32] = |facts|::pool_args_mut_slice(pool);
+            match index < args.length {
+                true -> {
+                    args[index] = argument;
+                },
+                false -> {}
+            };
             pool.args_count = (index + 1) as u32;
             true
         }
@@ -122,7 +177,8 @@ public machine boundary(
     output: @mutable |facts|::LoweredTypes,
     symbol: u32,
     signature: u32
-) {
+)
+    reaches |vm|::OsPageMemory {
     output.boundary_count = 1;
-    output.boundary_applications[0] = |facts|::BoundaryApplication { symbol: symbol, signature: signature, .. };
+    _ = |facts|::set_boundary_application_at(output, 0, |facts|::BoundaryApplication { symbol: symbol, signature: signature,.. });
 }

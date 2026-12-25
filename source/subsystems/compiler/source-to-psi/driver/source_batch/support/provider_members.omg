@@ -89,7 +89,8 @@ machine requirements(
                 true -> MEMBER_BIND_OK,
                 false -> MEMBER_BIND_ERR_EMPTY
             },
-        remaining == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(resolved, slot) != subject -> MEMBER_BIND_ERR_OWNER,
+        remaining == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(resolved, slot) != subject ->
+            MEMBER_BIND_ERR_OWNER,
         _ -> {
             let required: bool8 = |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_STATE;
             transition {
@@ -134,7 +135,8 @@ machine bind_member(
         machine_id == 0 -> MEMBER_BIND_ERR_IMPLEMENTATION,
         count > program.boundary_provider_selections.length -> MEMBER_BIND_ERR_RECORD,
         _ -> {
-            let previous: u32 = selected(@program.boundary_provider_selections[..count], member, receiver, 0);
+            let bps: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
+            let previous: u32 = selected(@bps[..count], member, receiver, 0);
             transition previous == 0 {
                 false ->
                     match previous == machine_id {
@@ -168,13 +170,13 @@ machine implementation(
     terminates by program.machines.length - index {
     transition {
         index == (program.machine_count as u64) -> found,
-        index >= program.machines.length || index >= program.machine_requirement.length -> 0,
+        index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0,
         _ -> {
-            let symbol: u32 = program.machines[index].sym_id;
+            let symbol: u32 = |ir|::machines_at(program, index).sym_id;
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_parent.length -> 0,
-                program.machine_requirement[index] != member || |symbols|::symbol_parent_get(resolved, slot) != provider ->
+                |ir|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, slot) != provider ->
                     implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, found),
                 found != 0 || slot >= typed.sym_types.length || !matches_applied_type(resolved, @typed.pool, receiver, signature, |types|::sym_types_get(typed, slot), 128u64) ->
                     0,

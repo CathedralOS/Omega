@@ -388,8 +388,7 @@ machine binding_pages(
     requires index <= imports.count {
     transition {
         index == imports.count -> true,
-        _ ->
-            binding_pages_loop(@mutable scratch.parsed, imports, roots, primary, pages, additional, @additional_bindings[..], parameters, output, index)
+        _ -> binding_pages_loop(@mutable scratch.parsed, imports, roots, primary, pages, additional, @additional_bindings[..], parameters, output, index)
     }
 }
 
@@ -436,7 +435,8 @@ machine binding_pages_loop(
                         }
                     };
                     transition {
-                        page != 0 && (!|packed|::read(|packed|::view(additional), page - 1, restored) || !capture_modes(@restored.roots, @mutable parameters[page])) -> false,
+                        page != 0 && (!|packed|::read(|packed|::view(additional), page - 1, restored) || !capture_modes(@restored.roots, @mutable parameters[page])) ->
+                            false,
                         _ -> binding_pages_loop(restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, entry_index + 1)
                     }
                 }
@@ -558,12 +558,12 @@ machine cli_parameter(
     let symbol: u64 = row.sym_id as u64;
     transition {
         symbol == 0 || symbol > checked.typed.sym_types.length || symbol > |symbols|::MAX_SYMBOLS -> false,
-        machine_index >= checked.lowered.residual_requires.length || checked.lowered.residual_requires[machine_index] -> false,
+        machine_index >= checked.lowered.machine_meta.length || |ir|::residual_requires_at(@checked.lowered, machine_index) -> false,
         row.param_count != 1 || row.param_start != row.local_start || row.local_count == 0 -> false,
         parameter >= checked.lowered.locals.length || parameter >= (checked.lowered.local_count as u64) -> false,
         position == 0 || position >(checked.parsed.roots.parameters.used as u64) || position > checked.parsed.roots.parameters.items.length -> false,
         _ -> {
-            let local_row: |ir|::LoweredLocal = checked.lowered.locals[parameter];
+            let local_row: |ir|::LoweredLocal = |ir|::locals_at(@checked.lowered, parameter);
             let formal: u64 = local_row.sym_id as u64;
             let argument: u32 = |product|::process_argument(@checked.typed.pool, |types|::sym_types_get(@checked.typed, symbol - 1));
             transition {
@@ -574,7 +574,10 @@ machine cli_parameter(
                 |symbols|::symbol_kind_get(@checked.resolved, formal - 1) != |symbols|::KIND_PARAMETER || |symbols|::symbol_parent_get(@checked.resolved, formal - 1) != row.sym_id || |types|::sym_types_get(@checked.typed, formal - 1) != argument ->
                     false,
                 _ ->
-                    !|machine_decls|::param_items_get(@checked.parsed.roots.parameters, position - 1).is_erased && !|machine_decls|::param_items_get(@checked.parsed.roots.parameters, position - 1).is_const && !|machine_decls|::param_items_get(@checked.parsed.roots.parameters, position - 1).is_mutable
+                    !|machine_decls|::param_items_get(@checked.parsed.roots.parameters, position - 1).is_erased && !|machine_decls|::param_items_get(
+                        @checked.parsed.roots.parameters,
+                        position - 1
+                    ).is_const && !|machine_decls|::param_items_get(@checked.parsed.roots.parameters, position - 1).is_mutable
             }
         }
     }
@@ -606,7 +609,7 @@ machine entry_id(
                 spec == |prep|::SPEC_NONE || id == |ir|::MACHINE_NONE || id > checked.lowered.machine_count || (id as u64) > checked.lowered.machines.length ->
                     0,
                 _ -> {
-                    let row: |ir|::LoweredMachine = checked.lowered.machines[(id - 1) as u64];
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(@checked.lowered, (id - 1) as u64);
                     let limit: u64 = (row.block_start as u64) + (row.block_count as u64);
                     let item: |parser|::Root = checked.parsed.roots.items[root];
                     let body: bool8 = match item {

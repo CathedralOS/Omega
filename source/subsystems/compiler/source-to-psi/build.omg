@@ -117,8 +117,8 @@ machine build(
         |dependency|::from_source(Source::Path { location: "representations/typed-trees/definitions/boundary_and_numeric_declarations" })
     );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/prepared-source" }), @vm_reach[..]);
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/lowered-program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/checked-program" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/lowered-program" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "representations/checked-program" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/lexer-literals" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/rewrite" }));
@@ -233,7 +233,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program" }),
         @vm_reach[..]
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi/build/custody" }));
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/bignum" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));

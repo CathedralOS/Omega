@@ -58,7 +58,7 @@ machine byte_literal(
     transition {
         id == 0 || id > program.insts.length -> false,
         _ -> {
-            let row: |ir|::LoweredInst = program.insts[id - 1];
+            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
             let first: u64 = row.arg_a as u64;
             let count: u64 = row.arg_b as u64;
             let start: u64 = program.literal_count;
@@ -69,12 +69,13 @@ machine byte_literal(
                 row.op == |ir|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 -> true,
                 row.op != |ir|::OP_ARRAY_INIT || input != program.inst_count || !|types|::accepts_byte_literal(@typed.pool, carrier, count) -> false,
                 first + count != (program.arg_count as u64) || first + count > program.args.length -> false,
-                start > program.literal_bytes.length || count > program.literal_bytes.length - start -> false,
+                start > 4294967294u64 || count > 4294967294u64 - start || !|ir|::ensure_literal_bytes_len(program, start + count) -> false,
                 !collect(program, id, first, start, count, 0) -> false,
                 _ -> {
-                    program.insts[id - 1].op = |ir|::OP_CONST_BYTES;
-                    program.insts[id - 1].arg_a = start as u32;
-                    program.insts[id - 1].imm_u64 = 0;
+                    let insts_mut: @mutable [|ir|::LoweredInst] = |ir|::insts_mut_slice(program);
+                    insts_mut[id - 1].op = |ir|::OP_CONST_BYTES;
+                    insts_mut[id - 1].arg_a = start as u32;
+                    insts_mut[id - 1].imm_u64 = 0;
                     program.literal_count = start + count;
                     program.arg_count = row.arg_a;
                     true
@@ -100,16 +101,17 @@ machine byte_literal(
             offset == count -> true,
             arg >= program.args.length || at >= program.literal_bytes.length -> false,
             _ -> {
-                let value: u64 = program.args[arg] as u64;
+                let value: u64 = |ir|::args_at(program, arg) as u64;
                 transition {
                     value == 0 || value >= id || value > program.insts.length -> false,
                     _ -> {
-                        let element: |ir|::LoweredInst = program.insts[value - 1];
+                        let element: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
                         let byte: u64 = element.imm_u64;
                         transition byte <= 255 && element.op == |ir|::OP_CONST_UINT && element.type_id == |types|::TYPE_U8 {
                             false -> false,
                             true -> {
-                                program.literal_bytes[at] = byte as u8;
+                                let mut_slice_1: @mutable [u8] = |ir|::literal_bytes_mut_slice(program);
+                                mut_slice_1[at] = byte as u8;
                                 collect(program, id, first, start, count, offset + 1)
                             }
                         }

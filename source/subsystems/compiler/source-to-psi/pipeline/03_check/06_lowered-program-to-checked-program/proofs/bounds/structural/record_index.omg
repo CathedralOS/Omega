@@ -34,10 +34,10 @@ machine count_subject(
     facts: @|types|::LoweredTypes,
     id: u32
 ) -> CountSubject {
-    let index: u64 = id as u64;
-    transition index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length && program.insts[index - 1u64].op == |ir|::OP_COLLECTION_LENGTH {
+    let idx: u64 = id as u64;
+    transition idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length && |ir|::insts_at(program, idx - 1u64).op == |ir|::OP_COLLECTION_LENGTH {
         true -> CountSubject {
-                local: |bounds|::stable_collection_local(program, facts, program.insts[index - 1u64].arg_a),
+                local: |bounds|::stable_collection_local(program, facts, |ir|::insts_at(program, idx - 1u64).arg_a),
                 is_length: true
             },
         false -> CountSubject { local: |bounds|::stable_local(program, id), is_length: false }
@@ -52,7 +52,7 @@ machine linear_rhs_constant_upper(
 ) -> LinearSumUpper {
     transition {
         right.local == 0u32 && !right.is_length && right.field == 0u32 -> LinearSumUpper { known: true, maximum: right_const },
-        !right.is_length && right.field == 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length && !program.locals[(right.local as u64) - 1u64].is_mutable ->
+        !right.is_length && right.field == 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length && !|ir|::locals_at(program, (right.local as u64) - 1u64).is_mutable ->
             match |ir|::local_entry_range_at(program, (right.local as u64) - 1u64) {
                 |ir|::EntryRange::Bounded { minimum, maximum } ->
                     match minimum <= maximum && minimum >= 0i128 && maximum >= 0i128 && maximum <= ((18446744073709551615u64 - right_const) as i128) {
@@ -90,7 +90,10 @@ machine parameter(
 ) -> bool8 {
     let id: u64 = local as u64;
     let start: u64 = owner.param_start as u64;
-    id > 0 && id > start && id <= (program.local_count as u64) && id <= program.locals.length && id - start <= (owner.param_count as u64) && program.locals[id - 1].is_param
+    id > 0 && id > start && id <= (program.local_count as u64) && id <= program.locals.length && id - start <= (owner.param_count as u64) && |ir|::locals_at(
+        program,
+        id - 1
+    ).is_param
 }
 
 machine measured_slice(
@@ -109,7 +112,7 @@ machine measured_slice(
     transition matches && upper.is_length && upper.field == 0 && parameter(program, owner, upper.local) && id > 0 && id <= program.locals.length {
         false -> false,
         true -> {
-            let ty: u32 = program.locals[id - 1].type_id as u32;
+            let ty: u32 = |ir|::locals_at(program, id - 1).type_id as u32;
             let access: u32 = |types|::type_data_b(@facts.pool, ty);
             |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
                 && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) == |types|::TY_KIND_SLICE
@@ -127,17 +130,16 @@ machine bounded_sum(
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
     let owner: u64 = machine_idx as u64;
-    let left_value: u64 = sum.arg_a as u64;
-    let second: u64 = sum.arg_b as u64;
+    let a: u64 = sum.arg_a as u64;
+    let b: u64 = sum.arg_b as u64;
     transition {
         sum.op != |ir|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0 -> false,
         machine_idx == 0 || machine_idx > program.machine_count || owner > program.machines.length -> false,
         program.guard_count == 0 || program.guard_count > program.guards.length -> false,
-        left_value == 0 || second == 0 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || left_value > program.insts.length || second > program.insts.length ->
-            false,
+        a == 0 || b == 0 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || a > program.insts.length || b > program.insts.length -> false,
         _ -> {
-            let left: |ir|::LoweredInst = program.insts[left_value - 1];
-            let right: |ir|::LoweredInst = program.insts[second - 1];
+            let left: |ir|::LoweredInst = |ir|::insts_at(program, a - 1);
+            let right: |ir|::LoweredInst = |ir|::insts_at(program, b - 1);
             let pair: Terms = match left.op == |ir|::OP_FIELD_READ {
                 true -> terms(program, facts, left, sum.arg_b),
                 false -> terms(program, facts, right, sum.arg_a)
@@ -149,7 +151,7 @@ machine bounded_sum(
             };
             let by_record: bool8 = left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && pair.cursor != 0 && parameter(
                 program,
-                program.machines[owner - 1],
+                |ir|::machines_at(program, owner - 1),
                 pair.root
             ) && |limits|::u64_field(program, facts, pair.root, pair.start) && scan(
                 program,
@@ -180,17 +182,17 @@ public machine linear_sum_upper_bound(
     dominators: @|check_workspace|::Dominators
 ) -> LinearSumUpper {
     let owner: u64 = machine_idx as u64;
-    let left_value: u64 = sum.arg_a as u64;
-    let second: u64 = sum.arg_b as u64;
+    let a: u64 = sum.arg_a as u64;
+    let b: u64 = sum.arg_b as u64;
     transition {
         sum.op != |ir|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0u64 -> LinearSumUpper { .. },
         machine_idx == 0u32 || machine_idx > program.machine_count || owner > program.machines.length -> LinearSumUpper { .. },
         program.guard_count == 0u64 || program.guard_count > program.guards.length -> LinearSumUpper { .. },
-        left_value == 0u64 || second == 0u64 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || left_value > program.insts.length || second > program.insts.length ->
+        a == 0u64 || b == 0u64 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || a > program.insts.length || b > program.insts.length ->
             LinearSumUpper { .. },
         _ -> {
-            let left: |ir|::LoweredInst = program.insts[left_value - 1u64];
-            let right: |ir|::LoweredInst = program.insts[second - 1u64];
+            let left: |ir|::LoweredInst = |ir|::insts_at(program, a - 1u64);
+            let right: |ir|::LoweredInst = |ir|::insts_at(program, b - 1u64);
             let a_subj: CountSubject = count_subject(program, facts, sum.arg_a);
             let b_subj: CountSubject = count_subject(program, facts, sum.arg_b);
             transition left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && a_subj.local != 0u32 && b_subj.local != 0u32 {
@@ -225,8 +227,8 @@ public machine linear_sum_upper_bound(
             remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length || owner == 0u64 || owner > program.machines.length ->
                 best,
             _ -> {
-                let guard: |ir|::EntryGuard = program.guards[slot - 1u64];
-                let owner_machine: |ir|::LoweredMachine = program.machines[owner - 1u64];
+                let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
+                let owner_machine: |ir|::LoweredMachine = |ir|::machines_at(program, owner - 1u64);
                 let candidate: LinearSumUpper = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
                     false -> LinearSumUpper { .. },
                     true ->
@@ -306,12 +308,17 @@ machine scan(
     transition {
         remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length || owner == 0 || owner > program.machines.length -> false,
         _ -> {
-            let guard: |ir|::EntryGuard = program.guards[slot - 1];
+            let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1);
             let found: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
                     !lower.is_length && lower.local == pair.root && lower.field == pair.start && !value.is_length && value.local == pair.root
-                        && value.field != 0 && value.field != pair.start && measured_slice(program, facts, program.machines[owner - 1], upper, purpose)
-                        && |limits|::bounded_cursor(
+                        && value.field != 0 && value.field != pair.start && measured_slice(
+                        program,
+                        facts,
+                        |ir|::machines_at(program, owner - 1),
+                        upper,
+                        purpose
+                    ) && |limits|::bounded_cursor(
                         program,
                         machine_idx,
                         pair.cursor,
@@ -401,7 +408,7 @@ machine scalar_cursor_bounded(
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.comparisons.length {
             true -> false,
             false -> {
-                transition cmp_matches(program.comparisons[slot_one_based - 1u64], cursor, limit_param, limit_is_length, strict, neq_branch) {
+                transition cmp_matches(|ir|::comparisons_at(program, slot_one_based - 1u64), cursor, limit_param, limit_is_length, strict, neq_branch) {
                     true -> true,
                     false ->
                         scan_cmp_chain(
@@ -434,7 +441,7 @@ machine scalar_cursor_bounded(
         transition remaining == 0u64 {
             true -> false,
             false -> {
-                let pair: |ir|::ParameterComparison = program.comparisons[remaining - 1u64];
+                let pair: |ir|::ParameterComparison = |ir|::comparisons_at(program, remaining - 1u64);
                 transition pair.owner == owner && cmp_matches(pair, cursor, limit_param, limit_is_length, strict, neq_branch) {
                     true -> true,
                     false -> scan_cmp_linear(program, owner, cursor, limit_param, limit_is_length, strict, neq_branch, remaining - 1u64)
@@ -482,7 +489,7 @@ machine linear_relation_bounds_sum(
         && parameter(program, owner_machine, left_a.local) && parameter(program, owner_machine, left_b.local);
     let rhs_hi: LinearSumUpper = linear_rhs_constant_upper(program, owner_machine, right, right_const);
     let rhs_imm_u64_param: bool8 = !right.is_length && right.local != 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length
-        && !program.locals[(right.local as u64) - 1u64].is_mutable && program.locals[(right.local as u64) - 1u64].type_id == |types|::TYPE_U64;
+        && !|ir|::locals_at(program, (right.local as u64) - 1u64).is_mutable && |ir|::locals_at(program, (right.local as u64) - 1u64).type_id == |types|::TYPE_U64;
     let upper_ok: bool8 = match purpose {
         Use::Addition -> rhs_hi.known || (right_const == 0u64 && (measured_slice(program, facts, owner_machine, right, purpose) || rhs_imm_u64_param)),
         Use::Index { receiver } ->
@@ -519,8 +526,8 @@ machine scan_scalar(
     transition {
         remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length || owner == 0 || owner > program.machines.length -> false,
         _ -> {
-            let guard: |ir|::EntryGuard = program.guards[slot - 1];
-            let owner_machine: |ir|::LoweredMachine = program.machines[owner - 1];
+            let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1);
+            let owner_machine: |ir|::LoweredMachine = |ir|::machines_at(program, owner - 1);
             let found: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                     let upper_ok: bool8 = match purpose {

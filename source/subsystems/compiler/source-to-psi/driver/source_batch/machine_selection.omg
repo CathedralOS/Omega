@@ -50,7 +50,7 @@ machine pack(
         false -> {
             // A comparison reuses these slots for the candidate.
             lengths[slot] = 0u64;
-            let symbol: u32 = program.machines[slot].sym_id;
+            let symbol: u32 = |lowered|::machines_at(program, slot).sym_id;
             let depth: u64 = collect(resolved, symbol, false, |symbols|::MAX_WALK_DEPTH, segments, 0u64);
             let path: |wire|::WriteResult = write_path(@resolved.names, @segments[..], depth, bytes, cursor);
             transition path.ok && path.next_pos >= cursor && path.next_pos <= bytes.length {
@@ -140,7 +140,8 @@ machine collect(
                     let parent: u32 = |symbols|::symbol_parent_get(resolved, slot);
                     transition {
                         kind == |symbols|::KIND_ROOT -> count,
-                        product_only && kind == |symbols|::KIND_MODULE && (|symbols|::module_is_toolchain_get(resolved, slot) || |symbols|::module_is_foundation_get(resolved, slot)) -> 0u64,
+                        product_only && kind == |symbols|::KIND_MODULE && (|symbols|::module_is_toolchain_get(resolved, slot) || |symbols|::module_is_foundation_get(resolved, slot)) ->
+                            0u64,
                         name == 0u32 -> collect(resolved, parent, product_only, remaining - 1u64, segments, count),
                         count < segments.length -> {
                             segments[count] = name;
@@ -209,7 +210,7 @@ machine select(
     requested: @[u8]
 ) -> Selection {
     let count: u64 = program.machine_count as u64;
-    transition count <= program.machines.length && |lowered|::is_ok(program) {
+    transition count <= program.machines.length && count <= 4294967295u64 && |lowered|::is_ok(program) {
         false -> Selection::NotFound,
         true -> {
             mutable segments: [u32; |symbols|::MAX_WALK_DEPTH];
@@ -228,7 +229,7 @@ machine scan(
     found_id: u32,
     found_symbol: u32
 ) -> Selection
-    requires slot <= count && count <= program.machines.length
+    requires slot <= count && count <= program.machines.length && count <= 4294967295u64
     terminates by count - slot {
     transition slot == count {
         true ->
@@ -237,7 +238,7 @@ machine scan(
                 false -> Selection::Found { machine_id: found_id, symbol: found_symbol }
             },
         false -> {
-            let row: |lowered|::LoweredMachine = program.machines[slot];
+            let row: |lowered|::LoweredMachine = |lowered|::machines_at(program, slot);
             let symbol: u32 = row.sym_id;
             let index: u64 = (symbol as u64) -| 1u64;
             let candidate: bool8 = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::MAX_SYMBOLS

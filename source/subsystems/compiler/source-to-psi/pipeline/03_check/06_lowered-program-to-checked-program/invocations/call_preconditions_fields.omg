@@ -22,8 +22,9 @@ machine call_param_field_bound_extra(
     arg_val: u32,
     bound: |lpir|::ParameterFieldBound
 ) -> bool8 {
+    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
     let block: u64 = match caller_machine_idx > 0u32 && ((caller_machine_idx as u64) - 1u64) < program.machines.length && block_idx > 0u32 {
-        true -> ((block_idx as u64) - 1u64) -| (program.machines[(caller_machine_idx as u64) - 1u64].block_start as u64),
+        true -> ((block_idx as u64) - 1u64) -| (|lpir|::machines_at(program, (caller_machine_idx as u64) - 1u64).block_start as u64),
         false -> workspace.dominators.length
     };
     let req_min: i128 = match bound.lower {
@@ -84,13 +85,13 @@ machine call_param_field_bound_extra(
                 facts,
                 workspace,
                 verdict,
-                @workspace.dominators[block].positive,
+                @s06_doms[block].positive,
                 true,
                 root_loc,
                 bound,
                 req_min,
                 req_max
-            ) || pfb_branch_holds(program, facts, workspace, verdict, @workspace.dominators[block].negative, false, root_loc, bound, req_min, req_max));
+            ) || pfb_branch_holds(program, facts, workspace, verdict, @s06_doms[block].negative, false, root_loc, bound, req_min, req_max));
             let prev_call_ok: bool8 = !init_ok && !br_ok && root_loc != 0u32 && block_idx > 0u32 && pfb_prev_call_ensures_holds(
                 program,
                 block_idx,
@@ -155,7 +156,7 @@ machine call_param_field_bound_extra(
         transition caller_machine_idx == 0u32 || midx >= program.machines.length || root_loc == 0u32 {
             true -> false,
             false -> {
-                let machine_entry: |lpir|::LoweredMachine = program.machines[midx];
+                let machine_entry: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
                 let bstart: u64 = machine_entry.block_start as u64;
                 let bend: u64 = bstart +| (machine_entry.block_count as u64);
                 bstart <= bend && bend <= program.blocks.length && scan_blocks(program, bstart, bend, root_loc)
@@ -175,7 +176,7 @@ machine call_param_field_bound_extra(
         transition right == bend {
             true -> true,
             false -> {
-                let block: |lpir|::LoweredBlock = program.blocks[right];
+                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, right);
                 let istart: u64 = block.inst_start as u64;
                 let iend: u64 = istart +| (block.inst_count as u64);
                 transition istart <= iend && iend <= program.insts.length && scan_insts(program, istart, iend, root_loc) {
@@ -197,7 +198,7 @@ machine call_param_field_bound_extra(
         transition index == iend {
             true -> true,
             false -> {
-                let inst: |lpir|::LoweredInst = program.insts[index];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 let mutates: bool8 = (inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == root_loc) || ((inst.op == |lpir|::OP_FIELD_WRITE || inst.op == |lpir|::OP_INDEX_WRITE)
                     && root_local_of_arg(program, inst.arg_a) == root_loc) || (inst.op == |lpir|::OP_BORROW && root_local_of_arg(program, inst.arg_a) == root_loc
                     && (inst.arg_b != 0u32 || inst.imm_u64 != 0u64));
@@ -225,7 +226,7 @@ machine call_param_field_bound_extra(
                 let field_off: u32 = bound.offsets[rem_depth - 1u64];
                 let arg_pos: u64 = (inst.arg_a as u64) +| (field_off as u64);
                 match inst.op == |lpir|::OP_STRUCT_INIT && (field_off as u64) < (inst.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
-                    true -> extract_nested_init(program, program.args[arg_pos], bound, rem_depth - 1u64),
+                    true -> extract_nested_init(program, |lpir|::args_at(program, arg_pos), bound, rem_depth - 1u64),
                     false -> 0u32
                 }
             }
@@ -392,7 +393,7 @@ machine call_param_field_bound_extra(
         transition slot == limit || slot >= workspace.branches.length {
             true -> false,
             false -> {
-                let right: |branch_bounds|::Branch = workspace.branches[slot];
+                let right: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
                 let hit: bool8 = |branch_bounds|::has_block(set, slot) && (pfb_atom_holds(
                     program,
                     facts,
@@ -480,7 +481,7 @@ machine pfb_mutable_copy_inherits(
     transition loc == 0u32 || bound.depth != 1u64 || caller_machine_idx == 0u32 || midx >= program.machines.length {
         true -> false,
         false -> {
-            let machine_entry: |lpir|::LoweredMachine = program.machines[midx];
+            let machine_entry: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
             let bstart: u64 = machine_entry.block_start as u64;
             let bend: u64 = bstart +| (machine_entry.block_count as u64);
             transition bstart <= bend && bend <= program.blocks.length {
@@ -512,7 +513,7 @@ machine pfb_mutable_copy_inherits(
         transition right == bend {
             true -> true,
             false -> {
-                let block: |lpir|::LoweredBlock = program.blocks[right];
+                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, right);
                 let istart: u64 = block.inst_start as u64;
                 let iend: u64 = istart +| (block.inst_count as u64);
                 let term_ok: bool8 = block.term_val_a != bid && block.term_val_b != bid;
@@ -534,7 +535,7 @@ machine pfb_mutable_copy_inherits(
         terminates by end - index {
         transition {
             index == end -> false,
-            program.args[index] == bid -> true,
+            |lpir|::args_at(program, index) == bid -> true,
             _ -> args_has_bid(program, index + 1u64, end, bid)
         }
     }
@@ -551,7 +552,7 @@ machine pfb_mutable_copy_inherits(
         transition index == iend {
             true -> true,
             false -> {
-                let inst: |lpir|::LoweredInst = program.insts[index];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 let in_args: bool8 = match inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_STRUCT_INIT
                         || inst.op == |lpir|::OP_ARRAY_INIT {
                     true -> {
@@ -601,7 +602,7 @@ machine pfb_mutable_copy_inherits(
         transition right == bend || accumulator == 4294967295u32 {
             true -> accumulator,
             false -> {
-                let block: |lpir|::LoweredBlock = program.blocks[right];
+                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, right);
                 let istart: u64 = block.inst_start as u64;
                 let iend: u64 = istart +| (block.inst_count as u64);
                 transition istart <= iend && iend <= program.insts.length {
@@ -631,7 +632,7 @@ machine pfb_mutable_copy_inherits(
         transition index == iend || accumulator == 4294967295u32 {
             true -> accumulator,
             false -> {
-                let inst: |lpir|::LoweredInst = program.insts[index];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 let bad_borrow: bool8 = inst.op == |lpir|::OP_BORROW && (inst.arg_b != 0u32 || inst.imm_u64 != 0u64) && |cp_shared|::cp_root_loc(
                     program,
                     inst.arg_a,
@@ -695,7 +696,7 @@ machine pfb_mutable_copy_inherits(
         transition index == limit {
             true -> false,
             false -> {
-                let row: |lpir|::ParameterFieldBound = program.param_field_bounds[index];
+                let row: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, index);
                 let same_path: bool8 = !row.has_index && !bound.has_index && row.owner == owner && row.param_local == src_param && row.depth == 1u64
                     && row.offsets[0] == bound.offsets[0] && row.is_length == bound.is_length;
                 let upper_ok: bool8 = !bound.upper || (row.upper && (row.endpoint < bound.endpoint || (row.endpoint == bound.endpoint && (row.strict
@@ -737,7 +738,7 @@ machine pfb_prev_call_ensures_holds(
     transition block_idx == 0u32 || bslot >= program.blocks.length || call_inst_id == 0u32 || bound.has_index || bound.is_length {
         true -> false,
         false -> {
-            let blk: |lpir|::LoweredBlock = program.blocks[bslot];
+            let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, bslot);
             let istart: u64 = blk.inst_start as u64;
             let iend_raw: u64 = istart +| (blk.inst_count as u64);
             let target_slot: u64 = (call_inst_id as u64) -| 1u64;
@@ -762,7 +763,7 @@ machine pfb_prev_call_ensures_holds(
         transition pos == istart {
             true -> false,
             false -> {
-                let inst: |lpir|::LoweredInst = program.insts[pos - 1u64];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, pos - 1u64);
                 let mutates: bool8 = (inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == root_loc) || ((inst.op == |lpir|::OP_FIELD_WRITE || inst.op == |lpir|::OP_INDEX_WRITE)
                     && |cp_shared|::cp_root_loc(program, inst.arg_a, 8u8) == root_loc) || (inst.op == |lpir|::OP_BORROW && (inst.arg_b != 0u32
                     || inst.imm_u64 != 0u64) && |cp_shared|::cp_root_loc(program, inst.arg_a, 8u8) == root_loc);
@@ -793,7 +794,7 @@ machine pfb_prev_call_ensures_holds(
         transition cid == 0u64 || cid > program.machines.length {
             true -> true,
             false -> {
-                let pc: u64 = program.machines[cid - 1u64].param_count as u64;
+                let pc: u64 = |lpir|::machines_at(program, cid - 1u64).param_count as u64;
                 let aend: u64 = abase +| pc;
                 transition abase > aend || aend > program.args.length {
                     true -> true,
@@ -814,7 +815,7 @@ machine pfb_prev_call_ensures_holds(
         transition i == end {
             true -> false,
             false ->
-                match |cp_shared|::cp_root_loc(program, program.args[i], 8u8) == root_loc {
+                match |cp_shared|::cp_root_loc(program, |lpir|::args_at(program, i), 8u8) == root_loc {
                     true -> true,
                     false -> scan_a(program, i + 1u64, end, root_loc)
                 }
@@ -837,7 +838,7 @@ machine pfb_prev_call_ensures_holds(
         };
         transition cid == 0u64 || cid > program.machines.length {
             true -> false,
-            false -> scan_efb(program, cid - 1u64, program.machines[cid - 1u64], abase, root_loc, bound, req_min, req_max, 0u64, lim)
+            false -> scan_efb(program, cid - 1u64, |lpir|::machines_at(program, cid - 1u64), abase, root_loc, bound, req_min, req_max, 0u64, lim)
         }
     }
 
@@ -858,14 +859,14 @@ machine pfb_prev_call_ensures_holds(
         transition idx == lim {
             true -> false,
             false -> {
-                let e: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[idx];
+                let e: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, idx);
                 let pslot: u64 = (e.param_local as u64) -| 1u64;
                 let pstart: u64 = callee.param_start as u64;
                 let aidx: u64 = abase +| (pslot -| pstart);
                 let basic: bool8 = e.owner == owner && e.param_local != 0u32 && e.result_peer == 0u32 && !e.has_index && e.value_param == 0u32
                     && e.guard_field == 0u32 && e.guard_variant == 0u32 && e.prefix_depth == bound.depth && bound.depth == 1u64 && e.prefix_offsets[0] == bound.offsets[0]
                     && pslot >= pstart && pslot -| pstart < (callee.param_count as u64) && aidx < program.args.length && aidx < program.arg_count
-                    && |cp_shared|::cp_root_loc(program, program.args[aidx], 8u8) == root_loc;
+                    && |cp_shared|::cp_root_loc(program, |lpir|::args_at(program, aidx), 8u8) == root_loc;
                 let e_min: i128 = match e.lower {
                     false -> 0i128,
                     true ->
@@ -906,8 +907,10 @@ machine pfb_call_result_ensures_holds(
         true -> program.ensures_field_bound_count as u64,
         false -> program.ensures_field_bounds.length
     };
-    transition inst.op != |lpir|::OP_CALL || cid == 0u64 || cid > program.machines.length || cid > program.residual_ensures.length || program.residual_ensures[cid - 1u64]
-            || bound.has_index || bound.is_length || bound.depth == 0u64 || bound.depth > 8u64 {
+    transition inst.op != |lpir|::OP_CALL || cid == 0u64 || cid > program.machines.length || cid > program.machine_meta.length || |lpir|::residual_ensures_at(
+            program,
+            cid - 1u64
+        ) || bound.has_index || bound.is_length || bound.depth == 0u64 || bound.depth > 8u64 {
         true -> false,
         false -> scan_res_efb(program, cid - 1u64, bound, req_min, req_max, 0u64, limit)
     }
@@ -926,7 +929,7 @@ machine pfb_call_result_ensures_holds(
         transition index == limit {
             true -> false,
             false -> {
-                let row: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let row: |lpir|::EnsuresFieldBound = |lpir|::ensures_field_bounds_at(program, index);
                 let shape_ok: bool8 = row.owner == owner && row.param_local == 0u32 && row.guard_variant == 0u32 && row.guard_field == 0u32 && !row.has_index
                     && row.suffix_depth == 0u32 && (row.prefix_depth as u64) == bound.depth && row.value_param == 0u32 && row.result_peer == 0u32
                     && offsets_match_rev(row, bound, 0u64, bound.depth);
@@ -992,7 +995,7 @@ machine pfb_last_field_write_in_block(
     transition block_idx == 0u32 || bslot >= program.blocks.length || !depth_ok || bound.has_index || bound.is_length {
         true -> false,
         false -> {
-            let blk: |lpir|::LoweredBlock = program.blocks[bslot];
+            let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, bslot);
             let istart: u64 = blk.inst_start as u64;
             let iend: u64 = istart +| (blk.inst_count as u64);
             let target_slot: u64 = match call_inst_id == 0u32 {
@@ -1079,7 +1082,7 @@ machine pfb_last_field_write_in_block(
         transition caller_machine_idx == 0u32 || midx >= program.machines.length {
             true -> 0u32,
             false -> {
-                let caller: |lpir|::LoweredMachine = program.machines[midx];
+                let caller: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
                 let bstart: u64 = caller.block_start as u64;
                 let bend: u64 = bstart +| (caller.block_count as u64);
                 match cur_blk != caller.entry_block && bstart <= bend && bend <= program.blocks.length {
@@ -1103,7 +1106,7 @@ machine pfb_last_field_write_in_block(
         transition pos == bend {
             true -> found,
             false -> {
-                let blk: |lpir|::LoweredBlock = program.blocks[pos];
+                let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, pos);
                 let bad_branch: bool8 = blk.terminator_kind == |lpir|::TERM_BRANCH && (blk.term_target_true == cur_blk || blk.term_target_false == cur_blk);
                 let is_jump: bool8 = blk.terminator_kind == |lpir|::TERM_JUMP && blk.term_target_true == cur_blk;
                 transition {
@@ -1132,7 +1135,7 @@ machine pfb_last_field_write_in_block(
         transition pos == istart {
             true -> 0u8,
             false -> {
-                let inst: |lpir|::LoweredInst = program.insts[pos - 1u64];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, pos - 1u64);
                 let is_target_write: bool8 = write_matches_target(program, inst, root_loc, bound);
                 let overwrites_outer: bool8 = bound.depth == 2u64 && inst.op == |lpir|::OP_FIELD_WRITE && inst.imm_u64 == (bound.offsets[1] as u64)
                     && direct_root_loc(program, inst.arg_a, 6u8) == root_loc;
@@ -1179,7 +1182,7 @@ machine pfb_last_field_write_in_block(
                 transition pred == 0u32 || pslot >= program.blocks.length {
                     true -> false,
                     false -> {
-                        let pblk: |lpir|::LoweredBlock = program.blocks[pslot];
+                        let pblk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, pslot);
                         let pstart: u64 = pblk.inst_start as u64;
                         let pend: u64 = pstart +| (pblk.inst_count as u64);
                         transition pstart <= pend && pend <= program.insts.length {
@@ -1215,7 +1218,7 @@ machine prove_indexed_param_field_bound(
         true -> 0u32,
         false ->
             match idx_in_bounds {
-                true -> program.args[idx_arg_idx],
+                true -> |lpir|::args_at(program, idx_arg_idx),
                 false -> 0u32
             }
     };
@@ -1269,13 +1272,13 @@ machine pfb_field_projection_call_holds(
     transition basic_ok {
         false -> false,
         true -> {
-            let callee: |lpir|::LoweredMachine = program.machines[callee_id - 1u64];
+            let callee: |lpir|::LoweredMachine = |lpir|::machines_at(program, callee_id - 1u64);
             let entry_slot: u64 = (callee.entry_block as u64) -| 1u64;
             let callee_shape_ok: bool8 = callee.param_count == 1u32 && callee.block_count == 1u32 && callee.entry_block != 0u32 && entry_slot < program.blocks.length;
             transition callee_shape_ok {
                 false -> false,
                 true -> {
-                    let cblk: |lpir|::LoweredBlock = program.blocks[entry_slot];
+                    let cblk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, entry_slot);
                     let cstart: u64 = cblk.inst_start as u64;
                     let cend: u64 = cstart +| (cblk.inst_count as u64);
                     let pure_callee: bool8 = cblk.terminator_kind == |lpir|::TERM_RETURN && cblk.term_val_a != 0u32 && cstart <= cend && cend <= program.insts.length
@@ -1285,9 +1288,9 @@ machine pfb_field_projection_call_holds(
                         true -> {
                             let param0_loc: u32 = callee.param_start +| 1u32;
                             let outer_off_one: u64 = extract_outer_field_offset_one(program, cblk.term_val_a, param0_loc);
-                            let parent_arg: u32 = program.args[arg_base];
+                            let parent_arg: u32 = |lpir|::args_at(program, arg_base);
                             let parent_loc: u32 = direct_param_root(program, parent_arg, 6u8);
-                            let caller: |lpir|::LoweredMachine = program.machines[midx];
+                            let caller: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
                             let untouched: bool8 = parent_loc != 0u32 && (entry_prefix_untouched(program, caller, block_idx, call_inst_id, call_id, parent_loc)
                                 || caller_has_no_other_mut(program, caller, call_inst_id, call_id, parent_loc));
                             outer_off_one > 0u64 && outer_off_one <= 4294967296u64 && untouched && caller_pfb_proves_projected(
@@ -1316,7 +1319,7 @@ machine pfb_field_projection_call_holds(
         transition pos == limit {
             true -> true,
             false -> {
-                let op: u8 = program.insts[pos].op;
+                let op: u8 = |lpir|::insts_at(program, pos).op;
                 let ok: bool8 = op == |lpir|::OP_PARAM || op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_BORROW
                     || op == |lpir|::OP_DEREF;
                 match ok {
@@ -1401,7 +1404,7 @@ machine pfb_field_projection_call_holds(
         transition block_idx != caller.entry_block || bslot >= program.blocks.length {
             true -> false,
             false -> {
-                let blk: |lpir|::LoweredBlock = program.blocks[bslot];
+                let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, bslot);
                 let istart: u64 = blk.inst_start as u64;
                 let target_slot: u64 = (call_inst_id as u64) -| 1u64;
                 let iend: u64 = istart +| (blk.inst_count as u64);
@@ -1432,7 +1435,7 @@ machine pfb_field_projection_call_holds(
             false -> {
                 let one_id: u64 = pos + 1u64;
                 let skipped: bool8 = one_id == (skip_a as u64) || one_id == (skip_b as u64);
-                let bad: bool8 = !skipped && inst_is_mutating(program.insts[pos], parent_loc);
+                let bad: bool8 = !skipped && inst_is_mutating(|lpir|::insts_at(program, pos), parent_loc);
                 match bad {
                     true -> false,
                     false -> scan_range_clean(program, pos + 1u64, limit, skip_a, skip_b, parent_loc)
@@ -1467,7 +1470,7 @@ machine pfb_field_projection_call_holds(
         transition pos == bend {
             true -> true,
             false -> {
-                let blk: |lpir|::LoweredBlock = program.blocks[pos];
+                let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, pos);
                 let istart: u64 = blk.inst_start as u64;
                 let iend: u64 = istart +| (blk.inst_count as u64);
                 let ok: bool8 = istart <= iend && iend <= program.insts.length && scan_range_clean(program, istart, iend, skip_a, skip_b, parent_loc);
@@ -1543,7 +1546,7 @@ machine pfb_field_projection_call_holds(
         transition idx == limit {
             true -> acc_min <= acc_max && acc_min >= req_min && acc_max <= req_max,
             false -> {
-                let row: |lpir|::ParameterFieldBound = program.param_field_bounds[idx];
+                let row: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, idx);
                 let matches: bool8 = row.owner == midx && row.param_local == parent_loc && row.is_length == bound.is_length && !row.has_index
                     && row.depth == bound.depth + 1u64 && row.offsets[bound.depth] == outer_off && offsets_match_projected(row, bound, 0u64, bound.depth);
                 let next_min: i128 = match matches && row.lower {
@@ -1589,6 +1592,7 @@ machine cp_indexed_branch_pfb_holds(
     arg_value: u32,
     bound: |lpir|::ParameterFieldBound
 ) -> bool8 {
+    let s06_doms: @[|check_workspace|::Dominators] = |check_workspace|::dominators_slice(workspace);
     let block: u64 = (block_idx as u64) -| 1u64;
     transition !bound.has_index || bound.index_param != 0u32 || bound.is_length || bound.depth > 1u64 || block_idx == 0u32 || block >= workspace.dominators.length {
         true -> false,
@@ -1601,13 +1605,13 @@ machine cp_indexed_branch_pfb_holds(
                 facts,
                 workspace,
                 verdict,
-                @workspace.dominators[block].positive,
+                @s06_doms[block].positive,
                 true,
                 arg_base,
                 arg_loc,
                 bound,
                 0u64,
-                workspace.dominators[block].positive.limit,
+                s06_doms[block].positive.limit,
                 b0
             );
             let b2: |cp_shared|::CpInterval = scan_idx_br(
@@ -1615,13 +1619,13 @@ machine cp_indexed_branch_pfb_holds(
                 facts,
                 workspace,
                 verdict,
-                @workspace.dominators[block].negative,
+                @s06_doms[block].negative,
                 false,
                 arg_base,
                 arg_loc,
                 bound,
                 0u64,
-                workspace.dominators[block].negative.limit,
+                s06_doms[block].negative.limit,
                 b1
             );
             let ep: i128 = bound.endpoint as i128;
@@ -1728,9 +1732,9 @@ machine cp_indexed_branch_pfb_holds(
             true -> false,
             false -> {
                 let col_base: u32 = peel_borrow_idx(program, ri.arg_a, 4u8);
-                let base_immutable: bool8 = arg_loc != 0u32 && (arg_loc as u64) <= program.locals.length && !program.locals[(arg_loc as u64) - 1u64].is_mutable
-                    && (|lowered_types|::type_kind(@facts.pool, program.locals[(arg_loc as u64) - 1u64].type_id as u32) != |lowered_types|::TY_KIND_REFERENCE
-                    || |lowered_types|::type_data_b(@facts.pool, program.locals[(arg_loc as u64) - 1u64].type_id as u32) == |lowered_types|::REF_ACCESS_SHARED);
+                let base_immutable: bool8 = arg_loc != 0u32 && (arg_loc as u64) <= program.locals.length && !|lpir|::locals_at(program, (arg_loc as u64) - 1u64).is_mutable
+                    && (|lowered_types|::type_kind(@facts.pool, |lpir|::locals_at(program, (arg_loc as u64) - 1u64).type_id as u32) != |lowered_types|::TY_KIND_REFERENCE
+                    || |lowered_types|::type_data_b(@facts.pool, |lpir|::locals_at(program, (arg_loc as u64) - 1u64).type_id as u32) == |lowered_types|::REF_ACCESS_SHARED);
                 transition !base_immutable {
                     true -> false,
                     false ->
@@ -1899,7 +1903,7 @@ machine cp_indexed_branch_pfb_holds(
                 let next_iv: |cp_shared|::CpInterval = match |branch_bounds|::has_block(set, slot) {
                     false -> cur,
                     true -> {
-                        let br: |branch_bounds|::Branch = workspace.branches[slot];
+                        let br: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, slot);
                         let iv1: |cp_shared|::CpInterval = apply_idx_atom(
                             program,
                             facts,
@@ -1965,7 +1969,7 @@ machine pfb_mut_param_slice_len_preserved(
                     row.op == |lpir|::OP_PARAM -> row.arg_a,
                     row.op == |lpir|::OP_LOAD_LOCAL -> {
                         let lid: u64 = (row.arg_a as u64) -| 1u64;
-                        match row.arg_a != 0u32 && lid < program.locals.length && program.locals[lid].is_param {
+                        match row.arg_a != 0u32 && lid < program.locals.length && |lpir|::locals_at(program, lid).is_param {
                             true -> row.arg_a,
                             false -> 0u32
                         }
@@ -2017,7 +2021,7 @@ machine pfb_mut_param_slice_len_preserved(
         transition idx == lim {
             true -> false,
             false -> {
-                let row: |lpir|::ParameterFieldBound = program.param_field_bounds[idx];
+                let row: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, idx);
                 let hit: bool8 = row.owner == owner && row.param_local == param_loc && row.is_length && !row.has_index && row.depth == 1u64 && row.offsets[0] == want.offsets[0]
                     && pfb_implies(row, want);
                 transition hit {
@@ -2104,7 +2108,7 @@ machine pfb_mut_param_slice_len_preserved(
                 transition cur_m == 0u32 || midx >= program.machines.length || cur_loc == 0u32 {
                     true -> false,
                     false -> {
-                        let m: |lpir|::LoweredMachine = program.machines[midx];
+                        let m: |lpir|::LoweredMachine = |lpir|::machines_at(program, midx);
                         let bstart: u64 = m.block_start as u64;
                         let bend: u64 = bstart +| (m.block_count as u64);
                         transition bstart <= bend && bend <= program.blocks.length {
@@ -2170,7 +2174,7 @@ machine pfb_mut_param_slice_len_preserved(
         transition bidx == bend {
             true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
             false -> {
-                let blk: |lpir|::LoweredBlock = program.blocks[bidx];
+                let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, bidx);
                 let istart: u64 = blk.inst_start as u64;
                 let iend: u64 = istart +| (blk.inst_count as u64);
                 transition istart <= iend && iend <= program.insts.length {
@@ -2254,7 +2258,7 @@ machine pfb_mut_param_slice_len_preserved(
         transition callee_id == 0u32 || cidx >= program.machines.length || depth == 0u8 || slen > seen_m.length || slen > seen_loc.length {
             true -> ScanOutcome { .. },
             false -> {
-                let cm: |lpir|::LoweredMachine = program.machines[cidx];
+                let cm: |lpir|::LoweredMachine = |lpir|::machines_at(program, cidx);
                 let callee_param_slot: u64 = (cm.param_start as u64) +| pos;
                 transition pos < (cm.param_count as u64) && callee_param_slot < program.locals.length && callee_param_slot < 4294967294u64 {
                     false -> ScanOutcome { .. },
@@ -2302,7 +2306,7 @@ machine pfb_mut_param_slice_len_preserved(
         transition pos == acount {
             true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
             false -> {
-                let arg_v: u32 = program.args[astart + pos];
+                let arg_v: u32 = |lpir|::args_at(program, astart + pos);
                 let res: ScanOutcome = match derives_from_param(program, arg_v, param_loc, 4u8) {
                     false -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
                     true -> enqueue_callee_param(program, callee_id, pos, depth, work_m, work_loc, work_depth, wlen, seen_m, seen_loc, slen)
@@ -2342,7 +2346,7 @@ machine pfb_mut_param_slice_len_preserved(
         transition idx == end {
             true -> false,
             false ->
-                match derives_from_param(program, program.args[idx], param_loc, 4u8) {
+                match derives_from_param(program, |lpir|::args_at(program, idx), param_loc, 4u8) {
                     true -> true,
                     false -> any_arg_derives(program, param_loc, idx + 1u64, end)
                 }
@@ -2369,7 +2373,7 @@ machine pfb_mut_param_slice_len_preserved(
         transition idx == iend {
             true -> ScanOutcome { ok: true, work_len: wlen, seen_len: slen },
             false -> {
-                let inst: |lpir|::LoweredInst = program.insts[idx];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, idx);
                 transition inst.op == |lpir|::OP_CALL {
                     true -> {
                         let astart: u64 = inst.arg_b as u64;

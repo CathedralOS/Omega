@@ -18,7 +18,9 @@ machine original_parameter(
     transition {
         !local.is_param || local.type_id != borrow || local.sym_id == 0 || local.sym_id > resolved.symbol_count -> false,
         slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
-        _ -> resolved.symbol_kind[slot] == |symbols|::KIND_PARAMETER && resolved.symbol_parent[slot] == machine_symbol && typed.sym_types[slot] == borrow
+        _ ->
+            |symbols|::symbol_kind_at(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_at(resolved, slot) == machine_symbol
+                && |types|::sym_type_at(typed, slot) == borrow
     }
 }
 
@@ -38,27 +40,28 @@ public machine receiver_type(
         machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length -> |types|::TYPE_NONE,
         symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
         plan == 0 || plan != resolved.build_plan || plan > resolved.symbol_count || (plan as u64) > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
-        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || |symbols|::machine_attached_data_at(resolved, slot) != 0 -> |types|::TYPE_NONE,
-        resolved.symbol_kind[(plan - 1) as u64] != |symbols|::KIND_DATA -> |types|::TYPE_NONE,
+        |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MACHINE || |symbols|::machine_attached_data_at(resolved, slot) != 0 -> |types|::TYPE_NONE,
+        |symbols|::symbol_kind_at(resolved, (plan - 1) as u64) != |symbols|::KIND_DATA -> |types|::TYPE_NONE,
         _ -> {
-            let row: |ir|::LoweredMachine = program.machines[index];
+            let row: |ir|::LoweredMachine = |ir|::machines_at(program, index);
             let parameter: u64 = row.param_start as u64;
-            let signature: u32 = typed.sym_types[slot] as u32;
+            let signature: u32 = |types|::sym_type_at(typed, slot) as u32;
             let argument: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
             transition {
                 row.sym_id != symbol || row.return_type != |types|::TYPE_UNIT || row.param_count != 1 -> |types|::TYPE_NONE,
                 row.param_start != row.local_start || row.local_count == 0 || parameter >= (program.local_count as u64) || parameter >= program.locals.length ->
                     |types|::TYPE_NONE,
-                program.residual_requires[index] || !(|ir|::local_entry_range_at(program, parameter) in |ir|::EntryRange::Unrestricted) -> |types|::TYPE_NONE,
+                |ir|::residual_requires_at(program, index) || !(|ir|::local_entry_range_at(program, parameter) in |ir|::EntryRange::Unrestricted) ->
+                    |types|::TYPE_NONE,
                 |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 || |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
                     |types|::TYPE_NONE,
                 argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,
                 _ -> {
-                    let borrow: u32 = typed.pool.args[argument];
+                    let borrow: u32 = |types|::pool_arg_at(@typed.pool, argument);
                     let record: u32 = |types|::type_data_a(@typed.pool, borrow);
                     let kind: u8 = |types|::type_kind(@typed.pool, record);
                     transition {
-                        !original_parameter(resolved, typed, program.locals[parameter], symbol, borrow) -> |types|::TYPE_NONE,
+                        !original_parameter(resolved, typed, |ir|::locals_at(program, parameter), symbol, borrow) -> |types|::TYPE_NONE,
                         |types|::type_kind(@typed.pool, borrow) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, borrow) != |types|::REF_ACCESS_MUTABLE ->
                             |types|::TYPE_NONE,
                         kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> |types|::TYPE_NONE,

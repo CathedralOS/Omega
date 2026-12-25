@@ -1,5 +1,5 @@
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use check_lowered_test.omg as check_tests;
 use result_proofs_test.omg as result_tests;
 use arithmetic_safety_test.omg as safety_tests;
@@ -19,12 +19,13 @@ machine build(
     // check_lowered.omg imports the private checker files in this package.
     // The dependencies below supply the shared representations and stage packages.
     builder.product = BuildProduct::Package { name: "lowered_program_to_checked_program" };
-    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "discharge" }));

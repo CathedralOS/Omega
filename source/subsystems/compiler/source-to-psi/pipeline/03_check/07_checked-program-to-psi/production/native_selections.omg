@@ -36,16 +36,16 @@ public machine classify(
     let count: u32 = |types|::type_data_c(@typed.pool, ty);
     transition {
         !selected.found || selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> Locator::Invalid,
-        owner == 0 || owner > resolved.symbol_kind.length || resolved.symbol_kind[(owner - 1) as u64] != |symbols|::KIND_DATA -> Locator::Invalid,
+        owner == 0 || owner > resolved.symbol_kind.length || |symbols|::symbol_kind_at(resolved, (owner - 1) as u64) != |symbols|::KIND_DATA -> Locator::Invalid,
         kind != |types|::TY_KIND_DATA && !|types|::valid_data_application(typed, ty) -> Locator::Invalid,
         !exporting && selected.vocab.sub == |vocabulary|::EXT_BIND_FUNCTION_FIELD && count == 0 -> Locator::FunctionField,
         kind != |types|::TY_KIND_GENERIC_INSTANCE || count != 3 || first + 3 > typed.pool.args.length -> Locator::Invalid,
         exporting && selected.vocab.sub != |vocabulary|::EXT_BIND_FOREIGN_EXPORT -> Locator::Invalid,
         !exporting && selected.vocab.sub != |vocabulary|::EXT_BIND_FOREIGN -> Locator::Invalid,
         _ -> {
-            let left: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, typed.pool.args[first]);
-            let middle: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, typed.pool.args[first + 1]);
-            let right: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, typed.pool.args[first + 2]);
+            let left: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, |types|::pool_arg_at(@typed.pool, first));
+            let middle: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, |types|::pool_arg_at(@typed.pool, first + 1));
+            let right: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, |types|::pool_arg_at(@typed.pool, first + 2));
             transition left {
                 |types|::FixedArrayLength::Literal { value as first_width } ->
                     match middle {

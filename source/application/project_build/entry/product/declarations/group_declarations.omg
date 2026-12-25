@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // declarations.rs::test_group_operands. A local alias chooses a Product
 // file. Only the declaration in that file's checked entry can supply the
 // requirement or adapter. Keep these symbols local to this Product table.
@@ -6,7 +7,6 @@ use product/group_imports.omg as groups;
 use product/product_imports.omg as deferred;
 use product/queries/query_answers.omg as lookup;
 use product/declarations/requirement_declarations.omg as requirements;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -167,7 +167,7 @@ public machine select_in_scope(
 ) -> Selection {
     let role: |groups|::Role = match {
         index >= session.groups.rows.length -> role_of(declaration),
-        declaration in Root::Machine && bare_fixture(|facts|::path(@session.groups.names, session.groups.rows[index].request.provider.name)) ->
+        declaration in Root::Machine && bare_fixture(|companion_names|::path(@session.groups.names, session.groups.rows[index].request.provider.name)) ->
             |groups|::Role::Requirement,
         _ -> role_of(declaration)
     };
@@ -258,10 +258,10 @@ machine select_imported(
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider
             };
-            let written: @[u8] = |facts|::path(@session.groups.names, operand.name);
+            let written: @[u8] = |companion_names|::path(@session.groups.names, operand.name);
             let path: @[u8] = match role in |groups|::Role::Fixture && bare_fixture(written) {
                 true -> {
-                    let subject: @[u8] = |facts|::path(@session.groups.names, session.groups.rows[index].request.subject.name);
+                    let subject: @[u8] = |companion_names|::path(@session.groups.names, session.groups.rows[index].request.subject.name);
                     match |deferred|::member(subject, alias).len != 0 {
                         true -> written,
                         false -> @written[..0]

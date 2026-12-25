@@ -12,7 +12,7 @@
 //   * invoking callbacks while holding any lock (`DEADLOCK_CALLBACK_UNPROVED`)
 //   * IRQ preemption on unmasked locks (`DEADLOCK_IRQ_PREEMPT`)
 
-public const MAX_INLINE_LOCKS: u64 = 64u64;
+public const INLINE_LOCK_BITS: u64 = 64u64;
 
 public const DEADLOCK_OK: u8 = 0u8;
 public const DEADLOCK_SELF_LOOP: u8 = 1u8;
@@ -27,7 +27,7 @@ public data DeadlockGraph {
     lock_count: u64;
     // Inline lock-order adjacency: bit `dst` in `edge_adj[src]` means `src` was
     // held when `dst` was acquired.
-    edge_adj: [u64; MAX_INLINE_LOCKS];
+    edge_adj: [u64; INLINE_LOCK_BITS];
     held_inline: u64;
     irq_locks_inline: u64;
     unmasked_locks_inline: u64;
@@ -46,9 +46,9 @@ public machine reset_deadlock_graph(
     transition !graph.has_sync_ops {
         true -> {},
         false -> {
-            let limit: u64 = match graph.lock_count <= MAX_INLINE_LOCKS {
+            let limit: u64 = match graph.lock_count <= INLINE_LOCK_BITS {
                 true -> graph.lock_count,
-                false -> MAX_INLINE_LOCKS
+                false -> INLINE_LOCK_BITS
             };
             clear_adj(graph, 0u64, limit);
             graph.has_sync_ops = false;
@@ -70,7 +70,7 @@ public machine reset_deadlock_graph(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_INLINE_LOCKS
+        requires slot <= limit && limit <= INLINE_LOCK_BITS
         terminates by limit - slot {
         transition slot < limit {
             true -> {
@@ -88,7 +88,7 @@ public machine record_lock_acquire(
     in_irq: bool8
 ) {
     graph.has_sync_ops = true;
-    transition lock_id < MAX_INLINE_LOCKS {
+    transition lock_id < INLINE_LOCK_BITS {
         false -> {
             // Fail closed if an inline-only caller passes a lock_id >= 64
             // without using the CSR spill path.
@@ -140,9 +140,9 @@ public machine record_lock_acquire(
         target_bit: u64,
         src_lock: u64
     )
-        requires src_lock <= MAX_INLINE_LOCKS
-        terminates by MAX_INLINE_LOCKS - src_lock {
-        transition held_mask != 0u64 && src_lock < MAX_INLINE_LOCKS {
+        requires src_lock <= INLINE_LOCK_BITS
+        terminates by INLINE_LOCK_BITS - src_lock {
+        transition held_mask != 0u64 && src_lock < INLINE_LOCK_BITS {
             true -> {
                 let src_bit: u64 = 1u64 << src_lock;
                 match (held_mask & src_bit) != 0u64 {
@@ -162,7 +162,7 @@ public machine record_lock_release(
     graph: @mutable DeadlockGraph,
     lock_id: u64
 ) {
-    transition graph.has_sync_ops && lock_id < MAX_INLINE_LOCKS {
+    transition graph.has_sync_ops && lock_id < INLINE_LOCK_BITS {
         true -> {
             let bit: u64 = 1u64 << lock_id;
             graph.held_inline = graph.held_inline & (bit ^ 18446744073709551615u64);
@@ -216,10 +216,10 @@ machine inline_lock_graph_has_cycle(
     graph: @DeadlockGraph,
     limit: u64
 ) -> bool8
-    requires limit <= MAX_INLINE_LOCKS {
-    mutable color: [u8; MAX_INLINE_LOCKS];
-    mutable stack_node: [u64; MAX_INLINE_LOCKS];
-    mutable stack_rem: [u64; MAX_INLINE_LOCKS];
+    requires limit <= INLINE_LOCK_BITS {
+    mutable color: [u8; INLINE_LOCK_BITS];
+    mutable stack_node: [u64; INLINE_LOCK_BITS];
+    mutable stack_rem: [u64; INLINE_LOCK_BITS];
     scan_roots(graph, limit, 0u64, @mutable color[..], @mutable stack_node[..], @mutable stack_rem[..])
 
     machine scan_roots(
@@ -230,8 +230,8 @@ machine inline_lock_graph_has_cycle(
         stack_node: @mutable [u64],
         stack_rem: @mutable [u64]
     ) -> bool8
-        requires root <= limit && limit <= MAX_INLINE_LOCKS
-        requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
+        requires root <= limit && limit <= INLINE_LOCK_BITS
+        requires limit <= color.length && INLINE_LOCK_BITS <= stack_node.length && INLINE_LOCK_BITS <= stack_rem.length
         terminates by limit - root {
         transition root >= limit {
             true -> false,
@@ -258,7 +258,7 @@ machine inline_lock_graph_has_cycle(
         candidate: u64,
         limit: u64
     ) -> u64
-        requires candidate <= limit && limit <= MAX_INLINE_LOCKS
+        requires candidate <= limit && limit <= INLINE_LOCK_BITS
         terminates by limit - candidate {
         transition candidate >= limit {
             true -> limit,
@@ -280,9 +280,9 @@ machine inline_lock_graph_has_cycle(
         stack_node: @mutable [u64],
         stack_rem: @mutable [u64]
     ) -> bool8
-        requires limit <= MAX_INLINE_LOCKS
-        requires depth <= MAX_INLINE_LOCKS
-        requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
+        requires limit <= INLINE_LOCK_BITS
+        requires depth <= INLINE_LOCK_BITS
+        requires limit <= color.length && INLINE_LOCK_BITS <= stack_node.length && INLINE_LOCK_BITS <= stack_rem.length
         terminates by budget {
         transition depth == 0u64 || budget == 0u64 {
             true -> false,
@@ -312,7 +312,7 @@ machine inline_lock_graph_has_cycle(
                                 stack_rem[top] = remaining & (bit ^ 18446744073709551615u64);
                                 transition {
                                     color[next_nbr] == 1u8 -> true,
-                                    color[next_nbr] == 0u8 && depth < MAX_INLINE_LOCKS -> {
+                                    color[next_nbr] == 0u8 && depth < INLINE_LOCK_BITS -> {
                                         color[next_nbr] = 1u8;
                                         stack_node[depth] = next_nbr;
                                         stack_rem[depth] = graph.edge_adj[next_nbr];
@@ -345,9 +345,9 @@ public machine check_deadlock_graph(
                 // Signals and IRQ-mask changes can fail above without any locks.
                 graph.lock_count == 0u64 -> DEADLOCK_OK,
                 _ -> {
-                    let limit: u64 = match graph.lock_count <= MAX_INLINE_LOCKS {
+                    let limit: u64 = match graph.lock_count <= INLINE_LOCK_BITS {
                         true -> graph.lock_count,
-                        false -> MAX_INLINE_LOCKS
+                        false -> INLINE_LOCK_BITS
                     };
                     match inline_lock_graph_has_cycle(graph, limit) {
                         true -> DEADLOCK_LOCK_CYCLE,

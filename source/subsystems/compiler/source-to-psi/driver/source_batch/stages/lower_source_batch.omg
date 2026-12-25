@@ -618,24 +618,23 @@ machine emit(
                                     let position: u64 = program.boundary_crash_count;
                                     match clause.kind {
                                         |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
-                                            match position < program.boundary_crashes.length {
+                                            let condition: |lpir|::CrashCondition = |parameter_bounds|::crash_condition(
+                                                @roots.tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                @roots.clauses,
+                                                clause.facts,
+                                                member,
+                                                parameters
+                                            );
+                                            match |lpir|::set_boundary_crashes_at(
+                                                    program,
+                                                    position,
+                                                    |lpir|::BoundaryCrash { member: member, cause: cause, condition: condition }
+                                                ) {
                                                 true -> {
-                                                    let condition: |lpir|::CrashCondition = |parameter_bounds|::crash_condition(
-                                                        @roots.tables,
-                                                        resolved,
-                                                        typed,
-                                                        prepared,
-                                                        @roots.clauses,
-                                                        clause.facts,
-                                                        member,
-                                                        parameters
-                                                    );
-                                                    program.boundary_crashes[position] = |lpir|::BoundaryCrash {
-                                                        member: member,
-                                                        cause: cause,
-                                                        condition: condition
-                                                    };
-                                                    program.boundary_crash_count = position + 1;
+                                                    program.boundary_crash_count = position +| 1;
                                                 },
                                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, member)
                                             };
@@ -862,7 +861,18 @@ public machine policy_program_create(
     reaches |vmem|::OsPageMemory {
     transition |pside|::prepared_syntax_side_table_create() {
         |pside|::PreparedCreateOutcome::Failed -> PolicyProgramCreateOutcome::Failed,
-        |pside|::PreparedCreateOutcome::Ok { prepared as facts } -> PolicyProgramCreateOutcome::Ok { body: PolicyProgram { facts: move facts,.. } }
+        |pside|::PreparedCreateOutcome::Ok { prepared as facts } -> {
+            transition |lpir|::lowered_program_create() {
+                |lpir|::LoweredProgramCreateOutcome::Failed -> {
+                    |pside|::prepared_syntax_side_table_release(move facts);
+                    PolicyProgramCreateOutcome::Failed
+                },
+                |lpir|::LoweredProgramCreateOutcome::Ok { program } ->
+                    PolicyProgramCreateOutcome::Ok {
+                        body: PolicyProgram { facts: move facts, program: move program }
+                    }
+            }
+        }
     }
 }
 
@@ -870,7 +880,8 @@ public machine policy_program_release(
     body: PolicyProgram
 )
     reaches |vmem|::OsPageMemory {
-    let { facts, program as _ } = move body;
+    let { facts, program } = move body;
+    |lpir|::lowered_program_release(move program);
     |pside|::prepared_syntax_side_table_release(move facts);
 }
 
@@ -902,38 +913,61 @@ public machine lower_policy(
 ) -> bool8
     requires 3 <= facts.length {
     |stage05|::begin_prepared_program(resolved, typed, @body.facts, @mutable body.program);
-    mutable values: |stage05|::ExprValueMap;
-    let layouts: ModuleResult = lower_records(
-        vocabulary,
-        records,
-        record_types,
-        @facts[2],
-        resolved,
-        typed,
-        @mutable body.facts,
-        @mutable values,
-        @mutable body.program
-    );
-    let first: ModuleResult = match layouts in ModuleResult::Complete {
-        true -> visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable values, @mutable body.program),
-        false -> layouts
-    };
-    let result: ModuleResult = match first in ModuleResult::Complete {
-        false -> first,
-        true ->
-            visit(
-                Pass::Machines,
+    transition |stage05|::expr_value_map_create() {
+        |stage05|::ExprValueMapCreateOutcome::Failed -> false,
+        |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+            mutable values: |stage05|::ExprValueMap = move created_values;
+            let ok: bool8 = lower_policy_in(
+                vocabulary,
+                records,
+                record_types,
+                source,
+                parsed,
+                entry,
+                provider,
                 helper_source,
                 helpers,
                 imported,
                 types,
-                @facts[1],
+                facts,
                 resolved,
                 typed,
-                @mutable body.facts,
                 @mutable values,
-                @mutable body.program
-            )
+                body
+            );
+            |stage05|::expr_value_map_release(move values);
+            ok
+        }
+    }
+}
+
+machine lower_policy_in(
+    vocabulary: @|parser|::ParsedRootItems,
+    records: @|resolve|::ResolvedPage,
+    record_types: @|typing|::TypedPage,
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    provider: @|typing|::TypedPage,
+    helper_source: @[u8],
+    helpers: @|syntax|::ParsedText,
+    imported: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    values: @mutable |stage05|::ExprValueMap,
+    body: @mutable PolicyProgram
+) -> bool8
+    requires 3 <= facts.length {
+    let layouts: ModuleResult = lower_records(vocabulary, records, record_types, @facts[2], resolved, typed, @mutable body.facts, values, @mutable body.program);
+    let first: ModuleResult = match layouts in ModuleResult::Complete {
+        true -> visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, values, @mutable body.program),
+        false -> layouts
+    };
+    let result: ModuleResult = match first in ModuleResult::Complete {
+        false -> first,
+        true -> visit(Pass::Machines, helper_source, helpers, imported, types, @facts[1], resolved, typed, @mutable body.facts, values, @mutable body.program)
     };
     |typing|::load_binding(entry, resolved);
     |typing|::load_page(provider, typed);
@@ -970,17 +1004,17 @@ public machine forwarding_machine(
     let helper_id: u64 = |lpir|::find_machine_by_spec(program, callee) as u64;
     transition {
         !|lpir|::is_ok(program) || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length -> 0,
-        helper_id == 0 || helper_id > program.machines.length || program.machines[helper_id - 1].sym_id != helper -> 0,
+        helper_id == 0 || helper_id > program.machines.length || |lpir|::machines_at(program, helper_id - 1).sym_id != helper -> 0,
         _ -> {
-            let forwarder: |lpir|::LoweredMachine = program.machines[caller_id - 1];
-            let target: |lpir|::LoweredMachine = program.machines[helper_id - 1];
+            let forwarder: |lpir|::LoweredMachine = |lpir|::machines_at(program, caller_id - 1);
+            let target: |lpir|::LoweredMachine = |lpir|::machines_at(program, helper_id - 1);
             let block: u64 = forwarder.block_start as u64;
             transition {
                 forwarder.sym_id != owner || forwarder.param_count != 1 || target.param_count != 1 || forwarder.return_type != target.return_type -> 0,
                 forwarder.block_count != 1 || block >= program.block_count as u64 || block >= program.blocks.length || (forwarder.entry_block as u64) != block + 1 ->
                     0,
                 _ ->
-                    match forwards_parameter(program, forwarder, program.blocks[block], callee) {
+                    match forwards_parameter(program, forwarder, |lpir|::blocks_at(program, block), callee) {
                         true -> caller_id as u32,
                         false -> 0
                     }
@@ -1001,12 +1035,12 @@ machine forwards_parameter(
         block.terminator_kind != |lpir|::TERM_RETURN || result <= first || result - first > block.inst_count as u64 -> false,
         result > program.inst_count as u64 || result > program.insts.length -> false,
         _ -> {
-            let call: |lpir|::LoweredInst = program.insts[result - 1];
+            let call: |lpir|::LoweredInst = |lpir|::insts_at(program, result - 1);
             let start: u64 = call.arg_b as u64;
             transition {
                 call.op != |lpir|::OP_CALL || call.arg_a != callee || call.imm_u64 != 1 || call.type_id != forwarder.return_type -> false,
                 start >= program.args.length || start >= program.arg_count as u64 -> false,
-                _ -> forwarded_argument(program, program.args[start], first, result, forwarder.param_start)
+                _ -> forwarded_argument(program, |lpir|::args_at(program, start), first, result, forwarder.param_start)
             }
         }
     }
@@ -1023,7 +1057,7 @@ machine forwarded_argument(
     transition {
         value == 0 || value > program.insts.length || value <= first || value >= result_id -> false,
         _ -> {
-            let argument: |lpir|::LoweredInst = program.insts[value - 1];
+            let argument: |lpir|::LoweredInst = |lpir|::insts_at(program, value - 1);
             (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && (argument.arg_a as u64) == (parameter_start as u64) + 1
         }
     }
@@ -1039,16 +1073,21 @@ public machine lower_prepared_file(
 ) {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     let direct: [u32; 0] = [];
-    mutable values: |stage05|::ExprValueMap;
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     transition parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        true -> {
-            emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
-            emit(Pass::Machines, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
-            |stage05|::finish_lowered_program(resolved, typed, program)
-        }
+        true ->
+            match |stage05|::expr_value_map_create() {
+                |stage05|::ExprValueMapCreateOutcome::Failed -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                    mutable values: |stage05|::ExprValueMap = move created_values;
+                    emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
+                    emit(Pass::Machines, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
+                    |stage05|::expr_value_map_release(move values);
+                    |stage05|::finish_lowered_program(resolved, typed, program)
+                }
+            }
     }
 }
 
@@ -1064,18 +1103,23 @@ public machine lower_file_records(
 ) {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     let direct: [u32; 0] = [];
-    mutable values: |stage05|::ExprValueMap;
     let used: u64 = parsed.tokens.decoded_byte_len;
     let decoded: @[u8] = |tokens|::stream_decoded_bytes(@parsed.tokens);
     transition parsed.roots.count <= parsed.roots.items.length && used <= decoded.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        true -> {
-            emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
-            match program.record_candidate_count > 0 && |lpir|::is_ok(program) {
-                true -> |record_storage|::close_records(typed, program),
-                false -> {}
-            };
-        }
+        true ->
+            match |stage05|::expr_value_map_create() {
+                |stage05|::ExprValueMapCreateOutcome::Failed -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+                |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                    mutable values: |stage05|::ExprValueMap = move created_values;
+                    emit(Pass::Records, source, @decoded[..used], @parsed.roots, @direct[..], resolved, typed, prepared, @mutable values, program, 0);
+                    |stage05|::expr_value_map_release(move values);
+                    match program.record_candidate_count > 0 && |lpir|::is_ok(program) {
+                        true -> |record_storage|::close_records(typed, program),
+                        false -> {}
+                    };
+                }
+            }
     }
 }
 
@@ -1180,7 +1224,10 @@ machine visit(
                 true -> clear_count_a,
                 false -> call_slice.length
             };
-            |pside|::clear_expressions(ec_slice, call_slice, 0, clear_count);
+            match clear_count <= ec_slice.length && clear_count <= call_slice.length {
+                true -> |pside|::clear_expressions(ec_slice, call_slice, 0, clear_count),
+                false -> {}
+            };
             |tside|::clear_expression_rows(typed, count);
             typed.expr_dirty = 0u32;
             |typing|::clear_fixed_rows(typed, types.syntax_extent);
@@ -1280,31 +1327,11 @@ public machine lower_with_scratch(
                     |pside|::clear_expression_columns(prepared);
                 }
             };
-            mutable values: |stage05|::ExprValueMap;
-            let records: ModuleResult = run_pass(
-                Pass::Records,
-                source,
-                parsed,
-                entry,
-                bytes,
-                additional,
-                bindings,
-                pages,
-                facts,
-                resolved,
-                typed,
-                prepared,
-                @mutable values,
-                program,
-                scratch,
-                scratch_types,
-                scratch_facts
-            );
-            let lowered: ModuleResult = match records in ModuleResult::Complete {
-                false -> records,
-                true ->
-                    run_pass(
-                        Pass::Machines,
+            let result: ModuleResult = match |stage05|::expr_value_map_create() {
+                |stage05|::ExprValueMapCreateOutcome::Failed -> ModuleResult::Capacity,
+                |stage05|::ExprValueMapCreateOutcome::Ok { values as created_values } -> {
+                    mutable values: |stage05|::ExprValueMap = move created_values;
+                    let pass_result: ModuleResult = run_lower_passes(
                         source,
                         parsed,
                         entry,
@@ -1321,13 +1348,9 @@ public machine lower_with_scratch(
                         scratch,
                         scratch_types,
                         scratch_facts
-                    )
-            };
-            let result: ModuleResult = match lowered in ModuleResult::Complete {
-                false -> lowered,
-                true -> {
-                    |stage05|::finish_lowered_program(resolved, typed, program);
-                    finalization_result(program.refusal)
+                    );
+                    |stage05|::expr_value_map_release(move values);
+                    pass_result
                 }
             };
             |typing|::restore_binding(@saved, resolved);
@@ -1351,6 +1374,76 @@ public machine lower_with_scratch(
                 }
             };
             result
+        }
+    }
+}
+
+machine run_lower_passes(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: |packed|::View,
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    facts: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    values: @mutable |stage05|::ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram,
+    scratch: @mutable |syntax|::ParsedText,
+    scratch_types: @mutable |typing|::TypedPage,
+    scratch_facts: @mutable |prepare|::PreparedPage
+) -> ModuleResult
+    requires |packed|::length(additional) == bindings.length && pages.length > 0 && facts.length > 0 {
+    let records: ModuleResult = run_pass(
+        Pass::Records,
+        source,
+        parsed,
+        entry,
+        bytes,
+        additional,
+        bindings,
+        pages,
+        facts,
+        resolved,
+        typed,
+        prepared,
+        values,
+        program,
+        scratch,
+        scratch_types,
+        scratch_facts
+    );
+    let lowered: ModuleResult = match records in ModuleResult::Complete {
+        false -> records,
+        true ->
+            run_pass(
+                Pass::Machines,
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                values,
+                program,
+                scratch,
+                scratch_types,
+                scratch_facts
+            )
+    };
+    match lowered in ModuleResult::Complete {
+        false -> lowered,
+        true -> {
+            |stage05|::finish_lowered_program(resolved, typed, program);
+            finalization_result(program.refusal)
         }
     }
 }

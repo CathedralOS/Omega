@@ -40,7 +40,10 @@ machine is_erased_call_inst(
         true -> {
             let callee: u64 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a) as u64;
             let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, callee, 0u64, |crash_routes|::DeclaredCrashes { .. });
-            callee > 0u64 && callee <= program.machines.length && !effects.invalid && effects.mask == 0u8 && program.reach.counts[callee - 1u64] == 0u64
+            callee > 0u64 && callee <= program.machines.length && !effects.invalid && effects.mask == 0u8 && |lowered_ir|::service_row_count(
+                @program.reach,
+                callee - 1u64
+            ) == 0u64
         }
     }
 }
@@ -55,7 +58,7 @@ machine is_erased_store_local(
     let local_id: u64 = instruction.arg_a as u64;
     local_id > local_start && local_id <= local_start +| local_count && local_id <= program.locals.length && |typed_table|::is_erased_data_type(
         typed,
-        program.locals[local_id - 1u64].type_id as u32
+        |lowered_ir|::locals_at(program, local_id - 1u64).type_id as u32
     )
 }
 
@@ -185,7 +188,7 @@ machine emit_one_inst(
 )
     requires offset < inst_count && inst_base <= |lowered_ir|::MAX_LOWERED_INSTS && inst_count <= |lowered_ir|::MAX_LOWERED_INSTS - inst_base {
     let inst_slot: u64 = inst_base + offset;
-    let original: |lowered_ir|::LoweredInst = program.insts[inst_slot];
+    let original: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, inst_slot);
     let raw_opcode: u8 = original.op;
     workspace.diagnostic_inst = inst_slot +| 1u64;
     workspace.diagnostic_op = raw_opcode;
@@ -759,7 +762,7 @@ machine emit_store_scalar_local_with_count(
     transition cell_place_id != 0u64 {
         true -> emit_store_cell_place(typed, program, local_slot, stored_value, stored_type, cell_place, returned, cell_place_id, state, workspace),
         false -> {
-            let local: |lowered_ir|::LoweredLocal = program.locals[local_slot];
+            let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, local_slot);
             transition stored_value == 0u64 || !|storage|::value_scalar(stored_type) || (stored_type.width == 128u16 && !|scalar_body|::same_type(
                     stored_type,
                     |storage|::scalar_type_for_type_id(typed, local.type_id as u32)
@@ -821,8 +824,8 @@ machine emit_store_cell_place(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 )
     requires local_slot < |lowered_ir|::MAX_LOWERED_LOCALS {
-    let ref_ty: u32 = program.locals[local_slot].type_id as u32;
-    let owned: bool8 = cell_place.access == |declaration|::ACCESS_OWNED && program.locals[local_slot].is_mutable && |storage|::value_scalar(|storage|::scalar_type_for_type_id(
+    let ref_ty: u32 = |lowered_ir|::locals_at(program, local_slot).type_id as u32;
+    let owned: bool8 = cell_place.access == |declaration|::ACCESS_OWNED && |lowered_ir|::locals_at(program, local_slot).is_mutable && |storage|::value_scalar(|storage|::scalar_type_for_type_id(
         typed,
         ref_ty
     ));
@@ -921,8 +924,10 @@ machine emit_indirect_call(
     let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, callee, 0u64, |crash_routes|::DeclaredCrashes { .. });
     let allowed: |crash_routes|::DeclaredCrashes = |crash_routes|::declared_crashes(program, owner, 0u64, |crash_routes|::DeclaredCrashes { .. });
     match target != |lowered_ir|::MACHINE_NONE && callee > 0u64 && callee <= program.machines.length && callee != owner && !effects.invalid && !allowed.invalid
-            && (effects.mask & allowed.mask) == effects.mask && program.reach.counts[callee - 1u64] == 0u64 && !program.progress[callee - 1u64].may_diverge
-            && !program.residual_requires[callee - 1u64] {
+            && (effects.mask & allowed.mask) == effects.mask && |lowered_ir|::service_row_count(@program.reach, callee - 1u64) == 0u64 && !|lowered_ir|::progress_at(
+            program,
+            callee - 1u64
+        ).may_diverge && !|lowered_ir|::residual_requires_at(program, callee - 1u64) {
         true -> {
             call.op = |lowered_ir|::OP_CALL;
             call.arg_a = target;
@@ -979,7 +984,7 @@ machine emit_process_exit_call(
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         false -> {
-            let arg_source: u32 = program.args[arg_index];
+            let arg_source: u32 = |lowered_ir|::args_at(program, arg_index);
             let arg_value: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], arg_source);
             let arg_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], arg_source);
             transition arg_value == 0u64 || !|scalar_body|::same_type(arg_type, |scalar_body|::signed_type(32u16)) {
@@ -1193,7 +1198,7 @@ machine emit_cast_op(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 )
     requires inst_slot < |lowered_ir|::MAX_LOWERED_INSTS {
-    let instruction: |lowered_ir|::LoweredInst = match !verdict.exact_arithmetic_proved[inst_slot] {
+    let instruction: |lowered_ir|::LoweredInst = match !|checked_verdict|::exact_arithmetic_proved_at(verdict, inst_slot) {
         true -> |scalar_operations|::typed_literal(typed, program, verdict, inst_slot, original),
         false -> original
     };
@@ -1337,10 +1342,11 @@ machine emit_comparison_op(
     requires inst_slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let opcode: u8 = instruction.op;
     let is_byte_eq: bool8 = opcode == |lowered_ir|::OP_EQ && instruction.arg_a > 0u32 && instruction.arg_b > 0u32 && ((instruction.arg_a - 1u32) as u64) < program.insts.length
-        && ((instruction.arg_b - 1u32) as u64) < program.insts.length && |views|::shared_bytes(
+        && ((instruction.arg_b - 1u32) as u64) < program.insts.length && ((instruction.arg_a - 1u32) as u64) < workspace.value_places.length && ((instruction.arg_b - 1u32) as u64) < workspace.value_places.length
+        && |views|::shared_bytes(@typed.pool, |lowered_ir|::insts_at(program, (instruction.arg_a - 1u32) as u64).type_id as u32) && |views|::shared_bytes(
         @typed.pool,
-        program.insts[(instruction.arg_a - 1u32) as u64].type_id as u32
-    ) && |views|::shared_bytes(@typed.pool, program.insts[(instruction.arg_b - 1u32) as u64].type_id as u32);
+        |lowered_ir|::insts_at(program, (instruction.arg_b - 1u32) as u64).type_id as u32
+    );
     transition {
         is_byte_eq -> {
             let left_place: |projection|::Place = workspace.value_places[(instruction.arg_a - 1u32) as u64];

@@ -13,7 +13,7 @@ public machine stable_record(
     let local: u32 = |bounds|::stable_local(program, value);
     let id: u64 = local as u64;
     let kind: u8 = match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length {
-        true -> |types|::type_kind(@facts.pool, program.locals[id - 1].type_id as u32),
+        true -> |types|::type_kind(@facts.pool, |ir|::locals_at(program, id - 1).type_id as u32),
         false -> 0u8
     };
     match kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE {
@@ -47,13 +47,8 @@ public machine valid_field(
     carrier: u32
 ) -> bool8 {
     let id: u64 = owner as u64;
-    id > 0 && id <= program.locals.length && owner <= program.local_count && !program.locals[id - 1].is_mutable && unsigned_cursor(carrier) && leaf_type(
-        program,
-        facts,
-        root_type(facts, program.locals[id - 1]),
-        path,
-        program.field_prefix_count as u64
-    ) == carrier
+    id > 0 && id <= program.locals.length && owner <= program.local_count && !|ir|::locals_at(program, id - 1).is_mutable && unsigned_cursor(carrier)
+        && leaf_type(program, facts, root_type(facts, |ir|::locals_at(program, id - 1)), path, program.field_prefix_count as u64) == carrier
 
     // An immutable value or a shared input is fixed for the call.
     // Do not unwrap writable references or local aliases.
@@ -97,8 +92,8 @@ public machine valid_field(
         terminates by end {
         transition {
             end == 0 || end > program.field_prefixes.length -> 0,
-            program.field_prefixes[end - 1].prefix == 0 -> end,
-            program.field_prefixes[end - 1].prefix != end - 1 -> 0,
+            |ir|::field_prefixes_at(program, end - 1).prefix == 0 -> end,
+            |ir|::field_prefixes_at(program, end - 1).prefix != end - 1 -> 0,
             _ -> first(program, end - 1)
         }
     }
@@ -116,7 +111,7 @@ public machine valid_field(
         transition {
             ty == 0 -> 0,
             slot == end -> record_member_type(program, facts, ty, leaf),
-            _ -> descend(program, facts, record_member_type(program, facts, ty, program.field_prefixes[slot].field), slot + 1, end, leaf)
+            _ -> descend(program, facts, record_member_type(program, facts, ty, |ir|::field_prefixes_at(program, slot).field), slot + 1, end, leaf)
         }
     }
 }
@@ -137,9 +132,9 @@ machine record_member_type(
                     transition field <= count && slot < program.field_count && slot < program.fields.length {
                         false -> 0,
                         true -> {
-                            let row: |ir|::SourceField = program.fields[slot];
+                            let row: |ir|::SourceField = |ir|::fields_at(program, slot);
                             let symbol: u64 = row.symbol as u64;
-                            match !row.erased && symbol > 0 && symbol <= facts.sym_types.length && facts.sym_types[symbol - 1] == row.type_id {
+                            match !row.erased && symbol > 0 && symbol <= facts.sym_types.length && |types|::sym_type_at(facts, symbol - 1) == row.type_id {
                                 true -> row.type_id,
                                 false -> 0
                             }
@@ -165,7 +160,7 @@ public machine same_path(
         left.field != right.field || first_value > limit || second_value > limit || first_value > program.field_prefixes.length || second_value > program.field_prefixes.length ->
             false,
         first_value == 0 || second_value == 0 -> first_value == second_value,
-        _ -> same_path(program, program.field_prefixes[first_value - 1], program.field_prefixes[second_value - 1], limit - 1)
+        _ -> same_path(program, |ir|::field_prefixes_at(program, first_value - 1), |ir|::field_prefixes_at(program, second_value - 1), limit - 1)
     }
 }
 
@@ -183,7 +178,7 @@ public machine reads_path(
         path.field == 0 || row.op != |ir|::OP_FIELD_READ || row.imm_u64 != 0 || row.arg_b != path.field - 1 -> false,
         parent == 0 -> record != 0 && |bounds|::stable_local(program, row.arg_a) == record,
         parent > limit || parent > program.field_prefixes.length -> false,
-        _ -> reads_path(program, row.arg_a, record, program.field_prefixes[parent - 1], parent - 1)
+        _ -> reads_path(program, row.arg_a, record, |ir|::field_prefixes_at(program, parent - 1), parent - 1)
     }
 }
 
@@ -193,7 +188,7 @@ machine instruction(
 ) -> |ir|::LoweredInst {
     let id: u64 = value as u64;
     match id > 0 && id <= (program.inst_count as u64) && id <= program.insts.length {
-        true -> program.insts[id - 1],
+        true -> |ir|::insts_at(program, id - 1),
         false -> |ir|::LoweredInst { .. }
     }
 }
@@ -274,7 +269,7 @@ public machine bounded_cursor(
 ) -> bool8 {
     let id: u64 = cursor as u64;
     transition {
-        id == 0 || id > program.locals.length || cursor > program.local_count || program.locals[id - 1].is_mutable || !unsigned_cursor(program.locals[id - 1].type_id as u32) ->
+        id == 0 || id > program.locals.length || cursor > program.local_count || |ir|::locals_at(program, id - 1).is_mutable || !unsigned_cursor(|ir|::locals_at(program, id - 1).type_id as u32) ->
             false,
         _ -> {
             let direct: bool8 = match goal {
@@ -283,7 +278,7 @@ public machine bounded_cursor(
                         true -> CursorTest::Below,
                         false -> CursorTest::AtMost
                     };
-                    valid_field(program, @program.types, record, path, program.locals[id - 1].type_id as u32) && on_path(
+                    valid_field(program, @program.types, record, path, |ir|::locals_at(program, id - 1).type_id as u32) && on_path(
                         program,
                         cursor,
                         record,
@@ -335,9 +330,11 @@ public machine bounded_cursor(
         transition {
             slot == 0 || slot > program.guard_count || slot > program.guards.length || remaining == 0 -> false,
             _ -> {
-                let guard: |ir|::EntryGuard = program.guards[slot - 1];
-                let found: bool8 = guard.machine_id == caller && cursor != 0 && cursor <= program.locals.length && guard.carrier == program.locals[cursor - 1].type_id
-                    && match guard.predicate {
+                let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1);
+                let found: bool8 = guard.machine_id == caller && cursor != 0 && cursor <= program.locals.length && guard.carrier == |ir|::locals_at(
+                    program,
+                    (cursor - 1) as u64
+                ).type_id && match guard.predicate {
                     |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
                         let endpoint: |ir|::FieldPath = |ir|::FieldPath { field: upper.field, prefix: upper_prefix };
                         let same: bool8 = match goal {
@@ -448,7 +445,7 @@ machine inherited(
     transition remaining > 0 && remaining <= program.guards.length {
         false -> false,
         true -> {
-            let guard: |ir|::EntryGuard = program.guards[remaining - 1];
+            let guard: |ir|::EntryGuard = |ir|::guards_at(program, remaining - 1);
             let same: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
                 |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0 ->
                     !limit.length && lower.local == limit.record && lower.field == limit.value && !lower.is_length && upper.local == limit.upper
@@ -494,8 +491,10 @@ machine measured(
     match limit.length {
         false -> limit.upper != 0u32 && row.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, high) == limit.upper,
         true ->
-            (same_len_local || bounded_by_min) && (limit.offset == 0 || (id > 0 && id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1]
-                && row.op == |ir|::OP_SUB && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field_of(
+            (same_len_local || bounded_by_min) && (limit.offset == 0 || (id > 0 && id <= |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(
+                verdict,
+                id - 1
+            ) && row.op == |ir|::OP_SUB && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field_of(
                 program,
                 row.arg_b,
                 limit.record,
@@ -594,7 +593,7 @@ public machine constant_input_bound(
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
             true -> false,
             false -> {
-                transition bound_covers(program.param_field_bounds[slot_one_based - 1u64], owner, record, field_offset, endpoint) {
+                transition bound_covers(|ir|::param_field_bounds_at(program, slot_one_based - 1u64), owner, record, field_offset, endpoint) {
                     true -> true,
                     false ->
                         scan_indexed(
@@ -624,7 +623,7 @@ public machine constant_input_bound(
         transition remaining == 0u64 {
             true -> false,
             false -> {
-                transition bound_covers(program.param_field_bounds[remaining - 1u64], owner, record, field_offset, endpoint) {
+                transition bound_covers(|ir|::param_field_bounds_at(program, remaining - 1u64), owner, record, field_offset, endpoint) {
                     true -> true,
                     false -> scan_linear(program, owner, record, field_offset, endpoint, remaining - 1u64)
                 }
@@ -680,16 +679,16 @@ public machine result_bound_argument_any(
 ) -> u32 {
     transition {
         !direct_upper_any(owner, field, bound) || bound.lower || bound.strict -> 0,
-        owner >= program.machines.length || owner >= (program.machine_count as u64) || program.residual_ensures[owner] -> 0,
+        owner >= program.machines.length || owner >= (program.machine_count as u64) || |ir|::residual_ensures_at(program, owner) -> 0,
         _ -> {
-            let callee: |ir|::LoweredMachine = program.machines[owner];
+            let callee: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
             let param: u64 = bound.value_param as u64;
             let start: u64 = callee.param_start as u64;
             let offset: u64 = param -| (start + 1);
             let slot: u64 = (call.arg_b as u64) + offset;
             match call.op == |ir|::OP_CALL && call.type_id == callee.return_type && param > start && offset < (callee.param_count as u64) && slot < program.arg_count
                     && slot < program.args.length {
-                true -> program.args[slot],
+                true -> |ir|::args_at(program, slot),
                 false -> 0
             }
         }
@@ -941,7 +940,7 @@ machine returned_unguarded(
         transition remaining == 0 || remaining > program.ensures_field_bounds.length {
             true -> false,
             false -> {
-                let bound: |ir|::EnsuresFieldBound = program.ensures_field_bounds[remaining - 1];
+                let bound: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, remaining - 1);
                 let arg: u32 = result_bound_argument(program, call, owner, limit.value -| 1, bound);
                 let same: bool8 = arg != 0 && bound.value_param_is_length == limit.length && match limit.length {
                     true -> |bounds|::stable_collection_local(program, facts, arg) == limit.upper,
@@ -991,7 +990,7 @@ machine returned(
         transition remaining == 0 || remaining > program.ensures_field_bounds.length {
             true -> false,
             false -> {
-                let bound: |ir|::EnsuresFieldBound = program.ensures_field_bounds[remaining - 1];
+                let bound: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, remaining - 1);
                 let guard_ok: bool8 = bound.guard_field == 0u32 || bool_field_branch_holds(
                     program,
                     branches,

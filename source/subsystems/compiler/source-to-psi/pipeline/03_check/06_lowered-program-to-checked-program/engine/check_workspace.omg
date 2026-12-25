@@ -11,6 +11,8 @@ use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
 use {stage06_effects}/crashes.omg as s6_crash;
 use {stage06_proof_search}/fact_tables.omg as s6_search;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Per-machine CFG limit; decoupled from the program-wide block pool so
 // `MachineCheckWorkspace` stays compact when scaling `MAX_LOWERED_BLOCKS`.
@@ -52,7 +54,7 @@ public data EstablishedEmbed [copy] {
     guard_value: u32;
     guard_field: u32;
     term_count: u8;
-    terms: [ValMonomial; |lpir|::MAX_EMBED_TERMS];
+    terms: [ValMonomial; 6];
 }
 
 // Loan handles are one-based positions in registration order. A loan
@@ -65,17 +67,123 @@ public data ActiveLoan [copy] {
     previous: u32;
 }
 
-public data LocalStateTable {
+public data LocalStateTable [linear] {
     // Program-relative base for the active machine's local window.
-    // Zero by default so ZII-initialized unit tests address slots directly.
+    // Zero by default so unit tests address slots directly.
     local_base: u64;
-    initialized: [bool8; MAX_MACHINE_LOCALS];
+    initialized: |dyn|::DynamicBuffer<bool8>;
     // Numeric observation joined on each edge. For a slice this is
     // the count, never a range for the reference or the elements.
-    ranges: [|cverdict|::Interval; MAX_MACHINE_LOCALS];
-    kb_mask: [u64; MAX_MACHINE_LOCALS];
-    kb_value: [u64; MAX_MACHINE_LOCALS];
-    kb_width: [u32; MAX_MACHINE_LOCALS];
+    ranges: |dyn|::DynamicBuffer<|cverdict|::Interval>;
+    kb_mask: |dyn|::DynamicBuffer<u64>;
+    kb_value: |dyn|::DynamicBuffer<u64>;
+    kb_width: |dyn|::DynamicBuffer<u32>;
+}
+
+public data LocalStateTableCreateOutcome {
+    case Ok(states: LocalStateTable);
+    case Failed;
+}
+
+machine local_state_table_create_s2(
+    initialized: |dyn|::DynamicBuffer<bool8>,
+    ranges: |dyn|::DynamicBuffer<|cverdict|::Interval>,
+    kb_mask: |dyn|::DynamicBuffer<u64>,
+    kb_value: |dyn|::DynamicBuffer<u64>
+) -> LocalStateTableCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move kb_value);
+            |dyn|::release::<u64>(move kb_mask);
+            |dyn|::release::<|cverdict|::Interval>(move ranges);
+            |dyn|::release::<bool8>(move initialized);
+            LocalStateTableCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as kb_width } ->
+            LocalStateTableCreateOutcome::Ok {
+                states: LocalStateTable {
+                    local_base: 0u64,
+                    initialized: move initialized,
+                    ranges: move ranges,
+                    kb_mask: move kb_mask,
+                    kb_value: move kb_value,
+                    kb_width: move kb_width
+                }
+            }
+    }
+}
+
+machine local_state_table_create_s1(
+    initialized: |dyn|::DynamicBuffer<bool8>,
+    ranges: |dyn|::DynamicBuffer<|cverdict|::Interval>
+) -> LocalStateTableCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|cverdict|::Interval>(move ranges);
+            |dyn|::release::<bool8>(move initialized);
+            LocalStateTableCreateOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as kb_mask } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move kb_mask);
+                    |dyn|::release::<|cverdict|::Interval>(move ranges);
+                    |dyn|::release::<bool8>(move initialized);
+                    LocalStateTableCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as kb_value } -> local_state_table_create_s2(move initialized, move ranges, move kb_mask, move kb_value)
+            }
+    }
+}
+
+public machine local_state_table_create(
+) -> LocalStateTableCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> LocalStateTableCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as initialized } ->
+            match |dyn|::allocate::<|cverdict|::Interval>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move initialized);
+                    LocalStateTableCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as ranges } -> local_state_table_create_s1(move initialized, move ranges)
+            }
+    }
+}
+
+public machine local_state_table_release(
+    states: LocalStateTable
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        local_base as _,
+        initialized,
+        ranges,
+        kb_mask,
+        kb_value,
+        kb_width
+    } = move states;
+    |dyn|::release::<u32>(move kb_width);
+    |dyn|::release::<u64>(move kb_value);
+    |dyn|::release::<u64>(move kb_mask);
+    |dyn|::release::<|cverdict|::Interval>(move ranges);
+    |dyn|::release::<bool8>(move initialized);
+}
+
+public machine local_state_table_prepare(
+    states: @mutable LocalStateTable,
+    local_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let ok_0: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable states.initialized, local_count);
+    let ok_1: bool8 = |dyn|::ensure_len_zeroed_in_place::<|cverdict|::Interval>(@mutable states.ranges, local_count);
+    let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable states.kb_mask, local_count);
+    let ok_3: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable states.kb_value, local_count);
+    let ok_4: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable states.kb_width, local_count);
+    ok_0 && ok_1 && ok_2 && ok_3 && ok_4
 }
 
 public data CrashContract [copy] {
@@ -86,93 +194,3722 @@ public data CrashContract [copy] {
 
 // Only a closed count discharges an index obligation. An array with a
 // symbolic or unavailable bound still needs the check.
-public data MachineCheckWorkspace {
+public data MachineCheckWorkspace [linear] {
     calls: |call_progress|::CallGraph;
     deadlock: |deadlock_graph|::MachineSync;
-    // Caller-configured proof index-expansion term budget (`0` means default).
     proof_index_expansion_terms: u64;
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
     pending_fields: |field_restoration|::Pending;
-    contracts: [CrashContract; |lpir|::MAX_LOWERED_MACHINES];
-    cfg_edges: [|s6_cf|::EdgeRow; MAX_MACHINE_EDGES];
-    succ_offsets: [u64; OFFSET_COUNT];
-    succ_targets: [u64; MAX_MACHINE_EDGES];
-    pred_offsets: [u64; OFFSET_COUNT];
-    pred_sources: [u64; MAX_MACHINE_EDGES];
-    incoming_edges: [u64; MAX_MACHINE_EDGES];
-    succ_cursor: [u64; MAX_MACHINE_BLOCKS];
-    pred_cursor: [u64; MAX_MACHINE_BLOCKS];
-    visited: [u8; MAX_MACHINE_BLOCKS];
-    dfs_stack: [|s6_cf|::DfsFrame; MAX_MACHINE_BLOCKS];
-    ordered: [u64; MAX_MACHINE_BLOCKS];
-    assigned: [u8; MAX_MACHINE_BLOCKS];
-    component_buf: [u64; MAX_MACHINE_BLOCKS];
-    pending: [u64; MAX_MACHINE_BLOCKS];
-    out_cyclic: [u8; MAX_MACHINE_BLOCKS];
-    dominators: [Dominators; MAX_MACHINE_BLOCKS];
-    block_checked: [bool8; MAX_MACHINE_BLOCKS];
-    normal_entry: [bool8; MAX_MACHINE_BLOCKS];
-    normal_exit: [bool8; MAX_MACHINE_BLOCKS];
-    known_taken: [u32; MAX_MACHINE_BLOCKS];
-    branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
     history: |projection_bounds|::History;
     normal_path: bool8;
-    exit_init: [bool8; MAX_BLOCK_LOCAL_SLOTS];
-    exit_ranges: [|cverdict|::Interval; MAX_BLOCK_LOCAL_SLOTS];
-    exit_kb_mask: [u64; MAX_BLOCK_LOCAL_SLOTS];
-    exit_kb_value: [u64; MAX_BLOCK_LOCAL_SLOTS];
-    exit_kb_width: [u32; MAX_BLOCK_LOCAL_SLOTS];
-    // A terminal move invalidates earlier loads only on its own arm.
-    // Program-relative base for the active machine's instruction window.
-    // Zero by default so ZII-initialized unit tests address slots directly.
     inst_base: u64;
     local_base: u64;
-    val_retired_in: [u32; MAX_MACHINE_INSTS];
-    val_moved_block: [u32; MAX_MACHINE_INSTS];
-    val_def_block: [u32; MAX_MACHINE_INSTS];
-    val_kb_mask: [u64; MAX_MACHINE_INSTS];
-    val_kb_value: [u64; MAX_MACHINE_INSTS];
-    val_kb_width: [u32; MAX_MACHINE_INSTS];
-    val_origin_local: [u32; MAX_MACHINE_INSTS];
-    val_ctor_origin: [u32; MAX_MACHINE_INSTS];
-    val_opaque_owner: [u32; MAX_MACHINE_INSTS];
-    val_write_only: [bool8; MAX_MACHINE_INSTS];
-    val_projection_writable: [bool8; MAX_MACHINE_INSTS];
-    val_origin_has_field: [bool8; MAX_MACHINE_INSTS];
-    val_origin_field_offset: [u64; MAX_MACHINE_INSTS];
-    collection_length_known: [bool8; MAX_MACHINE_INSTS];
-    collection_length_min: [u64; MAX_MACHINE_INSTS];
-    collection_length_max: [u64; MAX_MACHINE_INSTS];
-    loans: [ActiveLoan; MAX_MACHINE_INSTS];
-    local_loan_head: [u32; MAX_MACHINE_LOCALS];
     loan_count: u64;
-    first_use: [u32; MAX_MACHINE_INSTS];
-    // Blocks and active instruction slots are both dense and machine-relative.
     block_dirty_end: u64;
-    touched_values: [u32; MAX_MACHINE_INSTS];
-    value_dirty: [bool8; MAX_MACHINE_INSTS];
     touched_count: u64;
     val_retired_dirty: bool8;
     fact_dag_ready: bool8;
     fact_dag_state: |fact_dag|::FactDagState;
-    fact_dag_nodes: [|fact_dag|::FactNode; MAX_FACT_NODES];
-    fact_dag_probe: [|probe|::DirectProbeSlotU64U32; MAX_FACT_PROBE_SLOTS];
-    fact_dag_active: [u32; MAX_FACT_NODES];
-    fact_dag_trail: [u32; MAX_FACT_NODES];
     proof_read_status: u8;
     proof_read_recorder: |prd|::ProofReadRecorder;
-    proof_read_seen: [u32; |lpir|::MAX_LOWERED_MACHINES];
-    proof_read_edges: [|prd|::ProofReadEdge; |call_progress|::MAX_CALL_EDGES];
-    established_embeds: [EstablishedEmbed; MAX_ESTABLISHED_EMBEDS];
     established_embed_count: u64;
+    contracts: |dyn|::DynamicBuffer<CrashContract>;
+    cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>;
+    succ_offsets: |dyn|::DynamicBuffer<u64>;
+    succ_targets: |dyn|::DynamicBuffer<u64>;
+    pred_offsets: |dyn|::DynamicBuffer<u64>;
+    pred_sources: |dyn|::DynamicBuffer<u64>;
+    incoming_edges: |dyn|::DynamicBuffer<u64>;
+    succ_cursor: |dyn|::DynamicBuffer<u64>;
+    pred_cursor: |dyn|::DynamicBuffer<u64>;
+    visited: |dyn|::DynamicBuffer<u8>;
+    dfs_stack: |dyn|::DynamicBuffer<|s6_cf|::DfsFrame>;
+    ordered: |dyn|::DynamicBuffer<u64>;
+    assigned: |dyn|::DynamicBuffer<u8>;
+    component_buf: |dyn|::DynamicBuffer<u64>;
+    pending: |dyn|::DynamicBuffer<u64>;
+    out_cyclic: |dyn|::DynamicBuffer<u8>;
+    dominators: |dyn|::DynamicBuffer<Dominators>;
+    block_checked: |dyn|::DynamicBuffer<bool8>;
+    normal_entry: |dyn|::DynamicBuffer<bool8>;
+    normal_exit: |dyn|::DynamicBuffer<bool8>;
+    known_taken: |dyn|::DynamicBuffer<u32>;
+    branches: |dyn|::DynamicBuffer<|branch_bounds|::Branch>;
+    exit_init: |dyn|::DynamicBuffer<bool8>;
+    exit_ranges: |dyn|::DynamicBuffer<|cverdict|::Interval>;
+    exit_kb_mask: |dyn|::DynamicBuffer<u64>;
+    exit_kb_value: |dyn|::DynamicBuffer<u64>;
+    exit_kb_width: |dyn|::DynamicBuffer<u32>;
+    val_retired_in: |dyn|::DynamicBuffer<u32>;
+    val_moved_block: |dyn|::DynamicBuffer<u32>;
+    val_def_block: |dyn|::DynamicBuffer<u32>;
+    val_kb_mask: |dyn|::DynamicBuffer<u64>;
+    val_kb_value: |dyn|::DynamicBuffer<u64>;
+    val_kb_width: |dyn|::DynamicBuffer<u32>;
+    val_origin_local: |dyn|::DynamicBuffer<u32>;
+    val_ctor_origin: |dyn|::DynamicBuffer<u32>;
+    val_opaque_owner: |dyn|::DynamicBuffer<u32>;
+    val_write_only: |dyn|::DynamicBuffer<bool8>;
+    val_projection_writable: |dyn|::DynamicBuffer<bool8>;
+    val_origin_has_field: |dyn|::DynamicBuffer<bool8>;
+    val_origin_field_offset: |dyn|::DynamicBuffer<u64>;
+    collection_length_known: |dyn|::DynamicBuffer<bool8>;
+    collection_length_min: |dyn|::DynamicBuffer<u64>;
+    collection_length_max: |dyn|::DynamicBuffer<u64>;
+    loans: |dyn|::DynamicBuffer<ActiveLoan>;
+    local_loan_head: |dyn|::DynamicBuffer<u32>;
+    first_use: |dyn|::DynamicBuffer<u32>;
+    touched_values: |dyn|::DynamicBuffer<u32>;
+    value_dirty: |dyn|::DynamicBuffer<bool8>;
+    fact_dag_nodes: |dyn|::DynamicBuffer<|fact_dag|::FactNode>;
+    fact_dag_probe: |dyn|::DynamicBuffer<|probe|::DirectProbeSlotU64U32>;
+    fact_dag_active: |dyn|::DynamicBuffer<u32>;
+    fact_dag_trail: |dyn|::DynamicBuffer<u32>;
+    proof_read_seen: |dyn|::DynamicBuffer<u32>;
+    proof_read_edges: |dyn|::DynamicBuffer<|prd|::ProofReadEdge>;
+    established_embeds: |dyn|::DynamicBuffer<EstablishedEmbed>;
+}
+
+public data WorkspaceCreateOutcome {
+    case Ok(workspace: MachineCheckWorkspace);
+    case Failed;
+}
+
+data WsBundleA [linear] {
+    contracts: |dyn|::DynamicBuffer<CrashContract>;
+    cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>;
+    succ_offsets: |dyn|::DynamicBuffer<u64>;
+    succ_targets: |dyn|::DynamicBuffer<u64>;
+    pred_offsets: |dyn|::DynamicBuffer<u64>;
+    pred_sources: |dyn|::DynamicBuffer<u64>;
+    incoming_edges: |dyn|::DynamicBuffer<u64>;
+    succ_cursor: |dyn|::DynamicBuffer<u64>;
+    pred_cursor: |dyn|::DynamicBuffer<u64>;
+}
+data WsBundleACreate {
+    case Ok(part: WsBundleA);
+    case Failed;
+}
+
+machine WsBundleA_create_s4(
+    contracts: |dyn|::DynamicBuffer<CrashContract>,
+    cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>,
+    succ_offsets: |dyn|::DynamicBuffer<u64>,
+    succ_targets: |dyn|::DynamicBuffer<u64>,
+    pred_offsets: |dyn|::DynamicBuffer<u64>,
+    pred_sources: |dyn|::DynamicBuffer<u64>,
+    incoming_edges: |dyn|::DynamicBuffer<u64>,
+    succ_cursor: |dyn|::DynamicBuffer<u64>
+) -> WsBundleACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move succ_cursor);
+            |dyn|::release::<u64>(move incoming_edges);
+            |dyn|::release::<u64>(move pred_sources);
+            |dyn|::release::<u64>(move pred_offsets);
+            |dyn|::release::<u64>(move succ_targets);
+            |dyn|::release::<u64>(move succ_offsets);
+            |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+            |dyn|::release::<CrashContract>(move contracts);
+            WsBundleACreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as pred_cursor } ->
+            WsBundleACreate::Ok {
+                part: WsBundleA {
+                    contracts: move contracts,
+                    cfg_edges: move cfg_edges,
+                    succ_offsets: move succ_offsets,
+                    succ_targets: move succ_targets,
+                    pred_offsets: move pred_offsets,
+                    pred_sources: move pred_sources,
+                    incoming_edges: move incoming_edges,
+                    succ_cursor: move succ_cursor,
+                    pred_cursor: move pred_cursor
+                }
+            }
+    }
+}
+
+machine WsBundleA_create_s3(
+    contracts: |dyn|::DynamicBuffer<CrashContract>,
+    cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>,
+    succ_offsets: |dyn|::DynamicBuffer<u64>,
+    succ_targets: |dyn|::DynamicBuffer<u64>,
+    pred_offsets: |dyn|::DynamicBuffer<u64>,
+    pred_sources: |dyn|::DynamicBuffer<u64>
+) -> WsBundleACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move pred_sources);
+            |dyn|::release::<u64>(move pred_offsets);
+            |dyn|::release::<u64>(move succ_targets);
+            |dyn|::release::<u64>(move succ_offsets);
+            |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+            |dyn|::release::<CrashContract>(move contracts);
+            WsBundleACreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as incoming_edges } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move incoming_edges);
+                    |dyn|::release::<u64>(move pred_sources);
+                    |dyn|::release::<u64>(move pred_offsets);
+                    |dyn|::release::<u64>(move succ_targets);
+                    |dyn|::release::<u64>(move succ_offsets);
+                    |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+                    |dyn|::release::<CrashContract>(move contracts);
+                    WsBundleACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as succ_cursor } ->
+                    WsBundleA_create_s4(
+                        move contracts,
+                        move cfg_edges,
+                        move succ_offsets,
+                        move succ_targets,
+                        move pred_offsets,
+                        move pred_sources,
+                        move incoming_edges,
+                        move succ_cursor
+                    )
+            }
+    }
+}
+
+machine WsBundleA_create_s2(
+    contracts: |dyn|::DynamicBuffer<CrashContract>,
+    cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>,
+    succ_offsets: |dyn|::DynamicBuffer<u64>,
+    succ_targets: |dyn|::DynamicBuffer<u64>
+) -> WsBundleACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move succ_targets);
+            |dyn|::release::<u64>(move succ_offsets);
+            |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+            |dyn|::release::<CrashContract>(move contracts);
+            WsBundleACreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as pred_offsets } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move pred_offsets);
+                    |dyn|::release::<u64>(move succ_targets);
+                    |dyn|::release::<u64>(move succ_offsets);
+                    |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+                    |dyn|::release::<CrashContract>(move contracts);
+                    WsBundleACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as pred_sources } ->
+                    WsBundleA_create_s3(move contracts, move cfg_edges, move succ_offsets, move succ_targets, move pred_offsets, move pred_sources)
+            }
+    }
+}
+
+machine WsBundleA_create_s1(
+    contracts: |dyn|::DynamicBuffer<CrashContract>,
+    cfg_edges: |dyn|::DynamicBuffer<|s6_cf|::EdgeRow>
+) -> WsBundleACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+            |dyn|::release::<CrashContract>(move contracts);
+            WsBundleACreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as succ_offsets } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move succ_offsets);
+                    |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+                    |dyn|::release::<CrashContract>(move contracts);
+                    WsBundleACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as succ_targets } -> WsBundleA_create_s2(move contracts, move cfg_edges, move succ_offsets, move succ_targets)
+            }
+    }
+}
+
+machine WsBundleA_create(
+) -> WsBundleACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<CrashContract>(0u64) {
+        |dyn|::CreateOutcome::Failed -> WsBundleACreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as contracts } ->
+            match |dyn|::allocate::<|s6_cf|::EdgeRow>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<CrashContract>(move contracts);
+                    WsBundleACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as cfg_edges } -> WsBundleA_create_s1(move contracts, move cfg_edges)
+            }
+    }
+}
+
+machine WsBundleA_release(
+    part: WsBundleA
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        contracts,
+        cfg_edges,
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_sources,
+        incoming_edges,
+        succ_cursor,
+        pred_cursor
+    } = move part;
+    |dyn|::release::<u64>(move pred_cursor);
+    |dyn|::release::<u64>(move succ_cursor);
+    |dyn|::release::<u64>(move incoming_edges);
+    |dyn|::release::<u64>(move pred_sources);
+    |dyn|::release::<u64>(move pred_offsets);
+    |dyn|::release::<u64>(move succ_targets);
+    |dyn|::release::<u64>(move succ_offsets);
+    |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+    |dyn|::release::<CrashContract>(move contracts);
+}
+
+data WsBundleB [linear] {
+    visited: |dyn|::DynamicBuffer<u8>;
+    dfs_stack: |dyn|::DynamicBuffer<|s6_cf|::DfsFrame>;
+    ordered: |dyn|::DynamicBuffer<u64>;
+    assigned: |dyn|::DynamicBuffer<u8>;
+    component_buf: |dyn|::DynamicBuffer<u64>;
+    pending: |dyn|::DynamicBuffer<u64>;
+    out_cyclic: |dyn|::DynamicBuffer<u8>;
+    dominators: |dyn|::DynamicBuffer<Dominators>;
+    block_checked: |dyn|::DynamicBuffer<bool8>;
+}
+data WsBundleBCreate {
+    case Ok(part: WsBundleB);
+    case Failed;
+}
+
+machine WsBundleB_create_s4(
+    visited: |dyn|::DynamicBuffer<u8>,
+    dfs_stack: |dyn|::DynamicBuffer<|s6_cf|::DfsFrame>,
+    ordered: |dyn|::DynamicBuffer<u64>,
+    assigned: |dyn|::DynamicBuffer<u8>,
+    component_buf: |dyn|::DynamicBuffer<u64>,
+    pending: |dyn|::DynamicBuffer<u64>,
+    out_cyclic: |dyn|::DynamicBuffer<u8>,
+    dominators: |dyn|::DynamicBuffer<Dominators>
+) -> WsBundleBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<Dominators>(move dominators);
+            |dyn|::release::<u8>(move out_cyclic);
+            |dyn|::release::<u64>(move pending);
+            |dyn|::release::<u64>(move component_buf);
+            |dyn|::release::<u8>(move assigned);
+            |dyn|::release::<u64>(move ordered);
+            |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+            |dyn|::release::<u8>(move visited);
+            WsBundleBCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as block_checked } ->
+            WsBundleBCreate::Ok {
+                part: WsBundleB {
+                    visited: move visited,
+                    dfs_stack: move dfs_stack,
+                    ordered: move ordered,
+                    assigned: move assigned,
+                    component_buf: move component_buf,
+                    pending: move pending,
+                    out_cyclic: move out_cyclic,
+                    dominators: move dominators,
+                    block_checked: move block_checked
+                }
+            }
+    }
+}
+
+machine WsBundleB_create_s3(
+    visited: |dyn|::DynamicBuffer<u8>,
+    dfs_stack: |dyn|::DynamicBuffer<|s6_cf|::DfsFrame>,
+    ordered: |dyn|::DynamicBuffer<u64>,
+    assigned: |dyn|::DynamicBuffer<u8>,
+    component_buf: |dyn|::DynamicBuffer<u64>,
+    pending: |dyn|::DynamicBuffer<u64>
+) -> WsBundleBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move pending);
+            |dyn|::release::<u64>(move component_buf);
+            |dyn|::release::<u8>(move assigned);
+            |dyn|::release::<u64>(move ordered);
+            |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+            |dyn|::release::<u8>(move visited);
+            WsBundleBCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as out_cyclic } ->
+            match |dyn|::allocate::<Dominators>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move out_cyclic);
+                    |dyn|::release::<u64>(move pending);
+                    |dyn|::release::<u64>(move component_buf);
+                    |dyn|::release::<u8>(move assigned);
+                    |dyn|::release::<u64>(move ordered);
+                    |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+                    |dyn|::release::<u8>(move visited);
+                    WsBundleBCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as dominators } ->
+                    WsBundleB_create_s4(
+                        move visited,
+                        move dfs_stack,
+                        move ordered,
+                        move assigned,
+                        move component_buf,
+                        move pending,
+                        move out_cyclic,
+                        move dominators
+                    )
+            }
+    }
+}
+
+machine WsBundleB_create_s2(
+    visited: |dyn|::DynamicBuffer<u8>,
+    dfs_stack: |dyn|::DynamicBuffer<|s6_cf|::DfsFrame>,
+    ordered: |dyn|::DynamicBuffer<u64>,
+    assigned: |dyn|::DynamicBuffer<u8>
+) -> WsBundleBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u8>(move assigned);
+            |dyn|::release::<u64>(move ordered);
+            |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+            |dyn|::release::<u8>(move visited);
+            WsBundleBCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as component_buf } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move component_buf);
+                    |dyn|::release::<u8>(move assigned);
+                    |dyn|::release::<u64>(move ordered);
+                    |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+                    |dyn|::release::<u8>(move visited);
+                    WsBundleBCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as pending } ->
+                    WsBundleB_create_s3(move visited, move dfs_stack, move ordered, move assigned, move component_buf, move pending)
+            }
+    }
+}
+
+machine WsBundleB_create_s1(
+    visited: |dyn|::DynamicBuffer<u8>,
+    dfs_stack: |dyn|::DynamicBuffer<|s6_cf|::DfsFrame>
+) -> WsBundleBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+            |dyn|::release::<u8>(move visited);
+            WsBundleBCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as ordered } ->
+            match |dyn|::allocate::<u8>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move ordered);
+                    |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+                    |dyn|::release::<u8>(move visited);
+                    WsBundleBCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as assigned } -> WsBundleB_create_s2(move visited, move dfs_stack, move ordered, move assigned)
+            }
+    }
+}
+
+machine WsBundleB_create(
+) -> WsBundleBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> WsBundleBCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as visited } ->
+            match |dyn|::allocate::<|s6_cf|::DfsFrame>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move visited);
+                    WsBundleBCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as dfs_stack } -> WsBundleB_create_s1(move visited, move dfs_stack)
+            }
+    }
+}
+
+machine WsBundleB_release(
+    part: WsBundleB
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        visited,
+        dfs_stack,
+        ordered,
+        assigned,
+        component_buf,
+        pending,
+        out_cyclic,
+        dominators,
+        block_checked
+    } = move part;
+    |dyn|::release::<bool8>(move block_checked);
+    |dyn|::release::<Dominators>(move dominators);
+    |dyn|::release::<u8>(move out_cyclic);
+    |dyn|::release::<u64>(move pending);
+    |dyn|::release::<u64>(move component_buf);
+    |dyn|::release::<u8>(move assigned);
+    |dyn|::release::<u64>(move ordered);
+    |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+    |dyn|::release::<u8>(move visited);
+}
+
+data WsBundleC [linear] {
+    normal_entry: |dyn|::DynamicBuffer<bool8>;
+    normal_exit: |dyn|::DynamicBuffer<bool8>;
+    known_taken: |dyn|::DynamicBuffer<u32>;
+    branches: |dyn|::DynamicBuffer<|branch_bounds|::Branch>;
+    exit_init: |dyn|::DynamicBuffer<bool8>;
+    exit_ranges: |dyn|::DynamicBuffer<|cverdict|::Interval>;
+    exit_kb_mask: |dyn|::DynamicBuffer<u64>;
+    exit_kb_value: |dyn|::DynamicBuffer<u64>;
+    exit_kb_width: |dyn|::DynamicBuffer<u32>;
+}
+data WsBundleCCreate {
+    case Ok(part: WsBundleC);
+    case Failed;
+}
+
+machine WsBundleC_create_s4(
+    normal_entry: |dyn|::DynamicBuffer<bool8>,
+    normal_exit: |dyn|::DynamicBuffer<bool8>,
+    known_taken: |dyn|::DynamicBuffer<u32>,
+    branches: |dyn|::DynamicBuffer<|branch_bounds|::Branch>,
+    exit_init: |dyn|::DynamicBuffer<bool8>,
+    exit_ranges: |dyn|::DynamicBuffer<|cverdict|::Interval>,
+    exit_kb_mask: |dyn|::DynamicBuffer<u64>,
+    exit_kb_value: |dyn|::DynamicBuffer<u64>
+) -> WsBundleCCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move exit_kb_value);
+            |dyn|::release::<u64>(move exit_kb_mask);
+            |dyn|::release::<|cverdict|::Interval>(move exit_ranges);
+            |dyn|::release::<bool8>(move exit_init);
+            |dyn|::release::<|branch_bounds|::Branch>(move branches);
+            |dyn|::release::<u32>(move known_taken);
+            |dyn|::release::<bool8>(move normal_exit);
+            |dyn|::release::<bool8>(move normal_entry);
+            WsBundleCCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as exit_kb_width } ->
+            WsBundleCCreate::Ok {
+                part: WsBundleC {
+                    normal_entry: move normal_entry,
+                    normal_exit: move normal_exit,
+                    known_taken: move known_taken,
+                    branches: move branches,
+                    exit_init: move exit_init,
+                    exit_ranges: move exit_ranges,
+                    exit_kb_mask: move exit_kb_mask,
+                    exit_kb_value: move exit_kb_value,
+                    exit_kb_width: move exit_kb_width
+                }
+            }
+    }
+}
+
+machine WsBundleC_create_s3(
+    normal_entry: |dyn|::DynamicBuffer<bool8>,
+    normal_exit: |dyn|::DynamicBuffer<bool8>,
+    known_taken: |dyn|::DynamicBuffer<u32>,
+    branches: |dyn|::DynamicBuffer<|branch_bounds|::Branch>,
+    exit_init: |dyn|::DynamicBuffer<bool8>,
+    exit_ranges: |dyn|::DynamicBuffer<|cverdict|::Interval>
+) -> WsBundleCCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|cverdict|::Interval>(move exit_ranges);
+            |dyn|::release::<bool8>(move exit_init);
+            |dyn|::release::<|branch_bounds|::Branch>(move branches);
+            |dyn|::release::<u32>(move known_taken);
+            |dyn|::release::<bool8>(move normal_exit);
+            |dyn|::release::<bool8>(move normal_entry);
+            WsBundleCCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as exit_kb_mask } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move exit_kb_mask);
+                    |dyn|::release::<|cverdict|::Interval>(move exit_ranges);
+                    |dyn|::release::<bool8>(move exit_init);
+                    |dyn|::release::<|branch_bounds|::Branch>(move branches);
+                    |dyn|::release::<u32>(move known_taken);
+                    |dyn|::release::<bool8>(move normal_exit);
+                    |dyn|::release::<bool8>(move normal_entry);
+                    WsBundleCCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as exit_kb_value } ->
+                    WsBundleC_create_s4(
+                        move normal_entry,
+                        move normal_exit,
+                        move known_taken,
+                        move branches,
+                        move exit_init,
+                        move exit_ranges,
+                        move exit_kb_mask,
+                        move exit_kb_value
+                    )
+            }
+    }
+}
+
+machine WsBundleC_create_s2(
+    normal_entry: |dyn|::DynamicBuffer<bool8>,
+    normal_exit: |dyn|::DynamicBuffer<bool8>,
+    known_taken: |dyn|::DynamicBuffer<u32>,
+    branches: |dyn|::DynamicBuffer<|branch_bounds|::Branch>
+) -> WsBundleCCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|branch_bounds|::Branch>(move branches);
+            |dyn|::release::<u32>(move known_taken);
+            |dyn|::release::<bool8>(move normal_exit);
+            |dyn|::release::<bool8>(move normal_entry);
+            WsBundleCCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as exit_init } ->
+            match |dyn|::allocate::<|cverdict|::Interval>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move exit_init);
+                    |dyn|::release::<|branch_bounds|::Branch>(move branches);
+                    |dyn|::release::<u32>(move known_taken);
+                    |dyn|::release::<bool8>(move normal_exit);
+                    |dyn|::release::<bool8>(move normal_entry);
+                    WsBundleCCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as exit_ranges } ->
+                    WsBundleC_create_s3(move normal_entry, move normal_exit, move known_taken, move branches, move exit_init, move exit_ranges)
+            }
+    }
+}
+
+machine WsBundleC_create_s1(
+    normal_entry: |dyn|::DynamicBuffer<bool8>,
+    normal_exit: |dyn|::DynamicBuffer<bool8>
+) -> WsBundleCCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<bool8>(move normal_exit);
+            |dyn|::release::<bool8>(move normal_entry);
+            WsBundleCCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as known_taken } ->
+            match |dyn|::allocate::<|branch_bounds|::Branch>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move known_taken);
+                    |dyn|::release::<bool8>(move normal_exit);
+                    |dyn|::release::<bool8>(move normal_entry);
+                    WsBundleCCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as branches } -> WsBundleC_create_s2(move normal_entry, move normal_exit, move known_taken, move branches)
+            }
+    }
+}
+
+machine WsBundleC_create(
+) -> WsBundleCCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> WsBundleCCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as normal_entry } ->
+            match |dyn|::allocate::<bool8>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move normal_entry);
+                    WsBundleCCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as normal_exit } -> WsBundleC_create_s1(move normal_entry, move normal_exit)
+            }
+    }
+}
+
+machine WsBundleC_release(
+    part: WsBundleC
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        normal_entry,
+        normal_exit,
+        known_taken,
+        branches,
+        exit_init,
+        exit_ranges,
+        exit_kb_mask,
+        exit_kb_value,
+        exit_kb_width
+    } = move part;
+    |dyn|::release::<u32>(move exit_kb_width);
+    |dyn|::release::<u64>(move exit_kb_value);
+    |dyn|::release::<u64>(move exit_kb_mask);
+    |dyn|::release::<|cverdict|::Interval>(move exit_ranges);
+    |dyn|::release::<bool8>(move exit_init);
+    |dyn|::release::<|branch_bounds|::Branch>(move branches);
+    |dyn|::release::<u32>(move known_taken);
+    |dyn|::release::<bool8>(move normal_exit);
+    |dyn|::release::<bool8>(move normal_entry);
+}
+
+data WsBundleD [linear] {
+    val_retired_in: |dyn|::DynamicBuffer<u32>;
+    val_moved_block: |dyn|::DynamicBuffer<u32>;
+    val_def_block: |dyn|::DynamicBuffer<u32>;
+    val_kb_mask: |dyn|::DynamicBuffer<u64>;
+    val_kb_value: |dyn|::DynamicBuffer<u64>;
+    val_kb_width: |dyn|::DynamicBuffer<u32>;
+    val_origin_local: |dyn|::DynamicBuffer<u32>;
+    val_ctor_origin: |dyn|::DynamicBuffer<u32>;
+    val_opaque_owner: |dyn|::DynamicBuffer<u32>;
+}
+data WsBundleDCreate {
+    case Ok(part: WsBundleD);
+    case Failed;
+}
+
+machine WsBundleD_create_s4(
+    val_retired_in: |dyn|::DynamicBuffer<u32>,
+    val_moved_block: |dyn|::DynamicBuffer<u32>,
+    val_def_block: |dyn|::DynamicBuffer<u32>,
+    val_kb_mask: |dyn|::DynamicBuffer<u64>,
+    val_kb_value: |dyn|::DynamicBuffer<u64>,
+    val_kb_width: |dyn|::DynamicBuffer<u32>,
+    val_origin_local: |dyn|::DynamicBuffer<u32>,
+    val_ctor_origin: |dyn|::DynamicBuffer<u32>
+) -> WsBundleDCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move val_ctor_origin);
+            |dyn|::release::<u32>(move val_origin_local);
+            |dyn|::release::<u32>(move val_kb_width);
+            |dyn|::release::<u64>(move val_kb_value);
+            |dyn|::release::<u64>(move val_kb_mask);
+            |dyn|::release::<u32>(move val_def_block);
+            |dyn|::release::<u32>(move val_moved_block);
+            |dyn|::release::<u32>(move val_retired_in);
+            WsBundleDCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as val_opaque_owner } ->
+            WsBundleDCreate::Ok {
+                part: WsBundleD {
+                    val_retired_in: move val_retired_in,
+                    val_moved_block: move val_moved_block,
+                    val_def_block: move val_def_block,
+                    val_kb_mask: move val_kb_mask,
+                    val_kb_value: move val_kb_value,
+                    val_kb_width: move val_kb_width,
+                    val_origin_local: move val_origin_local,
+                    val_ctor_origin: move val_ctor_origin,
+                    val_opaque_owner: move val_opaque_owner
+                }
+            }
+    }
+}
+
+machine WsBundleD_create_s3(
+    val_retired_in: |dyn|::DynamicBuffer<u32>,
+    val_moved_block: |dyn|::DynamicBuffer<u32>,
+    val_def_block: |dyn|::DynamicBuffer<u32>,
+    val_kb_mask: |dyn|::DynamicBuffer<u64>,
+    val_kb_value: |dyn|::DynamicBuffer<u64>,
+    val_kb_width: |dyn|::DynamicBuffer<u32>
+) -> WsBundleDCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move val_kb_width);
+            |dyn|::release::<u64>(move val_kb_value);
+            |dyn|::release::<u64>(move val_kb_mask);
+            |dyn|::release::<u32>(move val_def_block);
+            |dyn|::release::<u32>(move val_moved_block);
+            |dyn|::release::<u32>(move val_retired_in);
+            WsBundleDCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as val_origin_local } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move val_origin_local);
+                    |dyn|::release::<u32>(move val_kb_width);
+                    |dyn|::release::<u64>(move val_kb_value);
+                    |dyn|::release::<u64>(move val_kb_mask);
+                    |dyn|::release::<u32>(move val_def_block);
+                    |dyn|::release::<u32>(move val_moved_block);
+                    |dyn|::release::<u32>(move val_retired_in);
+                    WsBundleDCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as val_ctor_origin } ->
+                    WsBundleD_create_s4(
+                        move val_retired_in,
+                        move val_moved_block,
+                        move val_def_block,
+                        move val_kb_mask,
+                        move val_kb_value,
+                        move val_kb_width,
+                        move val_origin_local,
+                        move val_ctor_origin
+                    )
+            }
+    }
+}
+
+machine WsBundleD_create_s2(
+    val_retired_in: |dyn|::DynamicBuffer<u32>,
+    val_moved_block: |dyn|::DynamicBuffer<u32>,
+    val_def_block: |dyn|::DynamicBuffer<u32>,
+    val_kb_mask: |dyn|::DynamicBuffer<u64>
+) -> WsBundleDCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move val_kb_mask);
+            |dyn|::release::<u32>(move val_def_block);
+            |dyn|::release::<u32>(move val_moved_block);
+            |dyn|::release::<u32>(move val_retired_in);
+            WsBundleDCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as val_kb_value } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move val_kb_value);
+                    |dyn|::release::<u64>(move val_kb_mask);
+                    |dyn|::release::<u32>(move val_def_block);
+                    |dyn|::release::<u32>(move val_moved_block);
+                    |dyn|::release::<u32>(move val_retired_in);
+                    WsBundleDCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as val_kb_width } ->
+                    WsBundleD_create_s3(move val_retired_in, move val_moved_block, move val_def_block, move val_kb_mask, move val_kb_value, move val_kb_width)
+            }
+    }
+}
+
+machine WsBundleD_create_s1(
+    val_retired_in: |dyn|::DynamicBuffer<u32>,
+    val_moved_block: |dyn|::DynamicBuffer<u32>
+) -> WsBundleDCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move val_moved_block);
+            |dyn|::release::<u32>(move val_retired_in);
+            WsBundleDCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as val_def_block } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move val_def_block);
+                    |dyn|::release::<u32>(move val_moved_block);
+                    |dyn|::release::<u32>(move val_retired_in);
+                    WsBundleDCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as val_kb_mask } ->
+                    WsBundleD_create_s2(move val_retired_in, move val_moved_block, move val_def_block, move val_kb_mask)
+            }
+    }
+}
+
+machine WsBundleD_create(
+) -> WsBundleDCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> WsBundleDCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as val_retired_in } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move val_retired_in);
+                    WsBundleDCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as val_moved_block } -> WsBundleD_create_s1(move val_retired_in, move val_moved_block)
+            }
+    }
+}
+
+machine WsBundleD_release(
+    part: WsBundleD
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        val_retired_in,
+        val_moved_block,
+        val_def_block,
+        val_kb_mask,
+        val_kb_value,
+        val_kb_width,
+        val_origin_local,
+        val_ctor_origin,
+        val_opaque_owner
+    } = move part;
+    |dyn|::release::<u32>(move val_opaque_owner);
+    |dyn|::release::<u32>(move val_ctor_origin);
+    |dyn|::release::<u32>(move val_origin_local);
+    |dyn|::release::<u32>(move val_kb_width);
+    |dyn|::release::<u64>(move val_kb_value);
+    |dyn|::release::<u64>(move val_kb_mask);
+    |dyn|::release::<u32>(move val_def_block);
+    |dyn|::release::<u32>(move val_moved_block);
+    |dyn|::release::<u32>(move val_retired_in);
+}
+
+data WsBundleE [linear] {
+    val_write_only: |dyn|::DynamicBuffer<bool8>;
+    val_projection_writable: |dyn|::DynamicBuffer<bool8>;
+    val_origin_has_field: |dyn|::DynamicBuffer<bool8>;
+    val_origin_field_offset: |dyn|::DynamicBuffer<u64>;
+    collection_length_known: |dyn|::DynamicBuffer<bool8>;
+    collection_length_min: |dyn|::DynamicBuffer<u64>;
+    collection_length_max: |dyn|::DynamicBuffer<u64>;
+    loans: |dyn|::DynamicBuffer<ActiveLoan>;
+    local_loan_head: |dyn|::DynamicBuffer<u32>;
+}
+data WsBundleECreate {
+    case Ok(part: WsBundleE);
+    case Failed;
+}
+
+machine WsBundleE_create_s4(
+    val_write_only: |dyn|::DynamicBuffer<bool8>,
+    val_projection_writable: |dyn|::DynamicBuffer<bool8>,
+    val_origin_has_field: |dyn|::DynamicBuffer<bool8>,
+    val_origin_field_offset: |dyn|::DynamicBuffer<u64>,
+    collection_length_known: |dyn|::DynamicBuffer<bool8>,
+    collection_length_min: |dyn|::DynamicBuffer<u64>,
+    collection_length_max: |dyn|::DynamicBuffer<u64>,
+    loans: |dyn|::DynamicBuffer<ActiveLoan>
+) -> WsBundleECreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<ActiveLoan>(move loans);
+            |dyn|::release::<u64>(move collection_length_max);
+            |dyn|::release::<u64>(move collection_length_min);
+            |dyn|::release::<bool8>(move collection_length_known);
+            |dyn|::release::<u64>(move val_origin_field_offset);
+            |dyn|::release::<bool8>(move val_origin_has_field);
+            |dyn|::release::<bool8>(move val_projection_writable);
+            |dyn|::release::<bool8>(move val_write_only);
+            WsBundleECreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as local_loan_head } ->
+            WsBundleECreate::Ok {
+                part: WsBundleE {
+                    val_write_only: move val_write_only,
+                    val_projection_writable: move val_projection_writable,
+                    val_origin_has_field: move val_origin_has_field,
+                    val_origin_field_offset: move val_origin_field_offset,
+                    collection_length_known: move collection_length_known,
+                    collection_length_min: move collection_length_min,
+                    collection_length_max: move collection_length_max,
+                    loans: move loans,
+                    local_loan_head: move local_loan_head
+                }
+            }
+    }
+}
+
+machine WsBundleE_create_s3(
+    val_write_only: |dyn|::DynamicBuffer<bool8>,
+    val_projection_writable: |dyn|::DynamicBuffer<bool8>,
+    val_origin_has_field: |dyn|::DynamicBuffer<bool8>,
+    val_origin_field_offset: |dyn|::DynamicBuffer<u64>,
+    collection_length_known: |dyn|::DynamicBuffer<bool8>,
+    collection_length_min: |dyn|::DynamicBuffer<u64>
+) -> WsBundleECreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move collection_length_min);
+            |dyn|::release::<bool8>(move collection_length_known);
+            |dyn|::release::<u64>(move val_origin_field_offset);
+            |dyn|::release::<bool8>(move val_origin_has_field);
+            |dyn|::release::<bool8>(move val_projection_writable);
+            |dyn|::release::<bool8>(move val_write_only);
+            WsBundleECreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as collection_length_max } ->
+            match |dyn|::allocate::<ActiveLoan>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move collection_length_max);
+                    |dyn|::release::<u64>(move collection_length_min);
+                    |dyn|::release::<bool8>(move collection_length_known);
+                    |dyn|::release::<u64>(move val_origin_field_offset);
+                    |dyn|::release::<bool8>(move val_origin_has_field);
+                    |dyn|::release::<bool8>(move val_projection_writable);
+                    |dyn|::release::<bool8>(move val_write_only);
+                    WsBundleECreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as loans } ->
+                    WsBundleE_create_s4(
+                        move val_write_only,
+                        move val_projection_writable,
+                        move val_origin_has_field,
+                        move val_origin_field_offset,
+                        move collection_length_known,
+                        move collection_length_min,
+                        move collection_length_max,
+                        move loans
+                    )
+            }
+    }
+}
+
+machine WsBundleE_create_s2(
+    val_write_only: |dyn|::DynamicBuffer<bool8>,
+    val_projection_writable: |dyn|::DynamicBuffer<bool8>,
+    val_origin_has_field: |dyn|::DynamicBuffer<bool8>,
+    val_origin_field_offset: |dyn|::DynamicBuffer<u64>
+) -> WsBundleECreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move val_origin_field_offset);
+            |dyn|::release::<bool8>(move val_origin_has_field);
+            |dyn|::release::<bool8>(move val_projection_writable);
+            |dyn|::release::<bool8>(move val_write_only);
+            WsBundleECreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as collection_length_known } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move collection_length_known);
+                    |dyn|::release::<u64>(move val_origin_field_offset);
+                    |dyn|::release::<bool8>(move val_origin_has_field);
+                    |dyn|::release::<bool8>(move val_projection_writable);
+                    |dyn|::release::<bool8>(move val_write_only);
+                    WsBundleECreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as collection_length_min } ->
+                    WsBundleE_create_s3(
+                        move val_write_only,
+                        move val_projection_writable,
+                        move val_origin_has_field,
+                        move val_origin_field_offset,
+                        move collection_length_known,
+                        move collection_length_min
+                    )
+            }
+    }
+}
+
+machine WsBundleE_create_s1(
+    val_write_only: |dyn|::DynamicBuffer<bool8>,
+    val_projection_writable: |dyn|::DynamicBuffer<bool8>
+) -> WsBundleECreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<bool8>(move val_projection_writable);
+            |dyn|::release::<bool8>(move val_write_only);
+            WsBundleECreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as val_origin_has_field } ->
+            match |dyn|::allocate::<u64>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move val_origin_has_field);
+                    |dyn|::release::<bool8>(move val_projection_writable);
+                    |dyn|::release::<bool8>(move val_write_only);
+                    WsBundleECreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as val_origin_field_offset } ->
+                    WsBundleE_create_s2(move val_write_only, move val_projection_writable, move val_origin_has_field, move val_origin_field_offset)
+            }
+    }
+}
+
+machine WsBundleE_create(
+) -> WsBundleECreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> WsBundleECreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as val_write_only } ->
+            match |dyn|::allocate::<bool8>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move val_write_only);
+                    WsBundleECreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as val_projection_writable } -> WsBundleE_create_s1(move val_write_only, move val_projection_writable)
+            }
+    }
+}
+
+machine WsBundleE_release(
+    part: WsBundleE
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        val_write_only,
+        val_projection_writable,
+        val_origin_has_field,
+        val_origin_field_offset,
+        collection_length_known,
+        collection_length_min,
+        collection_length_max,
+        loans,
+        local_loan_head
+    } = move part;
+    |dyn|::release::<u32>(move local_loan_head);
+    |dyn|::release::<ActiveLoan>(move loans);
+    |dyn|::release::<u64>(move collection_length_max);
+    |dyn|::release::<u64>(move collection_length_min);
+    |dyn|::release::<bool8>(move collection_length_known);
+    |dyn|::release::<u64>(move val_origin_field_offset);
+    |dyn|::release::<bool8>(move val_origin_has_field);
+    |dyn|::release::<bool8>(move val_projection_writable);
+    |dyn|::release::<bool8>(move val_write_only);
+}
+
+data WsBundleF [linear] {
+    first_use: |dyn|::DynamicBuffer<u32>;
+    touched_values: |dyn|::DynamicBuffer<u32>;
+    value_dirty: |dyn|::DynamicBuffer<bool8>;
+    fact_dag_nodes: |dyn|::DynamicBuffer<|fact_dag|::FactNode>;
+    fact_dag_probe: |dyn|::DynamicBuffer<|probe|::DirectProbeSlotU64U32>;
+    fact_dag_active: |dyn|::DynamicBuffer<u32>;
+    fact_dag_trail: |dyn|::DynamicBuffer<u32>;
+    proof_read_seen: |dyn|::DynamicBuffer<u32>;
+    proof_read_edges: |dyn|::DynamicBuffer<|prd|::ProofReadEdge>;
+    established_embeds: |dyn|::DynamicBuffer<EstablishedEmbed>;
+}
+data WsBundleFCreate {
+    case Ok(part: WsBundleF);
+    case Failed;
+}
+
+machine WsBundleF_create_s4(
+    first_use: |dyn|::DynamicBuffer<u32>,
+    touched_values: |dyn|::DynamicBuffer<u32>,
+    value_dirty: |dyn|::DynamicBuffer<bool8>,
+    fact_dag_nodes: |dyn|::DynamicBuffer<|fact_dag|::FactNode>,
+    fact_dag_probe: |dyn|::DynamicBuffer<|probe|::DirectProbeSlotU64U32>,
+    fact_dag_active: |dyn|::DynamicBuffer<u32>,
+    fact_dag_trail: |dyn|::DynamicBuffer<u32>,
+    proof_read_seen: |dyn|::DynamicBuffer<u32>
+) -> WsBundleFCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|prd|::ProofReadEdge>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move proof_read_seen);
+            |dyn|::release::<u32>(move fact_dag_trail);
+            |dyn|::release::<u32>(move fact_dag_active);
+            |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+            |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+            |dyn|::release::<bool8>(move value_dirty);
+            |dyn|::release::<u32>(move touched_values);
+            |dyn|::release::<u32>(move first_use);
+            WsBundleFCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as proof_read_edges } ->
+            match |dyn|::allocate::<EstablishedEmbed>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|prd|::ProofReadEdge>(move proof_read_edges);
+                    |dyn|::release::<u32>(move proof_read_seen);
+                    |dyn|::release::<u32>(move fact_dag_trail);
+                    |dyn|::release::<u32>(move fact_dag_active);
+                    |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+                    |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+                    |dyn|::release::<bool8>(move value_dirty);
+                    |dyn|::release::<u32>(move touched_values);
+                    |dyn|::release::<u32>(move first_use);
+                    WsBundleFCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as established_embeds } ->
+                    WsBundleFCreate::Ok {
+                        part: WsBundleF {
+                            first_use: move first_use,
+                            touched_values: move touched_values,
+                            value_dirty: move value_dirty,
+                            fact_dag_nodes: move fact_dag_nodes,
+                            fact_dag_probe: move fact_dag_probe,
+                            fact_dag_active: move fact_dag_active,
+                            fact_dag_trail: move fact_dag_trail,
+                            proof_read_seen: move proof_read_seen,
+                            proof_read_edges: move proof_read_edges,
+                            established_embeds: move established_embeds
+                        }
+                    }
+            }
+    }
+}
+
+machine WsBundleF_create_s3(
+    first_use: |dyn|::DynamicBuffer<u32>,
+    touched_values: |dyn|::DynamicBuffer<u32>,
+    value_dirty: |dyn|::DynamicBuffer<bool8>,
+    fact_dag_nodes: |dyn|::DynamicBuffer<|fact_dag|::FactNode>,
+    fact_dag_probe: |dyn|::DynamicBuffer<|probe|::DirectProbeSlotU64U32>,
+    fact_dag_active: |dyn|::DynamicBuffer<u32>
+) -> WsBundleFCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move fact_dag_active);
+            |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+            |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+            |dyn|::release::<bool8>(move value_dirty);
+            |dyn|::release::<u32>(move touched_values);
+            |dyn|::release::<u32>(move first_use);
+            WsBundleFCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as fact_dag_trail } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move fact_dag_trail);
+                    |dyn|::release::<u32>(move fact_dag_active);
+                    |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+                    |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+                    |dyn|::release::<bool8>(move value_dirty);
+                    |dyn|::release::<u32>(move touched_values);
+                    |dyn|::release::<u32>(move first_use);
+                    WsBundleFCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as proof_read_seen } ->
+                    WsBundleF_create_s4(
+                        move first_use,
+                        move touched_values,
+                        move value_dirty,
+                        move fact_dag_nodes,
+                        move fact_dag_probe,
+                        move fact_dag_active,
+                        move fact_dag_trail,
+                        move proof_read_seen
+                    )
+            }
+    }
+}
+
+machine WsBundleF_create_s2(
+    first_use: |dyn|::DynamicBuffer<u32>,
+    touched_values: |dyn|::DynamicBuffer<u32>,
+    value_dirty: |dyn|::DynamicBuffer<bool8>,
+    fact_dag_nodes: |dyn|::DynamicBuffer<|fact_dag|::FactNode>
+) -> WsBundleFCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|probe|::DirectProbeSlotU64U32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+            |dyn|::release::<bool8>(move value_dirty);
+            |dyn|::release::<u32>(move touched_values);
+            |dyn|::release::<u32>(move first_use);
+            WsBundleFCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as fact_dag_probe } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+                    |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+                    |dyn|::release::<bool8>(move value_dirty);
+                    |dyn|::release::<u32>(move touched_values);
+                    |dyn|::release::<u32>(move first_use);
+                    WsBundleFCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as fact_dag_active } ->
+                    WsBundleF_create_s3(move first_use, move touched_values, move value_dirty, move fact_dag_nodes, move fact_dag_probe, move fact_dag_active)
+            }
+    }
+}
+
+machine WsBundleF_create_s1(
+    first_use: |dyn|::DynamicBuffer<u32>,
+    touched_values: |dyn|::DynamicBuffer<u32>
+) -> WsBundleFCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move touched_values);
+            |dyn|::release::<u32>(move first_use);
+            WsBundleFCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as value_dirty } ->
+            match |dyn|::allocate::<|fact_dag|::FactNode>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<bool8>(move value_dirty);
+                    |dyn|::release::<u32>(move touched_values);
+                    |dyn|::release::<u32>(move first_use);
+                    WsBundleFCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as fact_dag_nodes } ->
+                    WsBundleF_create_s2(move first_use, move touched_values, move value_dirty, move fact_dag_nodes)
+            }
+    }
+}
+
+machine WsBundleF_create(
+) -> WsBundleFCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> WsBundleFCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as first_use } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move first_use);
+                    WsBundleFCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as touched_values } -> WsBundleF_create_s1(move first_use, move touched_values)
+            }
+    }
+}
+
+machine WsBundleF_release(
+    part: WsBundleF
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        first_use,
+        touched_values,
+        value_dirty,
+        fact_dag_nodes,
+        fact_dag_probe,
+        fact_dag_active,
+        fact_dag_trail,
+        proof_read_seen,
+        proof_read_edges,
+        established_embeds
+    } = move part;
+    |dyn|::release::<EstablishedEmbed>(move established_embeds);
+    |dyn|::release::<|prd|::ProofReadEdge>(move proof_read_edges);
+    |dyn|::release::<u32>(move proof_read_seen);
+    |dyn|::release::<u32>(move fact_dag_trail);
+    |dyn|::release::<u32>(move fact_dag_active);
+    |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+    |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+    |dyn|::release::<bool8>(move value_dirty);
+    |dyn|::release::<u32>(move touched_values);
+    |dyn|::release::<u32>(move first_use);
+}
+
+public machine contracts_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[CrashContract]
+    reaches none
+    ensures result.length == workspace.contracts.length {
+    |dyn|::as_slice::<CrashContract>(@workspace.contracts)
+}
+
+public machine contracts_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [CrashContract]
+    reaches none
+    ensures result.length == workspace.contracts.length {
+    |dyn|::as_mut_slice::<CrashContract>(@mutable workspace.contracts)
+}
+
+public machine contracts_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> CrashContract {
+    let s: @[CrashContract] = |dyn|::as_slice::<CrashContract>(@workspace.contracts);
+    match slot < s.length {
+        true -> s[slot],
+        false -> CrashContract { .. }
+    }
+}
+
+public machine set_contracts(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: CrashContract
+) {
+    let s: @mutable [CrashContract] = |dyn|::as_mut_slice::<CrashContract>(@mutable workspace.contracts);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine cfg_edges_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[|s6_cf|::EdgeRow]
+    reaches none
+    ensures result.length == workspace.cfg_edges.length {
+    |dyn|::as_slice::<|s6_cf|::EdgeRow>(@workspace.cfg_edges)
+}
+
+public machine cfg_edges_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [|s6_cf|::EdgeRow]
+    reaches none
+    ensures result.length == workspace.cfg_edges.length {
+    |dyn|::as_mut_slice::<|s6_cf|::EdgeRow>(@mutable workspace.cfg_edges)
+}
+
+public machine cfg_edges_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |s6_cf|::EdgeRow {
+    let s: @[|s6_cf|::EdgeRow] = |dyn|::as_slice::<|s6_cf|::EdgeRow>(@workspace.cfg_edges);
+    match slot < s.length {
+        true -> s[slot],
+        false -> |s6_cf|::EdgeRow { .. }
+    }
+}
+
+public machine set_cfg_edges(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: |s6_cf|::EdgeRow
+) {
+    let s: @mutable [|s6_cf|::EdgeRow] = |dyn|::as_mut_slice::<|s6_cf|::EdgeRow>(@mutable workspace.cfg_edges);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine succ_offsets_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.succ_offsets.length {
+    |dyn|::as_slice::<u64>(@workspace.succ_offsets)
+}
+
+public machine succ_offsets_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.succ_offsets.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.succ_offsets)
+}
+
+public machine succ_offsets_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.succ_offsets);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_succ_offsets(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.succ_offsets);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine succ_targets_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.succ_targets.length {
+    |dyn|::as_slice::<u64>(@workspace.succ_targets)
+}
+
+public machine succ_targets_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.succ_targets.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.succ_targets)
+}
+
+public machine succ_targets_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.succ_targets);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_succ_targets(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.succ_targets);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine pred_offsets_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.pred_offsets.length {
+    |dyn|::as_slice::<u64>(@workspace.pred_offsets)
+}
+
+public machine pred_offsets_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.pred_offsets.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.pred_offsets)
+}
+
+public machine pred_offsets_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pred_offsets);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_pred_offsets(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.pred_offsets);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine pred_sources_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.pred_sources.length {
+    |dyn|::as_slice::<u64>(@workspace.pred_sources)
+}
+
+public machine pred_sources_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.pred_sources.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.pred_sources)
+}
+
+public machine pred_sources_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pred_sources);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_pred_sources(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.pred_sources);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine incoming_edges_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.incoming_edges.length {
+    |dyn|::as_slice::<u64>(@workspace.incoming_edges)
+}
+
+public machine incoming_edges_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.incoming_edges.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.incoming_edges)
+}
+
+public machine incoming_edges_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.incoming_edges);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_incoming_edges(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.incoming_edges);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine succ_cursor_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.succ_cursor.length {
+    |dyn|::as_slice::<u64>(@workspace.succ_cursor)
+}
+
+public machine succ_cursor_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.succ_cursor.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.succ_cursor)
+}
+
+public machine succ_cursor_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.succ_cursor);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_succ_cursor(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.succ_cursor);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine pred_cursor_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.pred_cursor.length {
+    |dyn|::as_slice::<u64>(@workspace.pred_cursor)
+}
+
+public machine pred_cursor_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.pred_cursor.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.pred_cursor)
+}
+
+public machine pred_cursor_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pred_cursor);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_pred_cursor(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.pred_cursor);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine visited_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u8]
+    reaches none
+    ensures result.length == workspace.visited.length {
+    |dyn|::as_slice::<u8>(@workspace.visited)
+}
+
+public machine visited_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u8]
+    reaches none
+    ensures result.length == workspace.visited.length {
+    |dyn|::as_mut_slice::<u8>(@mutable workspace.visited)
+}
+
+public machine visited_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u8 {
+    let s: @[u8] = |dyn|::as_slice::<u8>(@workspace.visited);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u8
+    }
+}
+
+public machine set_visited(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u8
+) {
+    let s: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable workspace.visited);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine dfs_stack_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[|s6_cf|::DfsFrame]
+    reaches none
+    ensures result.length == workspace.dfs_stack.length {
+    |dyn|::as_slice::<|s6_cf|::DfsFrame>(@workspace.dfs_stack)
+}
+
+public machine dfs_stack_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [|s6_cf|::DfsFrame]
+    reaches none
+    ensures result.length == workspace.dfs_stack.length {
+    |dyn|::as_mut_slice::<|s6_cf|::DfsFrame>(@mutable workspace.dfs_stack)
+}
+
+public machine dfs_stack_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |s6_cf|::DfsFrame {
+    let s: @[|s6_cf|::DfsFrame] = |dyn|::as_slice::<|s6_cf|::DfsFrame>(@workspace.dfs_stack);
+    match slot < s.length {
+        true -> s[slot],
+        false -> |s6_cf|::DfsFrame { .. }
+    }
+}
+
+public machine set_dfs_stack(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: |s6_cf|::DfsFrame
+) {
+    let s: @mutable [|s6_cf|::DfsFrame] = |dyn|::as_mut_slice::<|s6_cf|::DfsFrame>(@mutable workspace.dfs_stack);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine ordered_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.ordered.length {
+    |dyn|::as_slice::<u64>(@workspace.ordered)
+}
+
+public machine ordered_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.ordered.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.ordered)
+}
+
+public machine ordered_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.ordered);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_ordered(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.ordered);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine assigned_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u8]
+    reaches none
+    ensures result.length == workspace.assigned.length {
+    |dyn|::as_slice::<u8>(@workspace.assigned)
+}
+
+public machine assigned_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u8]
+    reaches none
+    ensures result.length == workspace.assigned.length {
+    |dyn|::as_mut_slice::<u8>(@mutable workspace.assigned)
+}
+
+public machine assigned_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u8 {
+    let s: @[u8] = |dyn|::as_slice::<u8>(@workspace.assigned);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u8
+    }
+}
+
+public machine set_assigned(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u8
+) {
+    let s: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable workspace.assigned);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine component_buf_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.component_buf.length {
+    |dyn|::as_slice::<u64>(@workspace.component_buf)
+}
+
+public machine component_buf_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.component_buf.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.component_buf)
+}
+
+public machine component_buf_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.component_buf);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_component_buf(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.component_buf);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine pending_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.pending.length {
+    |dyn|::as_slice::<u64>(@workspace.pending)
+}
+
+public machine pending_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.pending.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.pending)
+}
+
+public machine pending_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pending);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_pending(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.pending);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine out_cyclic_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u8]
+    reaches none
+    ensures result.length == workspace.out_cyclic.length {
+    |dyn|::as_slice::<u8>(@workspace.out_cyclic)
+}
+
+public machine out_cyclic_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u8]
+    reaches none
+    ensures result.length == workspace.out_cyclic.length {
+    |dyn|::as_mut_slice::<u8>(@mutable workspace.out_cyclic)
+}
+
+public machine out_cyclic_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u8 {
+    let s: @[u8] = |dyn|::as_slice::<u8>(@workspace.out_cyclic);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u8
+    }
+}
+
+public machine set_out_cyclic(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u8
+) {
+    let s: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable workspace.out_cyclic);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine dominators_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[Dominators]
+    reaches none
+    ensures result.length == workspace.dominators.length {
+    |dyn|::as_slice::<Dominators>(@workspace.dominators)
+}
+
+public machine dominators_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [Dominators]
+    reaches none
+    ensures result.length == workspace.dominators.length {
+    |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators)
+}
+
+public machine dominators_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> Dominators {
+    let s: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
+    match slot < s.length {
+        true -> s[slot],
+        false -> Dominators { .. }
+    }
+}
+
+public machine set_dominators(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: Dominators
+) {
+    let s: @mutable [Dominators] = |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine block_checked_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.block_checked.length {
+    |dyn|::as_slice::<bool8>(@workspace.block_checked)
+}
+
+public machine block_checked_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.block_checked.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.block_checked)
+}
+
+public machine block_checked_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.block_checked);
+    match slot < s.length {
+        true -> s[slot],
+        false -> false
+    }
+}
+
+public machine set_block_checked(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.block_checked);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine normal_entry_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.normal_entry.length {
+    |dyn|::as_slice::<bool8>(@workspace.normal_entry)
+}
+
+public machine normal_entry_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.normal_entry.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.normal_entry)
+}
+
+public machine normal_entry_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.normal_entry);
+    match slot < s.length {
+        true -> s[slot],
+        false -> false
+    }
+}
+
+public machine set_normal_entry(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.normal_entry);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine normal_exit_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.normal_exit.length {
+    |dyn|::as_slice::<bool8>(@workspace.normal_exit)
+}
+
+public machine normal_exit_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.normal_exit.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.normal_exit)
+}
+
+public machine normal_exit_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.normal_exit);
+    match slot < s.length {
+        true -> s[slot],
+        false -> false
+    }
+}
+
+public machine set_normal_exit(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.normal_exit);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine known_taken_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.known_taken.length {
+    |dyn|::as_slice::<u32>(@workspace.known_taken)
+}
+
+public machine known_taken_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.known_taken.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.known_taken)
+}
+
+public machine known_taken_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.known_taken);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine set_known_taken(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.known_taken);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine branches_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[|branch_bounds|::Branch]
+    reaches none
+    ensures result.length == workspace.branches.length {
+    |dyn|::as_slice::<|branch_bounds|::Branch>(@workspace.branches)
+}
+
+public machine branches_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [|branch_bounds|::Branch]
+    reaches none
+    ensures result.length == workspace.branches.length {
+    |dyn|::as_mut_slice::<|branch_bounds|::Branch>(@mutable workspace.branches)
+}
+
+public machine branches_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |branch_bounds|::Branch {
+    let s: @[|branch_bounds|::Branch] = |dyn|::as_slice::<|branch_bounds|::Branch>(@workspace.branches);
+    match slot < s.length {
+        true -> s[slot],
+        false -> |branch_bounds|::Branch { .. }
+    }
+}
+
+public machine set_branches(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: |branch_bounds|::Branch
+) {
+    let s: @mutable [|branch_bounds|::Branch] = |dyn|::as_mut_slice::<|branch_bounds|::Branch>(@mutable workspace.branches);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine exit_init_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.exit_init.length {
+    |dyn|::as_slice::<bool8>(@workspace.exit_init)
+}
+
+public machine exit_init_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.exit_init.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.exit_init)
+}
+
+public machine exit_init_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.exit_init);
+    match slot < s.length {
+        true -> s[slot],
+        false -> false
+    }
+}
+
+public machine set_exit_init(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.exit_init);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine exit_ranges_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[|cverdict|::Interval]
+    reaches none
+    ensures result.length == workspace.exit_ranges.length {
+    |dyn|::as_slice::<|cverdict|::Interval>(@workspace.exit_ranges)
+}
+
+public machine exit_ranges_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [|cverdict|::Interval]
+    reaches none
+    ensures result.length == workspace.exit_ranges.length {
+    |dyn|::as_mut_slice::<|cverdict|::Interval>(@mutable workspace.exit_ranges)
+}
+
+public machine exit_ranges_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |cverdict|::Interval {
+    let s: @[|cverdict|::Interval] = |dyn|::as_slice::<|cverdict|::Interval>(@workspace.exit_ranges);
+    match slot < s.length {
+        true -> s[slot],
+        false -> |cverdict|::Interval { .. }
+    }
+}
+
+public machine set_exit_ranges(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: |cverdict|::Interval
+) {
+    let s: @mutable [|cverdict|::Interval] = |dyn|::as_mut_slice::<|cverdict|::Interval>(@mutable workspace.exit_ranges);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine exit_kb_mask_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.exit_kb_mask.length {
+    |dyn|::as_slice::<u64>(@workspace.exit_kb_mask)
+}
+
+public machine exit_kb_mask_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.exit_kb_mask.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.exit_kb_mask)
+}
+
+public machine exit_kb_mask_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.exit_kb_mask);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_exit_kb_mask(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.exit_kb_mask);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine exit_kb_value_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.exit_kb_value.length {
+    |dyn|::as_slice::<u64>(@workspace.exit_kb_value)
+}
+
+public machine exit_kb_value_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.exit_kb_value.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.exit_kb_value)
+}
+
+public machine exit_kb_value_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.exit_kb_value);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_exit_kb_value(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.exit_kb_value);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine exit_kb_width_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.exit_kb_width.length {
+    |dyn|::as_slice::<u32>(@workspace.exit_kb_width)
+}
+
+public machine exit_kb_width_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.exit_kb_width.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.exit_kb_width)
+}
+
+public machine exit_kb_width_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.exit_kb_width);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine set_exit_kb_width(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.exit_kb_width);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine val_retired_in_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.val_retired_in.length {
+    |dyn|::as_slice::<u32>(@workspace.val_retired_in)
+}
+
+public machine val_retired_in_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.val_retired_in.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.val_retired_in)
+}
+
+public machine val_moved_block_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.val_moved_block.length {
+    |dyn|::as_slice::<u32>(@workspace.val_moved_block)
+}
+
+public machine val_moved_block_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.val_moved_block.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.val_moved_block)
+}
+
+public machine val_def_block_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.val_def_block.length {
+    |dyn|::as_slice::<u32>(@workspace.val_def_block)
+}
+
+public machine val_def_block_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.val_def_block.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.val_def_block)
+}
+
+public machine val_kb_mask_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.val_kb_mask.length {
+    |dyn|::as_slice::<u64>(@workspace.val_kb_mask)
+}
+
+public machine val_kb_mask_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.val_kb_mask.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.val_kb_mask)
+}
+
+public machine val_kb_value_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.val_kb_value.length {
+    |dyn|::as_slice::<u64>(@workspace.val_kb_value)
+}
+
+public machine val_kb_value_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.val_kb_value.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.val_kb_value)
+}
+
+public machine val_kb_width_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.val_kb_width.length {
+    |dyn|::as_slice::<u32>(@workspace.val_kb_width)
+}
+
+public machine val_kb_width_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.val_kb_width.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.val_kb_width)
+}
+
+public machine val_origin_local_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.val_origin_local.length {
+    |dyn|::as_slice::<u32>(@workspace.val_origin_local)
+}
+
+public machine val_origin_local_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.val_origin_local.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.val_origin_local)
+}
+
+public machine val_ctor_origin_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.val_ctor_origin.length {
+    |dyn|::as_slice::<u32>(@workspace.val_ctor_origin)
+}
+
+public machine val_ctor_origin_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.val_ctor_origin.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.val_ctor_origin)
+}
+
+public machine val_opaque_owner_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.val_opaque_owner.length {
+    |dyn|::as_slice::<u32>(@workspace.val_opaque_owner)
+}
+
+public machine val_opaque_owner_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.val_opaque_owner.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.val_opaque_owner)
+}
+
+public machine val_write_only_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.val_write_only.length {
+    |dyn|::as_slice::<bool8>(@workspace.val_write_only)
+}
+
+public machine val_write_only_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.val_write_only.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.val_write_only)
+}
+
+public machine val_projection_writable_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.val_projection_writable.length {
+    |dyn|::as_slice::<bool8>(@workspace.val_projection_writable)
+}
+
+public machine val_projection_writable_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.val_projection_writable.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.val_projection_writable)
+}
+
+public machine val_origin_has_field_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.val_origin_has_field.length {
+    |dyn|::as_slice::<bool8>(@workspace.val_origin_has_field)
+}
+
+public machine val_origin_has_field_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.val_origin_has_field.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.val_origin_has_field)
+}
+
+public machine val_origin_field_offset_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.val_origin_field_offset.length {
+    |dyn|::as_slice::<u64>(@workspace.val_origin_field_offset)
+}
+
+public machine val_origin_field_offset_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.val_origin_field_offset.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.val_origin_field_offset)
+}
+
+public machine collection_length_known_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.collection_length_known.length {
+    |dyn|::as_slice::<bool8>(@workspace.collection_length_known)
+}
+
+public machine collection_length_known_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.collection_length_known.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.collection_length_known)
+}
+
+public machine set_collection_length_known(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.collection_length_known);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine collection_length_min_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.collection_length_min.length {
+    |dyn|::as_slice::<u64>(@workspace.collection_length_min)
+}
+
+public machine collection_length_min_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.collection_length_min.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.collection_length_min)
+}
+
+public machine collection_length_min_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.collection_length_min);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_collection_length_min(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.collection_length_min);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine collection_length_max_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u64]
+    reaches none
+    ensures result.length == workspace.collection_length_max.length {
+    |dyn|::as_slice::<u64>(@workspace.collection_length_max)
+}
+
+public machine collection_length_max_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u64]
+    reaches none
+    ensures result.length == workspace.collection_length_max.length {
+    |dyn|::as_mut_slice::<u64>(@mutable workspace.collection_length_max)
+}
+
+public machine collection_length_max_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u64 {
+    let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.collection_length_max);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u64
+    }
+}
+
+public machine set_collection_length_max(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u64
+) {
+    let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.collection_length_max);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine loans_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[ActiveLoan]
+    reaches none
+    ensures result.length == workspace.loans.length {
+    |dyn|::as_slice::<ActiveLoan>(@workspace.loans)
+}
+
+public machine loans_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [ActiveLoan]
+    reaches none
+    ensures result.length == workspace.loans.length {
+    |dyn|::as_mut_slice::<ActiveLoan>(@mutable workspace.loans)
+}
+
+public machine loans_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> ActiveLoan {
+    let s: @[ActiveLoan] = |dyn|::as_slice::<ActiveLoan>(@workspace.loans);
+    match slot < s.length {
+        true -> s[slot],
+        false -> ActiveLoan { .. }
+    }
+}
+
+public machine set_loans(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: ActiveLoan
+) {
+    let s: @mutable [ActiveLoan] = |dyn|::as_mut_slice::<ActiveLoan>(@mutable workspace.loans);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine local_loan_head_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.local_loan_head.length {
+    |dyn|::as_slice::<u32>(@workspace.local_loan_head)
+}
+
+public machine local_loan_head_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.local_loan_head.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.local_loan_head)
+}
+
+public machine local_loan_head_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.local_loan_head);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine set_local_loan_head(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.local_loan_head);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine first_use_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.first_use.length {
+    |dyn|::as_slice::<u32>(@workspace.first_use)
+}
+
+public machine first_use_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.first_use.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.first_use)
+}
+
+public machine touched_values_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.touched_values.length {
+    |dyn|::as_slice::<u32>(@workspace.touched_values)
+}
+
+public machine touched_values_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.touched_values.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.touched_values)
+}
+
+public machine touched_values_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.touched_values);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine set_touched_values(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.touched_values);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine value_dirty_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[bool8]
+    reaches none
+    ensures result.length == workspace.value_dirty.length {
+    |dyn|::as_slice::<bool8>(@workspace.value_dirty)
+}
+
+public machine value_dirty_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [bool8]
+    reaches none
+    ensures result.length == workspace.value_dirty.length {
+    |dyn|::as_mut_slice::<bool8>(@mutable workspace.value_dirty)
+}
+
+public machine value_dirty_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> bool8 {
+    let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.value_dirty);
+    match slot < s.length {
+        true -> s[slot],
+        false -> false
+    }
+}
+
+public machine set_value_dirty(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: bool8
+) {
+    let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.value_dirty);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine fact_dag_nodes_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[|fact_dag|::FactNode]
+    reaches none
+    ensures result.length == workspace.fact_dag_nodes.length {
+    |dyn|::as_slice::<|fact_dag|::FactNode>(@workspace.fact_dag_nodes)
+}
+
+public machine fact_dag_nodes_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [|fact_dag|::FactNode]
+    reaches none
+    ensures result.length == workspace.fact_dag_nodes.length {
+    |dyn|::as_mut_slice::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes)
+}
+
+public machine fact_dag_nodes_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |fact_dag|::FactNode {
+    let s: @[|fact_dag|::FactNode] = |dyn|::as_slice::<|fact_dag|::FactNode>(@workspace.fact_dag_nodes);
+    match slot < s.length {
+        true -> s[slot],
+        false -> |fact_dag|::FactNode { .. }
+    }
+}
+
+public machine set_fact_dag_nodes(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: |fact_dag|::FactNode
+) {
+    let s: @mutable [|fact_dag|::FactNode] = |dyn|::as_mut_slice::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine fact_dag_probe_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[|probe|::DirectProbeSlotU64U32]
+    reaches none
+    ensures result.length == workspace.fact_dag_probe.length {
+    |dyn|::as_slice::<|probe|::DirectProbeSlotU64U32>(@workspace.fact_dag_probe)
+}
+
+public machine fact_dag_probe_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [|probe|::DirectProbeSlotU64U32]
+    reaches none
+    ensures result.length == workspace.fact_dag_probe.length {
+    |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe)
+}
+
+public machine fact_dag_probe_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |probe|::DirectProbeSlotU64U32 {
+    let s: @[|probe|::DirectProbeSlotU64U32] = |dyn|::as_slice::<|probe|::DirectProbeSlotU64U32>(@workspace.fact_dag_probe);
+    match slot < s.length {
+        true -> s[slot],
+        false -> |probe|::DirectProbeSlotU64U32 { .. }
+    }
+}
+
+public machine set_fact_dag_probe(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: |probe|::DirectProbeSlotU64U32
+) {
+    let s: @mutable [|probe|::DirectProbeSlotU64U32] = |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine fact_dag_active_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.fact_dag_active.length {
+    |dyn|::as_slice::<u32>(@workspace.fact_dag_active)
+}
+
+public machine fact_dag_active_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.fact_dag_active.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
+}
+
+public machine fact_dag_active_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.fact_dag_active);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine set_fact_dag_active(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine fact_dag_trail_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.fact_dag_trail.length {
+    |dyn|::as_slice::<u32>(@workspace.fact_dag_trail)
+}
+
+public machine fact_dag_trail_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.fact_dag_trail.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_trail)
+}
+
+public machine fact_dag_trail_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.fact_dag_trail);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine set_fact_dag_trail(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_trail);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine proof_read_seen_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[u32]
+    reaches none
+    ensures result.length == workspace.proof_read_seen.length {
+    |dyn|::as_slice::<u32>(@workspace.proof_read_seen)
+}
+
+public machine proof_read_seen_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == workspace.proof_read_seen.length {
+    |dyn|::as_mut_slice::<u32>(@mutable workspace.proof_read_seen)
+}
+
+public machine proof_read_seen_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> u32 {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.proof_read_seen);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine set_proof_read_seen(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: u32
+) {
+    let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.proof_read_seen);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine proof_read_edges_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[|prd|::ProofReadEdge]
+    reaches none
+    ensures result.length == workspace.proof_read_edges.length {
+    |dyn|::as_slice::<|prd|::ProofReadEdge>(@workspace.proof_read_edges)
+}
+
+public machine proof_read_edges_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [|prd|::ProofReadEdge]
+    reaches none
+    ensures result.length == workspace.proof_read_edges.length {
+    |dyn|::as_mut_slice::<|prd|::ProofReadEdge>(@mutable workspace.proof_read_edges)
+}
+
+public machine proof_read_edges_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |prd|::ProofReadEdge {
+    let s: @[|prd|::ProofReadEdge] = |dyn|::as_slice::<|prd|::ProofReadEdge>(@workspace.proof_read_edges);
+    match slot < s.length {
+        true -> s[slot],
+        false -> |prd|::ProofReadEdge { .. }
+    }
+}
+
+public machine set_proof_read_edges(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: |prd|::ProofReadEdge
+) {
+    let s: @mutable [|prd|::ProofReadEdge] = |dyn|::as_mut_slice::<|prd|::ProofReadEdge>(@mutable workspace.proof_read_edges);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine established_embeds_slice(
+    workspace: @MachineCheckWorkspace
+) -> @[EstablishedEmbed]
+    reaches none
+    ensures result.length == workspace.established_embeds.length {
+    |dyn|::as_slice::<EstablishedEmbed>(@workspace.established_embeds)
+}
+
+public machine established_embeds_mut_slice(
+    workspace: @mutable MachineCheckWorkspace
+) -> @mutable [EstablishedEmbed]
+    reaches none
+    ensures result.length == workspace.established_embeds.length {
+    |dyn|::as_mut_slice::<EstablishedEmbed>(@mutable workspace.established_embeds)
+}
+
+public machine established_embeds_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> EstablishedEmbed {
+    let s: @[EstablishedEmbed] = |dyn|::as_slice::<EstablishedEmbed>(@workspace.established_embeds);
+    match slot < s.length {
+        true -> s[slot],
+        false -> EstablishedEmbed { .. }
+    }
+}
+
+public machine set_established_embeds(
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    value: EstablishedEmbed
+) {
+    let s: @mutable [EstablishedEmbed] = |dyn|::as_mut_slice::<EstablishedEmbed>(@mutable workspace.established_embeds);
+    match slot < s.length {
+        true -> {
+            s[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+machine workspace_create_s4(
+    calls: |call_progress|::CallGraph,
+    pending_fields: |field_restoration|::Pending,
+    history: |projection_bounds|::History,
+    part_a: WsBundleA,
+    part_b: WsBundleB,
+    part_c: WsBundleC,
+    part_d: WsBundleD,
+    part_e: WsBundleE
+) -> WorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition WsBundleF_create() {
+        WsBundleFCreate::Failed -> {
+            WsBundleE_release(move part_e);
+            WsBundleD_release(move part_d);
+            WsBundleC_release(move part_c);
+            WsBundleB_release(move part_b);
+            WsBundleA_release(move part_a);
+            |projection_bounds|::history_release(move history);
+            |field_restoration|::pending_release(move pending_fields);
+            |call_progress|::call_graph_release(move calls);
+            WorkspaceCreateOutcome::Failed
+        },
+        WsBundleFCreate::Ok { part as part_f } -> {
+            let {
+                contracts,
+                cfg_edges,
+                succ_offsets,
+                succ_targets,
+                pred_offsets,
+                pred_sources,
+                incoming_edges,
+                succ_cursor,
+                pred_cursor
+            } = move part_a;
+            let {
+                visited,
+                dfs_stack,
+                ordered,
+                assigned,
+                component_buf,
+                pending,
+                out_cyclic,
+                dominators,
+                block_checked
+            } = move part_b;
+            let {
+                normal_entry,
+                normal_exit,
+                known_taken,
+                branches,
+                exit_init,
+                exit_ranges,
+                exit_kb_mask,
+                exit_kb_value,
+                exit_kb_width
+            } = move part_c;
+            let {
+                val_retired_in,
+                val_moved_block,
+                val_def_block,
+                val_kb_mask,
+                val_kb_value,
+                val_kb_width,
+                val_origin_local,
+                val_ctor_origin,
+                val_opaque_owner
+            } = move part_d;
+            let {
+                val_write_only,
+                val_projection_writable,
+                val_origin_has_field,
+                val_origin_field_offset,
+                collection_length_known,
+                collection_length_min,
+                collection_length_max,
+                loans,
+                local_loan_head
+            } = move part_e;
+            let {
+                first_use,
+                touched_values,
+                value_dirty,
+                fact_dag_nodes,
+                fact_dag_probe,
+                fact_dag_active,
+                fact_dag_trail,
+                proof_read_seen,
+                proof_read_edges,
+                established_embeds
+            } = move part_f;
+            WorkspaceCreateOutcome::Ok {
+                workspace: MachineCheckWorkspace {
+                    calls: move calls,
+                    deadlock: zero_value::<|deadlock_graph|::MachineSync>(),
+                    proof_index_expansion_terms: 0u64,
+                    unproved_count: 0u64,
+                    first_unproved: zero_value::<|cverdict|::CheckRefusal>(),
+                    pending_fields: move pending_fields,
+                    history: move history,
+                    normal_path: false,
+                    inst_base: 0u64,
+                    local_base: 0u64,
+                    loan_count: 0u64,
+                    block_dirty_end: 0u64,
+                    touched_count: 0u64,
+                    val_retired_dirty: false,
+                    fact_dag_ready: false,
+                    fact_dag_state: zero_value::<|fact_dag|::FactDagState>(),
+                    proof_read_status: 0u8,
+                    proof_read_recorder: zero_value::<|prd|::ProofReadRecorder>(),
+                    established_embed_count: 0u64,
+                    contracts: move contracts,
+                    cfg_edges: move cfg_edges,
+                    succ_offsets: move succ_offsets,
+                    succ_targets: move succ_targets,
+                    pred_offsets: move pred_offsets,
+                    pred_sources: move pred_sources,
+                    incoming_edges: move incoming_edges,
+                    succ_cursor: move succ_cursor,
+                    pred_cursor: move pred_cursor,
+                    visited: move visited,
+                    dfs_stack: move dfs_stack,
+                    ordered: move ordered,
+                    assigned: move assigned,
+                    component_buf: move component_buf,
+                    pending: move pending,
+                    out_cyclic: move out_cyclic,
+                    dominators: move dominators,
+                    block_checked: move block_checked,
+                    normal_entry: move normal_entry,
+                    normal_exit: move normal_exit,
+                    known_taken: move known_taken,
+                    branches: move branches,
+                    exit_init: move exit_init,
+                    exit_ranges: move exit_ranges,
+                    exit_kb_mask: move exit_kb_mask,
+                    exit_kb_value: move exit_kb_value,
+                    exit_kb_width: move exit_kb_width,
+                    val_retired_in: move val_retired_in,
+                    val_moved_block: move val_moved_block,
+                    val_def_block: move val_def_block,
+                    val_kb_mask: move val_kb_mask,
+                    val_kb_value: move val_kb_value,
+                    val_kb_width: move val_kb_width,
+                    val_origin_local: move val_origin_local,
+                    val_ctor_origin: move val_ctor_origin,
+                    val_opaque_owner: move val_opaque_owner,
+                    val_write_only: move val_write_only,
+                    val_projection_writable: move val_projection_writable,
+                    val_origin_has_field: move val_origin_has_field,
+                    val_origin_field_offset: move val_origin_field_offset,
+                    collection_length_known: move collection_length_known,
+                    collection_length_min: move collection_length_min,
+                    collection_length_max: move collection_length_max,
+                    loans: move loans,
+                    local_loan_head: move local_loan_head,
+                    first_use: move first_use,
+                    touched_values: move touched_values,
+                    value_dirty: move value_dirty,
+                    fact_dag_nodes: move fact_dag_nodes,
+                    fact_dag_probe: move fact_dag_probe,
+                    fact_dag_active: move fact_dag_active,
+                    fact_dag_trail: move fact_dag_trail,
+                    proof_read_seen: move proof_read_seen,
+                    proof_read_edges: move proof_read_edges,
+                    established_embeds: move established_embeds
+                }
+            }
+        }
+    }
+}
+
+machine workspace_create_s3(
+    calls: |call_progress|::CallGraph,
+    pending_fields: |field_restoration|::Pending,
+    history: |projection_bounds|::History,
+    part_a: WsBundleA,
+    part_b: WsBundleB,
+    part_c: WsBundleC
+) -> WorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition WsBundleD_create() {
+        WsBundleDCreate::Failed -> {
+            WsBundleC_release(move part_c);
+            WsBundleB_release(move part_b);
+            WsBundleA_release(move part_a);
+            |projection_bounds|::history_release(move history);
+            |field_restoration|::pending_release(move pending_fields);
+            |call_progress|::call_graph_release(move calls);
+            WorkspaceCreateOutcome::Failed
+        },
+        WsBundleDCreate::Ok { part as part_d } ->
+            match WsBundleE_create() {
+                WsBundleECreate::Failed -> {
+                    WsBundleD_release(move part_d);
+                    WsBundleC_release(move part_c);
+                    WsBundleB_release(move part_b);
+                    WsBundleA_release(move part_a);
+                    |projection_bounds|::history_release(move history);
+                    |field_restoration|::pending_release(move pending_fields);
+                    |call_progress|::call_graph_release(move calls);
+                    WorkspaceCreateOutcome::Failed
+                },
+                WsBundleECreate::Ok { part as part_e } ->
+                    workspace_create_s4(move calls, move pending_fields, move history, move part_a, move part_b, move part_c, move part_d, move part_e)
+            }
+    }
+}
+
+machine workspace_create_s2(
+    calls: |call_progress|::CallGraph,
+    pending_fields: |field_restoration|::Pending,
+    history: |projection_bounds|::History,
+    part_a: WsBundleA
+) -> WorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition WsBundleB_create() {
+        WsBundleBCreate::Failed -> {
+            WsBundleA_release(move part_a);
+            |projection_bounds|::history_release(move history);
+            |field_restoration|::pending_release(move pending_fields);
+            |call_progress|::call_graph_release(move calls);
+            WorkspaceCreateOutcome::Failed
+        },
+        WsBundleBCreate::Ok { part as part_b } ->
+            match WsBundleC_create() {
+                WsBundleCCreate::Failed -> {
+                    WsBundleB_release(move part_b);
+                    WsBundleA_release(move part_a);
+                    |projection_bounds|::history_release(move history);
+                    |field_restoration|::pending_release(move pending_fields);
+                    |call_progress|::call_graph_release(move calls);
+                    WorkspaceCreateOutcome::Failed
+                },
+                WsBundleCCreate::Ok { part as part_c } ->
+                    workspace_create_s3(move calls, move pending_fields, move history, move part_a, move part_b, move part_c)
+            }
+    }
+}
+
+machine workspace_create_s1(
+    calls: |call_progress|::CallGraph,
+    pending_fields: |field_restoration|::Pending
+) -> WorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |projection_bounds|::history_create() {
+        |projection_bounds|::HistoryCreateOutcome::Failed -> {
+            |field_restoration|::pending_release(move pending_fields);
+            |call_progress|::call_graph_release(move calls);
+            WorkspaceCreateOutcome::Failed
+        },
+        |projection_bounds|::HistoryCreateOutcome::Ok { history } ->
+            match WsBundleA_create() {
+                WsBundleACreate::Failed -> {
+                    |projection_bounds|::history_release(move history);
+                    |field_restoration|::pending_release(move pending_fields);
+                    |call_progress|::call_graph_release(move calls);
+                    WorkspaceCreateOutcome::Failed
+                },
+                WsBundleACreate::Ok { part as part_a } -> workspace_create_s2(move calls, move pending_fields, move history, move part_a)
+            }
+    }
+}
+
+public machine workspace_create(
+) -> WorkspaceCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |call_progress|::call_graph_create() {
+        |call_progress|::CallGraphCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
+        |call_progress|::CallGraphCreateOutcome::Ok { graph as calls } ->
+            match |field_restoration|::pending_create() {
+                |field_restoration|::PendingCreateOutcome::Failed -> {
+                    |call_progress|::call_graph_release(move calls);
+                    WorkspaceCreateOutcome::Failed
+                },
+                |field_restoration|::PendingCreateOutcome::Ok { pending as pending_fields } -> workspace_create_s1(move calls, move pending_fields)
+            }
+    }
+}
+
+public machine workspace_release(
+    workspace: MachineCheckWorkspace
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        calls,
+        deadlock as _,
+        proof_index_expansion_terms as _,
+        unproved_count as _,
+        first_unproved as _,
+        pending_fields,
+        history,
+        normal_path as _,
+        inst_base as _,
+        local_base as _,
+        loan_count as _,
+        block_dirty_end as _,
+        touched_count as _,
+        val_retired_dirty as _,
+        fact_dag_ready as _,
+        fact_dag_state as _,
+        proof_read_status as _,
+        proof_read_recorder as _,
+        established_embed_count as _,
+        contracts,
+        cfg_edges,
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_sources,
+        incoming_edges,
+        succ_cursor,
+        pred_cursor,
+        visited,
+        dfs_stack,
+        ordered,
+        assigned,
+        component_buf,
+        pending,
+        out_cyclic,
+        dominators,
+        block_checked,
+        normal_entry,
+        normal_exit,
+        known_taken,
+        branches,
+        exit_init,
+        exit_ranges,
+        exit_kb_mask,
+        exit_kb_value,
+        exit_kb_width,
+        val_retired_in,
+        val_moved_block,
+        val_def_block,
+        val_kb_mask,
+        val_kb_value,
+        val_kb_width,
+        val_origin_local,
+        val_ctor_origin,
+        val_opaque_owner,
+        val_write_only,
+        val_projection_writable,
+        val_origin_has_field,
+        val_origin_field_offset,
+        collection_length_known,
+        collection_length_min,
+        collection_length_max,
+        loans,
+        local_loan_head,
+        first_use,
+        touched_values,
+        value_dirty,
+        fact_dag_nodes,
+        fact_dag_probe,
+        fact_dag_active,
+        fact_dag_trail,
+        proof_read_seen,
+        proof_read_edges,
+        established_embeds
+    } = move workspace;
+    |dyn|::release::<EstablishedEmbed>(move established_embeds);
+    |dyn|::release::<|prd|::ProofReadEdge>(move proof_read_edges);
+    |dyn|::release::<u32>(move proof_read_seen);
+    |dyn|::release::<u32>(move fact_dag_trail);
+    |dyn|::release::<u32>(move fact_dag_active);
+    |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
+    |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
+    |dyn|::release::<bool8>(move value_dirty);
+    |dyn|::release::<u32>(move touched_values);
+    |dyn|::release::<u32>(move first_use);
+    |dyn|::release::<u32>(move local_loan_head);
+    |dyn|::release::<ActiveLoan>(move loans);
+    |dyn|::release::<u64>(move collection_length_max);
+    |dyn|::release::<u64>(move collection_length_min);
+    |dyn|::release::<bool8>(move collection_length_known);
+    |dyn|::release::<u64>(move val_origin_field_offset);
+    |dyn|::release::<bool8>(move val_origin_has_field);
+    |dyn|::release::<bool8>(move val_projection_writable);
+    |dyn|::release::<bool8>(move val_write_only);
+    |dyn|::release::<u32>(move val_opaque_owner);
+    |dyn|::release::<u32>(move val_ctor_origin);
+    |dyn|::release::<u32>(move val_origin_local);
+    |dyn|::release::<u32>(move val_kb_width);
+    |dyn|::release::<u64>(move val_kb_value);
+    |dyn|::release::<u64>(move val_kb_mask);
+    |dyn|::release::<u32>(move val_def_block);
+    |dyn|::release::<u32>(move val_moved_block);
+    |dyn|::release::<u32>(move val_retired_in);
+    |dyn|::release::<u32>(move exit_kb_width);
+    |dyn|::release::<u64>(move exit_kb_value);
+    |dyn|::release::<u64>(move exit_kb_mask);
+    |dyn|::release::<|cverdict|::Interval>(move exit_ranges);
+    |dyn|::release::<bool8>(move exit_init);
+    |dyn|::release::<|branch_bounds|::Branch>(move branches);
+    |dyn|::release::<u32>(move known_taken);
+    |dyn|::release::<bool8>(move normal_exit);
+    |dyn|::release::<bool8>(move normal_entry);
+    |dyn|::release::<bool8>(move block_checked);
+    |dyn|::release::<Dominators>(move dominators);
+    |dyn|::release::<u8>(move out_cyclic);
+    |dyn|::release::<u64>(move pending);
+    |dyn|::release::<u64>(move component_buf);
+    |dyn|::release::<u8>(move assigned);
+    |dyn|::release::<u64>(move ordered);
+    |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
+    |dyn|::release::<u8>(move visited);
+    |dyn|::release::<u64>(move pred_cursor);
+    |dyn|::release::<u64>(move succ_cursor);
+    |dyn|::release::<u64>(move incoming_edges);
+    |dyn|::release::<u64>(move pred_sources);
+    |dyn|::release::<u64>(move pred_offsets);
+    |dyn|::release::<u64>(move succ_targets);
+    |dyn|::release::<u64>(move succ_offsets);
+    |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
+    |dyn|::release::<CrashContract>(move contracts);
+    |projection_bounds|::history_release(move history);
+    |field_restoration|::pending_release(move pending_fields);
+    |call_progress|::call_graph_release(move calls);
+}
+
+// Sizes ONLY program-scoped tables to the active program's counts —
+// eliminates the 16.56 MiB full-capacity zero-template copy on every check!
+public machine workspace_prepare_program(
+    workspace: @mutable MachineCheckWorkspace,
+    machine_count: u64,
+    block_count: u64,
+    inst_count: u64,
+    local_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let pr_edge_cap: u64 = match inst_count > 64u64 {
+        true -> inst_count,
+        false -> 64u64
+    };
+    let ok_0: bool8 = |call_progress|::call_graph_prepare(@mutable workspace.calls, machine_count, block_count, inst_count, local_count);
+    let ok_1: bool8 = |dyn|::ensure_len_zeroed_in_place::<CrashContract>(@mutable workspace.contracts, machine_count);
+    let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.proof_read_seen, machine_count);
+    let ok_3: bool8 = |dyn|::ensure_len_zeroed_in_place::<|prd|::ProofReadEdge>(@mutable workspace.proof_read_edges, pr_edge_cap);
+    let ok_4: bool8 = |dyn|::ensure_len_zeroed_in_place::<|fact_dag|::FactNode>(@mutable workspace.fact_dag_nodes, MAX_FACT_NODES);
+    let ok_5: bool8 = |dyn|::ensure_len_zeroed_in_place::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe, MAX_FACT_PROBE_SLOTS);
+    let ok_6: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_active, MAX_FACT_NODES);
+    let ok_7: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.fact_dag_trail, MAX_FACT_NODES);
+    let ok_8: bool8 = |dyn|::ensure_len_zeroed_in_place::<EstablishedEmbed>(@mutable workspace.established_embeds, MAX_ESTABLISHED_EMBEDS);
+    ok_0 && ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8
+}
+
+// Sizes per-machine scratch tables ONLY to the active machine's counts.
+public machine workspace_prepare_machine(
+    workspace: @mutable MachineCheckWorkspace,
+    block_count: u64,
+    inst_count: u64,
+    local_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let edges: u64 = block_count *| 2u64;
+    let offsets: u64 = block_count +| 1u64;
+    let exit_slots: u64 = block_count *| local_count;
+    let ok_0: bool8 = |field_restoration|::pending_prepare(@mutable workspace.pending_fields, inst_count);
+    let ok_1: bool8 = |projection_bounds|::history_prepare(@mutable workspace.history, inst_count, block_count);
+    let ok_2: bool8 = |dyn|::ensure_len_zeroed_in_place::<|s6_cf|::EdgeRow>(@mutable workspace.cfg_edges, edges);
+    let ok_3: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.succ_offsets, offsets);
+    let ok_4: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.succ_targets, edges);
+    let ok_5: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.pred_offsets, offsets);
+    let ok_6: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.pred_sources, edges);
+    let ok_7: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.incoming_edges, edges);
+    let ok_8: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.succ_cursor, block_count);
+    let ok_9: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.pred_cursor, block_count);
+    let ok_10: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable workspace.visited, block_count);
+    let ok_11: bool8 = |dyn|::ensure_len_zeroed_in_place::<|s6_cf|::DfsFrame>(@mutable workspace.dfs_stack, block_count);
+    let ok_12: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.ordered, block_count);
+    let ok_13: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable workspace.assigned, block_count);
+    let ok_14: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.component_buf, block_count);
+    let ok_15: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.pending, block_count);
+    let ok_16: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable workspace.out_cyclic, block_count);
+    let ok_17: bool8 = |dyn|::ensure_len_zeroed_in_place::<Dominators>(@mutable workspace.dominators, block_count);
+    let ok_18: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.block_checked, block_count);
+    let ok_19: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.normal_entry, block_count);
+    let ok_20: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.normal_exit, block_count);
+    let ok_21: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.known_taken, block_count);
+    let ok_22: bool8 = |dyn|::ensure_len_zeroed_in_place::<|branch_bounds|::Branch>(@mutable workspace.branches, block_count);
+    let ok_23: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.exit_init, exit_slots);
+    let ok_24: bool8 = |dyn|::ensure_len_zeroed_in_place::<|cverdict|::Interval>(@mutable workspace.exit_ranges, exit_slots);
+    let ok_25: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.exit_kb_mask, exit_slots);
+    let ok_26: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.exit_kb_value, exit_slots);
+    let ok_27: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.exit_kb_width, exit_slots);
+    let ok_28: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_retired_in, inst_count);
+    let ok_29: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_moved_block, inst_count);
+    let ok_30: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_def_block, inst_count);
+    let ok_31: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.val_kb_mask, inst_count);
+    let ok_32: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.val_kb_value, inst_count);
+    let ok_33: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_kb_width, inst_count);
+    let ok_34: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_origin_local, inst_count);
+    let ok_35: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_ctor_origin, inst_count);
+    let ok_36: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.val_opaque_owner, inst_count);
+    let ok_37: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.val_write_only, inst_count);
+    let ok_38: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.val_projection_writable, inst_count);
+    let ok_39: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.val_origin_has_field, inst_count);
+    let ok_40: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.val_origin_field_offset, inst_count);
+    let ok_41: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.collection_length_known, inst_count);
+    let ok_42: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.collection_length_min, inst_count);
+    let ok_43: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable workspace.collection_length_max, inst_count);
+    let ok_44: bool8 = |dyn|::ensure_len_zeroed_in_place::<ActiveLoan>(@mutable workspace.loans, inst_count);
+    let ok_45: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.local_loan_head, local_count);
+    let ok_46: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.first_use, inst_count);
+    let ok_47: bool8 = |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable workspace.touched_values, inst_count);
+    let ok_48: bool8 = |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable workspace.value_dirty, inst_count);
+    ok_0 && ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && ok_6 && ok_7 && ok_8 && ok_9 && ok_10 && ok_11 && ok_12 && ok_13 && ok_14 && ok_15 && ok_16
+        && ok_17 && ok_18 && ok_19 && ok_20 && ok_21 && ok_22 && ok_23 && ok_24 && ok_25 && ok_26 && ok_27 && ok_28 && ok_29 && ok_30 && ok_31
+        && ok_32 && ok_33 && ok_34 && ok_35 && ok_36 && ok_37 && ok_38 && ok_39 && ok_40 && ok_41 && ok_42 && ok_43 && ok_44 && ok_45 && ok_46
+        && ok_47 && ok_48
 }
 
 machine mark_val_dirty(
     workspace: @mutable MachineCheckWorkspace,
     value_slot: u64
-)
-    requires value_slot < |lpir|::MAX_LOWERED_INSTS {
+) {
     transition value_slot >= workspace.inst_base {
         false -> {
             workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
@@ -184,10 +3921,10 @@ machine mark_val_dirty(
                 local_slot >= MAX_MACHINE_INSTS -> {
                     workspace.touched_count = MAX_MACHINE_INSTS + 1u64;
                 },
-                workspace.value_dirty[local_slot] -> {},
-                count < MAX_MACHINE_INSTS -> {
-                    workspace.touched_values[count] = local_slot as u32;
-                    workspace.value_dirty[local_slot] = true;
+                value_dirty_at(workspace, local_slot) -> {},
+                count < workspace.touched_values.length -> {
+                    set_touched_values(workspace, count, local_slot as u32);
+                    set_value_dirty(workspace, local_slot, true);
                     workspace.touched_count = count + 1u64;
                 },
                 _ -> {
@@ -214,15 +3951,14 @@ machine clear_active_loans(
         workspace: @mutable MachineCheckWorkspace,
         count: u64
     )
-        requires count <= MAX_MACHINE_INSTS
         terminates by count {
         transition count == 0 {
             true -> {},
             false -> {
-                let target: u64 = workspace.loans[count - 1].target as u64;
+                let target: u64 = loans_at(workspace, count - 1).target as u64;
                 match target > workspace.inst_base && (target -1u64 - workspace.inst_base) < workspace.val_origin_local.length {
                     true -> {
-                        let root: u64 = workspace.val_origin_local[target -1u64 - workspace.inst_base] as u64;
+                        let root: u64 = val_origin_local_at(workspace, target -1u64) as u64;
                         match root > 0u64 {
                             true -> set_loan_head(workspace, root - 1u64, 0u32),
                             false -> {}
@@ -249,13 +3985,18 @@ machine reset_machine_workspace(
         false -> {
             workspace.fact_dag_state = |fact_dag|::fact_dag_init(
                 MAX_FACT_NODES,
-                @mutable workspace.fact_dag_probe[..],
+                |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe),
                 MAX_FACT_PROBE_SLOTS,
-                @mutable workspace.fact_dag_active[..]
+                |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
             );
             workspace.fact_dag_ready = true;
         },
-        true -> |fact_dag|::fact_dag_reset(@mutable workspace.fact_dag_state, @mutable workspace.fact_dag_probe[..], @mutable workspace.fact_dag_active[..])
+        true ->
+            |fact_dag|::fact_dag_reset(
+                @mutable workspace.fact_dag_state,
+                |dyn|::as_mut_slice::<|probe|::DirectProbeSlotU64U32>(@mutable workspace.fact_dag_probe),
+                |dyn|::as_mut_slice::<u32>(@mutable workspace.fact_dag_active)
+            )
     };
     workspace.established_embed_count = 0u64;
     // Clear the previous CFG, even when the next machine is smaller.
@@ -293,16 +4034,12 @@ machine reset_machine_workspace(
         terminates by limit - block_index {
         transition block_index < limit {
             true -> {
-                clear_block_set(@mutable workspace.dominators[block_index].blocks);
-                clear_block_set(@mutable workspace.dominators[block_index].positive);
-                clear_block_set(@mutable workspace.dominators[block_index].negative);
-                workspace.dominators[block_index].effect = 0u32;
-                workspace.dominators[block_index].correlated = false;
-                workspace.block_checked[block_index] = false;
-                workspace.normal_entry[block_index] = false;
-                workspace.normal_exit[block_index] = false;
-                workspace.known_taken[block_index] = 0u32;
-                workspace.history.join_pred_count[block_index] = 0u8;
+                clear_dominator_slot(workspace, block_index);
+                set_block_checked(workspace, block_index, false);
+                set_normal_entry(workspace, block_index, false);
+                set_normal_exit(workspace, block_index, false);
+                set_known_taken(workspace, block_index, 0u32);
+                |projection_bounds|::history_set_join_pred_count(@mutable workspace.history, block_index, 0u8);
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
             false -> {}
@@ -318,30 +4055,28 @@ machine reset_machine_workspace(
         terminates by remaining {
         transition remaining > 0 {
             true -> {
-                let value_slot: u64 = workspace.touched_values[remaining - 1] as u64;
-                transition value_slot < MAX_MACHINE_INSTS {
+                let value_slot: u64 = touched_values_at(workspace, remaining - 1) as u64;
+                transition value_slot < workspace.value_dirty.length {
                     true -> {
-                        workspace.value_dirty[value_slot] = false;
-                        workspace.val_def_block[value_slot] = 0u32;
-                        workspace.val_moved_block[value_slot] = 0u32;
-                        workspace.first_use[value_slot] = 0;
+                        set_value_dirty(workspace, value_slot, false);
+                        set_val_def_block(workspace, value_slot +| workspace.inst_base, 0u32);
+                        set_val_moved_block(workspace, value_slot +| workspace.inst_base, 0u32);
+                        set_first_use(workspace, value_slot +| workspace.inst_base, 0u32);
                         match clear_retired {
                             true -> {
-                                workspace.val_retired_in[value_slot] = 0u32;
+                                set_val_retired_in(workspace, value_slot +| workspace.inst_base, 0u32);
                             },
                             false -> {}
                         };
-                        workspace.val_kb_mask[value_slot] = 0u64;
-                        workspace.val_kb_value[value_slot] = 0u64;
-                        workspace.val_kb_width[value_slot] = 0u32;
-                        workspace.val_origin_local[value_slot] = |lpir|::LOCAL_NONE;
-                        workspace.val_ctor_origin[value_slot] = |lpir|::VALUE_NONE;
-                        workspace.val_projection_writable[value_slot] = false;
-                        workspace.val_write_only[value_slot] = false;
-                        workspace.val_opaque_owner[value_slot] = 0;
-                        workspace.val_origin_has_field[value_slot] = false;
-                        workspace.val_origin_field_offset[value_slot] = 0u64;
-                        workspace.collection_length_known[value_slot] = false;
+                        set_val_kb(workspace, value_slot +| workspace.inst_base, 0u64, 0u64, 0u32);
+                        set_val_origin_local(workspace, value_slot +| workspace.inst_base, |lpir|::LOCAL_NONE);
+                        set_val_ctor_origin(workspace, value_slot +| workspace.inst_base, |lpir|::VALUE_NONE);
+                        set_val_projection_writable(workspace, value_slot +| workspace.inst_base, false);
+                        set_val_write_only(workspace, value_slot +| workspace.inst_base, false);
+                        set_val_opaque_owner(workspace, value_slot +| workspace.inst_base, 0u32);
+                        set_val_origin_has_field(workspace, value_slot +| workspace.inst_base, false);
+                        set_val_origin_field_offset(workspace, value_slot +| workspace.inst_base, 0u64);
+                        set_collection_length_known(workspace, value_slot, false);
                         clear_values(workspace, remaining - 1, clear_retired)
                     },
                     false -> false
@@ -354,6 +4089,19 @@ machine reset_machine_workspace(
 
 // A block bit records SSA dominance. An edge bit records which outcome
 // of that block's comparison every incoming path has taken.
+
+machine clear_dominator_slot(
+    workspace: @mutable MachineCheckWorkspace,
+    block_index: u64
+) {
+    let doms: @mutable [Dominators] = |dyn|::as_mut_slice::<Dominators>(@mutable workspace.dominators);
+    match block_index < doms.length {
+        true -> {
+            doms[block_index] = Dominators { .. };
+        },
+        false -> {}
+    }
+}
 
 machine clear_block_set(
     set: @mutable |branch_bounds|::BlockSet
@@ -407,7 +4155,8 @@ public machine state_init_at(
         false -> false,
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            local_slot < states.initialized.length && states.initialized[local_slot]
+            let s: @[bool8] = |dyn|::as_slice::<bool8>(@states.initialized);
+            local_slot < s.length && s[local_slot]
         }
     }
 }
@@ -421,9 +4170,10 @@ public machine set_state_init(
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.initialized.length {
+            let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable states.initialized);
+            match local_slot < s.length {
                 true -> {
-                    states.initialized[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -439,8 +4189,9 @@ public machine state_range_at(
         false -> |cverdict|::Interval { .. },
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.ranges.length {
-                true -> states.ranges[local_slot],
+            let s: @[|cverdict|::Interval] = |dyn|::as_slice::<|cverdict|::Interval>(@states.ranges);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> |cverdict|::Interval { .. }
             }
         }
@@ -456,9 +4207,10 @@ public machine set_state_range(
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.ranges.length {
+            let s: @mutable [|cverdict|::Interval] = |dyn|::as_mut_slice::<|cverdict|::Interval>(@mutable states.ranges);
+            match local_slot < s.length {
                 true -> {
-                    states.ranges[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -474,8 +4226,9 @@ public machine state_kb_mask_at(
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.kb_mask.length {
-                true -> states.kb_mask[local_slot],
+            let s: @[u64] = |dyn|::as_slice::<u64>(@states.kb_mask);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u64
             }
         }
@@ -490,8 +4243,9 @@ public machine state_kb_value_at(
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.kb_value.length {
-                true -> states.kb_value[local_slot],
+            let s: @[u64] = |dyn|::as_slice::<u64>(@states.kb_value);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u64
             }
         }
@@ -506,8 +4260,9 @@ public machine state_kb_width_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.kb_width.length {
-                true -> states.kb_width[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@states.kb_width);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -525,11 +4280,14 @@ public machine set_state_kb(
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.kb_mask.length {
+            let ms: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable states.kb_mask);
+            let vs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable states.kb_value);
+            let ws: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable states.kb_width);
+            match local_slot < ms.length && local_slot < vs.length && local_slot < ws.length {
                 true -> {
-                    states.kb_mask[local_slot] = mask;
-                    states.kb_value[local_slot] = value;
-                    states.kb_width[local_slot] = width;
+                    ms[local_slot] = mask;
+                    vs[local_slot] = value;
+                    ws[local_slot] = width;
                 },
                 false -> {}
             }
@@ -546,9 +4304,10 @@ public machine set_state_kb_mask(
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
-            match local_slot < states.kb_mask.length {
+            let ms: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable states.kb_mask);
+            match local_slot < ms.length {
                 true -> {
-                    states.kb_mask[local_slot] = mask;
+                    ms[local_slot] = mask;
                 },
                 false -> {}
             }
@@ -571,8 +4330,9 @@ public machine loan_head_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.local_base;
-            match local_slot < workspace.local_loan_head.length {
-                true -> workspace.local_loan_head[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.local_loan_head);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -588,9 +4348,10 @@ public machine set_loan_head(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.local_base;
-            match local_slot < workspace.local_loan_head.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.local_loan_head);
+            match local_slot < s.length {
                 true -> {
-                    workspace.local_loan_head[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -613,8 +4374,9 @@ public machine val_def_block_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_def_block.length {
-                true -> workspace.val_def_block[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.val_def_block);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -630,9 +4392,10 @@ public machine set_val_def_block(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_def_block.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_def_block);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_def_block[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -648,8 +4411,9 @@ public machine val_retired_in_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_retired_in.length {
-                true -> workspace.val_retired_in[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.val_retired_in);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -665,9 +4429,10 @@ public machine set_val_retired_in(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_retired_in.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_retired_in);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_retired_in[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -683,8 +4448,9 @@ public machine val_moved_block_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_moved_block.length {
-                true -> workspace.val_moved_block[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.val_moved_block);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -700,9 +4466,10 @@ public machine set_val_moved_block(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_moved_block.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_moved_block);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_moved_block[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -718,8 +4485,9 @@ public machine val_kb_mask_at(
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_kb_mask.length {
-                true -> workspace.val_kb_mask[local_slot],
+            let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.val_kb_mask);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u64
             }
         }
@@ -734,8 +4502,9 @@ public machine val_kb_value_at(
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_kb_value.length {
-                true -> workspace.val_kb_value[local_slot],
+            let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.val_kb_value);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u64
             }
         }
@@ -750,8 +4519,9 @@ public machine val_kb_width_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_kb_width.length {
-                true -> workspace.val_kb_width[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.val_kb_width);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -767,9 +4537,10 @@ public machine set_val_kb_width(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_kb_width.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_kb_width);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_kb_width[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -788,11 +4559,14 @@ public machine set_val_kb(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_kb_mask.length {
+            let ms: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.val_kb_mask);
+            let vs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.val_kb_value);
+            let ws: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_kb_width);
+            match local_slot < ms.length && local_slot < vs.length && local_slot < ws.length {
                 true -> {
-                    workspace.val_kb_mask[local_slot] = mask;
-                    workspace.val_kb_value[local_slot] = value;
-                    workspace.val_kb_width[local_slot] = width;
+                    ms[local_slot] = mask;
+                    vs[local_slot] = value;
+                    ws[local_slot] = width;
                 },
                 false -> {}
             }
@@ -808,8 +4582,9 @@ public machine val_origin_local_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_origin_local.length {
-                true -> workspace.val_origin_local[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.val_origin_local);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -825,9 +4600,10 @@ public machine set_val_origin_local(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_origin_local.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_origin_local);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_origin_local[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -843,8 +4619,9 @@ public machine val_ctor_origin_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_ctor_origin.length {
-                true -> workspace.val_ctor_origin[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.val_ctor_origin);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -860,9 +4637,10 @@ public machine set_val_ctor_origin(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_ctor_origin.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_ctor_origin);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_ctor_origin[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -878,8 +4656,9 @@ public machine val_opaque_owner_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_opaque_owner.length {
-                true -> workspace.val_opaque_owner[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.val_opaque_owner);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -895,9 +4674,10 @@ public machine set_val_opaque_owner(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_opaque_owner.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.val_opaque_owner);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_opaque_owner[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -913,7 +4693,8 @@ public machine val_write_only_at(
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            local_slot < workspace.val_write_only.length && workspace.val_write_only[local_slot]
+            let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.val_write_only);
+            local_slot < s.length && s[local_slot]
         }
     }
 }
@@ -927,9 +4708,10 @@ public machine set_val_write_only(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_write_only.length {
+            let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.val_write_only);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_write_only[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -945,7 +4727,8 @@ public machine val_projection_writable_at(
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            local_slot < workspace.val_projection_writable.length && workspace.val_projection_writable[local_slot]
+            let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.val_projection_writable);
+            local_slot < s.length && s[local_slot]
         }
     }
 }
@@ -959,9 +4742,10 @@ public machine set_val_projection_writable(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_projection_writable.length {
+            let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.val_projection_writable);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_projection_writable[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -977,7 +4761,8 @@ public machine val_origin_has_field_at(
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            local_slot < workspace.val_origin_has_field.length && workspace.val_origin_has_field[local_slot]
+            let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.val_origin_has_field);
+            local_slot < s.length && s[local_slot]
         }
     }
 }
@@ -991,9 +4776,10 @@ public machine set_val_origin_has_field(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_origin_has_field.length {
+            let s: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable workspace.val_origin_has_field);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_origin_has_field[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -1009,8 +4795,9 @@ public machine val_origin_field_offset_at(
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_origin_field_offset.length {
-                true -> workspace.val_origin_field_offset[local_slot],
+            let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.val_origin_field_offset);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u64
             }
         }
@@ -1026,9 +4813,10 @@ public machine set_val_origin_field_offset(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.val_origin_field_offset.length {
+            let s: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable workspace.val_origin_field_offset);
+            match local_slot < s.length {
                 true -> {
-                    workspace.val_origin_field_offset[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -1044,8 +4832,9 @@ public machine first_use_at(
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.first_use.length {
-                true -> workspace.first_use[local_slot],
+            let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.first_use);
+            match local_slot < s.length {
+                true -> s[local_slot],
                 false -> 0u32
             }
         }
@@ -1061,9 +4850,10 @@ public machine set_first_use(
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.first_use.length {
+            let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable workspace.first_use);
+            match local_slot < s.length {
                 true -> {
-                    workspace.first_use[local_slot] = value;
+                    s[local_slot] = value;
                 },
                 false -> {}
             }
@@ -1079,7 +4869,8 @@ public machine collection_length_known_at(
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            local_slot < workspace.collection_length_known.length && workspace.collection_length_known[local_slot]
+            let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.collection_length_known);
+            local_slot < s.length && s[local_slot]
         }
     }
 }
@@ -1092,8 +4883,11 @@ public machine collection_length_at(
         false -> |cverdict|::Interval { .. },
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
-            match local_slot < workspace.collection_length_known.length && workspace.collection_length_known[local_slot] {
-                true -> |cverdict|::unsigned_interval(workspace.collection_length_min[local_slot], workspace.collection_length_max[local_slot]),
+            let ks: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.collection_length_known);
+            let mins: @[u64] = |dyn|::as_slice::<u64>(@workspace.collection_length_min);
+            let maxs: @[u64] = |dyn|::as_slice::<u64>(@workspace.collection_length_max);
+            match local_slot < ks.length && local_slot < mins.length && local_slot < maxs.length && ks[local_slot] {
+                true -> |cverdict|::unsigned_interval(mins[local_slot], maxs[local_slot]),
                 false -> |cverdict|::Interval { .. }
             }
         }
@@ -1114,12 +4908,12 @@ public machine set_collection_length(
                 true ->
                     match iv.known && iv.minimum >= 0i128 && iv.maximum >= iv.minimum && iv.maximum <= 18446744073709551615i128 {
                         true -> {
-                            workspace.collection_length_known[local_slot] = true;
-                            workspace.collection_length_min[local_slot] = iv.minimum as u64;
-                            workspace.collection_length_max[local_slot] = iv.maximum as u64;
+                            set_collection_length_known(workspace, local_slot, true);
+                            set_collection_length_min(workspace, local_slot, iv.minimum as u64);
+                            set_collection_length_max(workspace, local_slot, iv.maximum as u64);
                         },
                         false -> {
-                            workspace.collection_length_known[local_slot] = false;
+                            set_collection_length_known(workspace, local_slot, false);
                         }
                     }
             }
@@ -1140,14 +4934,16 @@ public machine copy_collection_length(
             match local_dest < workspace.collection_length_known.length && local_src < workspace.collection_length_known.length {
                 false -> {},
                 true ->
-                    match workspace.collection_length_known[local_src] {
+                    match collection_length_known_at(workspace, src_slot) {
                         true -> {
-                            workspace.collection_length_known[local_dest] = true;
-                            workspace.collection_length_min[local_dest] = workspace.collection_length_min[local_src];
-                            workspace.collection_length_max[local_dest] = workspace.collection_length_max[local_src];
+                            let mn: u64 = collection_length_min_at(workspace, local_src);
+                            let mx: u64 = collection_length_max_at(workspace, local_src);
+                            set_collection_length_known(workspace, local_dest, true);
+                            set_collection_length_min(workspace, local_dest, mn);
+                            set_collection_length_max(workspace, local_dest, mx);
                         },
                         false -> {
-                            workspace.collection_length_known[local_dest] = false;
+                            set_collection_length_known(workspace, local_dest, false);
                         }
                     }
             }
@@ -1173,4 +4969,81 @@ public machine effective_proof_index_expansion_terms(
         true -> workspace.proof_index_expansion_terms,
         false -> DEFAULT_PROOF_INDEX_EXPANSION_TERMS
     }
+}
+
+public machine dominator_positive_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |branch_bounds|::BlockSet {
+    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
+    match slot < doms.length {
+        true -> {
+            let d: Dominators = doms[slot];
+            d.positive
+        },
+        false -> |branch_bounds|::BlockSet { .. }
+    }
+}
+
+public machine dominator_negative_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |branch_bounds|::BlockSet {
+    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
+    match slot < doms.length {
+        true -> {
+            let d: Dominators = doms[slot];
+            d.negative
+        },
+        false -> |branch_bounds|::BlockSet { .. }
+    }
+}
+
+public machine dominator_blocks_at(
+    workspace: @MachineCheckWorkspace,
+    slot: u64
+) -> |branch_bounds|::BlockSet {
+    let doms: @[Dominators] = |dyn|::as_slice::<Dominators>(@workspace.dominators);
+    match slot < doms.length {
+        true -> {
+            let d: Dominators = doms[slot];
+            d.blocks
+        },
+        false -> |branch_bounds|::BlockSet { .. }
+    }
+}
+
+public machine dominator_positive_has(
+    workspace: @MachineCheckWorkspace,
+    dom_slot: u64,
+    bit_slot: u64
+) -> bool8 {
+    let pos: |branch_bounds|::BlockSet = dominator_positive_at(workspace, dom_slot);
+    |branch_bounds|::has_block(@pos, bit_slot)
+}
+
+public machine dominator_negative_has(
+    workspace: @MachineCheckWorkspace,
+    dom_slot: u64,
+    bit_slot: u64
+) -> bool8 {
+    let neg: |branch_bounds|::BlockSet = dominator_negative_at(workspace, dom_slot);
+    |branch_bounds|::has_block(@neg, bit_slot)
+}
+
+public machine dominator_blocks_has(
+    workspace: @MachineCheckWorkspace,
+    dom_slot: u64,
+    bit_slot: u64
+) -> bool8 {
+    let blks: |branch_bounds|::BlockSet = dominator_blocks_at(workspace, dom_slot);
+    |branch_bounds|::has_block(@blks, bit_slot)
+}
+
+public machine state_ranges_slice(
+    states: @LocalStateTable
+) -> @[|cverdict|::Interval]
+    reaches none
+    ensures result.length == states.ranges.length {
+    |dyn|::as_slice::<|cverdict|::Interval>(@states.ranges)
 }

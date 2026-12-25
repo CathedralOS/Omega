@@ -207,7 +207,8 @@ machine requirement(
                         key == 0 || owner <= |symbols|::ROOT_SYMBOL || owner > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> missing,
                         |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_TRAIT || |symbols|::symbol_parent_get(table, slot) != binding.module_scope || |symbols|::symbol_is_boundary_trait_get(table, slot) ->
                             missing,
-                        trait_name(source, roots, binding, table, |references|::tref_nodes_get(@roots.tables.type_references, reference - 1)) != |symbols|::symbol_name_get(table, slot) -> missing,
+                        trait_name(source, roots, binding, table, |references|::tref_nodes_get(@roots.tables.type_references, reference - 1)) != |symbols|::symbol_name_get(table, slot) ->
+                            missing,
                         |symbols|::type_parameters_get(table, slot).count != 0 || |symbols|::generic_binders_get(table, slot).lifetimes != 0 || id == 0 || id > table.symbol_count || at >= |symbols|::MAX_SYMBOLS ->
                             missing,
                         _ -> {
@@ -251,8 +252,10 @@ machine checked_requirement(
         _ -> {
             let reference: u64 = |machines|::clause_realizations_get(page, (edge - 1) as u64).trait_reference.arena_index as u64;
             let slot: u64 = (member - 1) as u64;
-            reference > 0 && reference <= table.type_syms.length && |symbols|::symbol_kind_get(table, slot) == |symbols|::KIND_STATE && |symbols|::symbol_parent_get(table, slot) > |symbols|::ROOT_SYMBOL
-                && |symbols|::symbol_parent_get(table, slot) == |symbols|::type_syms_get(table, reference - 1)
+            reference > 0 && reference <= table.type_syms.length && |symbols|::symbol_kind_get(table, slot) == |symbols|::KIND_STATE && |symbols|::symbol_parent_get(
+                table,
+                slot
+            ) > |symbols|::ROOT_SYMBOL && |symbols|::symbol_parent_get(table, slot) == |symbols|::type_syms_get(table, reference - 1)
         }
     }
 }
@@ -281,12 +284,23 @@ public machine application_sibling(
             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
             let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
             transition {
-                spec == 0 || id == 0 || id > program.machine_count as u64 || id > program.machines.length || id > program.machine_requirement.length -> false,
-                program.machines[id - 1].sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, program.machine_requirement[id - 1]) ->
+                spec == 0 || id == 0 || id > program.machine_count as u64 || id > program.machines.length || id > program.machine_meta.length -> false,
+                |ir|::machines_at(program, id - 1).sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, |ir|::machine_requirement_at(program, id - 1)) ->
                     false,
                 declaration.parameters.count != 0 -> true,
                 _ ->
-                    permitted(roots, edge.generation, declaration, typed, |types|::fact_values_slice(typed), |types|::expr_types_slice(typed), |preparation|::expr_const_slice(prepared), symbol, 0, 0)
+                    permitted(
+                        roots,
+                        edge.generation,
+                        declaration,
+                        typed,
+                        |types|::fact_values_slice(typed),
+                        |types|::expr_types_slice(typed),
+                        |preparation|::expr_const_slice(prepared),
+                        symbol,
+                        0,
+                        0
+                    )
             }
         }
     }
@@ -405,8 +419,8 @@ machine walk(
                             match {
                                 target.symbol == 0 || spec == 0 || machine_id == 0 || machine_id > program.machine_count || body > program.machines.length ->
                                     false,
-                                body > program.machine_requirement.length || program.machine_requirement[body - 1] != target.symbol -> false,
-                                program.machines[body - 1].sym_id != symbol -> false,
+                                body > program.machine_meta.length || |ir|::machine_requirement_at(program, body - 1) != target.symbol -> false,
+                                |ir|::machines_at(program, body - 1).sym_id != symbol -> false,
                                 _ -> {
                                     let runnable: bool8 = target.permitted && permitted(
                                         roots,
@@ -419,9 +433,9 @@ machine walk(
                                         symbol,
                                         0,
                                         0
-                                    ) && program.machines[body - 1].param_count == 0 && program.machines[body - 1].return_type == |types|::TYPE_UNIT
-                                        && body <= program.residual_requires.length && !program.residual_requires[body - 1] && body <= program.residual_ensures.length
-                                        && !program.residual_ensures[body - 1];
+                                    ) && |ir|::machines_at(program, body - 1).param_count == 0 && |ir|::machines_at(program, body - 1).return_type == |types|::TYPE_UNIT
+                                        && body <= program.machine_meta.length && !|ir|::residual_requires_at(program, body - 1) && body <= program.machine_meta.length
+                                        && !|ir|::residual_ensures_at(program, body - 1);
                                     output[index] = Entry {
                                         root: index,
                                         requirement: target.symbol,
@@ -536,7 +550,7 @@ machine lowered_id(
     let slot: u64 = (id as u64) -| 1;
     transition {
         spec == 0 || id == 0 || id > program.machine_count || slot >= program.machines.length -> 0,
-        program.machines[slot].sym_id != symbol || program.machines[slot].spec_id != spec -> 0,
+        |ir|::machines_at(program, slot).sym_id != symbol || |ir|::machines_at(program, slot).spec_id != spec -> 0,
         _ -> id
     }
 }
@@ -559,8 +573,10 @@ machine imported_page(
         page.module_scope != scope || facts.module_scope != scope || scope <= |symbols|::ROOT_SYMBOL || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS ->
             false,
         _ ->
-            |symbols|::symbol_kind_get(table, slot) == |symbols|::KIND_MODULE && |symbols|::symbol_name_get(table, slot) == 0 && |symbols|::symbol_parent_get(table, slot) == |symbols|::SYMBOL_NONE
-                && !|symbols|::module_in_build_scope_get(table, slot) && |symbols|::module_filename_get(table, slot) != 0
+            |symbols|::symbol_kind_get(table, slot) == |symbols|::KIND_MODULE && |symbols|::symbol_name_get(table, slot) == 0 && |symbols|::symbol_parent_get(
+                table,
+                slot
+            ) == |symbols|::SYMBOL_NONE && !|symbols|::module_in_build_scope_get(table, slot) && |symbols|::module_filename_get(table, slot) != 0
     }
 }
 
@@ -586,7 +602,7 @@ machine page_adapter_id(
         machine_id == 0 || machine_symbol == adapter_symbol || required_symbol == 0 -> 0,
         !checked_page(source, roots, binding, @product.resolved, @product.typed, @product.prepared, program, @product.verdict) -> 0,
         roots.count > roots.items.length || roots.count > binding.root_syms.length -> 0,
-        slot >= program.machine_requirement.length || program.machine_requirement[slot] != required_symbol -> 0,
+        slot >= program.machine_meta.length || |ir|::machine_requirement_at(program, slot) != required_symbol -> 0,
         lowered_id(program, |preparation|::find_monomorphic_spec(@product.prepared.specs, machine_symbol), machine_symbol) != machine_id -> 0,
         !registered_body(source, roots, binding, product, facts, expr_types, values, machine_symbol, required_symbol) -> 0,
         !registered_body(source, roots, binding, product, facts, expr_types, values, adapter_symbol, 0) -> 0,

@@ -48,7 +48,7 @@ machine bind(
     transition slot == count {
         true -> {},
         false -> {
-            let header: Header = header_for_machine(source, roots, resolved, program.machines[slot].sym_id, slot, tokens);
+            let header: Header = header_for_machine(source, roots, resolved, |lowered_ir|::machines_at(program, slot).sym_id, slot, tokens);
             let root: u64 = header.root;
             match header.symbol != 0 && root < table.items.length {
                 true -> {

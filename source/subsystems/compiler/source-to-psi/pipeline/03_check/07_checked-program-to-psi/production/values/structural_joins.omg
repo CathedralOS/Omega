@@ -79,13 +79,13 @@ machine arrivals(
         end <= first -> found,
         end > program.blocks.length -> false,
         _ -> {
-            let row: |ir|::LoweredBlock = program.blocks[end - 1];
+            let row: |ir|::LoweredBlock = |ir|::blocks_at(program, end - 1);
             let yes: bool8 = row.term_target_true as u64 == target;
             let source: u64 = row.term_val_a as u64;
             transition {
                 row.terminator_kind == |ir|::TERM_BRANCH && (yes || row.term_target_false as u64 == target) -> false,
                 row.terminator_kind != |ir|::TERM_JUMP || !yes -> arrivals(program, first, end - 1, target, ty, found),
-                source == 0 || source > program.insts.length || source > program.inst_count as u64 || program.insts[source - 1].type_id != ty -> false,
+                source == 0 || source > program.insts.length || source > program.inst_count as u64 || |ir|::insts_at(program, source - 1).type_id != ty -> false,
                 _ -> arrivals(program, first, end - 1, target, ty, true)
             }
         }
@@ -109,14 +109,14 @@ public machine argument(
         arg >= input.struct_args.length || ext >= input.block_exts.length || input.blocks.count >= input.blocks.rows.length -> false,
         _ -> {
             let value: |projection|::Place = places[source - 1];
-            let dest: |ir|::LoweredBlock = program.blocks[target -1];
+            let dest: |ir|::LoweredBlock = |ir|::blocks_at(program, target -1);
             let at: u64 = dest.inst_start as u64;
-            let instruction: |ir|::LoweredInst = program.insts[source - 1];
+            let instruction: |ir|::LoweredInst = |ir|::insts_at(program, source - 1);
             let exclusive: bool8 = exclusive_integer(typed, instruction.type_id as u32);
             let key: u64 = (instruction.type_id as u64) -| 1;
             transition {
-                dest.inst_count == 0 || at >= program.insts.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM -> false,
-                program.insts[at].type_id != program.insts[source - 1].type_id -> false,
+                dest.inst_count == 0 || at >= program.insts.length || |ir|::insts_at(program, at).op != |ir|::OP_BLOCK_PARAM -> false,
+                |ir|::insts_at(program, at).type_id != |ir|::insts_at(program, source - 1).type_id -> false,
                 value.id == 0 || value.storage == 0 -> false,
                 exclusive && (instruction.op != |ir|::OP_BORROW || instruction.arg_b != |types|::REF_ACCESS_MUTABLE || value.access != |tags|::ACCESS_MUTABLE_BORROW) ->
                     false,
@@ -179,12 +179,12 @@ public machine finish(
             offset >= count -> true,
             current >= program.blocks.length -> false,
             _ -> {
-                let row: |ir|::LoweredBlock = program.blocks[current];
+                let row: |ir|::LoweredBlock = |ir|::blocks_at(program, current);
                 let at: u64 = row.inst_start as u64;
                 transition {
-                    row.inst_count == 0 || at >= program.insts.length || at >= places.length || program.insts[at].op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
+                    row.inst_count == 0 || at >= program.insts.length || at >= places.length || |ir|::insts_at(program, at).op != |ir|::OP_BLOCK_PARAM || places[at].id == 0 ->
                         visit(program, first, count, output, layout, places, input, offset + 1),
-                    !arrivals(program, first, first +| count, current +| 1, program.insts[at].type_id as u32, false) -> false,
+                    !arrivals(program, first, first +| count, current +| 1, |ir|::insts_at(program, at).type_id as u32, false) -> false,
                     !attach(input, output +| (|boolean_edges|::block_id(layout, offset + 1) -| 1), places[at]) -> false,
                     _ -> visit(program, first, count, output, layout, places, input, offset + 1)
                 }

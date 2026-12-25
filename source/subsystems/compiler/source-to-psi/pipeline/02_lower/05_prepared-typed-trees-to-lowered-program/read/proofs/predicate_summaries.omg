@@ -58,11 +58,9 @@ public machine record_predicate_summary(
                                 generation,
                                 program
                             );
-                            let index: u64 = program.predicate_summary_count;
-                            match summary.kind != |ir|::PRED_KIND_NONE && index < |ir|::MAX_PREDICATE_SUMMARIES {
+                            match summary.kind != |ir|::PRED_KIND_NONE {
                                 true -> {
-                                    program.predicate_summaries[index] = summary;
-                                    program.predicate_summary_count = index + 1u64;
+                                    _ = |ir|::append_predicate_summary(program, summary);
                                 },
                                 false -> {}
                             }
@@ -240,18 +238,17 @@ machine match_elem_cmp(
                             col_idx - 1u64
                         ) in |exprs|::ExpressionNode::Name && |pside|::expr_const_get(prepared, idx_idx - 1u64).kind == |pside|::CONST_UINT {
                         false -> false,
-                        true -> {
-                            let out_slot: u64 = program.predicate_conjunct_count;
-                            program.predicate_conjuncts[out_slot] = |ir|::PredicateElementConjunct {
-                                element_index: |pside|::expr_const_get(prepared, idx_idx - 1u64).u64_val,
-                                lower: lower,
-                                upper: upper,
-                                strict: strict,
-                                endpoint: |pside|::expr_const_get(prepared, const_slot).u64_val
-                            };
-                            program.predicate_conjunct_count = out_slot + 1u64;
-                            true
-                        }
+                        true ->
+                            |ir|::append_predicate_conjunct(
+                                program,
+                                |ir|::PredicateElementConjunct {
+                                    element_index: |pside|::expr_const_get(prepared, idx_idx - 1u64).u64_val,
+                                    lower: lower,
+                                    upper: upper,
+                                    strict: strict,
+                                    endpoint: |pside|::expr_const_get(prepared, const_slot).u64_val
+                                }
+                            )
                     }
                 },
                 _ -> false

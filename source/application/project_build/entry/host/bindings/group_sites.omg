@@ -1,5 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {lowered_program_names}/publication_facts.omg as facts;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // Merge the source pair into the interpreter's single ordered list. Keep
 // the original row order for registration occurrences in the activation.
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
@@ -31,8 +31,8 @@ machine collect_small(
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |facts|::path(@rows.names, row.request.subject.name).length == 0 -> false,
-                row.request.provider.name != 0 && |facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                |companion_names|::path(@rows.names, row.request.subject.name).length == 0 -> false,
+                row.request.provider.name != 0 && |companion_names|::path(@rows.names, row.request.provider.name).length == 0 -> false,
                 !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.registration, count +| 1) -> false,
                 _ -> collect_small(rows, calls, count +| 2, index + 1)
             }
@@ -61,8 +61,8 @@ machine check_and_append_groups(
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |facts|::path(@rows.names, row.request.subject.name).length == 0 -> false,
-                row.request.provider.name != 0 && |facts|::path(@rows.names, row.request.provider.name).length == 0 -> false,
+                |companion_names|::path(@rows.names, row.request.subject.name).length == 0 -> false,
+                row.request.provider.name != 0 && |companion_names|::path(@rows.names, row.request.provider.name).length == 0 -> false,
                 !|bindings|::site_valid(first) || !|bindings|::site_valid(second) -> false,
                 _ -> {
                     calls[count] = first;

@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // Rust keeps installed formations and the execution log separately.
 // A dormant selection still requires Product declaration checking.
 // Keep the installed declaration and committed locator together after the
@@ -13,7 +14,6 @@ use {build_host_native_bindings}/locator_decoder.omg as decoder;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {wire}/codec_bytes.omg as bytes;
 
 public data Binding [copy] {
@@ -25,7 +25,7 @@ public data Binding [copy] {
 
 public data Executed {
     owner: |tickets|::Owner;
-    names: |facts|::NamePool;
+    names: |companion_names|::CompanionNames;
     pool: |imports|::Pool;
     formation_count: u64;
     formations: [|sites|::Selection; |tickets|::MAX_BINDING_PAIRS];
@@ -116,10 +116,10 @@ machine preserve(
                             let author: u64 = declaration.selecting_machine.source_id as u64;
                             let first: u64 = declaration.selecting_machine.span.start as u64;
                             let end: u64 = declaration.selecting_machine.span.end as u64;
-                            let spelling: @[u8] = |facts|::path(@bindings.names, declaration.operand.subject.name);
+                            let spelling: @[u8] = |companion_names|::path(@bindings.names, declaration.operand.subject.name);
                             let name: u32 = match spelling.length == 0 {
                                 true -> 0,
-                                false -> |facts|::intern_name(@mutable output.names, spelling)
+                                false -> |companion_names|::intern_name(@mutable output.names, spelling)
                             };
                             let expected: u8 = match selection.locator {
                                 |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,

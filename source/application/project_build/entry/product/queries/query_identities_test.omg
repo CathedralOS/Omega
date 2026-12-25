@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {lowered_program_names}/publication_facts.omg as published;
 use product/queries/query_identities.omg as identities;
 use product/queries/query_answers.omg as answers;
@@ -136,7 +137,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     build.source = |custody|::TextSpan { start: 13, len: 93 };
     mutable query: |queries|::Query;
-    mutable names: |published|::NamePool;
+    mutable names: |companion_names|::CompanionNames;
     query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
     query.occurrence = 1;
     query.result_type = 77;
@@ -146,7 +147,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
         span: |published|::Range { start: 54, end: 59 }
     };
     query.operand.subject.written = |published|::Range { start: 60, end: 89 };
-    query.operand.subject.name = |published|::intern_name(@mutable names, "|t|::Services::allocate_pages");
+    query.operand.subject.name = |companion_names|::intern_name(@mutable names, "|t|::Services::allocate_pages");
     let selected: u32 = |answers|::selected(@query, @names, "t", product);
     check(selected == field);
     mutable rows: [|answers|::Declaration; 2];

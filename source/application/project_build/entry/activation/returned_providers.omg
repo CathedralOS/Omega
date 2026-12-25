@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use publication_inputs.omg as retained_inputs;
 // bindings.rs::ExecutedProductSelection. One published call can execute
 // repeatedly with different options. Keep its two paths with each result
@@ -25,7 +25,7 @@ public const MAX_SELECTIONS: u64 = 512;
 
 public data Executed {
     owner: |tickets|::Owner;
-    names: |facts|::NamePool;
+    names: |companion_names|::CompanionNames;
     rows: [Selection; MAX_SELECTIONS];
     count: u64;
 }
@@ -94,7 +94,7 @@ machine collect(
                         mode: row.mode
                     };
                     transition {
-                        !valid_event(@binding, row) || !append(|facts|::path(@publication.names, selected.request.subject.name), |facts|::path(@publication.names, selected.request.provider.name), selected, output) ->
+                        !valid_event(@binding, row) || !append(|companion_names|::path(@publication.names, selected.request.subject.name), |companion_names|::path(@publication.names, selected.request.provider.name), selected, output) ->
                             false,
                         _ -> collect(publication, executed, output, cursor + 1)
                     }
@@ -114,11 +114,11 @@ machine append(
     mutable row: Selection = selected;
     row.request.subject.name = match subject.length == 0 {
         true -> 0,
-        false -> |facts|::intern_name(@mutable output.names, subject)
+        false -> |companion_names|::intern_name(@mutable output.names, subject)
     };
     row.request.provider.name = match provider.length == 0 {
         true -> 0,
-        false -> |facts|::intern_name(@mutable output.names, provider)
+        false -> |companion_names|::intern_name(@mutable output.names, provider)
     };
     transition {
         at >= output.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
@@ -182,7 +182,7 @@ public machine for_target(
         host.roots.original.root != original.root || host.roots.original.record_type != original.record_type || !|tickets|::returned_to(@host.roots, owner) ->
             false,
         host.roots.provider_sites != companion.providers.count || companion.providers.count > companion.providers.rows.length -> false,
-        !|facts|::bounded(@companion.providers.names) || !bounded(@retained.names) -> false,
+        !|companion_names|::bounded(@companion.providers.names) || !bounded(@retained.names) -> false,
         count != host.roots.provider_count || count > host.roots.providers.length || count > retained.rows.length -> false,
         count == 0 && (retained.owner.invocation != 0 || retained.names.count != 0 || retained.names.byte_len != 0) -> false,
         count != 0 && !|tickets|::returned_to(@host.roots, retained.owner) -> false,
@@ -201,20 +201,20 @@ public machine for_target(
 }
 
 machine bounded(
-    names: @|facts|::NamePool
+    names: @|companion_names|::CompanionNames
 ) -> bool8 {
     (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
 }
 
 machine same_operand(
     issued: |types|::ProductOperand,
-    original: @|facts|::NamePool,
+    original: @|companion_names|::CompanionNames,
     saved: |types|::ProductOperand,
-    retained: @|facts|::NamePool
+    retained: @|companion_names|::CompanionNames
 ) -> bool8 {
-    let path: @[u8] = |facts|::path(retained, saved.name);
+    let path: @[u8] = |companion_names|::path(retained, saved.name);
     issued.written.start == saved.written.start && issued.written.end == saved.written.end && issued.applied == saved.applied && path.length > 0
-        && |facts|::matches_text(original, issued.name, path)
+        && |companion_names|::matches_text(original, issued.name, path)
 }
 
 machine same_scope(
@@ -287,7 +287,7 @@ machine retain_product(
             let row: Selection = input.rows[cursor];
             transition {
                 // A test-only provider cannot enter the Product roster.
-                (row.scope in |tickets|::ProviderScope::Product) && !append(|facts|::path(@input.names, row.request.subject.name), |facts|::path(@input.names, row.request.provider.name), row, output) ->
+                (row.scope in |tickets|::ProviderScope::Product) && !append(|companion_names|::path(@input.names, row.request.subject.name), |companion_names|::path(@input.names, row.request.provider.name), row, output) ->
                     false,
                 _ -> retain_product(input, output, cursor + 1)
             }

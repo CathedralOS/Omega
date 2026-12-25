@@ -36,14 +36,14 @@ machine parameter_type(
         Formals::Requirement { first, declare as _ } -> {
             let slot: u64 = first +| index;
             match slot < typed.pool.args.length && slot < (typed.pool.args_count as u64) {
-                true -> typed.pool.args[slot],
+                true -> |types|::pool_arg_at(@typed.pool, slot),
                 false -> |types|::TYPE_NONE
             }
         },
         Formals::Parameters { first } -> {
             let slot: u64 = first +| index;
-            match slot < program.locals.length && slot < (program.local_count as u64) && program.locals[slot].is_param {
-                true -> program.locals[slot].type_id as u32,
+            match slot < program.locals.length && slot < (program.local_count as u64) && |ir|::locals_at(program, slot).is_param {
+                true -> |ir|::locals_at(program, slot).type_id as u32,
                 false -> |types|::TYPE_NONE
             }
         }
@@ -75,7 +75,7 @@ public machine append(
         index == rows.count -> true,
         source >= program.args.length || source >= (program.arg_count as u64) -> false,
         _ -> {
-            let value: u64 = program.args[source] as u64;
+            let value: u64 = |ir|::args_at(program, source) as u64;
             let slot: u64 = value -| 1;
             let ty: u32 = parameter_type(typed, program, rows.formals, index);
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
@@ -87,7 +87,7 @@ public machine append(
                 // The private callee drops this formal only after all actuals agree.
                 rows.formals in Formals::Parameters && |callbacks|::signature(typed, ty) != 0 ->
                     append(typed, program, values, carriers, places, moves, input, rows, index + 1),
-                !|types|::accepts_call_argument(typed, ty, program.insts[slot].type_id as u32) -> false,
+                !|types|::accepts_call_argument(typed, ty, |ir|::insts_at(program, slot).type_id as u32) -> false,
                 declare && (!|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length) -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
                 !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < |checked_verdict|::MAX_CHECKED_VALUES && (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->
@@ -298,14 +298,13 @@ public machine direct(
     places: @[|projection|::Place],
     moves: @|checked_verdict|::SparseU32MoveTable,
     input: @mutable |codec|::CanonicalPublishInput
-) -> Emitted
-    requires slot < program.insts.length {
+) -> Emitted {
     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
     transition {
         inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> Emitted { .. },
         inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> Emitted { .. },
         _ -> {
-            let callee: |ir|::LoweredMachine = program.machines[id - 1];
+            let callee: |ir|::LoweredMachine = |ir|::machines_at(program, id - 1);
             let start: u64 = input.arg_count;
             let rows: Arguments = Arguments {
                 start: inst.arg_b as u64,
@@ -362,16 +361,18 @@ public machine bind_requirements_with_boundaries(
 ) -> bool8 {
     transition program.boundary_provider_selection_count <= program.boundary_provider_selections.length {
         false -> false,
-        true ->
+        true -> {
+            let bps_s: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
             bind_requirements_inner(
-                @program.boundary_provider_selections[..program.boundary_provider_selection_count],
-                @typed.boundary_applications[..],
+                @bps_s[..program.boundary_provider_selection_count],
+                |types|::boundary_applications_slice(typed),
                 typed.boundary_count as u64,
                 numbering,
                 applications,
                 input,
                 callers
             )
+        }
     }
 }
 

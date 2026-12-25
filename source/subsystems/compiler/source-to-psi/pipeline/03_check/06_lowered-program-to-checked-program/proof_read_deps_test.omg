@@ -6,9 +6,35 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/epoch_marks.omg as marks;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine s06_test_make_program(
+) -> |ir|::LoweredProgram
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    }
+}
+
+machine s06_test_make_verdict(
+) -> |checks|::CheckedProgramVerdict
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |checks|::verdict_create() {
+        |checks|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checks|::VerdictCreateOutcome::Ok { verdict } -> move verdict
+    }
+}
 
 public trait ProofReadDepsTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -16,7 +42,8 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+    reaches |vm|::OsPageMemory {
     match condition {
         true -> {},
         false -> {
@@ -27,7 +54,8 @@ machine require_true(
 
 public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
     satisfies ProofReadDepsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     // Machines: A = 0, B = 1, C = 2, D = 3 (unrelated).
     // Call/read chain: A reads B, B reads C (with duplicate reads deduped in O(1)).
     mutable seen_marks: [u32; 8] = zero_value::<[u32; 8]>();
@@ -178,25 +206,30 @@ public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
 
 public machine test_live_stage06_captures_real_proof_read_deps_csr()
     satisfies ProofReadDepsTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     // 3 real machines: 0 = callee(u64), 1 = caller() calling callee twice, 2 = unrelated().
-    mutable program: |ir|::LoweredProgram;
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
     require_true(|ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false) == 1u32);
     let callee_entry: u32 = |ir|::append_block(@mutable program);
     |ir|::set_block_terminator(@mutable program, callee_entry, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-    program.machines[0u64] = |ir|::LoweredMachine {
-        sym_id: 1u32,
-        spec_id: 1u32,
-        param_count: 1u32,
-        local_count: 1u32,
-        return_type: |types|::TYPE_UNIT,
-        entry_block: callee_entry,
-        block_start: 0u32,
-        block_count: 1u32,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0u64,
+        |ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_count: 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: callee_entry,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    );
 
     let caller_entry: u32 = |ir|::append_block(@mutable program);
     let arg_one: u32 = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
@@ -206,34 +239,42 @@ public machine test_live_stage06_captures_real_proof_read_deps_csr()
     _ = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, 0u32, 1u64);
     _ = |ir|::append_inst(@mutable program, caller_entry, |ir|::OP_CALL, |types|::TYPE_UNIT, 1u32, 1u32, 1u64);
     |ir|::set_block_terminator(@mutable program, caller_entry, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-    program.machines[1u64] = |ir|::LoweredMachine {
-        sym_id: 2u32,
-        spec_id: 2u32,
-        param_start: 1u32,
-        local_start: 1u32,
-        return_type: |types|::TYPE_UNIT,
-        entry_block: caller_entry,
-        block_start: 1u32,
-        block_count: 1u32,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        1u64,
+        |ir|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 2u32,
+            param_start: 1u32,
+            local_start: 1u32,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: caller_entry,
+            block_start: 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
 
     let unrelated_entry: u32 = |ir|::append_block(@mutable program);
     |ir|::set_block_terminator(@mutable program, unrelated_entry, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
-    program.machines[2u64] = |ir|::LoweredMachine {
-        sym_id: 3u32,
-        spec_id: 3u32,
-        param_start: 1u32,
-        local_start: 1u32,
-        return_type: |types|::TYPE_UNIT,
-        entry_block: unrelated_entry,
-        block_start: 2u32,
-        block_count: 1u32,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        2u64,
+        |ir|::LoweredMachine {
+            sym_id: 3u32,
+            spec_id: 3u32,
+            param_start: 1u32,
+            local_start: 1u32,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: unrelated_entry,
+            block_start: 2u32,
+            block_count: 1u32,
+            ..
+        }
+    );
     program.machine_count = 3u32;
 
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     mutable rev_offsets: [u32; 4] = zero_value::<[u32; 4]>();
     mutable rev_cursors: [u32; 3] = zero_value::<[u32; 3]>();
     mutable rev_items: [u32; 4] = zero_value::<[u32; 4]>();
@@ -252,4 +293,6 @@ public machine test_live_stage06_captures_real_proof_read_deps_csr()
     require_true(r_callee.valid && r_callee.start == 0u64 && r_callee.end == 1u64 && rev_items[0u64] == 1u32);
     require_true(r_caller.valid && r_caller.start == r_caller.end);
     require_true(r_unrelated.valid && r_unrelated.start == r_unrelated.end);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 }

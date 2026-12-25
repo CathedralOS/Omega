@@ -48,8 +48,8 @@ machine literal_owner(
     transition {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> false,
         |types|::type_kind(pool, ty) != |types|::TY_KIND_ARRAY -> |symbols|::contract_module(resolved, owner) || |applications|::package_module(resolved, owner),
-        owner == |symbols|::ROOT_SYMBOL -> resolved.symbol_kind[0] == |symbols|::KIND_ROOT,
-        _ -> resolved.symbol_kind[(owner - 1) as u64] == |symbols|::KIND_MODULE
+        owner == |symbols|::ROOT_SYMBOL -> |symbols|::symbol_kind_at(resolved, 0) == |symbols|::KIND_ROOT,
+        _ -> |symbols|::symbol_kind_at(resolved, (owner - 1) as u64) == |symbols|::KIND_MODULE
     }
 }
 
@@ -65,26 +65,28 @@ public machine qualified_literal(
     transition {
         slot >= program.insts.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[slot];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let domain: u64 = inst.imm_u64;
             let id: u64 = inst.arg_a as u64;
             transition {
                 inst.op != |ir|::OP_CAST || id == 0 || id > slot || inst.arg_b != 0 -> false,
                 domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > |types|::MAX_SYMBOLS || domain > typed.sym_types.length ->
                     false,
-                typed.sym_types[domain - 1] != |types|::reference_carrier(@typed.pool, inst.type_id as u32) -> false,
-                resolved.symbol_kind[domain - 1] != |symbols|::KIND_DOMAIN || !literal_owner(resolved, resolved.symbol_parent[domain - 1], @typed.pool, inst.type_id as u32) ->
+                |types|::sym_type_at(typed, domain - 1) != |types|::reference_carrier(@typed.pool, inst.type_id as u32) -> false,
+                |symbols|::symbol_kind_at(resolved, domain - 1) != |symbols|::KIND_DOMAIN || !literal_owner(resolved, |symbols|::symbol_parent_at(resolved, domain - 1), @typed.pool, inst.type_id as u32) ->
                     false,
                 _ -> {
-                    let source: |ir|::LoweredInst = program.insts[id - 1];
+                    let source: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
                     let start: u64 = source.arg_a as u64;
                     let end: u64 = start + (source.arg_b as u64);
                     let bits: u8 = |types|::domain_predicate_mask_at(typed, domain - 1);
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(bits);
                     transition {
                         bits == 0 || !required.some -> false,
-                        source.op == |ir|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == inst.type_id && |types|::accepts_byte_literal(@typed.pool, inst.type_id as u32, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length ->
-                            |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end]),
+                        source.op == |ir|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == inst.type_id && |types|::accepts_byte_literal(@typed.pool, inst.type_id as u32, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length -> {
+                            let lit_s: @[u8] = |ir|::literal_bytes_slice(program);
+                            |predicates|::bp_set_holds_for(required.set, @lit_s[start..end])
+                        },
                         _ -> qualified_byte_field(typed, program, slot, id, false, required.set, 16u32)
                     }
                 }
@@ -104,9 +106,9 @@ public machine qualified_literal(
         transition block_index == limit {
             true -> program.insts.length,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[block_index];
-                let first: u64 = block.inst_start as u64;
-                let count: u64 = block.inst_count as u64;
+                let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, block_index);
+                let first: u64 = blk.inst_start as u64;
+                let count: u64 = blk.inst_count as u64;
                 transition first <= slot && first <= program.insts.length && count <= program.insts.length - first && (slot - first) < count {
                     true -> first,
                     false -> find_block_start(program, slot, block_index + 1u64, limit)
@@ -127,7 +129,7 @@ public machine qualified_literal(
             true -> 0u64,
             false -> {
                 let prev: u64 = cursor - 1u64;
-                let cand: |ir|::LoweredInst = program.insts[prev];
+                let cand: |ir|::LoweredInst = |ir|::insts_at(program, prev);
                 transition cand.op == |ir|::OP_STORE_LOCAL && cand.arg_a == local_id && cand.arg_b > 0u32 {
                     true -> cand.arg_b as u64,
                     false -> find_immutable_init(program, local_id, start, prev)
@@ -149,14 +151,14 @@ public machine qualified_literal(
         transition remaining == 0u32 || current == 0u64 || current > cast_slot || current > program.insts.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredInst = program.insts[current - 1u64];
+                let row: |ir|::LoweredInst = |ir|::insts_at(program, current - 1u64);
                 transition {
                     row.op == |ir|::OP_FIELD_READ -> {
                         let recv_id: u64 = row.arg_a as u64;
                         transition recv_id == 0u64 || recv_id >= current || recv_id > program.insts.length {
                             true -> false,
                             false -> {
-                                let recv: |ir|::LoweredInst = program.insts[recv_id - 1u64];
+                                let recv: |ir|::LoweredInst = |ir|::insts_at(program, recv_id - 1u64);
                                 let recv_is_shared: bool8 = (recv.op == |ir|::OP_PARAM || recv.op == |ir|::OP_LOAD_LOCAL) && |types|::type_kind(
                                     @typed.pool,
                                     recv.type_id as u32
@@ -176,7 +178,7 @@ public machine qualified_literal(
                                                         || field_idx >= program.fields.length {
                                                     true -> false,
                                                     false -> {
-                                                        let field_sym: u64 = program.fields[field_idx].symbol as u64;
+                                                        let field_sym: u64 = |ir|::fields_at(program, field_idx).symbol as u64;
                                                         let src_dom: u64 = match field_sym > 0u64 && field_sym <= |types|::MAX_SYMBOLS {
                                                             true -> |types|::byte_field_domain_at(typed, field_sym - 1u64) as u64,
                                                             false -> 0u64
@@ -227,7 +229,7 @@ public machine qualified_literal(
                             false -> program.blocks.length
                         };
                         let blk_start: u64 = find_block_start(program, current - 1u64, 0u64, block_limit);
-                        transition local_id > 0u32 && local_slot < program.locals.length && !program.locals[local_slot].is_mutable && blk_start <= current - 1u64 {
+                        transition local_id > 0u32 && local_slot < program.locals.length && !|ir|::locals_at(program, local_slot).is_mutable && blk_start <= current - 1u64 {
                             true -> {
                                 let init: u64 = find_immutable_init(program, local_id, blk_start, current - 1u64);
                                 transition init > 0u64 && init < current {

@@ -23,9 +23,9 @@ public machine case_identity(
 ) -> u64 {
     let subject: u64 = (inst.arg_a as u64) -| 1;
     transition {
-        inst.arg_a == 0 || subject >= program.insts.length || program.insts[subject].op == |ir|::OP_FIELD_WRITE -> 0,
+        inst.arg_a == 0 || subject >= program.insts.length || |ir|::insts_at(program, subject).op == |ir|::OP_FIELD_WRITE -> 0,
         _ -> {
-            let ty: u32 = |types|::reference_carrier(@typed.pool, program.insts[subject].type_id as u32);
+            let ty: u32 = |types|::reference_carrier(@typed.pool, |ir|::insts_at(program, subject).type_id as u32);
             let key: u64 = (ty as u64) -| 1;
             transition {
                 !|projection|::nominal(@typed.pool, ty) || key >= map.ids.length -> 0,
@@ -66,7 +66,7 @@ public machine establish(
     transition {
         storage == 0 || at >= input.structural_type_count || at >= input.structural_types.length || slot >= program.insts.length -> 0,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[slot];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[at];
             let fields: |members|::Roster = |members|::roster(program, input, owner, inst, spec);
             let first: u64 = inst.arg_a as u64;
@@ -106,7 +106,7 @@ machine append_fields(
         slot >= program.insts.length || first >= program.args.length || source >= program.field_count || source >= program.fields.length -> false,
         field >= input.structural_field_count || field >= input.structural_fields.length || target >= input.record_field_inits.length -> false,
         _ -> {
-            let erased: bool8 = program.fields[source].erased;
+            let erased: bool8 = |ir|::fields_at(program, source).erased;
             let relevance: u8 = input.structural_fields[field].relevance;
             transition {
                 erased ->
@@ -116,17 +116,17 @@ machine append_fields(
                     },
                 relevance != |field_wire|::TAG_RELEVANCE_RELEVANT -> false,
                 _ -> {
-                    let id: u64 = program.args[first] as u64;
+                    let id: u64 = |ir|::args_at(program, first) as u64;
                     let key: u64 = input.structural_fields[field].id;
                     // Storage authenticated the declaration against this receiver.
                     // Compare the operand with its concrete field type, including
                     // any array extent supplied by the enclosing application.
-                    let symbol: u64 = program.fields[source].symbol as u64;
+                    let symbol: u64 = |ir|::fields_at(program, source).symbol as u64;
                     transition {
                         key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
-                        !|storage|::matches_field_value(typed, program.insts[slot].type_id as u32, program.fields[source].symbol, program.insts[id - 1].type_id as u32) ->
+                        !|storage|::matches_field_value(typed, |ir|::insts_at(program, slot).type_id as u32, |ir|::fields_at(program, source).symbol, |ir|::insts_at(program, id - 1).type_id as u32) ->
                             false,
-                        !matches_domain(typed, symbol, program.insts[id - 1]) -> false,
+                        !matches_domain(typed, symbol, |ir|::insts_at(program, id - 1)) -> false,
                         !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,
                         _ -> append_fields(typed, program, slot, values, places, fields, input, first + 1, index + 1)
                     }

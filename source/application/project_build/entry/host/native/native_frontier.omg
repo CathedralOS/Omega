@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {lowered_program_names}/lowered_types.omg as lowered;
 use {lowered_program_names}/publication_facts.omg as facts;
 use publication_inputs.omg as retained_inputs;
@@ -139,19 +140,19 @@ machine same_declaration(
 machine selected(
     expected: |sites|::Selection,
     actual: |sites|::Selection,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     name: @[u8]
 ) -> bool8 {
     expected.preparation == actual.preparation && expected.storage == actual.storage && same_locator(expected.locator, actual.locator) && expected.site.machine_id == actual.site.machine_id
         && expected.site.operation_id == actual.site.operation_id && expected.site.boundary_id == actual.site.boundary_id && same_declaration(
         expected.declaration,
         actual.declaration
-    ) && |bytes|::bytes_equal(name, |facts|::path(names, actual.declaration.operand.subject.name))
+    ) && |bytes|::bytes_equal(name, |companion_names|::path(names, actual.declaration.operand.subject.name))
 }
 
 machine checked(
     expected: |sites|::Selection,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     session: @|installed|::Session,
     slot: u64,
     resolved: @|facts|::Publication,
@@ -160,14 +161,14 @@ machine checked(
     let declaration: |sites|::Declaration = expected.declaration;
     let occurrence: u32 = declaration.occurrence;
     let id: u64 = occurrence as u64;
-    let name: @[u8] = |facts|::path(names, declaration.operand.subject.name);
+    let name: @[u8] = |companion_names|::path(names, declaration.operand.subject.name);
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || name.length == 0 -> false,
         slot >= session.native.formations.length || slot >= session.host.native_bindings.selections.length -> false,
         !selected(expected, session.host.native_bindings.selections[slot], @session.host.native_bindings.names, name) -> false,
         !selected(expected, session.native.formations[slot], @session.native.names, name) -> false,
         _ -> {
-            let row: |lowered|::BuildSelection = typed.selections[id - 1];
+            let row: |lowered|::BuildSelection = |lowered|::selection_at(typed, id - 1);
             transition {
                 !same_operand(declaration.operand, |retained_inputs|::operands(row.operands)) || !|bytes|::bytes_equal(name, |facts|::path(@typed.selection_names, row.operands.subject.name)) ->
                     false,
@@ -199,7 +200,7 @@ machine next_native(
 // into ordinary calls, not into the interpreter's interleaved site list.
 machine walk(
     calls: @[|source|::Call],
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     pairs: @[|tickets|::Pair],
     session: @|installed|::Session,
     resolved: @|facts|::Publication,

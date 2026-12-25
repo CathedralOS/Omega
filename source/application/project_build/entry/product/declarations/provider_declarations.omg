@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // compile_product/providers/provider_declarations/record.rs. Resolve each
 // path inside the Product page selected by the Build import. The two name
 // pools and the two symbol tables have independent numbering.
@@ -6,7 +7,6 @@ use activation/returned_providers.omg as providers;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 use {source_admission}/custody.omg;
@@ -55,7 +55,7 @@ public machine select(
     items: @[|syntax|::Row],
     members: @[|ids|::Identifier],
     request: |types|::ProductOperands,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     product_pool: @[u8],
     files: @[|custody|::SourceFile]
 ) -> Page {
@@ -154,7 +154,7 @@ machine operand(
     build: @[u8],
     alias: @[u8],
     name: |types|::ProductOperand,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     product: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32,
     roots: @[u32],
@@ -167,7 +167,8 @@ machine operand(
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         member.length == 0 || id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-        |symbols|::symbol_parent_get(product, slot) != scope || |symbols|::symbol_name_get(product, slot) != id || |symbols|::symbol_kind_get(product, slot) != kind -> 0,
+        |symbols|::symbol_parent_get(product, slot) != scope || |symbols|::symbol_name_get(product, slot) != id || |symbols|::symbol_kind_get(product, slot) != kind ->
+            0,
         |symbols|::type_parameters_get(product, slot).count != 0 -> 0,
         _ -> {
             let index: u64 = |symbols|::symbol_decl_index_get(product, slot) as u64;
@@ -187,7 +188,7 @@ public machine resolve(
     source_id: u64,
     alias: @[u8],
     request: |types|::ProductOperands,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     product: @|symbols|::ResolvedSyntaxSideTable,
     page: u64,
     scope: u32,
@@ -208,7 +209,8 @@ public machine resolve(
             let outer: u64 = (subject as u64) -| 1;
             let slot: u64 = (provider as u64) -| 1;
             transition {
-                subject == 0 || outer >= product.symbol_is_boundary_trait.length || !|symbols|::symbol_is_boundary_trait_get(product, outer) -> Resolution::InvalidSubject,
+                subject == 0 || outer >= product.symbol_is_boundary_trait.length || !|symbols|::symbol_is_boundary_trait_get(product, outer) ->
+                    Resolution::InvalidSubject,
                 provider == 0 || slot >= product.implementation_heads.length -> Resolution::InvalidProvider,
                 _ -> {
                     let head: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(product, slot);

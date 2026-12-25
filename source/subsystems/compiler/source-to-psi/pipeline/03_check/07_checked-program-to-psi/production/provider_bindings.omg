@@ -1,7 +1,6 @@
 // build/companions.rs::binding. Preserve the Product operands separately
 // from the evaluated option. Only the emitted pair owns this selection.
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/root_bindings.omg as roots;
@@ -28,7 +27,7 @@ public data Binding [copy] {
 }
 
 public data Bindings {
-    names: |symbols|::NamePool;
+    names: |roots|::CompanionNames;
     rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
     count: u64;
 }
@@ -48,7 +47,7 @@ public machine retain(
         site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[slot];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let id: u64 = inst.selection as u64;
             let first: u64 = inst.arg_b as u64;
             transition {
@@ -56,13 +55,13 @@ public machine retain(
                 first >= (program.arg_count as u64) || (program.arg_count as u64) > program.args.length -> false,
                 inst.imm_u64 >(program.arg_count as u64) - first -> false,
                 _ -> {
-                    let row: |types|::BuildSelection = typed.selections[id - 1];
+                    let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1);
                     transition {
                         action in Action::Prepare ->
                             inst.arg_a == row.prepare && inst.imm_u64 == 1 && prepare(typed, row.operands, slot, site, pending, bindings),
                         action in Action::Absent || inst.arg_a != row.commit || inst.imm_u64 != (row.value_count as u64) + 1 -> false,
                         _ -> {
-                            let value: u64 = program.args[first] as u64;
+                            let value: u64 = |ir|::args_at(program, first) as u64;
                             let index: u64 = |roots|::lookup(program, value, inst.selection, row.prepare, pending);
                             transition {
                                 index == 0 || index > bindings.count || index > bindings.rows.length -> false,

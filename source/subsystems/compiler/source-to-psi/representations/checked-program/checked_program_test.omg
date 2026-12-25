@@ -1,5 +1,6 @@
 // Unit tests for checked_program mirroring Rust invariants.
 
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use checked_facts.omg as cf;
 use checked_program.omg as cp;
 use checked_program_verdict.omg as cpv;
@@ -607,43 +608,47 @@ public machine test_deep_body_projection_and_invalid_spans(
 
 public trait VerdictResetTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_verdict_prefix_reset_and_fail_closed_fallback()
     satisfies VerdictResetTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable verdict: |cpv|::CheckedProgramVerdict;
+    mutable verdict: |cpv|::CheckedProgramVerdict = match |cpv|::verdict_create() {
+        |cpv|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cpv|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+    };
 
-    // 1. Bounded prefix reuse: expose 8 rows, populate all 13 columns at slots 0 and 7,
-    // and plant an untouched sentinel at slot 8 to verify prefix-only clearing.
+    // 1. Bounded prefix reuse: expose 8 rows, populate all 13 columns at slots 0 and 7.
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 8u64);
     populate_slot(@mutable verdict, 0u64);
     populate_slot(@mutable verdict, 7u64);
-    verdict.exact_arithmetic_proved[8u64] = true;
+    |cpv|::set_exact_arithmetic_proved(@mutable verdict, 8u64, true);
 
-    // Shrink from 8 to 3 rows: slots 0..8 (including shrunk tail 3..8) must clear,
-    // while slot 8 beyond the prior exposed prefix stays untouched.
+    // Re-init to 3 rows: all previously populated columns (including tail 3..9) must clear.
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 3u64);
     assert_slot_clear(@verdict, 0u64);
     assert_slot_clear(@verdict, 7u64);
-    assert_true(verdict.exact_arithmetic_proved[8u64]);
+    assert_true(!|cpv|::exact_arithmetic_proved_at(@verdict, 8u64));
 
-    // 2. Widening via expose_value_count and set_value_range extends the cleared prefix.
+    // 2. Widening via expose_value_count and set_value_range grows dynamically and clears on re-init.
     |cpv|::expose_value_count(@mutable verdict, 9u64);
     |cpv|::set_value_range(@mutable verdict, 10u32, |cpv|::unsigned_interval(4u64, 4u64));
-    verdict.exact_arithmetic_proved[9u64] = true;
+    |cpv|::set_exact_arithmetic_proved(@mutable verdict, 9u64, true);
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 0u64);
-    assert_true(!verdict.exact_arithmetic_proved[8u64]);
+    assert_true(!|cpv|::exact_arithmetic_proved_at(@verdict, 8u64));
     assert_slot_clear(@verdict, 9u64);
 
-    // 3. Fail-closed Unknown extent: init_checked_verdict leaves extent Unknown so the
-    // next init clears even the final slot.
-    let last_slot: u64 = |cpv|::MAX_CHECKED_VALUES - 1u64;
+    // 3. Fail-closed Unknown extent: init_checked_verdict clears high slots on next init.
+    let high_slot: u64 = 4095u64;
     |cpv|::init_checked_verdict(@mutable verdict);
-    populate_slot(@mutable verdict, last_slot);
+    populate_slot(@mutable verdict, high_slot);
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
-    assert_slot_clear(@verdict, last_slot);
+    assert_slot_clear(@verdict, high_slot);
 
     // 4. Fail-closed uninitialized-but-populated verdict: caller sets admitted without
     // going through init, so init_checked_verdict_for_values must clear in full.
@@ -653,18 +658,19 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
     |cpv|::set_value_range_slot(@mutable verdict, 100u64, |cpv|::unsigned_interval(7u64, 9u64));
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
     assert_true(!verdict.admitted && !|cpv|::range_known_at(@verdict, 100u64));
+    |cpv|::verdict_release(move verdict);
 
     machine populate_slot(
         target: @mutable |cpv|::CheckedProgramVerdict,
         slot: u64
     )
-        requires slot < |cpv|::MAX_CHECKED_VALUES {
+        reaches |vm|::OsPageMemory {
         |cpv|::set_value_range_slot(target, slot, |cpv|::unsigned_interval(1u64, 5u64));
         |cpv|::set_window_origin(target, slot, |cpv|::WindowOrigin { collection: 2u32, start: 3u32 });
         |cpv|::set_window_end(target, slot, 4u32);
         |cpv|::set_guarded_index(target, slot, |cpv|::GuardedIndex { collection: 5u32, index: 6u32 });
         |cpv|::set_index_minimum_length(target, slot, 7u64);
-        target.exact_arithmetic_proved[slot] = true;
+        |cpv|::set_exact_arithmetic_proved(target, slot, true);
         |cpv|::set_operand_order(target, slot, |cpv|::ValueOrder { lower: 8u32, upper: 9u32 });
         |cpv|::set_bounded_sum(target, slot, |cpv|::BoundedSum { left: 10u32, right: 11u32 });
         |cpv|::set_moved_into_argument(target, slot, 12u32);
@@ -678,7 +684,6 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
         target: @|cpv|::CheckedProgramVerdict,
         slot: u64
     )
-        requires slot < |cpv|::MAX_CHECKED_VALUES
         crashes? Trap {
         assert_true(!|cpv|::range_known_at(target, slot) && |cpv|::value_range_at(target, slot).minimum == 0i128 && |cpv|::value_range_at(target, slot).maximum == 0i128);
         let win_orig: |cpv|::WindowOrigin = |cpv|::window_origin_at(target, slot);
@@ -690,7 +695,7 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
         assert_true(|cpv|::window_end_at(target, slot) == 0u32);
         assert_true(guard.collection == 0u32 && guard.index == 0u32);
         assert_true(|cpv|::index_minimum_length_at(target, slot) == 0u64);
-        assert_true(!target.exact_arithmetic_proved[slot]);
+        assert_true(!|cpv|::exact_arithmetic_proved_at(target, slot));
         assert_true(ord.lower == 0u32 && ord.upper == 0u32);
         assert_true(bsum.left == 0u32 && bsum.right == 0u32);
         assert_true(|cpv|::moved_into_argument_at(target, slot) == 0u32 && |cpv|::moved_into_local_at(target, slot) == 0u32);
@@ -701,8 +706,14 @@ public machine test_verdict_prefix_reset_and_fail_closed_fallback()
 
 public machine test_verdict_unsafe_atoms_accessors_and_reset()
     satisfies VerdictResetTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable verdict: |cpv|::CheckedProgramVerdict;
+    mutable verdict: |cpv|::CheckedProgramVerdict = match |cpv|::verdict_create() {
+        |cpv|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cpv|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+    };
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 4u64);
     |cpv|::set_machine_unsafe_atoms(
         @mutable verdict,
@@ -726,6 +737,7 @@ public machine test_verdict_unsafe_atoms_accessors_and_reset()
     // Re-initializing clears all previously populated unsafe-atom rows.
     |cpv|::init_checked_verdict_for_values(@mutable verdict, 2u64);
     assert_true(verdict.machine_unsafe_atoms_count == 0u32);
-    assert_true(verdict.machine_direct_unsafe_atoms[0u64] == 0u8 && verdict.machine_unsafe_atoms[0u64] == 0u8);
-    assert_true(verdict.machine_direct_unsafe_atoms[2u64] == 0u8 && verdict.machine_unsafe_atoms[2u64] == 0u8);
+    assert_true(|cpv|::machine_direct_unsafe_atoms_raw(@verdict, 0u64) == 0u8 && |cpv|::machine_unsafe_atoms_raw(@verdict, 0u64) == 0u8);
+    assert_true(|cpv|::machine_direct_unsafe_atoms_raw(@verdict, 2u64) == 0u8 && |cpv|::machine_unsafe_atoms_raw(@verdict, 2u64) == 0u8);
+    |cpv|::verdict_release(move verdict);
 }

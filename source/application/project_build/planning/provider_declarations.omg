@@ -1,3 +1,4 @@
+use {build_entry}/publication_inputs.omg as retained_inputs;
 // Resolve the Build's selected providers after loading the Product page.
 // Stage 06 uses the resulting requirement-to-machine edges for call progress.
 use project_build/inputs/build_sources.omg as sources;
@@ -17,7 +18,6 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
@@ -551,7 +551,7 @@ machine resolve_operand(
     items: @[|syntax|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperand,
-    names: @|facts|::NamePool,
+    names: @|retained_inputs|::CompanionNames,
     pages: @|sources|::Workspace,
     pages_pool: @[u8],
     limit: u64,
@@ -568,7 +568,7 @@ machine resolve_operand_mode(
     items: @[|syntax|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperand,
-    names: @|facts|::NamePool,
+    names: @|retained_inputs|::CompanionNames,
     pages: @|sources|::Workspace,
     pages_pool: @[u8],
     limit: u64,
@@ -757,14 +757,16 @@ machine lookup_in_page(
     transition {
         (!allow_headers_only && page.headers_only) || page.source_id != index || page.generation == 0 || (scope == |symbols|::ROOT_SYMBOL) != (index == 0) -> 0,
         scope == 0 || scope > resolved.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS -> 0,
-        (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(resolved, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(resolved, module_slot) -> 0,
+        (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(resolved, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(resolved, module_slot) ->
+            0,
         _ -> {
             let id: u32 = |symbols|::lookup_name_id(@resolved.names, member);
             let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, scope, id, kind);
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-                |symbols|::symbol_parent_get(resolved, slot) != scope || |symbols|::symbol_name_get(resolved, slot) != id || |symbols|::symbol_kind_get(resolved, slot) != kind -> 0,
+                |symbols|::symbol_parent_get(resolved, slot) != scope || |symbols|::symbol_name_get(resolved, slot) != id || |symbols|::symbol_kind_get(resolved, slot) != kind ->
+                    0,
                 |symbols|::type_parameters_get(resolved, slot).count != 0 -> 0,
                 _ -> {
                     let decl: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;

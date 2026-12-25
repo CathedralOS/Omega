@@ -25,12 +25,12 @@ machine accepts_scalar_jump(
     transition {
         key == 0 || key > program.blocks.length || key > program.block_count as u64 -> false,
         _ -> {
-            let block: |lowered_ir|::LoweredBlock = program.blocks[key - 1];
+            let block: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, key - 1);
             let start: u64 = block.inst_start as u64;
             transition {
                 block.inst_count == 0 || start >= program.insts.length || start >= program.inst_count as u64 -> false,
-                program.insts[start].op != |lowered_ir|::OP_BLOCK_PARAM -> false,
-                _ -> |scalar_body|::same_type(source, |storage|::scalar_type_for_type_id(typed, program.insts[start].type_id as u32))
+                |lowered_ir|::insts_at(program, start).op != |lowered_ir|::OP_BLOCK_PARAM -> false,
+                _ -> |scalar_body|::same_type(source, |storage|::scalar_type_for_type_id(typed, |lowered_ir|::insts_at(program, start).type_id as u32))
             }
         }
     }
@@ -49,9 +49,9 @@ machine proved_arithmetic(
         slot == program.inst_count as u64 -> true,
         slot >= |lowered_ir|::MAX_LOWERED_INSTS -> false,
         _ -> {
-            let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
+            let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
             transition {
-                |lowered_ir|::needs_exact_arithmetic_proof(instruction) && (slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot]) ->
+                |lowered_ir|::needs_exact_arithmetic_proof(instruction) && (slot >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, slot)) ->
                     false,
                 _ -> proved_arithmetic(program, verdict, slot + 1)
             }
@@ -89,7 +89,7 @@ machine emit_integer_site(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
-    let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let target: u64 = workspace.input.op_count;
     let index: u64 = workspace.input.struct_op_count;
     let left: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
@@ -205,7 +205,7 @@ machine typed_literal(
         !|value_bindings|::is_fixed_integer_scalar(target) || target.width > 64 || |storage|::fixed_cast_scalar(typed, cast.type_id as u32) == |typed_table|::TYPE_NONE ->
             cast,
         _ -> {
-            let literal: |lowered_ir|::LoweredInst = program.insts[source - 1];
+            let literal: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, source - 1);
             let value: i128 = literal.imm_u64 as i128;
             let magnitude_bits: u64 = match target.signed {
                 true -> (target.width as u64) -| 1,
@@ -244,7 +244,7 @@ machine emit_exact_cast(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
-    let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let operand: u64 = instruction.arg_a as u64;
     let target: u64 = workspace.input.op_count;
     let index: u64 = workspace.input.struct_op_count;
@@ -253,12 +253,12 @@ machine emit_exact_cast(
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         !|value_bindings|::is_fixed_integer_scalar(source_type) || !|value_bindings|::is_fixed_integer_scalar(target_type) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
-        slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot] ->
+        slot >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, slot) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
-            let carrier: u32 = |storage|::fixed_cast_scalar(typed, program.insts[operand - 1].type_id as u32);
+            let carrier: u32 = |storage|::fixed_cast_scalar(typed, |lowered_ir|::insts_at(program, operand - 1).type_id as u32);
             let fact: |facts|::OperandFact = |evidence|::fact(
                 verdict,
                 instruction.arg_a,

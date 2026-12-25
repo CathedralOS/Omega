@@ -6,11 +6,37 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {typed_trees_type_system_indices}/type_rows.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public data Substitution {
+public data Substitution [linear] {
     active: bool8;
     limit: u64;
-    ids: [u32; |tside|::MAX_TYPES];
+    ids: |dyn|::DynamicBuffer<u32>;
+}
+
+public data SubstitutionCreateOutcome {
+    case Ok(bindings: Substitution);
+    case Failed;
+}
+
+public machine substitution_create(
+) -> SubstitutionCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> SubstitutionCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as ids } -> SubstitutionCreateOutcome::Ok {
+                bindings: Substitution { active: false, limit: 0u64, ids: move ids }
+            }
+    }
+}
+
+public machine substitution_release(
+    bindings: Substitution
+)
+    reaches |vm|::OsPageMemory {
+    let { active as _, limit as _, ids } = move bindings;
+    |dyn|::release::<u32>(move ids);
 }
 
 public machine lookup(
@@ -18,10 +44,11 @@ public machine lookup(
     declared: u32
 ) -> u32 {
     let index: u64 = declared as u64;
+    let ids: @[u32] = |dyn|::as_slice::<u32>(@bindings.ids);
     transition {
         !bindings.active -> declared,
-        index == 0 || index > bindings.limit || index > bindings.ids.length -> |tside|::TYPE_NONE,
-        _ -> bindings.ids[index - 1]
+        index == 0 || index > bindings.limit || index > ids.length -> |tside|::TYPE_NONE,
+        _ -> ids[index - 1]
     }
 }
 
@@ -31,7 +58,8 @@ public machine bind(
     prepared: @|pside|::PreparedSyntaxSideTable,
     spec_id: u32,
     bindings: @mutable Substitution
-) {
+)
+    reaches |vm|::OsPageMemory {
     bind_into(resolved, typed, prepared, spec_id, spec_id, bindings)
 }
 
@@ -42,7 +70,8 @@ public machine bind_into(
     spec_id: u32,
     destination_id: u32,
     bindings: @mutable Substitution
-) {
+)
+    reaches |vm|::OsPageMemory {
     let destination: u64 = destination_id as u64;
     let id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
@@ -53,6 +82,7 @@ public machine bind_into(
         |pside|::spec_arg_count_get(@prepared.specs, id - 1) == 0 -> {
             bindings.active = false;
         },
+        !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, count) -> {},
         _ -> project(resolved, typed, prepared, id - 1, destination - 1, 0, count, bindings)
     }
 }
@@ -69,7 +99,8 @@ public machine applied_type(
     spec_id: u32,
     destination_id: u32,
     declared: u32
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     let destination: u64 = destination_id as u64;
     let id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
@@ -103,10 +134,18 @@ public machine applied_type(
         spec_id: u32,
         destination_id: u32,
         declared: u32
-    ) -> u32 {
-        mutable bindings: Substitution;
-        bind_into(resolved, typed, prepared, spec_id, destination_id, @mutable bindings);
-        lookup(@bindings, declared)
+    ) -> u32
+        reaches |vm|::OsPageMemory {
+        transition substitution_create() {
+            SubstitutionCreateOutcome::Failed -> |tside|::TYPE_NONE,
+            SubstitutionCreateOutcome::Ok { bindings as created } -> {
+                mutable bindings: Substitution = move created;
+                bind_into(resolved, typed, prepared, spec_id, destination_id, @mutable bindings);
+                let result: u32 = lookup(@bindings, declared);
+                substitution_release(move bindings);
+                result
+            }
+        }
     }
 
     machine mark(
@@ -310,7 +349,7 @@ machine project(
     limit: u64,
     bindings: @mutable Substitution
 )
-    requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+    requires slot <= limit && limit <= |tside|::MAX_TYPES && limit <= bindings.ids.length && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
     terminates by limit - slot {
     transition slot < limit {
         false -> {},
@@ -321,7 +360,8 @@ machine project(
                 applies_data(resolved, @typed.pool, slot) -> project_generic_instance(resolved, @typed.pool, bindings, slot, owner, (slot + 1) as u32, limit),
                 _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
             };
-            bindings.ids[slot] = image;
+            let ids_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.ids);
+            ids_mut[slot] = image;
             bindings.limit = slot + 1;
             project(resolved, typed, prepared, spec, destination, slot + 1, limit, bindings)
         }

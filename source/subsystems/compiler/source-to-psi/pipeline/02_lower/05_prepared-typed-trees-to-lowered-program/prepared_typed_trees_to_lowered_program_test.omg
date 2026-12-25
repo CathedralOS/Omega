@@ -14,9 +14,11 @@ use {stage05_storage_shapes_and_witness_stubs}/shapes.omg;
 use {stage05_typing_quotients}/quotients.omg;
 use lower/lower_syntax.omg;
 use private_progress.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait PreparedTypedTreesToLoweredProgramTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -114,24 +116,29 @@ public machine test_quotient_admission()
 
 public machine test_empty_progress_and_missing_argument_regions()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     match |strings|::string_pool_create() {
-        |strings|::StringPoolCreateOutcome::Failed -> { crash Trap; },
+        |strings|::StringPoolCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |strings|::StringPoolCreateOutcome::Ok { pool as fixture_pool_init } -> {
             mutable fixture_pool: |strings|::StringPool = move fixture_pool_init;
-    mutable prog: [|ir|::MachineProgress; 1];
-    require_ok(!|private_progress|::needed(@prog[..], 0u64));
+            mutable prog: [|ir|::MachineContractRow; 1];
+            require_ok(!|private_progress|::needed(@prog[..], 0u64));
 
-    match |references|::type_reference_table_create() {
-        |references|::TypeReferenceTableCreateOutcome::Failed -> { crash Trap; },
-        |references|::TypeReferenceTableCreateOutcome::Ok { value as empty_refs_init } -> {
-            let empty_refs: |references|::TypeReferenceTable = move empty_refs_init;
-            let zero_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
-            |fixtures|::prepare(@mutable fixture_pool, "");
-            require_ok(!|lower_syntax|::preserves_argument_regions(@fixture_pool, @empty_refs, zero_handle, zero_handle));
-            |references|::type_reference_table_release(move empty_refs);
-        }
-    };
+            match |references|::type_reference_table_create() {
+                |references|::TypeReferenceTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |references|::TypeReferenceTableCreateOutcome::Ok { value as empty_refs_init } -> {
+                    let empty_refs: |references|::TypeReferenceTable = move empty_refs_init;
+                    let zero_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
+                    |fixtures|::prepare(@mutable fixture_pool, "");
+                    require_ok(!|lower_syntax|::preserves_argument_regions(@fixture_pool, @empty_refs, zero_handle, zero_handle));
+                    |references|::type_reference_table_release(move empty_refs);
+                }
+            };
             |strings|::string_pool_release(move fixture_pool);
         }
     };
@@ -139,58 +146,67 @@ public machine test_empty_progress_and_missing_argument_regions()
 
 public machine test_private_progress_follows_calls_and_public_contracts()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 0 -> 1 <-> 2, 3 -> 4 -> 4, 5 -> 6.
     let offsets: [u32; 8] = [0, 1, 2, 3, 4, 5, 6, 6];
     let targets: [u32; 6] = [1, 2, 1, 4, 4, 6];
-    let infer: |ir|::MachineProgress = |ir|::MachineProgress { derive_termination: true, .. };
-    mutable rows: [|ir|::MachineProgress; 7] = [infer, infer, infer, infer, infer, infer, infer];
-    rows[4].rank_count = 1;
-    rows[6].derive_termination = false;
+    let infer: |ir|::MachineContractRow = |ir|::MachineContractRow {
+        progress: |ir|::MachineProgress { derive_termination: true, .. },
+        ..
+    };
+    mutable rows: [|ir|::MachineContractRow; 7] = [infer, infer, infer, infer, infer, infer, infer];
+    rows[4].progress.rank_count = 1;
+    rows[6].progress.derive_termination = false;
     require_ok(|private_progress|::needed(@rows[..], 7u64));
     require_ok(|private_progress|::settle(@mutable rows[..], @offsets[..], @targets[..]));
-    require_ok(rows[0].may_diverge && rows[1].may_diverge && rows[2].may_diverge);
-    require_ok(!rows[3].may_diverge && !rows[4].may_diverge);
-    require_ok(!rows[5].may_diverge && !rows[6].may_diverge);
+    require_ok(rows[0].progress.may_diverge && rows[1].progress.may_diverge && rows[2].progress.may_diverge);
+    require_ok(!rows[3].progress.may_diverge && !rows[4].progress.may_diverge);
+    require_ok(!rows[5].progress.may_diverge && !rows[6].progress.may_diverge);
 
-    rows[6].may_diverge = true;
-    rows[1].derive_termination = false;
-    rows[1].may_diverge = false;
+    rows[6].progress.may_diverge = true;
+    rows[1].progress.derive_termination = false;
+    rows[1].progress.may_diverge = false;
     require_ok(|private_progress|::settle(@mutable rows[..], @offsets[..], @targets[..]));
-    require_ok(rows[0].may_diverge && !rows[1].may_diverge && rows[2].may_diverge);
-    require_ok(!rows[3].may_diverge && !rows[4].may_diverge);
-    require_ok(rows[5].may_diverge && rows[6].may_diverge);
+    require_ok(rows[0].progress.may_diverge && !rows[1].progress.may_diverge && rows[2].progress.may_diverge);
+    require_ok(!rows[3].progress.may_diverge && !rows[4].progress.may_diverge);
+    require_ok(rows[5].progress.may_diverge && rows[6].progress.may_diverge);
 }
 
 public machine test_private_progress_recomputes_live_components_only()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let offsets: [u32; 6] = [0, 1, 2, 5, 6, 7];
     let targets: [u32; 7] = [0, 2, 1, 0, 0, 4, 3];
-    let ranked: |ir|::MachineProgress = |ir|::MachineProgress {
-        derive_termination: true,
-        rank_count: 1,
-        may_diverge: true,
+    let ranked: |ir|::MachineContractRow = |ir|::MachineContractRow {
+        progress: |ir|::MachineProgress {
+            derive_termination: true,
+            rank_count: 1,
+            may_diverge: true,
+            ..
+        },
         ..
     };
-    mutable rows: [|ir|::MachineProgress; 6] = [ranked, ranked, ranked, ranked, ranked, ranked];
-    rows[0].rank_count = 0;
+    mutable rows: [|ir|::MachineContractRow; 6] = [ranked, ranked, ranked, ranked, ranked, ranked];
+    rows[0].progress.rank_count = 0;
     require_ok(|private_progress|::settle(@mutable rows[..5], @offsets[..], @targets[..]));
-    require_ok(rows[0].may_diverge && rows[1].may_diverge && rows[2].may_diverge);
-    require_ok(!rows[3].may_diverge && !rows[4].may_diverge && rows[5].may_diverge);
-    rows[0].rank_count = 1;
+    require_ok(rows[0].progress.may_diverge && rows[1].progress.may_diverge && rows[2].progress.may_diverge);
+    require_ok(!rows[3].progress.may_diverge && !rows[4].progress.may_diverge && rows[5].progress.may_diverge);
+    rows[0].progress.rank_count = 1;
     require_ok(|private_progress|::settle(@mutable rows[..5], @offsets[..], @targets[..]));
-    require_ok(!rows[0].may_diverge && !rows[1].may_diverge && !rows[2].may_diverge);
-    require_ok(!rows[3].may_diverge && !rows[4].may_diverge && rows[5].may_diverge);
+    require_ok(!rows[0].progress.may_diverge && !rows[1].progress.may_diverge && !rows[2].progress.may_diverge);
+    require_ok(!rows[3].progress.may_diverge && !rows[4].progress.may_diverge && rows[5].progress.may_diverge);
 }
 
 public machine test_private_progress_refuses_malformed_graph_before_publishing()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable rows: [|ir|::MachineProgress; 2];
-    rows[0].derive_termination = true;
-    rows[0].may_diverge = true;
-    rows[1].derive_termination = true;
+    mutable rows: [|ir|::MachineContractRow; 2];
+    rows[0].progress.derive_termination = true;
+    rows[0].progress.may_diverge = true;
+    rows[1].progress.derive_termination = true;
     mutable offsets: [u32; 3] = [0, 0, 1];
     let targets: [u32; 1] = [2];
     require_ok(!|private_progress|::settle(@mutable rows[..], @offsets[..2], @targets[..]));
@@ -198,5 +214,5 @@ public machine test_private_progress_refuses_malformed_graph_before_publishing()
     require_ok(!|private_progress|::settle(@mutable rows[..], @offsets[..], @targets[..]));
     offsets[1] = 2;
     require_ok(!|private_progress|::settle(@mutable rows[..], @offsets[..], @targets[..]));
-    require_ok(rows[0].may_diverge && !rows[1].may_diverge);
+    require_ok(rows[0].progress.may_diverge && !rows[1].progress.may_diverge);
 }

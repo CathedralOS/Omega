@@ -255,7 +255,7 @@ machine call_bool_guard_difference_bound(
         let offset: u64 = (p_id -| pstart) -| 1u64;
         let position: u64 = (call_inst.arg_b as u64) +| offset;
         match p_id > pstart && offset < (callee.param_count as u64) && position < (program.arg_count as u64) && position < program.args.length {
-            true -> program.args[position],
+            true -> |ir|::args_at(program, position),
             false -> 0u32
         }
     }
@@ -284,11 +284,11 @@ machine call_bool_guard_difference_bound(
         transition {
             val_id == 0u32 || arg_id == 0u32 || id == 0u64 || id > program.insts.length -> false,
             subj.is_length ->
-                program.insts[id - 1u64].op == |ir|::OP_COLLECTION_LENGTH && |projection|::same_collection_with_types(
+                |ir|::insts_at(program, id - 1u64).op == |ir|::OP_COLLECTION_LENGTH && |projection|::same_collection_with_types(
                     program,
                     facts,
                     history,
-                    program.insts[id - 1u64].arg_a,
+                    |ir|::insts_at(program, id - 1u64).arg_a,
                     arg_id
                 ),
             subj.field == 0u32 ->
@@ -302,7 +302,7 @@ machine call_bool_guard_difference_bound(
                     program.insts.length
                 ),
             _ -> {
-                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
                 row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 && row.arg_b + 1u32 == subj.field && (row.arg_a == arg_id
                     || |projection|::same_index(program, row.arg_a, arg_id) || |projection|::same_path_with_types(
                     program,
@@ -332,13 +332,13 @@ machine call_bool_guard_difference_bound(
     ) -> DifferenceBound
         requires guard_limit <= |ir|::MAX_RESULT_BOOL_GUARDS {
         let cslot: u64 = (call_id as u64) -| 1u64;
-        transition call_id == 0u32 || cslot >= program.insts.length || program.insts[cslot].op != |ir|::OP_CALL {
+        transition call_id == 0u32 || cslot >= program.insts.length || |ir|::insts_at(program, cslot).op != |ir|::OP_CALL {
             true -> DifferenceBound { .. },
             false -> {
-                let call_inst: |ir|::LoweredInst = program.insts[cslot];
+                let call_inst: |ir|::LoweredInst = |ir|::insts_at(program, cslot);
                 let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
-                transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
-                        || program.residual_ensures[cid - 1u64] {
+                transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length
+                        || |ir|::residual_ensures_at(program, cid - 1u64) {
                     true -> DifferenceBound { .. },
                     false ->
                         scan_guards(
@@ -347,7 +347,7 @@ machine call_bool_guard_difference_bound(
                             verdict,
                             history,
                             carrier_ty,
-                            program.machines[cid - 1u64],
+                            |ir|::machines_at(program, cid - 1u64),
                             cid - 1u64,
                             call_inst,
                             a_val,
@@ -383,7 +383,7 @@ machine call_bool_guard_difference_bound(
         transition index >= limit {
             true -> DifferenceBound { .. },
             false -> {
-                let row: |ir|::ResultBoolGuard = program.result_bool_guards[index];
+                let row: |ir|::ResultBoolGuard = |ir|::result_bool_guards_at(program, index);
                 let found: DifferenceBound = match row.row_kind == |ir|::RBG_KIND_BOOL_GUARD && row.owner == callee_slot && |bounds|::unwrap_integer_carrier(
                         facts,
                         row.carrier
@@ -639,7 +639,7 @@ machine narrow_sub_minuend_range(
     transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
         true -> prior,
         false -> {
-            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
             match row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 {
                 true -> |projection|::narrow_projected_field(program, facts, history, verdict, row.arg_a, row.arg_b, false, branches, positive, negative, prior),
                 false -> prior
@@ -671,7 +671,7 @@ machine match_sub_edge(
     transition sub_idx == 0u64 || sub_idx > program.insts.length {
         true -> DifferenceBound { .. },
         false -> {
-            let sub: |ir|::LoweredInst = program.insts[sub_idx - 1u64];
+            let sub: |ir|::LoweredInst = |ir|::insts_at(program, sub_idx - 1u64);
             transition |bounds|::unwrap_integer_carrier(facts, sub.type_id as u32) != carrier_ty {
                 true -> DifferenceBound { .. },
                 false -> {
@@ -749,11 +749,11 @@ machine match_sum_edge(
     want_upper_length: bool8
 ) -> DifferenceBound {
     let sum_idx: u64 = |bounds|::unique_immutable_init(program, sum_id) as u64;
-    transition sum_idx == 0u64 || sum_idx >(program.inst_count as u64) || sum_idx > program.insts.length || sum_idx > verdict.exact_arithmetic_proved.length
-            || !verdict.exact_arithmetic_proved[sum_idx - 1u64] {
+    transition sum_idx == 0u64 || sum_idx >(program.inst_count as u64) || sum_idx > program.insts.length || sum_idx > |checks|::exact_arithmetic_proved_len(verdict)
+            || !|checks|::exact_arithmetic_proved_at(verdict, sum_idx - 1u64) {
         true -> DifferenceBound { .. },
         false -> {
-            let sum: |ir|::LoweredInst = program.insts[sum_idx - 1u64];
+            let sum: |ir|::LoweredInst = |ir|::insts_at(program, sum_idx - 1u64);
             transition sum.op != |ir|::OP_ADD || sum.imm_u64 != 0u64 || |bounds|::unwrap_integer_carrier(facts, sum.type_id as u32) != carrier_ty {
                 true -> DifferenceBound { .. },
                 false -> {
@@ -1009,7 +1009,7 @@ machine eval_branch_worklist(
                         best
                     ),
                 false -> {
-                    let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                    let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
                     transition {
                         ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
                             ids[next_count] = row.arg_a;
@@ -1382,16 +1382,16 @@ machine addend(
     let value: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, id);
     let peeled: u32 = |bounds|::unique_immutable_init(program, id);
     let pid: u64 = peeled as u64;
-    let field: u32 = match id > 0 && id <= program.insts.length && id <= program.inst_count && program.insts[id - 1].op == |ir|::OP_FIELD_READ {
+    let field: u32 = match id > 0 && id <= program.insts.length && id <= program.inst_count && |ir|::insts_at(program, (id - 1) as u64).op == |ir|::OP_FIELD_READ {
         true -> id,
         false ->
-            match pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && program.insts[pid - 1u64].op == |ir|::OP_FIELD_READ {
+            match pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && |ir|::insts_at(program, pid - 1u64).op == |ir|::OP_FIELD_READ {
                 true -> peeled,
                 false -> 0u32
             }
     };
-    let col_local: u32 = match pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && program.insts[pid - 1u64].op == |ir|::OP_COLLECTION_LENGTH {
-        true -> |bounds|::stable_collection_local(program, facts, program.insts[pid - 1u64].arg_a),
+    let col_local: u32 = match pid > 0u64 && pid <= program.insts.length && pid <= (program.inst_count as u64) && |ir|::insts_at(program, pid - 1u64).op == |ir|::OP_COLLECTION_LENGTH {
+        true -> |bounds|::stable_collection_local(program, facts, |ir|::insts_at(program, pid - 1u64).arg_a),
         false -> 0u32
     };
     Addend { value: value, field: field, collection_local: col_local }
@@ -1406,8 +1406,8 @@ machine same_addend(
     |bounds|::same(left.value, right.value) || (left.collection_local != 0u32 && left.collection_local == right.collection_local) || (left.field > 0
         && left.field <= program.insts.length && right.field > 0 && right.field <= program.insts.length && (|bounds|::fixed_field(
         program,
-        program.insts[left.field - 1],
-        program.insts[right.field - 1]
+        |ir|::insts_at(program, (left.field - 1) as u64),
+        |ir|::insts_at(program, (right.field - 1) as u64)
     ) || |projection|::same_path(program, history, left.field, right.field, 0, program.insts.length)))
 }
 
@@ -1417,7 +1417,7 @@ machine is_length_expr(
 ) -> bool8 {
     let init: u32 = |bounds|::unique_immutable_init(program, id);
     let index: u64 = init as u64;
-    index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length && program.insts[index - 1u64].op == |ir|::OP_COLLECTION_LENGTH
+    index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length && |ir|::insts_at(program, index - 1u64).op == |ir|::OP_COLLECTION_LENGTH
 }
 
 // Compose a call's proved `ensures result <= param` contract with an exact
@@ -1473,13 +1473,15 @@ machine call_upper_difference_bound(
     transition call_id == 0u64 || call_id >(program.inst_count as u64) || call_id > program.insts.length {
         true -> DifferenceBound { .. },
         false -> {
-            let call_inst: |ir|::LoweredInst = program.insts[call_id - 1u64];
+            let call_inst: |ir|::LoweredInst = |ir|::insts_at(program, call_id - 1u64);
             let cid: u64 = match call_inst.op == |ir|::OP_CALL && |bounds|::unwrap_integer_carrier(facts, call_inst.type_id as u32) == carrier_ty {
                 true -> |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64,
                 false -> 0u64
             };
-            match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
-                    || program.residual_ensures[cid - 1u64] {
+            match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length || |ir|::residual_ensures_at(
+                    program,
+                    cid - 1u64
+                ) {
                 true -> DifferenceBound { .. },
                 false ->
                     check_call_upper_bounds(program, facts, verdict, history, carrier_ty, cid - 1u64, call_inst, other_op, want_upper_local, want_upper_length)
@@ -1501,12 +1503,14 @@ machine check_call_upper_bounds(
     want_upper_length: bool8
 ) -> DifferenceBound
     requires owner < program.machines.length {
-    let callee: |ir|::LoweredMachine = program.machines[owner];
+    let callee: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
     transition callee.return_type != call_inst.type_id {
         true -> DifferenceBound { .. },
         false -> {
-            let primary: DifferenceBound = match owner < program.result_upper_param.length && owner < program.result_upper_param_is_length.length
-                    && program.result_upper_param[owner] != 0u32 && !program.result_upper_param_is_length[owner] {
+            let primary: DifferenceBound = match owner < program.machine_meta.length && owner < program.machine_meta.length && |ir|::result_upper_param_at(
+                    program,
+                    owner
+                ) != 0u32 && !|ir|::result_upper_param_is_length_at(program, owner) {
                 true ->
                     try_call_upper_param(
                         program,
@@ -1516,7 +1520,7 @@ machine check_call_upper_bounds(
                         carrier_ty,
                         callee,
                         call_inst,
-                        program.result_upper_param[owner],
+                        |ir|::result_upper_param_at(program, owner),
                         other_op,
                         want_upper_local,
                         want_upper_length
@@ -1569,7 +1573,7 @@ machine scan_call_upper_bounds(
     transition remaining == 0u64 {
         true -> DifferenceBound { .. },
         false -> {
-            let row: |ir|::ResultUpperBound = program.result_upper_bounds[remaining - 1u64];
+            let row: |ir|::ResultUpperBound = |ir|::result_upper_bounds_at(program, remaining - 1u64);
             let found: DifferenceBound = match row.owner == owner && !row.has_sentinel && row.field_offset == 0u32 && row.offset == 0u64 && !row.is_length
                     && row.param_local != 0u32 {
                 true ->
@@ -1628,9 +1632,10 @@ machine try_call_upper_param(
     let param_off: u64 = (up_local -| pstart) -| 1u64;
     let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
     transition up_local <= pstart || param_off >= (callee.param_count as u64) || arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length
-            || program.args[arg_pos] == 0u32 {
+            || |ir|::args_at(program, arg_pos) == 0u32 {
         true -> DifferenceBound { .. },
-        false -> match_call_sub_arg(program, facts, verdict, history, carrier_ty, program.args[arg_pos], other_op, want_upper_local, want_upper_length)
+        false ->
+            match_call_sub_arg(program, facts, verdict, history, carrier_ty, |ir|::args_at(program, arg_pos), other_op, want_upper_local, want_upper_length)
     }
 }
 
@@ -1649,7 +1654,7 @@ machine match_call_sub_arg(
     transition sub_idx == 0u64 || sub_idx > program.insts.length {
         true -> DifferenceBound { .. },
         false -> {
-            let sub: |ir|::LoweredInst = program.insts[sub_idx - 1u64];
+            let sub: |ir|::LoweredInst = |ir|::insts_at(program, sub_idx - 1u64);
             let u_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, sub.arg_a);
             let x_op: Addend = addend(program, facts, verdict, sub.arg_b);
             let u_is_len: bool8 = is_length_expr(program, sub.arg_a);
@@ -1691,7 +1696,7 @@ machine find_join_block(
     transition offset >= block_count || block_start +| offset >= program.blocks.length {
         true -> 0u32,
         false -> {
-            let block: |ir|::LoweredBlock = program.blocks[block_start +| offset];
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start +| offset);
             let block_id: u64 = block_start +| offset +| 1u64;
             transition block.inst_count > 0u32 && (block.inst_start as u64) +| 1u64 == (join_inst_id as u64) && block_id <= 4294967295u64 {
                 true -> block_id as u32,
@@ -1713,7 +1718,7 @@ machine find_unique_branch_pred(
     transition accumulator.multiple || offset >= block_count || block_start +| offset >= program.blocks.length {
         true -> accumulator,
         false -> {
-            let block: |ir|::LoweredBlock = program.blocks[block_start +| offset];
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start +| offset);
             let next: UniqueBranchPred = match {
                 block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == target_block_id ->
                     UniqueBranchPred {
@@ -1903,7 +1908,7 @@ machine scan_join_preds(
                 false -> DifferenceBound { .. }
             },
         false -> {
-            let block: |ir|::LoweredBlock = program.blocks[block_start +| offset];
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start +| offset);
             let pred_id: u64 = block_start +| offset +| 1u64;
             transition {
                 block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_block_id || block.term_target_false == join_block_id) ->
@@ -2010,11 +2015,11 @@ machine join_upper_difference_bound(
             || m_idx > program.machines.length {
         true -> DifferenceBound { .. },
         false -> {
-            let join_inst: |ir|::LoweredInst = program.insts[index - 1u64];
+            let join_inst: |ir|::LoweredInst = |ir|::insts_at(program, index - 1u64);
             transition join_inst.op != |ir|::OP_BLOCK_PARAM || |bounds|::unwrap_integer_carrier(facts, join_inst.type_id as u32) != carrier_ty {
                 true -> DifferenceBound { .. },
                 false -> {
-                    let machine_row: |ir|::LoweredMachine = program.machines[m_idx - 1u64];
+                    let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, m_idx - 1u64);
                     let b_start: u64 = machine_row.block_start as u64;
                     let b_count: u64 = machine_row.block_count as u64;
                     let join_block: u32 = find_join_block(program, b_start, b_count, join_id, 0u64);
@@ -2269,7 +2274,7 @@ machine strict_below_guard_field(
                 transition rid == 0u64 || rid > program.insts.length {
                     true -> strict_worklist(program, facts, verdict, history, ids, yes, next_count, fuel - 1u64, target_op, subj),
                     false -> {
-                        let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                        let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
                         transition {
                             strict_atom_below_field(program, facts, verdict, history, row.op, row.arg_a, row.arg_b, yes, target_op, subj) -> true,
                             ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
@@ -2311,7 +2316,7 @@ machine param_strict_below(
         transition slot == limit {
             true -> false,
             false -> {
-                let count: |ir|::ParameterComparison = program.comparisons[slot];
+                let count: |ir|::ParameterComparison = |ir|::comparisons_at(program, slot);
                 let hit: bool8 = count.owner == owner && count.carrier == |types|::TYPE_U64 && !count.left_length && !count.right_length && count.left == low_local
                     && count.right == high_local && (count.relation in |ir|::ParameterRelation::Less);
                 transition hit {
@@ -2439,7 +2444,7 @@ machine scan_eg_strict(
                 facts,
                 verdict,
                 history,
-                program.guards[slot],
+                |ir|::guards_at(program, slot),
                 caller,
                 branches,
                 positive,
@@ -2499,7 +2504,7 @@ machine param_upper_le_collection_length(
         transition slot == limit {
             true -> false,
             false -> {
-                let count: |ir|::ParameterComparison = program.comparisons[slot];
+                let count: |ir|::ParameterComparison = |ir|::comparisons_at(program, slot);
                 let fwd: bool8 = count.owner == owner && count.carrier == |types|::TYPE_U64 && !count.left_length && count.left == upper_local
                     && count.right_length && count.right == want_col_local;
                 let rev_eq: bool8 = count.owner == owner && count.carrier == |types|::TYPE_U64 && count.left_length && count.left == want_col_local
@@ -2554,8 +2559,11 @@ machine contracted_sub_upper_bound(
         max_v: u64
     ) -> bool8 {
         let pid: u64 = |bounds|::unique_immutable_init(program, val_id) as u64;
-        pid > 0u64 && pid <= program.insts.length && (program.insts[pid - 1u64].op == |ir|::OP_CONST_UINT || program.insts[pid - 1u64].op == |ir|::OP_CONST_INT)
-            && program.insts[pid - 1u64].type_id == |types|::TYPE_U64 && program.insts[pid - 1u64].imm_u64 >= min_v && program.insts[pid - 1u64].imm_u64 <= max_v
+        pid > 0u64 && pid <= program.insts.length && (|ir|::insts_at(program, pid - 1u64).op == |ir|::OP_CONST_UINT || |ir|::insts_at(program, pid - 1u64).op == |ir|::OP_CONST_INT)
+            && |ir|::insts_at(program, pid - 1u64).type_id == |types|::TYPE_U64 && |ir|::insts_at(program, pid - 1u64).imm_u64 >= min_v && |ir|::insts_at(
+            program,
+            pid - 1u64
+        ).imm_u64 <= max_v
     }
 
     machine check_atom(
@@ -2578,10 +2586,13 @@ machine contracted_sub_upper_bound(
             _ -> 0u32
         };
         let sid: u64 = |bounds|::unique_immutable_init(program, sub_side) as u64;
-        transition sid == 0u64 || sid > program.insts.length || (sid - 1u64) >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[sid - 1u64] {
+        transition sid == 0u64 || sid > program.insts.length || (sid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
+                verdict,
+                sid - 1u64
+            ) {
             true -> DifferenceBound { .. },
             false -> {
-                let srow: |ir|::LoweredInst = program.insts[sid - 1u64];
+                let srow: |ir|::LoweredInst = |ir|::insts_at(program, sid - 1u64);
                 match srow.op == |ir|::OP_SUB && srow.imm_u64 == 0u64 && srow.type_id == |types|::TYPE_U64 && same_u64_val(program, srow.arg_b, lo_val) {
                     false -> DifferenceBound { .. },
                     true -> {
@@ -2628,7 +2639,7 @@ machine contracted_sub_upper_bound(
                 transition rid == 0u64 || rid > program.insts.length {
                     true -> walk_conj(program, verdict, ids, yes, next_c, lo_val, span_val, fuel - 1u64),
                     false -> {
-                        let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                        let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
                         let hit: DifferenceBound = check_atom(program, verdict, row.op, row.arg_a, row.arg_b, yes, lo_val, span_val);
                         transition {
                             hit.proved -> hit,
@@ -2700,7 +2711,7 @@ machine contracted_sub_upper_bound(
         transition sid == 0u64 || sid > program.insts.length {
             true -> DifferenceBound { .. },
             false -> {
-                let row: |ir|::LoweredInst = program.insts[sid - 1u64];
+                let row: |ir|::LoweredInst = |ir|::insts_at(program, sid - 1u64);
                 let ok_contract: bool8 = row.imm_u64 == 0u64 && row.type_id == |types|::TYPE_U64 && ((row.op == |ir|::OP_DIV && is_u64_const_in(
                     program,
                     row.arg_b,

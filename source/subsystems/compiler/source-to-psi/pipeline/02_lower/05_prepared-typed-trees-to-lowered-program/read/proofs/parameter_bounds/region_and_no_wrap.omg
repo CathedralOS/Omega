@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Region-measure identities, split-region no-wrap, and mathematical no-wrap guard retention.
 
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
@@ -71,7 +72,8 @@ machine retain_split_region_no_wrap(
     generation: u32,
     slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let machine_id: u32 = match machine_index < |ir|::MAX_LOWERED_MACHINES {
         true -> (machine_index + 1u64) as u32,
         false -> 0u32
@@ -156,7 +158,8 @@ machine retain_split_region_no_wrap(
         machine_id: u32,
         base_local: u32,
         len_local: u32
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         |ir|::append_ensures_guard(
             program,
             |ir|::EntryGuard {
@@ -457,7 +460,7 @@ machine retain_region_measure_identity(
         transition pid == 0 || pid > program.locals.length || pid >(program.local_count as u64) || region_name == 0 {
             true -> false,
             false -> {
-                let p_ty: u32 = program.locals[pid - 1].type_id as u32;
+                let p_ty: u32 = |ir|::locals_at(program, pid - 1).type_id as u32;
                 let p_sym: u64 = |tside|::type_data_a(@typed.pool, p_ty) as u64;
                 let r_sym: u64 = |tside|::type_data_a(@typed.pool, return_type) as u64;
                 let p_start: u64 = |tside|::type_data_b(@typed.pool, p_ty) as u64;
@@ -501,7 +504,7 @@ machine retain_region_measure_identity(
             transition index >= limit {
                 true -> false,
                 false -> {
-                    let row: |ir|::EmbedEquation = program.embed_equations[index];
+                    let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                     match row.machine_id == machine_id && !row.is_ensures && row.relation == relation {
                         true -> true,
                         false -> scan(program, machine_id, relation, index + 1u64, limit)
@@ -636,7 +639,7 @@ machine retain_region_measure_identity(
                                         let parts_name: u32 = |rside|::lookup_name_id(@resolved.names, "VacantRegionParts");
                                         let pid: u64 = lhs_param as u64;
                                         let p_space: u32 = match pid > 0 && pid <= program.locals.length {
-                                            true -> region_address_space(resolved, typed, program.locals[pid - 1].type_id as u32, region_name),
+                                            true -> region_address_space(resolved, typed, |ir|::locals_at(program, pid - 1).type_id as u32, region_name),
                                             false -> 0u32
                                         };
                                         let r_space: u32 = region_address_space(resolved, typed, target.return_type, parts_name);
@@ -732,11 +735,11 @@ machine retain_region_measure_identity(
                                         let p1_id: u64 = second_param as u64;
                                         let p2_id: u64 = p2 as u64;
                                         let s1: u32 = match p1_id > 0 && p1_id <= program.locals.length {
-                                            true -> region_address_space(resolved, typed, program.locals[p1_id - 1].type_id as u32, region_name),
+                                            true -> region_address_space(resolved, typed, |ir|::locals_at(program, p1_id - 1).type_id as u32, region_name),
                                             false -> 0u32
                                         };
                                         let s2: u32 = match p2_id > 0 && p2_id <= program.locals.length {
-                                            true -> region_address_space(resolved, typed, program.locals[p2_id - 1].type_id as u32, region_name),
+                                            true -> region_address_space(resolved, typed, |ir|::locals_at(program, p2_id - 1).type_id as u32, region_name),
                                             false -> 0u32
                                         };
                                         let r_space: u32 = region_address_space(resolved, typed, target.return_type, region_name);
@@ -785,7 +788,8 @@ public machine retain_math_predicate(
     generation: u32,
     slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition retain_no_wrap(tables, resolved, typed, prepared, owner, generation, slot, program) {
         true -> true,
         false ->
@@ -793,7 +797,7 @@ public machine retain_math_predicate(
                 |pb_root|::Target::Machine { machine_index, postcondition } ->
                     match machine_index < (program.machine_count as u64) && machine_index < program.machines.length {
                         true -> {
-                            let target: |ir|::LoweredMachine = program.machines[machine_index];
+                            let target: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                             match postcondition {
                                 false -> |pb_root|::retain_identity(tables, resolved, typed, prepared, target, machine_index, generation, slot, program),
                                 true -> retain_region_measure_identity(source, tables, resolved, typed, machine_index, target, generation, slot, program)
@@ -823,7 +827,8 @@ machine retain_no_wrap(
     generation: u32,
     slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length -> false,
         owner in |pb_root|::Target::Domain || owner in |pb_root|::Target::Boundary -> false,
@@ -854,7 +859,8 @@ machine retain_no_wrap_call(
     generation: u32,
     call: |exprs|::TableCallExpression,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let head: u64 = call.callee.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;
     let no_wrap_name: u32 = |rside|::lookup_name_id(@resolved.names, "no_wrap");
@@ -896,7 +902,8 @@ machine retain_no_wrap_args(
     base_handle: |rel|::PageHandle,
     len_handle: |rel|::PageHandle,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let base_idx: u64 = base_handle.arena_index as u64;
     let len_idx: u64 = len_handle.arena_index as u64;
     transition {
@@ -938,7 +945,8 @@ machine retain_no_wrap_guard(
     base_subject: |ir|::GuardSubject,
     length_subject: |ir|::GuardSubject,
     strict_u64: bool8
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let predicate: |ir|::ScalarGuard = |ir|::ScalarGuard::NoWrap {
         base: base_subject,
         length: length_subject,
@@ -1053,7 +1061,8 @@ public machine retain_embedded_no_wrap(
     left_slot: u64,
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
@@ -1124,7 +1133,8 @@ public machine retain_pair(
     symbol: u64,
     call: |exprs|::TableCallExpression,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let head: u64 = call.callee.arena_index as u64;
     let argument: u64 = call.machine_arguments.start.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;

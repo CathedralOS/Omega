@@ -1,3 +1,4 @@
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {compiler_facade}/source/source_imports.omg as import_paths;
 // Retain target-matching child package provider selections and native bindings
 // across child VM reuse, then bind loaded Product symbols into LoweredProgram.
@@ -21,7 +22,6 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
@@ -155,7 +155,7 @@ machine resolve_operand_path_with_additional(
     root_parsed: @|parser|::ParsedRootItems,
     source_id: u64,
     operand: |types|::ProductOperand,
-    names: @|facts|::NamePool,
+    names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {
@@ -173,7 +173,7 @@ machine resolve_operand_in_roots(
     roots: @|parser|::ParsedRootItems,
     source_id: u64,
     operand: |types|::ProductOperand,
-    names: @|facts|::NamePool,
+    names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool8 {

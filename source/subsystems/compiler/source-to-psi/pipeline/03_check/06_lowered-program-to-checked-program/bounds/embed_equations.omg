@@ -11,18 +11,18 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 
 // Canonical runtime polynomial over SSA/local/layout atoms (degree <= 2).
-const MAX_VAL_TERMS: u64 = 8u64;
-const MAX_ACTIVE_EQS: u64 = 48u64;
+const VAL_POLY_TERM_SLOTS: u64 = 8u64;
+const ACTIVE_POLY_SLOTS: u64 = 48u64;
 
 data ValPoly [copy] {
     valid: bool8;
     term_count: u8;
-    terms: [|flow|::ValMonomial; MAX_VAL_TERMS];
+    terms: [|flow|::ValMonomial; VAL_POLY_TERM_SLOTS];
 }
 
 data ActivePolySet {
     count: u64;
-    polys: [ValPoly; MAX_ACTIVE_EQS];
+    polys: [ValPoly; ACTIVE_POLY_SLOTS];
 }
 
 machine inst_of(
@@ -31,7 +31,7 @@ machine inst_of(
 ) -> |ir|::LoweredInst {
     let id: u64 = value as u64;
     match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
-        true -> program.insts[id - 1u64],
+        true -> |ir|::insts_at(program, id - 1u64),
         false -> |ir|::LoweredInst { .. }
     }
 }
@@ -134,12 +134,12 @@ machine val_poly_add_term(
         term: |flow|::ValMonomial,
         index: u64
     ) -> ValPoly
-        requires index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - index {
+        requires index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - index {
         let count: u64 = poly.term_count as u64;
-        transition index >= count || index >= MAX_VAL_TERMS {
+        transition index >= count || index >= VAL_POLY_TERM_SLOTS {
             true ->
-                match count >= MAX_VAL_TERMS {
+                match count >= VAL_POLY_TERM_SLOTS {
                     true -> ValPoly { valid: false, .. },
                     false -> {
                         mutable next: ValPoly = poly;
@@ -161,7 +161,7 @@ machine val_poly_add_term(
                                 mutable next: ValPoly = poly;
                                 match sum == 0i128 {
                                     true ->
-                                        match count > 0u64 && count <= MAX_VAL_TERMS {
+                                        match count > 0u64 && count <= VAL_POLY_TERM_SLOTS {
                                             true -> {
                                                 let last: u64 = count - 1u64;
                                                 next.terms[index] = next.terms[last];
@@ -202,10 +202,10 @@ machine val_poly_combine(
         scale: i128,
         index: u64
     ) -> ValPoly
-        requires index <= MAX_VAL_TERMS && scale >= -10000000000000000000000i128 && scale <= 10000000000000000000000i128
-        terminates by MAX_VAL_TERMS - index {
+        requires index <= VAL_POLY_TERM_SLOTS && scale >= -10000000000000000000000i128 && scale <= 10000000000000000000000i128
+        terminates by VAL_POLY_TERM_SLOTS - index {
         let count: u64 = right.term_count as u64;
-        transition !accumulator.valid || index >= count || index >= MAX_VAL_TERMS {
+        transition !accumulator.valid || index >= count || index >= VAL_POLY_TERM_SLOTS {
             true -> accumulator,
             false -> {
                 let term: |flow|::ValMonomial = right.terms[index];
@@ -291,10 +291,10 @@ machine val_poly_multiply(
         right: ValPoly,
         left_index: u64
     ) -> ValPoly
-        requires left_index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - left_index {
+        requires left_index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - left_index {
         let left_count: u64 = left.term_count as u64;
-        transition !accumulator.valid || left_index >= left_count || left_index >= MAX_VAL_TERMS {
+        transition !accumulator.valid || left_index >= left_count || left_index >= VAL_POLY_TERM_SLOTS {
             true -> accumulator,
             false -> outer(inner(accumulator, left.terms[left_index], right, 0u64), left, right, left_index + 1u64)
         }
@@ -306,10 +306,10 @@ machine val_poly_multiply(
         right: ValPoly,
         right_index: u64
     ) -> ValPoly
-        requires right_index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - right_index {
+        requires right_index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - right_index {
         let right_count: u64 = right.term_count as u64;
-        transition !accumulator.valid || right_index >= right_count || right_index >= MAX_VAL_TERMS {
+        transition !accumulator.valid || right_index >= right_count || right_index >= VAL_POLY_TERM_SLOTS {
             true -> accumulator,
             false -> inner(val_poly_combine(accumulator, mul_single(left_term, right.terms[right_index]), 1i128), left_term, right, right_index + 1u64)
         }
@@ -347,10 +347,10 @@ machine val_poly_substitute(
         replacement: ValPoly,
         index: u64
     ) -> ValPoly
-        requires index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - index {
+        requires index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - index {
         let count: u64 = poly.term_count as u64;
-        transition !accumulator.valid || index >= count || index >= MAX_VAL_TERMS {
+        transition !accumulator.valid || index >= count || index >= VAL_POLY_TERM_SLOTS {
             true -> accumulator,
             false -> {
                 let term: |flow|::ValMonomial = poly.terms[index];
@@ -410,7 +410,7 @@ machine struct_init_field_arg(
         false -> {
             let position: u64 = base + field_zero_based;
             match position < (program.arg_count as u64) && position < program.args.length {
-                true -> program.args[position],
+                true -> |ir|::args_at(program, position),
                 false -> 0u32
             }
         }
@@ -426,11 +426,13 @@ machine unique_local_store(
 ) -> u32 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
     let local_id: u64 = local as u64;
-    transition machine_idx == 0u32 || owner >= program.machines.length || local_id == 0u64 || local_id > program.locals.length || program.locals[local_id - 1u64].is_param
-            || program.locals[local_id - 1u64].is_mutable {
+    transition machine_idx == 0u32 || owner >= program.machines.length || local_id == 0u64 || local_id > program.locals.length || |ir|::locals_at(
+            program,
+            local_id - 1u64
+        ).is_param || |ir|::locals_at(program, local_id - 1u64).is_mutable {
         true -> 0u32,
         false -> {
-            let row: |ir|::LoweredMachine = program.machines[owner];
+            let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
             let block_start: u64 = row.block_start as u64;
             let block_end: u64 = block_start + (row.block_count as u64);
             scan_blocks(program, local, block_start, block_end, 0u32)
@@ -449,7 +451,7 @@ machine unique_local_store(
         transition block_idx >= block_end || block_idx >= program.blocks.length {
             true -> found,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[block_idx];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_idx);
                 let inst_start: u64 = block.inst_start as u64;
                 let inst_end: u64 = inst_start + (block.inst_count as u64);
                 let next_found: u32 = scan_insts(program, local, inst_start, inst_end, found);
@@ -473,7 +475,7 @@ machine unique_local_store(
         transition inst_idx >= inst_end || inst_idx >= program.insts.length {
             true -> found,
             false -> {
-                let row: |ir|::LoweredInst = program.insts[inst_idx];
+                let row: |ir|::LoweredInst = |ir|::insts_at(program, inst_idx);
                 let next_found: u32 = match row.op == |ir|::OP_STORE_LOCAL && row.arg_a == local {
                     false -> found,
                     true ->
@@ -512,10 +514,10 @@ machine immutable_base_key(
             match row.op == |ir|::OP_LOAD_LOCAL {
                 true -> {
                     let loc: u64 = row.arg_a as u64;
-                    transition loc == 0u64 || loc > program.locals.length || program.locals[loc - 1u64].is_mutable {
+                    transition loc == 0u64 || loc > program.locals.length || |ir|::locals_at(program, loc - 1u64).is_mutable {
                         true -> 0u64,
                         false -> {
-                            let init: u32 = match !program.locals[loc - 1u64].is_param {
+                            let init: u32 = match !|ir|::locals_at(program, loc - 1u64).is_param {
                                 true -> unique_local_store(program, machine_idx, row.arg_a),
                                 false -> 0u32
                             };
@@ -542,7 +544,7 @@ machine canonical_record_val(
     transition row.op != |ir|::OP_FIELD_READ || base_key == 0u64 || machine_idx == 0u32 || m_slot >= program.machines.length {
         true -> val_id,
         false -> {
-            let machine_entry: |ir|::LoweredMachine = program.machines[m_slot];
+            let machine_entry: |ir|::LoweredMachine = |ir|::machines_at(program, m_slot);
             let b_start: u64 = machine_entry.block_start as u64;
             let b_end: u64 = b_start +| (machine_entry.block_count as u64);
             let found: u32 = scan_blocks(program, machine_idx, b_start, b_end, base_key, row.arg_b, row.imm_u64, val_id);
@@ -567,7 +569,7 @@ machine canonical_record_val(
         transition b_idx >= b_end || b_idx >= program.blocks.length {
             true -> 0u32,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[b_idx];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, b_idx);
                 let i_start: u64 = block.inst_start as u64;
                 let i_end: u64 = i_start +| (block.inst_count as u64);
                 let hit: u32 = scan_insts(program, machine_idx, i_start, i_end, base_key, field_off, variant, limit_val);
@@ -593,7 +595,7 @@ machine canonical_record_val(
         transition i_idx >= i_end || i_idx >= program.insts.length || i_idx >= (limit_val as u64) {
             true -> 0u32,
             false -> {
-                let cand: |ir|::LoweredInst = program.insts[i_idx];
+                let cand: |ir|::LoweredInst = |ir|::insts_at(program, i_idx);
                 let hit: bool8 = cand.op == |ir|::OP_FIELD_READ && cand.arg_b == field_off && cand.imm_u64 == variant && immutable_base_key(
                     program,
                     machine_idx,
@@ -695,7 +697,7 @@ machine value_to_poly(
                                     fuel - 1u64
                                 ),
                             false -> {
-                                let row: |ir|::LoweredInst = program.insts[raw_id - 1u64];
+                                let row: |ir|::LoweredInst = |ir|::insts_at(program, raw_id - 1u64);
                                 match {
                                     row.op == |ir|::OP_CONST_UINT ->
                                         work_loop(
@@ -829,7 +831,7 @@ machine value_to_poly(
                 work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(accumulator, atom_p, negate), fuel)
             },
             false -> {
-                let info: |ir|::LoweredLocal = program.locals[local_id - 1u64];
+                let info: |ir|::LoweredLocal = |ir|::locals_at(program, local_id - 1u64);
                 match {
                     info.is_param && !info.is_mutable -> {
                         let atom_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: local, field: 0u32 });
@@ -893,9 +895,12 @@ machine value_to_poly(
                     true -> field_off + 1u32,
                     false -> 0u32
                 };
-                transition safe_field != 0u32 && recv_local_id > 0u64 && recv_local_id <= program.locals.length && !program.locals[recv_local_id - 1u64].is_mutable {
+                transition safe_field != 0u32 && recv_local_id > 0u64 && recv_local_id <= program.locals.length && !|ir|::locals_at(
+                        program,
+                        recv_local_id - 1u64
+                    ).is_mutable {
                     true -> {
-                        let unique_init: u32 = match !program.locals[recv_local_id - 1u64].is_param {
+                        let unique_init: u32 = match !|ir|::locals_at(program, recv_local_id - 1u64).is_param {
                             true -> unique_local_store(program, machine_idx, recv_local),
                             false -> 0u32
                         };
@@ -960,8 +965,8 @@ machine substitute_generic_record_type(
             let first: u64 = |types|::type_data_b(@facts.pool, record_ty) as u64;
             let param_idx: u64 = |types|::type_data_b(@facts.pool, queried_ty) as u64;
             match {
-                count == 1u64 && first < facts.pool.args.length -> facts.pool.args[first],
-                param_idx < count && first + param_idx < facts.pool.args.length -> facts.pool.args[first + param_idx],
+                count == 1u64 && first < facts.pool.args.length -> |types|::pool_arg_at(@facts.pool, first),
+                param_idx < count && first + param_idx < facts.pool.args.length -> |types|::pool_arg_at(@facts.pool, first + param_idx),
                 _ -> queried_ty
             }
         }
@@ -1011,14 +1016,14 @@ machine instantiate_atom(
             transition callee_id == 0u32 || callee_slot >= program.machines.length || local_u64 == 0u64 {
                 true -> ValPoly { valid: false, .. },
                 false -> {
-                    let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+                    let callee: |ir|::LoweredMachine = |ir|::machines_at(program, callee_slot);
                     let p_start: u64 = callee.param_start as u64;
                     let arg_pos: u64 = (arg_base as u64) + (local_u64 -| (p_start + 1u64));
                     transition local_u64 <= p_start || local_u64 > p_start + (callee.param_count as u64) || arg_pos >= (program.arg_count as u64)
                             || arg_pos >= program.args.length {
                         true -> ValPoly { valid: false, .. },
                         false -> {
-                            let recv_local: u32 = |bounds|::stable_collection_local(program, facts, program.args[arg_pos]);
+                            let recv_local: u32 = |bounds|::stable_collection_local(program, facts, |ir|::args_at(program, arg_pos));
                             match recv_local != 0u32 {
                                 true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: recv_local, field: 0u32 }),
                                 false -> ValPoly { valid: false, .. }
@@ -1034,14 +1039,14 @@ machine instantiate_atom(
             transition callee_id == 0u32 || callee_slot >= program.machines.length || local_u64 == 0u64 {
                 true -> ValPoly { valid: false, .. },
                 false -> {
-                    let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+                    let callee: |ir|::LoweredMachine = |ir|::machines_at(program, callee_slot);
                     let p_start: u64 = callee.param_start as u64;
                     let arg_pos: u64 = (arg_base as u64) + (local_u64 -| (p_start + 1u64));
                     transition local_u64 <= p_start || local_u64 > p_start + (callee.param_count as u64) || arg_pos >= (program.arg_count as u64)
                             || arg_pos >= program.args.length {
                         true -> ValPoly { valid: false, .. },
                         false -> {
-                            let arg_val: u32 = program.args[arg_pos];
+                            let arg_val: u32 = |ir|::args_at(program, arg_pos);
                             match atom.field == 0u32 {
                                 true -> value_to_poly(program, facts, verdict, caller_machine_idx, arg_val, 5u64),
                                 false -> value_field_to_poly(program, facts, verdict, caller_machine_idx, arg_val, atom.field)
@@ -1083,9 +1088,9 @@ machine instantiate_atom(
                     false -> 0u32
                 };
                 let loc_id: u64 = loc as u64;
-                match loc_id > 0u64 && loc_id <= program.locals.length && !program.locals[loc_id - 1u64].is_mutable {
+                match loc_id > 0u64 && loc_id <= program.locals.length && !|ir|::locals_at(program, loc_id - 1u64).is_mutable {
                     true -> {
-                        let unique_init: u32 = match !program.locals[loc_id - 1u64].is_param {
+                        let unique_init: u32 = match !|ir|::locals_at(program, loc_id - 1u64).is_param {
                             true -> unique_local_store(program, machine_idx, loc),
                             false -> 0u32
                         };
@@ -1200,8 +1205,10 @@ machine branch_proves_bool_field_true(
     transition block_local_slot >= workspace.dominators.length || record_val == 0u32 || field_one_based == 0u32 {
         true -> false,
         false -> {
-            let positive: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].positive;
-            let negative: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].negative;
+            let positive_val: |bounds|::BlockSet = |flow|::dominator_positive_at(workspace, block_local_slot);
+            let positive: @|bounds|::BlockSet = @positive_val;
+            let negative_val: |bounds|::BlockSet = |flow|::dominator_negative_at(workspace, block_local_slot);
+            let negative: @|bounds|::BlockSet = @negative_val;
             scan(program, workspace, machine_idx, record_val, field_one_based, positive, positive.limit, true) || scan(
                 program,
                 workspace,
@@ -1342,7 +1349,7 @@ machine branch_proves_bool_field_true(
         transition remaining == 0u64 || remaining > workspace.branches.length {
             true -> false,
             false -> {
-                let branch: |bounds|::Branch = workspace.branches[remaining - 1u64];
+                let branch: |bounds|::Branch = |flow|::branches_at(workspace, remaining - 1u64);
                 let hit: bool8 = |bounds|::has_block(set, remaining - 1u64) && edge_matches(
                     program,
                     machine_idx,
@@ -1367,7 +1374,7 @@ machine append_active_poly(
     active: @mutable ActivePolySet,
     poly: ValPoly
 ) {
-    match poly.valid && poly.term_count > 0u8 && active.count < MAX_ACTIVE_EQS {
+    match poly.valid && poly.term_count > 0u8 && active.count < ACTIVE_POLY_SLOTS {
         true -> {
             active.polys[active.count] = poly;
             active.count = active.count + 1u64;
@@ -1403,8 +1410,10 @@ machine collect_active_polys(
     collect_established(program, workspace, machine_idx, block_local_slot, 0u64, est_limit, active);
     match block_local_slot < workspace.dominators.length {
         true -> {
-            let positive: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].positive;
-            let negative: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].negative;
+            let positive_val: |bounds|::BlockSet = |flow|::dominator_positive_at(workspace, block_local_slot);
+            let positive: @|bounds|::BlockSet = @positive_val;
+            let negative_val: |bounds|::BlockSet = |flow|::dominator_negative_at(workspace, block_local_slot);
+            let negative: @|bounds|::BlockSet = @negative_val;
             collect_branch_eqs(program, facts, verdict, workspace, machine_idx, positive, positive.limit, true, active);
             collect_branch_eqs(program, facts, verdict, workspace, machine_idx, negative, negative.limit, false, active);
         },
@@ -1425,7 +1434,7 @@ machine collect_active_polys(
         transition index >= limit {
             true -> {},
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 match row.machine_id == machine_idx && !row.is_ensures && row.relation == |ir|::EMBED_REL_EQ && row.guard_kind == |ir|::EMBED_GUARD_NONE {
                     true -> {
                         let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
@@ -1452,7 +1461,7 @@ machine collect_active_polys(
         transition machine_idx == 0u32 || owner >= program.machines.length {
             true -> {},
             false -> {
-                let row: |ir|::LoweredMachine = program.machines[owner];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 scan_params(program, facts, verdict, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, eq_limit, active);
             }
         }
@@ -1474,7 +1483,7 @@ machine collect_active_polys(
         transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
             true -> {},
             false -> {
-                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let loc: |ir|::LoweredLocal = |ir|::locals_at(program, param_start + offset);
                 let rec_ty: u32 = match !loc.is_mutable {
                     true -> param_record_type(facts, loc.type_id as u32),
                     false -> |types|::TYPE_NONE
@@ -1509,7 +1518,7 @@ machine collect_active_polys(
         transition index >= limit {
             true -> {},
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 match row.machine_id == 0u32 && row.record_sym == rec_sym && row.relation == |ir|::EMBED_REL_EQ && row.guard_kind == |ir|::EMBED_GUARD_NONE {
                     true -> {
                         let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
@@ -1537,8 +1546,8 @@ machine collect_active_polys(
         transition index >= limit || block_local_slot >= workspace.dominators.length {
             true -> {},
             false -> {
-                let fact: |flow|::EstablishedEmbed = workspace.established_embeds[index];
-                let dominates: bool8 = |bounds|::has_block(@workspace.dominators[block_local_slot].blocks, fact.block_slot);
+                let fact: |flow|::EstablishedEmbed = |flow|::established_embeds_at(workspace, index);
+                let dominates: bool8 = |flow|::dominator_blocks_has(workspace, block_local_slot, fact.block_slot);
                 let guard_ok: bool8 = match {
                     fact.guard_kind == |ir|::EMBED_GUARD_NONE -> true,
                     fact.guard_kind == |ir|::EMBED_GUARD_RESULT_BOOL_TRUE ->
@@ -1668,7 +1677,7 @@ machine collect_active_polys(
             false -> {
                 match |bounds|::has_block(set, remaining - 1u64) {
                     true -> {
-                        let branch: |bounds|::Branch = workspace.branches[remaining - 1u64];
+                        let branch: |bounds|::Branch = |flow|::branches_at(workspace, remaining - 1u64);
                         collect_branch_atom(program, facts, verdict, machine_idx, branch.op, branch.left_value, branch.right_value, is_positive, 6u64, active);
                     },
                     false -> {}
@@ -1703,12 +1712,12 @@ machine extract_linear_rule(
         has_best: bool8,
         best_slot: u64
     ) -> LinearRule
-        requires index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - index {
+        requires index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - index {
         let count: u64 = poly.term_count as u64;
-        transition index >= count || index >= MAX_VAL_TERMS {
+        transition index >= count || index >= VAL_POLY_TERM_SLOTS {
             true ->
-                match has_best && best_slot < MAX_VAL_TERMS {
+                match has_best && best_slot < VAL_POLY_TERM_SLOTS {
                     false -> LinearRule { .. },
                     true -> build_replacement(poly, best_slot)
                 },
@@ -1719,7 +1728,7 @@ machine extract_linear_rule(
                     true -> LinearRule { .. },
                     false -> {
                         let is_unit: bool8 = deg == 1u8 && (term.coeff == 1i128 || term.coeff == -1i128);
-                        let better: bool8 = is_unit && (!has_best || (best_slot < MAX_VAL_TERMS && val_atom_cmp(term.second, poly.terms[best_slot].second) > 0i32));
+                        let better: bool8 = is_unit && (!has_best || (best_slot < VAL_POLY_TERM_SLOTS && val_atom_cmp(term.second, poly.terms[best_slot].second) > 0i32));
                         match better {
                             true -> pick_best(poly, index + 1u64, true, index),
                             false -> pick_best(poly, index + 1u64, has_best, best_slot)
@@ -1734,7 +1743,7 @@ machine extract_linear_rule(
         poly: ValPoly,
         pivot: u64
     ) -> LinearRule
-        requires pivot < MAX_VAL_TERMS {
+        requires pivot < VAL_POLY_TERM_SLOTS {
         let pivot_term: |flow|::ValMonomial = poly.terms[pivot];
         let sign: i128 = match pivot_term.coeff == 1i128 {
             true -> -1i128,
@@ -1755,10 +1764,10 @@ machine extract_linear_rule(
         sign: i128,
         index: u64
     ) -> ValPoly
-        requires index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - index {
+        requires index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - index {
         let count: u64 = poly.term_count as u64;
-        transition !accumulator.valid || index >= count || index >= MAX_VAL_TERMS {
+        transition !accumulator.valid || index >= count || index >= VAL_POLY_TERM_SLOTS {
             true -> accumulator,
             false -> {
                 let next_acc: ValPoly = match index == pivot {
@@ -1838,10 +1847,10 @@ machine proves_poly_zero(
         active: @ActivePolySet,
         index: u64
     ) -> ValPoly
-        requires index <= MAX_ACTIVE_EQS
-        terminates by MAX_ACTIVE_EQS - index {
+        requires index <= ACTIVE_POLY_SLOTS
+        terminates by ACTIVE_POLY_SLOTS - index {
         let count: u64 = active.count;
-        transition !poly.valid || poly.term_count == 0u8 || index >= count || index >= MAX_ACTIVE_EQS {
+        transition !poly.valid || poly.term_count == 0u8 || index >= count || index >= ACTIVE_POLY_SLOTS {
             true -> poly,
             false -> {
                 let rule: LinearRule = extract_linear_rule(active.polys[index]);
@@ -1872,9 +1881,9 @@ machine proves_poly_zero(
         active: @mutable ActivePolySet,
         rule_idx: u64
     )
-        requires rule_idx <= MAX_ACTIVE_EQS
-        terminates by MAX_ACTIVE_EQS - rule_idx {
-        transition rule_idx >= active.count || rule_idx >= MAX_ACTIVE_EQS {
+        requires rule_idx <= ACTIVE_POLY_SLOTS
+        terminates by ACTIVE_POLY_SLOTS - rule_idx {
+        transition rule_idx >= active.count || rule_idx >= ACTIVE_POLY_SLOTS {
             true -> {},
             false -> {
                 let rule: LinearRule = extract_linear_rule(active.polys[rule_idx]);
@@ -1894,9 +1903,9 @@ machine proves_poly_zero(
         replacement: ValPoly,
         eq_idx: u64
     )
-        requires eq_idx <= MAX_ACTIVE_EQS
-        terminates by MAX_ACTIVE_EQS - eq_idx {
-        transition eq_idx >= active.count || eq_idx >= MAX_ACTIVE_EQS {
+        requires eq_idx <= ACTIVE_POLY_SLOTS
+        terminates by ACTIVE_POLY_SLOTS - eq_idx {
+        transition eq_idx >= active.count || eq_idx >= ACTIVE_POLY_SLOTS {
             true -> {},
             false -> {
                 match eq_idx != skip_idx {
@@ -1916,10 +1925,10 @@ machine proves_poly_zero(
         needle: |flow|::ValMonomial,
         index: u64
     ) -> i128
-        requires index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - index {
+        requires index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - index {
         let count: u64 = eq.term_count as u64;
-        transition !eq.valid || index >= count || index >= MAX_VAL_TERMS {
+        transition !eq.valid || index >= count || index >= VAL_POLY_TERM_SLOTS {
             true -> 0i128,
             false ->
                 match same_val_vars(eq.terms[index], needle) {
@@ -1932,18 +1941,18 @@ machine proves_poly_zero(
     machine pick_pivot_term(
         goal: ValPoly
     ) -> u64
-        ensures result < MAX_VAL_TERMS {
+        ensures result < VAL_POLY_TERM_SLOTS {
         scan_deg2(goal, 0u64)
 
         machine scan_deg2(
             goal: ValPoly,
             index: u64
         ) -> u64
-            requires index <= MAX_VAL_TERMS
-            ensures result < MAX_VAL_TERMS
-            terminates by MAX_VAL_TERMS - index {
+            requires index <= VAL_POLY_TERM_SLOTS
+            ensures result < VAL_POLY_TERM_SLOTS
+            terminates by VAL_POLY_TERM_SLOTS - index {
             let count: u64 = goal.term_count as u64;
-            transition index >= count || index >= MAX_VAL_TERMS {
+            transition index >= count || index >= VAL_POLY_TERM_SLOTS {
                 true -> 0u64,
                 false ->
                     match val_monomial_degree(goal.terms[index]) == 2u8 {
@@ -1987,7 +1996,7 @@ machine proves_poly_zero(
                 transition {
                     !frame.goal.valid -> search_loop(frames, frame_idx, active, fuel - 1u64),
                     frame.goal.term_count == 0u8 -> true,
-                    frame.steps_left == 0u64 || eq_idx >= active.count || eq_idx >= MAX_ACTIVE_EQS -> search_loop(frames, frame_idx, active, fuel - 1u64),
+                    frame.steps_left == 0u64 || eq_idx >= active.count || eq_idx >= ACTIVE_POLY_SLOTS -> search_loop(frames, frame_idx, active, fuel - 1u64),
                     _ -> {
                         let step_res: ElimStep = try_one_eq(frames, top, frame_idx, frame, eq_idx, active);
                         transition step_res.solved {
@@ -2008,7 +2017,7 @@ machine proves_poly_zero(
         eq_idx: u64,
         active: @ActivePolySet
     ) -> ElimStep
-        requires top <= frames.length && frame_idx < top && eq_idx < MAX_ACTIVE_EQS && frame.steps_left > 0u64
+        requires top <= frames.length && frame_idx < top && eq_idx < ACTIVE_POLY_SLOTS && frame.steps_left > 0u64
         ensures result.next_top <= frames.length {
         frames[frame_idx].next_eq = eq_idx + 1u64;
         let bit: u64 = 1u64 << eq_idx;
@@ -2118,7 +2127,7 @@ machine atom_carrier_type(
             transition atom.id == 0u32 || local_slot >= program.locals.length {
                 true -> |types|::TYPE_NONE,
                 false -> {
-                    let base_ty: u32 = program.locals[local_slot].type_id as u32;
+                    let base_ty: u32 = |ir|::locals_at(program, local_slot).type_id as u32;
                     resolve_field_carrier(program, facts, base_ty, atom.field)
                 }
             }
@@ -2152,7 +2161,7 @@ machine atom_carrier_type(
                             |ir|::SourceRecord::Fields { first, count } -> {
                                 let fidx: u64 = (first as u64) +| f_off;
                                 match f_off < (count as u64) && fidx < program.field_count && fidx < program.fields.length {
-                                    true -> program.fields[fidx].type_id,
+                                    true -> |ir|::fields_at(program, fidx).type_id,
                                     false -> |types|::TYPE_NONE
                                 }
                             },
@@ -2281,8 +2290,10 @@ machine proves_poly_le(
             match block_local_slot < workspace.dominators.length {
                 false -> false,
                 true -> {
-                    let positive: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].positive;
-                    let negative: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].negative;
+                    let positive_val: |bounds|::BlockSet = |flow|::dominator_positive_at(workspace, block_local_slot);
+                    let positive: @|bounds|::BlockSet = @positive_val;
+                    let negative_val: |bounds|::BlockSet = |flow|::dominator_negative_at(workspace, block_local_slot);
+                    let negative: @|bounds|::BlockSet = @negative_val;
                     scan_le_branches(program, facts, verdict, workspace, machine_idx, diff, positive, positive.limit, true, active) || scan_le_branches(
                         program,
                         facts,
@@ -2391,7 +2402,7 @@ machine proves_poly_le(
         transition index >= limit {
             true -> false,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 let hit: bool8 = match row.machine_id == machine_idx && !row.is_ensures && row.relation == |ir|::EMBED_REL_LE && row.guard_kind == |ir|::EMBED_GUARD_NONE {
                     false -> false,
                     true -> {
@@ -2423,7 +2434,7 @@ machine proves_poly_le(
         transition machine_idx == 0u32 || owner >= program.machines.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredMachine = program.machines[owner];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 walk_params(program, facts, verdict, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, eq_limit, diff, active)
             }
         }
@@ -2445,7 +2456,7 @@ machine proves_poly_le(
             transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
                 true -> false,
                 false -> {
-                    let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                    let loc: |ir|::LoweredLocal = |ir|::locals_at(program, param_start + offset);
                     let rec_ty: u32 = match !loc.is_mutable {
                         true -> param_record_type(facts, loc.type_id as u32),
                         false -> |types|::TYPE_NONE
@@ -2484,7 +2495,7 @@ machine proves_poly_le(
             transition index >= limit {
                 true -> false,
                 false -> {
-                    let row: |ir|::EmbedEquation = program.embed_equations[index];
+                    let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                     let hit: bool8 = match row.machine_id == 0u32 && row.record_sym == rec_sym && row.relation == |ir|::EMBED_REL_LE && row.guard_kind == |ir|::EMBED_GUARD_NONE {
                         false -> false,
                         true -> {
@@ -2518,9 +2529,10 @@ machine proves_poly_le(
         transition index >= limit || block_local_slot >= workspace.dominators.length {
             true -> false,
             false -> {
-                let fact: |flow|::EstablishedEmbed = workspace.established_embeds[index];
+                let fact: |flow|::EstablishedEmbed = |flow|::established_embeds_at(workspace, index);
+                let dom_slot: |flow|::Dominators = |flow|::dominators_at(workspace, block_local_slot);
                 let hit: bool8 = match fact.relation == |ir|::EMBED_REL_LE && fact.guard_kind == |ir|::EMBED_GUARD_NONE && |bounds|::has_block(
-                        @workspace.dominators[block_local_slot].blocks,
+                        @dom_slot.blocks,
                         fact.block_slot
                     ) {
                     false -> false,
@@ -2558,7 +2570,7 @@ machine proves_poly_le(
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
             false -> {
-                let guard: |ir|::EntryGuard = program.guards[slot - 1u64];
+                let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
                 let hit: bool8 = match guard.machine_id == machine_idx {
                     false -> false,
                     true ->
@@ -2732,7 +2744,7 @@ machine proves_poly_le(
         transition remaining == 0u64 || remaining > workspace.branches.length {
             true -> false,
             false -> {
-                let branch: |bounds|::Branch = workspace.branches[remaining - 1u64];
+                let branch: |bounds|::Branch = |flow|::branches_at(workspace, remaining - 1u64);
                 let hit: bool8 = |bounds|::has_block(set, remaining - 1u64) && edge_proves_le(
                     program,
                     facts,
@@ -2821,7 +2833,7 @@ machine proves_mod_zero(
         transition index >= limit {
             true -> false,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 let hit: bool8 = match row.machine_id == machine_idx && !row.is_ensures && row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 {
                     false -> false,
                     true -> {
@@ -2859,7 +2871,7 @@ machine proves_mod_zero(
         transition machine_idx == 0u32 || owner >= program.machines.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredMachine = program.machines[owner];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 scan_p(program, facts, verdict, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, eq_limit, val_poly, align_poly, active)
             }
         }
@@ -2883,7 +2895,7 @@ machine proves_mod_zero(
         transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
             true -> false,
             false -> {
-                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let loc: |ir|::LoweredLocal = |ir|::locals_at(program, param_start + offset);
                 let rec_ty: u32 = match !loc.is_mutable {
                     true -> param_record_type(facts, loc.type_id as u32),
                     false -> |types|::TYPE_NONE
@@ -2933,7 +2945,7 @@ machine proves_mod_zero(
         transition index >= limit {
             true -> false,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 let hit: bool8 = match row.machine_id == 0u32 && row.record_sym == rec_sym && row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 {
                     false -> false,
                     true -> {
@@ -2990,8 +3002,10 @@ machine proves_mod_zero(
         transition block_local_slot >= workspace.dominators.length {
             true -> false,
             false -> {
-                let positive: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].positive;
-                let negative: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].negative;
+                let positive_val: |bounds|::BlockSet = |flow|::dominator_positive_at(workspace, block_local_slot);
+                let positive: @|bounds|::BlockSet = @positive_val;
+                let negative_val: |bounds|::BlockSet = |flow|::dominator_negative_at(workspace, block_local_slot);
+                let negative: @|bounds|::BlockSet = @negative_val;
                 scan_br(program, facts, verdict, workspace, machine_idx, val_poly, align_poly, positive, positive.limit, true, active) || scan_br(
                     program,
                     facts,
@@ -3150,7 +3164,7 @@ machine proves_mod_zero(
         transition remaining == 0u64 || remaining > workspace.branches.length {
             true -> false,
             false -> {
-                let branch: |bounds|::Branch = workspace.branches[remaining - 1u64];
+                let branch: |bounds|::Branch = |flow|::branches_at(workspace, remaining - 1u64);
                 let hit: bool8 = |bounds|::has_block(set, remaining - 1u64) && edge_matches_mod(
                     program,
                     facts,
@@ -3221,8 +3235,10 @@ machine proves_poly_gt_zero(
                     match block_local_slot < workspace.dominators.length {
                         false -> false,
                         true -> {
-                            let positive: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].positive;
-                            let negative: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].negative;
+                            let positive_val: |bounds|::BlockSet = |flow|::dominator_positive_at(workspace, block_local_slot);
+                            let positive: @|bounds|::BlockSet = @positive_val;
+                            let negative_val: |bounds|::BlockSet = |flow|::dominator_negative_at(workspace, block_local_slot);
+                            let negative: @|bounds|::BlockSet = @negative_val;
                             scan_gt_branches(program, facts, verdict, workspace, machine_idx, poly, positive, positive.limit, true, active) || scan_gt_branches(
                                 program,
                                 facts,
@@ -3343,7 +3359,7 @@ machine proves_poly_gt_zero(
         transition remaining == 0u64 || remaining > workspace.branches.length {
             true -> false,
             false -> {
-                let branch: |bounds|::Branch = workspace.branches[remaining - 1u64];
+                let branch: |bounds|::Branch = |flow|::branches_at(workspace, remaining - 1u64);
                 let hit: bool8 = |bounds|::has_block(set, remaining - 1u64) && edge_proves_gt(
                     program,
                     facts,
@@ -3371,10 +3387,10 @@ machine find_block_param_in_poly(
     poly: ValPoly,
     index: u64
 ) -> u32
-    requires index <= MAX_VAL_TERMS
-    terminates by MAX_VAL_TERMS - index {
+    requires index <= VAL_POLY_TERM_SLOTS
+    terminates by VAL_POLY_TERM_SLOTS - index {
     let count: u64 = poly.term_count as u64;
-    transition !poly.valid || index >= count || index >= MAX_VAL_TERMS {
+    transition !poly.valid || index >= count || index >= VAL_POLY_TERM_SLOTS {
         true -> 0u32,
         false -> {
             let atom: |flow|::ValAtom = poly.terms[index].second;
@@ -3397,7 +3413,7 @@ machine owning_block_one_based(
     transition machine_idx == 0u32 || owner >= program.machines.length || inst_val == 0u32 {
         true -> 0u32,
         false -> {
-            let row: |ir|::LoweredMachine = program.machines[owner];
+            let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
             scan(program, row.block_start as u64, row.block_count as u64, 0u64, (inst_val - 1u32) as u64)
         }
     }
@@ -3414,7 +3430,7 @@ machine owning_block_one_based(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> 0u32,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start + rel_block);
                 let start: u64 = block.inst_start as u64;
                 let end: u64 = start + (block.inst_count as u64);
                 match inst_zero >= start && inst_zero < end {
@@ -3503,7 +3519,7 @@ machine proves_split_adj(
         transition bp_val == 0u32 || join_blk == 0u32 || machine_idx == 0u32 || owner >= program.machines.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredMachine = program.machines[owner];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 scan_preds(
                     program,
                     facts,
@@ -3547,7 +3563,7 @@ machine proves_split_adj(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> saw_pred,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start + rel_block);
                 let bad_branch: bool8 = block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_blk || block.term_target_false == join_blk);
                 let is_jump: bool8 = block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_blk;
                 transition {
@@ -3677,7 +3693,7 @@ machine proves_merge_adj(
         transition machine_idx == 0u32 || owner >= program.machines.length {
             true -> false,
             false -> {
-                let row: |ir|::LoweredMachine = program.machines[owner];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 scan_params(program, facts, verdict, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, eq_limit, r_len_p, adj_diff, active)
             }
         }
@@ -3701,7 +3717,7 @@ machine proves_merge_adj(
         transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
             true -> false,
             false -> {
-                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let loc: |ir|::LoweredLocal = |ir|::locals_at(program, param_start + offset);
                 let rec_ty: u32 = match !loc.is_mutable {
                     true -> param_record_type(facts, loc.type_id as u32),
                     false -> |types|::TYPE_NONE
@@ -3751,7 +3767,7 @@ machine proves_merge_adj(
         transition index >= limit {
             true -> false,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 let hit: bool8 = match row.machine_id == 0u32 && row.record_sym == rec_sym && row.guard_kind == |ir|::EMBED_GUARD_SELF_ZERO && row.relation == |ir|::EMBED_REL_EQ
                         && row.guard_field > 0u32 {
                     false -> false,
@@ -3837,7 +3853,7 @@ public machine proves_call_requires(
         transition index >= limit {
             true -> true,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 match row.machine_id == callee_id && !row.is_ensures {
                     false ->
                         check_loop(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, callee_id, arg_base, index + 1u64, limit, active),
@@ -4052,7 +4068,7 @@ machine has_for_machine(
     transition index >= limit {
         true -> false,
         false -> {
-            let row: |ir|::EmbedEquation = program.embed_equations[index];
+            let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
             match row.machine_id == machine_id && row.is_ensures == is_ensures {
                 true -> true,
                 false -> has_for_machine(program, machine_id, is_ensures, index + 1u64, limit)
@@ -4097,7 +4113,7 @@ public machine record_call_ensures(
         transition index >= limit {
             true -> {},
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 match row.machine_id == callee_id && row.is_ensures && (row.relation == |ir|::EMBED_REL_EQ || row.relation == |ir|::EMBED_REL_LE)
                         && workspace.established_embed_count < |flow|::MAX_ESTABLISHED_EMBEDS {
                     true -> {
@@ -4127,7 +4143,7 @@ public machine record_call_ensures(
                                     ..
                                 };
                                 copy_poly_terms(@poly, @mutable est, 0u64);
-                                workspace.established_embeds[dst_slot] = est;
+                                |flow|::set_established_embeds(workspace, dst_slot, est);
                                 workspace.established_embed_count = dst_slot + 1u64;
                             },
                             false -> {}
@@ -4227,9 +4243,9 @@ public machine proves_machine_ensures(
             transition index >= limit || block_local_slot >= workspace.dominators.length {
                 true -> {},
                 false -> {
-                    let fact: |flow|::EstablishedEmbed = workspace.established_embeds[index];
+                    let fact: |flow|::EstablishedEmbed = |flow|::established_embeds_at(workspace, index);
                     match fact.guard_kind == |ir|::EMBED_GUARD_RESULT_BOOL_TRUE && fact.guard_value == return_val_id && fact.guard_field == guard_field
-                            && fact.relation == |ir|::EMBED_REL_EQ && |bounds|::has_block(@workspace.dominators[block_local_slot].blocks, fact.block_slot) {
+                            && fact.relation == |ir|::EMBED_REL_EQ && |flow|::dominator_blocks_has(workspace, block_local_slot, fact.block_slot) {
                         true -> {
                             mutable poly: ValPoly = ValPoly { valid: true, term_count: fact.term_count, .. };
                             copy_terms(@fact, @mutable poly, 0u64);
@@ -4277,7 +4293,7 @@ public machine proves_machine_ensures(
         transition index >= limit {
             true -> true,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 match row.machine_id == machine_idx && row.is_ensures {
                     false -> check_loop(program, facts, verdict, workspace, machine_idx, block_local_slot, return_val_id, index + 1u64, limit, active),
                     true ->
@@ -4367,7 +4383,7 @@ public machine proves_record_init(
         transition index >= limit {
             true -> false,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 match row.machine_id == 0u32 && row.record_sym == record_sym {
                     true -> true,
                     false -> has_for_record(program, record_sym, index + 1u64, limit)
@@ -4394,7 +4410,7 @@ public machine proves_record_init(
         transition index >= limit {
             true -> true,
             false -> {
-                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
                 match row.machine_id == 0u32 && row.record_sym == record_sym {
                     false -> check_loop(program, facts, verdict, workspace, machine_idx, block_local_slot, record_sym, init_inst, index + 1u64, limit, active),
                     true ->
@@ -4441,7 +4457,7 @@ public machine proves_record_init(
                 transition join_local == 0u32 {
                     true -> false,
                     false -> {
-                        let row: |ir|::LoweredMachine = program.machines[owner];
+                        let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                         let block_start: u64 = row.block_start as u64;
                         let block_count: u64 = row.block_count as u64;
                         check_all_stores(
@@ -4470,16 +4486,16 @@ public machine proves_record_init(
         poly: ValPoly,
         index: u64
     ) -> u32
-        requires index <= MAX_VAL_TERMS
-        terminates by MAX_VAL_TERMS - index {
+        requires index <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - index {
         let count: u64 = poly.term_count as u64;
-        transition index >= count || index >= MAX_VAL_TERMS {
+        transition index >= count || index >= VAL_POLY_TERM_SLOTS {
             true -> 0u32,
             false -> {
                 let atom: |flow|::ValAtom = poly.terms[index].second;
                 let loc_id: u64 = atom.id as u64;
                 let is_join_local: bool8 = atom.kind == |flow|::VAL_ATOM_LOCAL && atom.field == 0u32 && loc_id > 0u64 && loc_id <= program.locals.length
-                    && !program.locals[loc_id - 1u64].is_param && unique_local_store(program, machine_idx, atom.id) == 0u32;
+                    && !|ir|::locals_at(program, loc_id - 1u64).is_param && unique_local_store(program, machine_idx, atom.id) == 0u32;
                 match is_join_local {
                     true -> atom.id,
                     false -> find_multi_write_local(program, machine_idx, poly, index + 1u64)
@@ -4507,7 +4523,7 @@ public machine proves_record_init(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> saw_store,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start + rel_block);
                 let inst_start: u64 = block.inst_start as u64;
                 let inst_end: u64 = inst_start + (block.inst_count as u64);
                 let blk_res: i32 = check_block_stores(
@@ -4566,7 +4582,7 @@ public machine proves_record_init(
         transition inst_idx >= inst_end || inst_idx >= program.insts.length {
             true -> status,
             false -> {
-                let inst: |ir|::LoweredInst = program.insts[inst_idx];
+                let inst: |ir|::LoweredInst = |ir|::insts_at(program, inst_idx);
                 transition !(inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == join_local) {
                     true ->
                         check_block_stores(
@@ -4654,7 +4670,7 @@ public machine proves_record_init(
         transition bp_val == 0u32 || join_blk == 0u32 || machine_idx == 0u32 || owner >= program.machines.length || !guard_poly.valid || !body_poly.valid {
             true -> false,
             false -> {
-                let row: |ir|::LoweredMachine = program.machines[owner];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 scan_bp_preds(
                     program,
                     facts,
@@ -4694,7 +4710,7 @@ public machine proves_record_init(
         transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
             true -> saw_pred,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_start + rel_block);
                 let bad_branch: bool8 = block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_blk || block.term_target_false == join_blk);
                 let is_jump: bool8 = block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_blk;
                 transition {
@@ -4773,7 +4789,7 @@ public machine proves_record_init(
         transition machine_idx == 0u32 || owner >= program.machines.length || !guard_poly.valid || !body_poly.valid {
             true -> false,
             false -> {
-                let mrow: |ir|::LoweredMachine = program.machines[owner];
+                let mrow: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 scan_guard_params(
                     program,
                     facts,
@@ -4809,7 +4825,7 @@ public machine proves_record_init(
         transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
             true -> false,
             false -> {
-                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let loc: |ir|::LoweredLocal = |ir|::locals_at(program, param_start + offset);
                 let rec_ty: u32 = match !loc.is_mutable {
                     true -> param_record_type(facts, loc.type_id as u32),
                     false -> |types|::TYPE_NONE
@@ -5023,7 +5039,7 @@ public machine proves_u64_mul_fits(
         transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> false,
             false -> {
-                let guard: |ir|::EntryGuard = program.guards[slot - 1u64];
+                let guard: |ir|::EntryGuard = |ir|::guards_at(program, slot - 1u64);
                 let hit: bool8 = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
                     false -> false,
                     true ->

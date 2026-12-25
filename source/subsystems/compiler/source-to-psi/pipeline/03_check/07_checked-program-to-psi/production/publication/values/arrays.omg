@@ -132,10 +132,11 @@ machine emit_array_elements(
             false
         },
         _ -> {
-            let source: u64 = program.args[first] as u64;
+            let source: u64 = |lowered_ir|::args_at(program, first) as u64;
             let value: u64 = match {
-                source == 0 || source > program.insts.length || program.insts[source - 1].type_id != element -> 0,
-                storage == 0 -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], program.args[first]),
+                source == 0 || source > program.insts.length || source > workspace.value_places.length || |lowered_ir|::insts_at(program, source - 1).type_id != element ->
+                    0,
+                storage == 0 -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], |lowered_ir|::args_at(program, first)),
                 |checked_verdict|::moved_into_local_at(verdict, source - 1u64) != 0u32 -> 0,
                 consume && (|checked_verdict|::moved_into_argument_at(verdict, source - 1u64) as u64) != first + 1u64 -> 0,
                 !consume && |checked_verdict|::moved_into_argument_at(verdict, source - 1u64) != 0u32 -> 0,

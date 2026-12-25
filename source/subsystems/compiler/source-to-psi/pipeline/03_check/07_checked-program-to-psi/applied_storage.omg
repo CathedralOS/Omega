@@ -14,7 +14,7 @@ public machine is_record(
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
     transition {
         owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > |symbols|::MAX_SYMBOLS -> false,
-        resolved.parameter_count[owner - 1] != 0 -> valid_application(resolved, typed, ty),
+        |symbols|::parameter_count_at(resolved, owner - 1) != 0 -> valid_application(resolved, typed, ty),
         |symbols|::data_lifetime_count_at(resolved, owner - 1) == 0 -> kind == |types|::TY_KIND_DATA,
         _ ->
             |symbols|::data_lifetime_count_at(resolved, owner - 1) == 1 && |types|::data_parameters_at(typed, owner - 1).lifetimes == 1 && |types|::valid_data_application(
@@ -63,7 +63,7 @@ public machine is_integer_parameter(
                 true -> false,
                 false -> {
                     let param_sym: u64 = |symbols|::find_child_by_decl_and_kind(resolved, owner, decl_index as u32, |symbols|::KIND_GENERIC_PARAM) as u64;
-                    param_sym > 0u64 && param_sym <= typed.sym_types.length && typed.sym_types[param_sym - 1u64] == |types|::TYPE_U64
+                    param_sym > 0u64 && param_sym <= typed.sym_types.length && |types|::sym_type_at(typed, param_sym - 1u64) == |types|::TYPE_U64
                 }
             }
         }
@@ -80,10 +80,8 @@ machine valid_nominal_data_argument(
             || symbol > |symbols|::MAX_SYMBOLS {
         true -> false,
         false ->
-            resolved.symbol_kind[symbol - 1u64] == |symbols|::KIND_DATA && resolved.parameter_count[symbol - 1u64] == 0u32 && |symbols|::data_lifetime_count_at(
-                resolved,
-                symbol - 1u64
-            ) == 0u32
+            |symbols|::symbol_kind_at(resolved, symbol - 1u64) == |symbols|::KIND_DATA && |symbols|::parameter_count_at(resolved, symbol - 1u64) == 0u32
+                && |symbols|::data_lifetime_count_at(resolved, symbol - 1u64) == 0u32
     }
 }
 
@@ -99,7 +97,7 @@ machine valid_application_arg(
     transition index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) {
         true -> false,
         false -> {
-            let argument: u32 = typed.pool.args[index];
+            let argument: u32 = |types|::pool_arg_at(@typed.pool, index);
             match is_integer_parameter(resolved, typed, owner, offset) {
                 true -> |types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal,
                 false ->
@@ -144,7 +142,7 @@ public machine valid_application(
     transition {
         !|types|::valid_data_application(typed, receiver) || count == 0u32 -> false,
         owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= |symbols|::MAX_SYMBOLS -> false,
-        resolved.symbol_kind[owner_slot] != |symbols|::KIND_DATA || resolved.parameter_count[owner_slot] != count -> false,
+        |symbols|::symbol_kind_at(resolved, owner_slot) != |symbols|::KIND_DATA || |symbols|::parameter_count_at(resolved, owner_slot) != count -> false,
         |symbols|::data_lifetime_count_at(resolved, owner_slot) != 0u32 || |types|::data_parameters_at(typed, owner_slot).lifetimes != 0u32 -> false,
         _ -> check_application_args(resolved, typed, owner, receiver, 0u64, count as u64)
     }
@@ -168,7 +166,7 @@ public machine argument_at(
 ) -> u32 {
     let index: u64 = (|types|::type_data_b(@typed.pool, receiver) as u64) +| offset;
     transition offset < (|types|::type_data_c(@typed.pool, receiver) as u64) && index < typed.pool.args.length && index < (typed.pool.args_count as u64) {
-        true -> typed.pool.args[index],
+        true -> |types|::pool_arg_at(@typed.pool, index),
         false -> 0u32
     }
 }
@@ -188,7 +186,7 @@ public machine installed_record(
     transition {
         !selected.found || slot >= |symbols|::MAX_SYMBOLS -> false,
         !description && selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> false,
-        resolved.symbol_kind[slot] != |symbols|::KIND_DATA -> false,
+        |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_DATA -> false,
         _ -> |symbols|::installed_core_at(resolved, slot)
     }
 }
@@ -201,7 +199,7 @@ public machine known_owner(
     transition owner > 0 && owner <= resolved.symbol_count && slot < |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> {
-            let parent: u32 = resolved.symbol_parent[slot];
+            let parent: u32 = |symbols|::symbol_parent_at(resolved, slot);
             let prefix: |symbols|::Prefix = |symbols|::module_prefix(resolved, parent);
             parent == |symbols|::ROOT_SYMBOL || prefix.used > 0 || |symbols|::contract_module(resolved, parent) || installed_record(resolved, owner)
                 || package_module(resolved, parent)
@@ -216,8 +214,8 @@ machine package_module(
     let slot: u64 = (parent as u64) -| 1;
     transition {
         slot >= |symbols|::MAX_SYMBOLS || parent <= |symbols|::ROOT_SYMBOL || parent > resolved.symbol_count -> false,
-        resolved.symbol_kind[slot] != |symbols|::KIND_MODULE -> false,
-        resolved.module_filename[slot] != 0 -> true,
+        |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MODULE -> false,
+        |symbols|::module_filename_at(resolved, slot) != 0 -> true,
         _ -> {
             let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, parent);
             transition file.owner {

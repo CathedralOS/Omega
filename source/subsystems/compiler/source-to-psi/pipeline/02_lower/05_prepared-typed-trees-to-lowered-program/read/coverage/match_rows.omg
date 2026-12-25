@@ -7,6 +7,8 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use read/coverage/finite_coverage.omg as coverage;
 use read/coverage/coverage_subjects.omg as guards;
 
@@ -43,13 +45,62 @@ public data SmallRow {
     state: RowState;
 }
 
-public data Row {
-    selectors: [Selector; |ir|::MAX_LOWERED_BLOCKS];
+public data Row [linear] {
+    selectors: |dyn|::DynamicBuffer<Selector>;
     count: u64;
     value: |rel|::PageHandle;
     refusal: u8;
     finite: bool8;
     guard: |guards|::Test;
+}
+
+public data RowCreateOutcome {
+    case Ok(row: Row);
+    case Failed;
+}
+
+public machine row_create(
+    capacity: u64
+) -> RowCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<Selector>(capacity) {
+        |dyn|::CreateOutcome::Failed -> RowCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as selectors } ->
+            RowCreateOutcome::Ok {
+                row: Row {
+                    selectors: move selectors,
+                    count: 0u64,
+                    value: zero_value::<|rel|::PageHandle>(),
+                    refusal: 0u8,
+                    finite: false,
+                    guard: zero_value::<|guards|::Test>()
+                }
+            }
+    }
+}
+
+public machine row_release(
+    row: Row
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        selectors,
+        count as _,
+        value as _,
+        refusal as _,
+        finite as _,
+        guard as _
+    } = move row;
+    |dyn|::release::<Selector>(move selectors);
+}
+
+public machine row_selectors_slice(
+    row: @Row
+) -> @[Selector]
+    reaches none
+    ensures result.length == row.
+    selectors.length {
+    |dyn|::as_slice::<Selector>(@row.selectors)
 }
 
 machine valid(
@@ -74,32 +125,32 @@ machine boolean_pattern(
                 true -> {
                     let pattern_node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(table, expr_slot);
                     match pattern_node {
-    |exprs|::ExpressionNode::Boolean { value } ->
+                        |exprs|::ExpressionNode::Boolean { value } ->
                             match value {
                                 true -> 2u8,
                                 false -> 1u8
                             },
-    |exprs|::ExpressionNode::ZeroValue { .. } -> 0u8,
-    |exprs|::ExpressionNode::TypeExpression { .. } -> 0u8,
-    |exprs|::ExpressionNode::Match { .. } -> 0u8,
-    |exprs|::ExpressionNode::SavedSubject { .. } -> 0u8,
-    |exprs|::ExpressionNode::Block { .. } -> 0u8,
-    |exprs|::ExpressionNode::Float { .. } -> 0u8,
-    |exprs|::ExpressionNode::Integer { .. } -> 0u8,
-    |exprs|::ExpressionNode::String { .. } -> 0u8,
-    |exprs|::ExpressionNode::Name { .. } -> 0u8,
-    |exprs|::ExpressionNode::Call { .. } -> 0u8,
-    |exprs|::ExpressionNode::StructLiteral { .. } -> 0u8,
-    |exprs|::ExpressionNode::Member { .. } -> 0u8,
-    |exprs|::ExpressionNode::ArrayLiteral { .. } -> 0u8,
-    |exprs|::ExpressionNode::Indexed { .. } -> 0u8,
-    |exprs|::ExpressionNode::Range { .. } -> 0u8,
-    |exprs|::ExpressionNode::Membership { .. } -> 0u8,
-    |exprs|::ExpressionNode::Cast { .. } -> 0u8,
-    |exprs|::ExpressionNode::Borrow { .. } -> 0u8,
-    |exprs|::ExpressionNode::Unary { .. } -> 0u8,
-    |exprs|::ExpressionNode::Binary { .. } -> 0u8
-}
+                        |exprs|::ExpressionNode::ZeroValue { .. } -> 0u8,
+                        |exprs|::ExpressionNode::TypeExpression { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Match { .. } -> 0u8,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Block { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Float { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Integer { .. } -> 0u8,
+                        |exprs|::ExpressionNode::String { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Name { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Call { .. } -> 0u8,
+                        |exprs|::ExpressionNode::StructLiteral { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Member { .. } -> 0u8,
+                        |exprs|::ExpressionNode::ArrayLiteral { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Indexed { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Range { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Membership { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Cast { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Borrow { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Unary { .. } -> 0u8,
+                        |exprs|::ExpressionNode::Binary { .. } -> 0u8
+                    }
                 }
             }
         }
@@ -161,7 +212,8 @@ public machine subject_at(
         first == 0 || offset >= subjects.count || offset > 4294967295u32 - first -> |rel|::PageHandle { .. },
         !valid(@tables.expressions, subject, generation) -> |rel|::PageHandle { .. },
         dispatch.terminal -> subject,
-        at < tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, at).purpose in |exprs|::SubjectCapturePurpose::Match) -> subject,
+        at < tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, at).purpose in |exprs|::SubjectCapturePurpose::Match) ->
+            subject,
         _ -> |rel|::PageHandle { .. }
     }
 }
@@ -200,18 +252,18 @@ machine append_in(
             selectors[at] = selector;
             state.count = at + 1;
             match selector {
-    Selector::Predicate { .. } -> {
+                Selector::Predicate { .. } -> {
                     state.finite = state.guard.expected != 0;
                 },
-    Selector::Compare { .. } -> {
+                Selector::Compare { .. } -> {
                     state.finite = false;
                 },
-    Selector::Domain { .. } -> {
+                Selector::Domain { .. } -> {
                     state.finite = false;
                 },
-    Selector::Boolean { .. } -> {},
-    Selector::Variant { .. } -> {}
-};
+                Selector::Boolean { .. } -> {},
+                Selector::Variant { .. } -> {}
+            };
         }
     };
 }
@@ -347,7 +399,8 @@ machine established_in(
             let known: bool8 = match selector {
                 Selector::Boolean { subject, tag,.. } -> {
                     let at: u64 = subject.arena_index as u64;
-                    tag == 2 && at > 0 && at <= table.nodes.length && (|exprs|::expr_nodes_get(table, at - 1) in |exprs|::ExpressionNode::Name) && head_symbol(resolved, subject) == symbol
+                    tag == 2 && at > 0 && at <= table.nodes.length && (|exprs|::expr_nodes_get(table, at - 1) in |exprs|::ExpressionNode::Name)
+                        && head_symbol(resolved, subject) == symbol
                 },
                 _ -> false
             };
@@ -497,7 +550,8 @@ public machine read(
     row: @mutable Row
 ) {
     mutable state: RowState;
-    read_into(tables, resolved, typed, dispatch, offset, @mutable row.selectors[..], @mutable state);
+    let selectors_mut: @mutable [Selector] = |dyn|::as_mut_slice::<Selector>(@mutable row.selectors);
+    read_into(tables, resolved, typed, dispatch, offset, selectors_mut, @mutable state);
     row.count = state.count;
     row.value = state.value;
     row.refusal = state.refusal;
@@ -557,7 +611,7 @@ public machine boolean_decision(
     dispatch: Dispatch,
     row: @Row
 ) -> bool8 {
-    boolean_decision_in(tables, dispatch, @row.selectors[..], row.count)
+    boolean_decision_in(tables, dispatch, |dyn|::as_slice::<Selector>(@row.selectors), row.count)
 }
 
 public machine negative_first_in(
@@ -570,7 +624,7 @@ public machine negative_first_in(
 public machine negative_first(
     row: @Row
 ) -> bool8 {
-    first_boolean_in(@row.selectors[..], row.count) == 1
+    first_boolean_in(|dyn|::as_slice::<Selector>(@row.selectors), row.count) == 1
 }
 
 public const MAX_MATRIX_WORK: u64 = 65536;
@@ -581,7 +635,8 @@ public machine check_coverage(
     typed: @|types|::TypedSyntaxSideTable,
     dispatch: Dispatch,
     budget: u64
-) -> u8 {
+) -> u8
+    reaches |vm|::OsPageMemory {
     let status: u8 = check_coverage_small(tables, resolved, typed, dispatch, budget);
     transition status == |coverage|::RESULT_MATRIX_FULL {
         true -> check_coverage_large(tables, resolved, typed, dispatch, budget, 1u8),
@@ -629,6 +684,7 @@ machine check_coverage_large(
     budget: u64,
     enter: u8
 ) -> u8
+    reaches |vm|::OsPageMemory
     terminates by enter as u64 {
     transition enter > 1u8 {
         true -> check_coverage_large(tables, resolved, typed, dispatch, budget, enter - 1u8),
@@ -638,9 +694,26 @@ machine check_coverage_large(
             matrix.axes = 0u64;
             matrix.first_stable = 0u64;
             matrix.count = 0u64;
-            mutable row: Row;
-            mutable state: RowState;
-            collect_large(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row.selectors[..], @mutable state, @mutable matrix, budget)
+            transition row_create(|ir|::MAX_LOWERED_BLOCKS) {
+                RowCreateOutcome::Failed -> |ir|::LOWER_REFUSAL_CAPACITY,
+                RowCreateOutcome::Ok { row as created_row } -> {
+                    mutable row: Row = move created_row;
+                    mutable state: RowState;
+                    let status: u8 = collect_large(
+                        tables,
+                        resolved,
+                        typed,
+                        dispatch,
+                        dispatch.arms.count,
+                        |dyn|::as_mut_slice::<Selector>(@mutable row.selectors),
+                        @mutable state,
+                        @mutable matrix,
+                        budget
+                    );
+                    row_release(move row);
+                    status
+                }
+            }
         }
     }
 }

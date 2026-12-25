@@ -25,7 +25,7 @@ public machine writable_record_root(
             && id <= program.locals.length && id <= workspace.local_places.length {
         false -> false,
         true -> {
-            let local: |lowered_ir|::LoweredLocal = program.locals[id - 1];
+            let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, id - 1);
             local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1].id == place
         }
     }
@@ -43,7 +43,7 @@ machine byte_view_source(
     let ty: u64 = inst.type_id as u64;
     transition {
         id == 0 || id > slot || id > program.insts.length || id > workspace.value_places.length -> 0,
-        program.insts[id - 1].type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
+        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
         _ -> {
             let place: |projection|::Place = workspace.value_places[id - 1];
             match place.storage != 0 && place.storage == workspace.storage_types.ids[ty - 1] && place.access == |declaration|::ACCESS_SHARED_BORROW {
@@ -69,7 +69,7 @@ machine replacement_place(
     let ty: u64 = inst.type_id as u64;
     transition {
         id == 0 || id > slot || id > program.insts.length || id > workspace.value_places.length -> 0,
-        program.insts[id - 1].type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
+        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
         _ -> {
             let storage: u64 = workspace.storage_types.ids[ty - 1];
             transition {
@@ -115,16 +115,16 @@ machine mark_value_uses(
         index >= (program.inst_count as u64) && index >= (program.arg_count as u64) && index >= (program.block_count as u64) -> has_callback,
         _ -> {
             match index < (program.arg_count as u64) && index < program.args.length {
-                true -> mark(needed, program.args[index]),
+                true -> mark(needed, |lowered_ir|::args_at(program, index)),
                 false -> {}
             };
             match index < (program.inst_count as u64) {
                 true -> {
-                    let instruction: |lowered_ir|::LoweredInst = program.insts[index];
+                    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, index);
                     match ((instruction.op == |lowered_ir|::OP_BORROW || instruction.op == |lowered_ir|::OP_COLLECTION_WINDOW || storage_query(instruction.op))
                             && instruction.arg_a > 0 && instruction.arg_a as u64 <= index) {
                         true -> {
-                            let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
+                            let source: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, (instruction.arg_a as u64) - 1);
                             let base: u64 = source.arg_a as u64;
                             match storage_query(instruction.op) {
                                 true -> {
@@ -142,7 +142,7 @@ machine mark_value_uses(
                                     match ((source.op == |lowered_ir|::OP_INDEX_READ || source.op == |lowered_ir|::OP_FIELD_READ) && base > 0
                                             && base < instruction.arg_a as u64 && base <= program.insts.length) {
                                         true -> {
-                                            let array: |lowered_ir|::LoweredInst = program.insts[base - 1];
+                                            let array: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, base - 1);
                                             match array.op == |lowered_ir|::OP_LOAD_LOCAL {
                                                 true -> record_storage_use(last_storage_use, array.arg_a, (index + 1) as u32),
                                                 false -> {}
@@ -157,12 +157,12 @@ machine mark_value_uses(
                 },
                 false -> {}
             };
-            match index < (program.block_count as u64) && index < program.blocks.length && (program.blocks[index].terminator_kind == |lowered_ir|::TERM_RETURN
-                    || program.blocks[index].terminator_kind == |lowered_ir|::TERM_JUMP) {
-                true -> mark(needed, program.blocks[index].term_val_a),
+            match index < (program.block_count as u64) && index < program.blocks.length && (|lowered_ir|::blocks_at(program, index).terminator_kind == |lowered_ir|::TERM_RETURN
+                    || |lowered_ir|::blocks_at(program, index).terminator_kind == |lowered_ir|::TERM_JUMP) {
+                true -> mark(needed, |lowered_ir|::blocks_at(program, index).term_val_a),
                 false -> {}
             };
-            let selected: bool8 = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
+            let selected: bool8 = index < program.inst_count as u64 && |lowered_ir|::insts_at(program, index).op == |lowered_ir|::OP_MACHINE_VALUE;
             mark_value_uses(resolved, typed, program, needed, last_storage_use, index + 1, has_callback || selected)
         }
     }
@@ -179,17 +179,17 @@ machine mark_value_uses(
         transition instruction.op == |lowered_ir|::OP_CASE_TEST && subject_id > 0u64 && subject_id <= index && subject_id <= program.insts.length {
             false -> false,
             true -> {
-                let subject: |lowered_ir|::LoweredInst = program.insts[subject_id - 1u64];
+                let subject: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, subject_id - 1u64);
                 let source_id: u64 = subject.arg_a as u64;
                 let element_type: u32 = subject.type_id as u32;
                 transition subject.op == |lowered_ir|::OP_INDEX_READ && source_id > 0u64 && source_id < subject_id && source_id <= program.insts.length
                         && |projection|::nominal(@typed.pool, element_type) {
                     false -> false,
                     true -> {
-                        let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[source_id - 1u64].type_id as u32);
+                        let collection: u32 = |typed_table|::reference_carrier(@typed.pool, |lowered_ir|::insts_at(program, source_id - 1u64).type_id as u32);
                         let owner: u64 = |typed_table|::type_data_a(@typed.pool, element_type) as u64;
                         |typed_table|::type_kind(@typed.pool, collection) == |typed_table|::TY_KIND_ARRAY && owner > 0u64 && owner <= resolved.multiplicity.length
-                            && resolved.multiplicity[owner - 1u64] == |semantics|::MULTIPLICITY_UNRESTRICTED
+                            && |resolved_table|::multiplicity_at(resolved, owner - 1u64) == |semantics|::MULTIPLICITY_UNRESTRICTED
                     }
                 }
             }
@@ -222,7 +222,7 @@ machine mark_value_uses(
                                 };
                                 match instruction.arg_a > 0 && instruction.arg_a as u64 <= index && (instruction.arg_a as u64) - 1 < program.insts.length {
                                     true -> {
-                                        let source: |lowered_ir|::LoweredInst = program.insts[(instruction.arg_a as u64) - 1];
+                                        let source: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, (instruction.arg_a as u64) - 1);
                                         match source.op == |lowered_ir|::OP_LOAD_LOCAL {
                                             true -> record_storage_use(last_storage_use, source.arg_a, (index + 1) as u32),
                                             false -> {}
@@ -353,7 +353,7 @@ machine element_value(
     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
     transition {
         id == 0 || id > slot || id > program.insts.length || id > workspace.val_remap.length || id > workspace.val_types.length -> 0,
-        program.insts[id - 1].type_id != inst.type_id || !|scalar_body|::same_type(scalar, workspace.val_types[id - 1]) -> 0,
+        |lowered_ir|::insts_at(program, id - 1).type_id != inst.type_id || !|scalar_body|::same_type(scalar, workspace.val_types[id - 1]) -> 0,
         _ -> workspace.val_remap[id - 1]
     }
 }
@@ -373,10 +373,11 @@ machine observes_place(
     let next: u64 = slot +| 1;
     let after: u64 = next +| 1;
     transition {
-        next >= program.insts.length || next >= program.inst_count as u64 || program.insts[next].arg_a as u64 != next -> false,
-        program.insts[next].op == |lowered_ir|::OP_STORAGE_ALIGNMENT || program.insts[next].op == |lowered_ir|::OP_COLLECTION_LENGTH -> true,
-        program.insts[next].op != |lowered_ir|::OP_BORROW || after >= program.insts.length || after >= program.inst_count as u64 -> false,
-        _ -> program.insts[after].op == |lowered_ir|::OP_STORAGE_ADDRESS && program.insts[after].arg_a as u64 == after
+        next >= program.insts.length || next >= program.inst_count as u64 || |lowered_ir|::insts_at(program, next).arg_a as u64 != next -> false,
+        |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORAGE_ALIGNMENT || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_COLLECTION_LENGTH ->
+            true,
+        |lowered_ir|::insts_at(program, next).op != |lowered_ir|::OP_BORROW || after >= program.insts.length || after >= program.inst_count as u64 -> false,
+        _ -> |lowered_ir|::insts_at(program, after).op == |lowered_ir|::OP_STORAGE_ADDRESS && |lowered_ir|::insts_at(program, after).arg_a as u64 == after
     }
 }
 

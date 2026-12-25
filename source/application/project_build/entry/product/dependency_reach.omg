@@ -51,27 +51,28 @@ public machine check(
     let typed: @|types|::LoweredTypes = @program.types;
     let count: u64 = program.machine_count as u64;
     let length: u64 = verdict.calls.count;
+    let call_edges: @[|checked|::CheckedCall] = |checked|::checked_calls_slice(verdict);
     mutable walk: Walk;
     transition {
         !verdict.admitted || verdict.checked_machine_count != program.machine_count || (product.registered && !|packages|::readable(closure)) ->
             Result::Unresolved,
-        entry == 0 || entry > count || count > walk.queue.length || length > verdict.calls.edges.length -> Result::Unresolved,
+        entry == 0 || entry > count || count > walk.queue.length || length > call_edges.length -> Result::Unresolved,
         product.registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
             Result::Unresolved,
         program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
             Result::Unresolved,
         product.registered && !resolved_ceilings(closure, 0) -> Result::Unresolved,
         !product.registered && typed.boundary_count == 0 -> Result::Admitted,
-        !index_calls(@verdict.calls.edges[..length], count, @mutable walk, length) -> Result::Unresolved,
+        !index_calls(@call_edges[..length], count, @mutable walk, length) -> Result::Unresolved,
         _ -> {
             walk.seen[entry - 1] = true;
             walk.queue[0] = entry - 1;
             walk.length = 1;
-            transition !visit(program, resolved, @verdict.calls.edges[..length], @mutable walk, scratch, 0) {
+            transition !visit(program, resolved, @call_edges[..length], @mutable walk, scratch, 0) {
                 true -> Result::Unresolved,
                 false -> {
                     let uses: Result = match product.registered {
-                        true -> crossings(closure, program, resolved, @verdict.calls.edges[..length], @walk, scratch, 0),
+                        true -> crossings(closure, program, resolved, @call_edges[..length], @walk, scratch, 0),
                         false -> Result::Admitted
                     };
                     transition uses in Result::Admitted && typed.boundary_count != 0 {
@@ -129,7 +130,7 @@ machine visit(
                 slot >= program.machines.length || slot >= walk.owners.length || slot >= walk.first.length -> false,
                 _ -> {
                     scratch.name_len = 0;
-                    let name: |storage|::Name = |storage|::push_declaration_path(resolved, program.machines[slot].sym_id, scratch);
+                    let name: |storage|::Name = |storage|::push_declaration_path(resolved, |ir|::machines_at(program, slot).sym_id, scratch);
                     walk.owners[slot] = name.owner;
                     let first: u64 = walk.first[slot];
                     transition {
@@ -200,7 +201,7 @@ machine crossings(
                         scratch,
                         Crossing {
                             caller: caller,
-                            callee: program.machines[callee].sym_id,
+                            callee: |ir|::machines_at(program, callee).sym_id,
                             row: callee
                         },
                         walk.owners[caller],
@@ -233,8 +234,8 @@ machine check_use(
     to_owner: |symbols|::FileOwner
 ) -> Result {
     transition {
-        call.row >= rows.counts.length -> Result::Unresolved,
-        rows.counts[call.row] == 0 -> Result::Admitted,
+        call.row >= rows.rows.length -> Result::Unresolved,
+        |ir|::service_row_count(rows, call.row) == 0 -> Result::Admitted,
         _ ->
             match to_owner {
                 |symbols|::FileOwner::Toolchain { .. } -> Result::Admitted,
@@ -275,7 +276,7 @@ machine bindings(
         index == walk.queue.length || walk.queue[index] >= program.machines.length -> Result::Unresolved,
         _ -> {
             let slot: u64 = walk.queue[index];
-            let body: |ir|::LoweredMachine = program.machines[slot];
+            let body: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
             let first: u64 = body.block_start as u64;
             let end: u64 = first + (body.block_count as u64);
             transition {
@@ -308,7 +309,7 @@ machine bindings(
         transition index == end {
             true -> Result::Admitted,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[index];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, index);
                 let first: u64 = block.inst_start as u64;
                 let limit: u64 = first + (block.inst_count as u64);
                 transition {
@@ -342,14 +343,14 @@ machine bindings(
         transition index == end {
             true -> Result::Admitted,
             false -> {
-                let inst: |ir|::LoweredInst = program.insts[index];
+                let inst: |ir|::LoweredInst = |ir|::insts_at(program, index);
                 let app: u64 = inst.arg_a as u64;
                 let slot: u64 = app -| 1;
                 let result: Result = match {
                     inst.op != |ir|::OP_BOUNDARY_CALL -> Result::Admitted,
                     app == 0 || app > typed.boundary_count || slot >= typed.boundary_applications.length -> Result::Unresolved,
                     _ -> {
-                        let member: u32 = typed.boundary_applications[slot].symbol;
+                        let member: u32 = |types|::boundary_application_at(typed, slot).symbol;
                         let id: u64 = |ir|::requirement_id(program, member);
                         let position: u64 = (member as u64) -| 1;
                         let service: u32 = |symbols|::owner(@resolved.primitives, member);
@@ -404,9 +405,9 @@ machine bindings(
         terminates by program.boundary_provider_selection_count - index {
         transition {
             index == program.boundary_provider_selection_count || index >= program.boundary_provider_selections.length -> false,
-            program.boundary_provider_selections[index].requirement_member != member -> selected(program, member, index + 1),
+            |ir|::boundary_provider_selections_at(program, index).requirement_member != member -> selected(program, member, index + 1),
             _ ->
-                program.boundary_provider_selections[index].provider_machine > 0 && program.boundary_provider_selections[index].provider_machine <= program.machine_count
+                |ir|::boundary_provider_selections_at(program, index).provider_machine > 0 && |ir|::boundary_provider_selections_at(program, index).provider_machine <= program.machine_count
         }
     }
 }
@@ -470,20 +471,21 @@ machine services(
     terminates by |ir|::MAX_SERVICE_REACH - index {
     let slot: u64 = call.row;
     transition {
-        slot >= rows.counts.length || slot >= rows.row_slot.length -> Result::Unresolved,
-        index == rows.counts[slot] -> Result::Admitted,
+        slot >= rows.rows.length -> Result::Unresolved,
+        index == |ir|::service_row_count(rows, slot) -> Result::Admitted,
         index == |ir|::MAX_SERVICE_REACH -> Result::Unresolved,
         _ -> {
-            let one_based: u64 = rows.row_slot[slot] as u64;
+            let one_based: u64 = |ir|::service_row_slot_at(rows, slot) as u64;
             transition one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
                 true -> Result::Unresolved,
                 false -> {
                     let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
                     let position: u64 = base +| index;
-                    transition position >= rows.symbols.length {
+                    let row_syms: @[u64] = |ir|::service_row_symbols_slice(rows);
+                    transition position >= row_syms.length {
                         true -> Result::Unresolved,
                         false -> {
-                            let symbol: u64 = rows.symbols[position];
+                            let symbol: u64 = row_syms[position];
                             transition {
                                 symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
                                 _ -> {

@@ -1,4 +1,3 @@
-use {lowered_program_names}/publication_facts.omg as facts;
 // Stage 07 emits machines and operations in increasing order. Root pairs
 // are grouped by selection, while dependency rows follow the emission
 // order. Rebuild the exact order required by the interpreter, including
@@ -173,7 +172,7 @@ machine check_rows_valid(
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
             transition {
-                row.request.source_span.span.start >= row.request.source_span.span.end || |facts|::path(@roots.names, row.request.slot).length == 0 || |facts|::path(@roots.names, row.request.implementation).length == 0 ->
+                row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(@roots.names, row.request.slot).length == 0 || |roots|::path(@roots.names, row.request.implementation).length == 0 ->
                     false,
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
                     false,
@@ -234,7 +233,7 @@ machine collect_small_loop(
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
             transition {
-                row.request.source_span.span.start >= row.request.source_span.span.end || |facts|::path(@roots.names, row.request.slot).length == 0 || |facts|::path(@roots.names, row.request.implementation).length == 0 ->
+                row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(@roots.names, row.request.slot).length == 0 || |roots|::path(@roots.names, row.request.implementation).length == 0 ->
                     false,
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
                     false,

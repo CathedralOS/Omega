@@ -198,10 +198,10 @@ machine translate_machines(
         machine_slot >= |lowered_ir|::MAX_LOWERED_MACHINES -> |publisher|::CANONICAL_PUB_CAPACITY,
         machine_slot >= limit || ordinal >= workspace.callers.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
             |publisher|::CANONICAL_PUB_CAPACITY,
-        numbering.base != 0 && (program.reach.counts[machine_slot] != 0 || program.entries.counts[machine_slot] != 0) ->
+        numbering.base != 0 && (|lowered_ir|::service_row_count(@program.reach, machine_slot) != 0 || |lowered_ir|::service_row_count(@program.entries, machine_slot) != 0) ->
             |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
         _ -> {
-            let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
+            let lowered_machine: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_slot);
             let machine_id: u64 = destination + 1u64;
             workspace.diagnostic_machine = machine_slot +| 1u64;
             workspace.diagnostic_inst = 0u64;
@@ -224,7 +224,7 @@ machine translate_machines(
                 shape.referent != 0 && lowered_machine.param_count == 0 -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
                 _ -> {
                     let name_result: |storage|::Name = |storage|::push_declaration_path(resolved, lowered_machine.sym_id, @mutable workspace.input);
-                    let callback: u32 = program.callback_symbols[machine_slot];
+                    let callback: u32 = |lowered_ir|::callback_symbol_at(program, machine_slot);
                     let argument: |storage|::Name = match callback == 0 {
                         true -> |storage|::Name { .. },
                         false -> |storage|::push_declaration_path(resolved, callback, @mutable workspace.input)
@@ -309,8 +309,8 @@ machine translate_machines(
                                                         forwarded_return: 0,
                                                         machine_id: machine_id,
                                                         next_obligation_id: |scalar_contracts|::first_body_obligation(
-                                                            program.guarantees[machine_slot],
-                                                            program.result_ranges[machine_slot],
+                                                            |lowered_ir|::guarantee_at(program, machine_slot),
+                                                            |lowered_ir|::result_range_at(program, machine_slot),
                                                             return_scalar_type
                                                         ),
                                                         error_code: |publisher|::CANONICAL_PUB_OK,
@@ -377,17 +377,18 @@ machine translate_machines(
                                                         (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
                                                             |publisher|::CANONICAL_PUB_INVALID_CFG,
                                                         _ -> {
+                                                            let progress: |lowered_ir|::MachineProgress = |lowered_ir|::progress_at(program, machine_slot);
                                                             workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                 package_key: |storage|::declaration_key(name_result, custody.package_key),
                                                                 nested: name_result.nested,
                                                                 callback: |storage|::callback_identity(argument, custody.package_key),
                                                                 may_block: machine_may_block,
                                                                 declared_must_crash: routes.guaranteed,
-                                                                derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
+                                                                derived_termination: progress.derive_termination && !progress.may_diverge,
                                                                 promises: |canonical_publish|::ScalarPromises {
-                                                                    termination: !program.progress[machine_slot].may_diverge && !program.progress[machine_slot].derive_termination,
-                                                                    authored_reaches: program.reach.authored[machine_slot],
-                                                                    authored_invokes: program.entries.authored[machine_slot],
+                                                                    termination: !progress.may_diverge && !progress.derive_termination,
+                                                                    authored_reaches: |lowered_ir|::service_row_authored(@program.reach, machine_slot),
+                                                                    authored_invokes: |lowered_ir|::service_row_authored(@program.entries, machine_slot),
                                                                     crash_mask: declared_mask
                                                                 },
                                                                 id: machine_id,
@@ -470,7 +471,7 @@ machine emit_params(
         offset == count && workspace.input.structural_param_count == first_storage -> |publisher|::CANONICAL_PUB_OK,
         offset == count -> emit_order(typed, program, base, 0, count, workspace),
         _ -> {
-            let local: |lowered_ir|::LoweredLocal = program.locals[slot];
+            let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, slot);
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id as u32);
             let error: u8 = match {
                 |typed_table|::is_erased_data_type(typed, local.type_id as u32) -> |publisher|::CANONICAL_PUB_OK,
@@ -515,7 +516,7 @@ machine emit_order(
         offset == count -> |publisher|::CANONICAL_PUB_OK,
         _ -> {
             let slot: u64 = base + offset;
-            let erased_data: bool8 = |typed_table|::is_erased_data_type(typed, program.locals[slot].type_id as u32);
+            let erased_data: bool8 = |typed_table|::is_erased_data_type(typed, |lowered_ir|::locals_at(program, slot).type_id as u32);
             let storage: bool8 = workspace.local_places[slot].id != 0;
             transition erased_data || workspace.callbacks.target [slot] != 0 || |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
                 true -> emit_order(typed, program, base, offset + 1, count, workspace),

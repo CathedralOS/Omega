@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // source_symbols/table/lookup.rs::product_file_selection. A deferred local
@@ -7,7 +8,6 @@ use {compiler_facade}/source/source_imports.omg as imports;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -74,7 +74,7 @@ public machine select_requirement(
     items: @[|imports|::Row],
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     output: @mutable |authored|::EntryImports
 ) -> Selection {
     |authored|::reset(output);
@@ -108,7 +108,7 @@ public machine text(
 public machine requirement_path(
     source: @[u8],
     operand: |types|::ProductOperand,
-    names: @|facts|::NamePool
+    names: @|companion_names|::CompanionNames
 ) -> |custody|::TextSpan {
     let start: u64 = operand.written.start as u64;
     let end: u64 = operand.written.end as u64;
@@ -116,7 +116,7 @@ public machine requirement_path(
         !operand.applied -> spelling(source, operand, names),
         start >= end || end > source.length -> empty_span(),
         _ -> {
-            let path: @[u8] = |facts|::path(names, operand.name);
+            let path: @[u8] = |companion_names|::path(names, operand.name);
             let text: @[u8] = @source[start..end];
             transition {
                 path.length == 0 || path.length >= text.length -> empty_span(),
@@ -143,9 +143,9 @@ public machine requirement_path(
 public machine spelling(
     source: @[u8],
     operand: |types|::ProductOperand,
-    names: @|facts|::NamePool
+    names: @|companion_names|::CompanionNames
 ) -> |custody|::TextSpan {
-    verified_spelling(source, operand, |facts|::path(names, operand.name))
+    verified_spelling(source, operand, |companion_names|::path(names, operand.name))
 }
 
 machine verified_spelling(

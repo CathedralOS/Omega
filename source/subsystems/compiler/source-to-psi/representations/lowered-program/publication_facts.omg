@@ -2,6 +2,8 @@
 // No parser pages or symbol lookup indices survive the handoff.
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const MAX_SYMBOLS: u64 = 1310720u64;
 public const MAX_NAMES: u64 = 262144u64;
@@ -22,6 +24,7 @@ public const KIND_FIELD: u8 = 16u8;
 public const KIND_CONFORMANCE: u8 = 25u8;
 public const CALL_ROOT_PATH: u8 = 2;
 public const CALL_PRODUCT: u8 = 4;
+
 public data FileOwner [copy] {
     case Package(key: |provenance|::PackageKeyIdentity);
     case Toolchain(revision: [u8; 32]);
@@ -98,7 +101,8 @@ public data Primitives [copy] {
 public machine lookup_sealed_primitive(
     bindings: @Primitives,
     symbol: u32
-) -> SealedPrimitiveMatch {
+) -> SealedPrimitiveMatch
+    reaches none {
     let count: u64 = bindings.sealed_primitives.count;
     transition symbol != 0u32 && count <= bindings.sealed_primitives.entries.length {
         true -> scan(@bindings.sealed_primitives.entries[..], symbol, 0u64, count),
@@ -112,6 +116,7 @@ public machine lookup_sealed_primitive(
         limit: u64
     ) -> SealedPrimitiveMatch
         requires entry_index <= limit && limit <= entries.length
+        reaches none
         terminates by limit - entry_index {
         transition entry_index < limit {
             false -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
@@ -129,7 +134,8 @@ public machine lookup_sealed_primitive(
 public machine lookup_intrinsic_decl(
     bindings: @Primitives,
     symbol: u32
-) -> u8 {
+) -> u8
+    reaches none {
     transition {
         symbol == 0u32 -> INTRINSIC_DECL_NONE,
         symbol == bindings.intrinsic_decls.resident -> INTRINSIC_DECL_RESIDENT,
@@ -145,14 +151,16 @@ public machine lookup_intrinsic_decl(
 public machine is_sealed_primitive(
     bindings: @Primitives,
     symbol: u32
-) -> bool8 {
+) -> bool8
+    reaches none {
     lookup_sealed_primitive(bindings, symbol).found
 }
 
 public machine owner(
     bindings: @Primitives,
     symbol: u32
-) -> u32 {
+) -> u32
+    reaches none {
     transition {
         symbol == 0 -> 0,
         symbol == bindings.process_exit.primitive -> bindings.process_exit.service,
@@ -162,41 +170,136 @@ public machine owner(
     }
 }
 
-public data NamePool {
-    bytes: [u8; MAX_NAME_BYTES];
-    starts: [u32; MAX_NAMES];
-    lengths: [u16; MAX_NAMES];
+public data NamePool [linear] {
+    bytes: |dyn|::DynamicBuffer<u8>;
+    starts: |dyn|::DynamicBuffer<u32>;
+    lengths: |dyn|::DynamicBuffer<u16>;
     count: u32;
     byte_len: u32;
+}
+
+public data NamePoolCreateOutcome {
+    case Ok(pool: NamePool);
+    case Failed;
+}
+
+public machine name_pool_create(
+) -> NamePoolCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> NamePoolCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as bytes } -> {
+            transition |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move bytes);
+                    NamePoolCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as starts } -> {
+                    transition |dyn|::allocate::<u16>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move starts);
+                            |dyn|::release::<u8>(move bytes);
+                            NamePoolCreateOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as lengths } ->
+                            NamePoolCreateOutcome::Ok {
+                                pool: NamePool {
+                                    bytes: move bytes,
+                                    starts: move starts,
+                                    lengths: move lengths,
+                                    count: 0u32,
+                                    byte_len: 0u32
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine name_pool_release(
+    pool: NamePool
+)
+    reaches |vm|::OsPageMemory {
+    let { bytes, starts, lengths, count as _, byte_len as _ } = move pool;
+    |dyn|::release::<u16>(move lengths);
+    |dyn|::release::<u32>(move starts);
+    |dyn|::release::<u8>(move bytes);
+}
+
+public machine name_pool_clear(
+    pool: @mutable NamePool
+)
+    reaches none {
+    |dyn|::clear::<u8>(@mutable pool.bytes);
+    |dyn|::clear::<u32>(@mutable pool.starts);
+    |dyn|::clear::<u16>(@mutable pool.lengths);
+    pool.count = 0u32;
+    pool.byte_len = 0u32;
+}
+
+public machine name_bytes_slice(
+    pool: @NamePool
+) -> @[u8]
+    reaches none
+    ensures result.length == pool.bytes.length {
+    |dyn|::as_slice::<u8>(@pool.bytes)
+}
+
+public machine name_starts_slice(
+    pool: @NamePool
+) -> @[u32]
+    reaches none
+    ensures result.length == pool.starts.length {
+    |dyn|::as_slice::<u32>(@pool.starts)
+}
+
+public machine name_lengths_slice(
+    pool: @NamePool
+) -> @[u16]
+    reaches none
+    ensures result.length == pool.lengths.length {
+    |dyn|::as_slice::<u16>(@pool.lengths)
 }
 
 // The caller supplies selection names and entry bytes from distinct pools.
 public machine lookup_name_id(
     pool: @NamePool,
     text: @[u8]
-) -> u32 {
-    transition {
-        pool.count as u64 > MAX_NAMES || pool.byte_len as u64 > MAX_NAME_BYTES -> 0,
-        _ -> scan(pool, text, pool.count as u64)
+) -> u32
+    reaches none {
+    let starts: @[u32] = |dyn|::as_slice::<u32>(@pool.starts);
+    let lengths: @[u16] = |dyn|::as_slice::<u16>(@pool.lengths);
+    let bytes: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
+    let count: u64 = pool.count as u64;
+    let byte_len: u64 = pool.byte_len as u64;
+    transition count > starts.length || count > lengths.length || byte_len > bytes.length {
+        true -> 0u32,
+        false -> scan(bytes, starts, lengths, byte_len, text, count)
     }
 
     machine scan(
-        pool: @NamePool,
+        bytes: @[u8],
+        starts: @[u32],
+        lengths: @[u16],
+        byte_len: u64,
         text: @[u8],
         remaining: u64
     ) -> u32
-        requires remaining <= MAX_NAMES
+        requires remaining <= starts.length, remaining <= lengths.length, remaining <= 4294967295u64, byte_len <= bytes.length
+        reaches none
         terminates by remaining {
-        transition {
-            remaining == 0 -> 0,
-            _ -> {
-                let index: u64 = remaining - 1;
-                let start: u64 = pool.starts[index] as u64;
-                let end: u64 = start + (pool.lengths[index] as u64);
+        transition remaining == 0u64 {
+            true -> 0u32,
+            false -> {
+                let index: u64 = remaining - 1u64;
+                let start: u64 = starts[index] as u64;
+                let end: u64 = start + (lengths[index] as u64);
                 transition {
-                    end >(pool.byte_len as u64) || end > MAX_NAME_BYTES -> 0,
-                    end - start == text.length && equal(@pool.bytes[start..end], text, 0) -> remaining as u32,
-                    _ -> scan(pool, text, index)
+                    end > byte_len -> 0u32,
+                    end - start == text.length && equal(@bytes[start..end], text, 0u64) -> remaining as u32,
+                    _ -> scan(bytes, starts, lengths, byte_len, text, index)
                 }
             }
         }
@@ -208,11 +311,12 @@ public machine lookup_name_id(
         index: u64
     ) -> bool8
         requires index <= bytes.length
+        reaches none
         terminates by bytes.length - index {
         transition {
             index == bytes.length -> index == text.length,
             index >= text.length || bytes[index] != text[index] -> false,
-            _ -> equal(bytes, text, index + 1)
+            _ -> equal(bytes, text, index + 1u64)
         }
     }
 }
@@ -220,36 +324,38 @@ public machine lookup_name_id(
 public machine intern_name(
     destination: @mutable NamePool,
     text: @[u8]
-) -> u32 {
-    let existing: u32 = lookup_name_id(destination, text);
+) -> u32
+    reaches |vm|::OsPageMemory {
+    let existing: u32 = lookup_name_id(@($destination), text);
     let index: u64 = destination.count as u64;
     let start: u64 = destination.byte_len as u64;
     transition {
-        existing != 0 -> existing,
-        index >= MAX_NAMES || start > MAX_NAME_BYTES || text.length > 65535 || text.length > MAX_NAME_BYTES - start -> 0,
+        existing != 0u32 -> existing,
+        index >= 4294967294u64 || text.length > 65535u64 || start > 4294967295u64 || text.length > 4294967295u64 - start -> 0u32,
         _ -> {
-            append(@mutable destination.bytes[start..start + text.length], text, 0);
-            destination.starts[index] = destination.byte_len;
-            destination.lengths[index] = text.length as u16;
-            destination.count = (index + 1) as u32;
-            destination.byte_len = (start + text.length) as u32;
-            destination.count
-        }
-    }
-
-    machine append(
-        bytes: @mutable [u8],
-        text: @[u8],
-        index: u64
-    )
-        requires index <= bytes.length
-        requires bytes.length == text.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
-            false -> {},
-            true -> {
-                bytes[index] = text[index];
-                append(bytes, text, index + 1)
+            let next_byte_len: u64 = start + text.length;
+            let next_count: u64 = index + 1u64;
+            transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable destination.bytes, next_byte_len) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+                    @mutable destination.starts,
+                    next_count
+                ) && |dyn|::ensure_len_zeroed_in_place::<u16>(@mutable destination.lengths, next_count) {
+                false -> 0u32,
+                true -> {
+                    let bytes_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable destination.bytes);
+                    let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable destination.starts);
+                    let lengths_mut: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable destination.lengths);
+                    let copied: bool8 = |dyn|::copy_bytes_range(text, bytes_mut, 0u64, start, text.length);
+                    transition copied && index < starts_mut.length && index < lengths_mut.length {
+                        false -> 0u32,
+                        true -> {
+                            starts_mut[index] = destination.byte_len;
+                            lengths_mut[index] = text.length as u16;
+                            destination.count = next_count as u32;
+                            destination.byte_len = next_byte_len as u32;
+                            destination.count
+                        }
+                    }
+                }
             }
         }
     }
@@ -260,88 +366,1208 @@ public data Prefix [copy] {
     used: u64;
 }
 
-// Sparse open-addressing symbol tables for publication facts populated on only
-// a tiny fraction of symbols. Keys store one-based symbol IDs (`slot + 1u64`)
-// so zero keys remain empty. Each table tracks `entry_buckets` for `O(count)`
-// clearing without faulting unused pages, and sets `overflowed` on saturation.
-public const MAX_SPARSE_MACHINE_ORIGINS: u64 = 131072u64;
-public const MACHINE_ORIGIN_BUCKETS: u64 = 262144u64;
-public const MAX_SPARSE_PREFIXES: u64 = 32768u64;
-public const PREFIX_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_CORE_VOCAB: u64 = 16384u64;
-public const CORE_VOCAB_BUCKETS: u64 = 32768u64;
+// Growable open-addressing sparse tables backed by `DynamicBuffer<T>`.
+const PUB_INITIAL_BUCKETS: u64 = 64u64;
+const PUB_MAX_SPARSE_SLOT: u64 = 1152921504606846974u64;
 
-public data SparseOriginTable {
-    count: u64;
+const PUB_SCALAR_PARAMETER_START: u64 = 1u64;
+const PUB_SCALAR_LIFETIME_COUNT: u64 = 2u64;
+const PUB_SCALAR_STORED_VIEW_OWNER: u64 = 3u64;
+const PUB_SCALAR_DATA_LIFETIME_COUNT: u64 = 4u64;
+const PUB_SCALAR_MACHINE_ATTACHED_DATA: u64 = 5u64;
+const PUB_SCALAR_BUILD_ROLE: u64 = 6u64;
+const PUB_SCALAR_PROTOCOL_ID: u64 = 7u64;
+const PUB_SCALAR_INSTALLED_CORE: u64 = 8u64;
+const PUB_SCALAR_BUILD_PRELUDE_DATA: u64 = 9u64;
+
+machine pub_hash_u64(
+    key: u64,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64
+    reaches none
+    ensures result < bucket_len {
+    let mixed: u64 = (key ^ (key >> 33u64)) *% 11400714819323198485u64;
+    let folded: u64 = mixed ^ (mixed >> 29u64);
+    let mask: u64 = bucket_len - 1u64;
+    let raw: u64 = folded & mask;
+    match raw < bucket_len {
+        true -> raw,
+        false -> 0u64
+    }
+}
+
+machine pub_next_bucket(
+    pos: u64,
+    bucket_len: u64
+) -> u64
+    requires bucket_len > 0u64
+    reaches none
+    ensures result < bucket_len {
+    match pos < bucket_len - 1u64 {
+        true -> pos + 1u64,
+        false -> 0u64
+    }
+}
+
+machine pub_scalar_key(
+    slot: u64,
+    kind: u64
+) -> u64
+    requires slot <= PUB_MAX_SPARSE_SLOT, kind < 16u64
+    reaches none {
+    ((slot + 1u64) << 4u64) | kind
+}
+
+data PubSparseScalarEntry [copy] {
+    key: u64;
+    value: u32;
+}
+
+data PubSparseScalarTable [linear] {
+    buckets: |dyn|::DynamicBuffer<u32>;
+    entries: |dyn|::DynamicBuffer<PubSparseScalarEntry>;
     overflowed: bool8;
-    buckets: [u32; MACHINE_ORIGIN_BUCKETS];
-    keys: [u32; MAX_SPARSE_MACHINE_ORIGINS];
-    entry_buckets: [u32; MAX_SPARSE_MACHINE_ORIGINS];
-    values: [Origin; MAX_SPARSE_MACHINE_ORIGINS];
 }
 
-public data SparsePrefixTable {
-    count: u64;
+data PubSparseScalarCreateOutcome {
+    case Ok(table: PubSparseScalarTable);
+    case Failed;
+}
+
+machine pub_sparse_scalar_create(
+) -> PubSparseScalarCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PubSparseScalarCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
+            transition |dyn|::allocate::<PubSparseScalarEntry>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move buckets);
+                    PubSparseScalarCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                    PubSparseScalarCreateOutcome::Ok {
+                        table: PubSparseScalarTable {
+                            buckets: move buckets,
+                            entries: move entries,
+                            overflowed: false
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine pub_sparse_scalar_release(
+    table: PubSparseScalarTable
+)
+    reaches |vm|::OsPageMemory {
+    let { buckets, entries, overflowed as _ } = move table;
+    |dyn|::release::<PubSparseScalarEntry>(move entries);
+    |dyn|::release::<u32>(move buckets);
+}
+
+machine pub_sparse_scalar_clear(
+    table: @mutable PubSparseScalarTable
+)
+    reaches none {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    |dyn|::clear::<PubSparseScalarEntry>(@mutable table.entries);
+    table.overflowed = false;
+}
+
+machine pub_sparse_scalar_find(
+    table: @PubSparseScalarTable,
+    slot: u64,
+    kind: u64
+) -> u64
+    reaches none {
+    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparseScalarEntry] = |dyn|::as_slice::<PubSparseScalarEntry>(@table.entries);
+    transition slot > PUB_MAX_SPARSE_SLOT || kind >= 16u64 || buckets.length == 0u64 || entries.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u64 = pub_scalar_key(slot, kind);
+            let start: u64 = pub_hash_u64(key, buckets.length);
+            probe(buckets, entries, key, start, buckets.length)
+        }
+    }
+
+    machine probe(
+        buckets: @[u32],
+        entries: @[PubSparseScalarEntry],
+        key: u64,
+        pos: u64,
+        remaining: u64
+    ) -> u64
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> 0u64,
+            false -> {
+                let raw: u64 = buckets[pos] as u64;
+                transition raw > 0u64 {
+                    false -> 0u64,
+                    true -> {
+                        let entry_index: u64 = raw - 1u64;
+                        transition entry_index < entries.length && entries[entry_index].key == key {
+                            true -> raw,
+                            false -> probe(buckets, entries, key, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_scalar_rehash(
+    table: @mutable PubSparseScalarTable,
+    new_bucket_len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+        true -> false,
+        false -> {
+            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparseScalarEntry] = |dyn|::as_slice::<PubSparseScalarEntry>(@table.entries);
+            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+                true -> false,
+                false -> reinsert(buckets, entries, 0u64)
+            }
+        }
+    }
+
+    machine place(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine reinsert(
+        buckets: @mutable [u32],
+        entries: @[PubSparseScalarEntry],
+        index: u64
+    ) -> bool8
+        requires buckets.length > 0u64, index <= entries.length, entries.length <= 4294967294u64
+        reaches none
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> true,
+            false -> {
+                let start: u64 = pub_hash_u64(entries[index].key, buckets.length);
+                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                    true -> reinsert(buckets, entries, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_scalar_set(
+    table: @mutable PubSparseScalarTable,
+    slot: u64,
+    kind: u64,
+    value: u32
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot > PUB_MAX_SPARSE_SLOT || kind >= 16u64 {
+        true -> {
+            table.overflowed = true;
+            false
+        },
+        false -> {
+            let existing: u64 = pub_sparse_scalar_find(@($table), slot, kind);
+            transition existing > 0u64 {
+                true -> {
+                    let entries: @mutable [PubSparseScalarEntry] = |dyn|::as_mut_slice::<PubSparseScalarEntry>(@mutable table.entries);
+                    match existing <= entries.length {
+                        true -> {
+                            entries[existing - 1u64].value = value;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> {
+                    transition value == 0u32 {
+                        true -> true,
+                        false -> insert_new(table, pub_scalar_key(slot, kind), value)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_new(
+        table: @mutable PubSparseScalarTable,
+        key: u64,
+        value: u32
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let count: u64 = table.entries.length;
+        transition count >= 4294967294u64 {
+            true -> {
+                table.overflowed = true;
+                false
+            },
+            false -> {
+                let needed_buckets: u64 = match table.buckets.length == 0u64 {
+                    true -> PUB_INITIAL_BUCKETS,
+                    false ->
+                        match count + 1u64 > table.buckets.length / 2u64 {
+                            true ->
+                                match table.buckets.length <= 2147483648u64 {
+                                    true -> table.buckets.length * 2u64,
+                                    false -> 0u64
+                                },
+                            false -> 0u64
+                        }
+                };
+                let grown: bool8 = match needed_buckets > 0u64 {
+                    true -> pub_sparse_scalar_rehash(table, needed_buckets),
+                    false -> true
+                };
+                transition !grown || !|dyn|::push_in_place::<PubSparseScalarEntry>(@mutable table.entries, PubSparseScalarEntry { key: key, value: value }) {
+                    true -> {
+                        table.overflowed = true;
+                        false
+                    },
+                    false -> {
+                        let next_len: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                            true -> {
+                                table.overflowed = true;
+                                false
+                            },
+                            false -> {
+                                let new_one_based: u32 = next_len as u32;
+                                let start: u64 = pub_hash_u64(key, buckets.length);
+                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                    true -> true,
+                                    false -> {
+                                        table.overflowed = true;
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_entry(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place_entry(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_scalar_get(
+    table: @PubSparseScalarTable,
+    slot: u64,
+    kind: u64
+) -> u32
+    reaches none {
+    let raw: u64 = pub_sparse_scalar_find(table, slot, kind);
+    let entries: @[PubSparseScalarEntry] = |dyn|::as_slice::<PubSparseScalarEntry>(@table.entries);
+    match raw > 0u64 && raw <= entries.length {
+        true -> entries[raw - 1u64].value,
+        false -> 0u32
+    }
+}
+
+data PubSparseOriginEntry [copy] {
+    key: u64;
+    value: Origin;
+}
+
+data PubSparseOriginTable [linear] {
+    buckets: |dyn|::DynamicBuffer<u32>;
+    entries: |dyn|::DynamicBuffer<PubSparseOriginEntry>;
     overflowed: bool8;
-    buckets: [u16; PREFIX_BUCKETS];
-    keys: [u32; MAX_SPARSE_PREFIXES];
-    entry_buckets: [u16; MAX_SPARSE_PREFIXES];
-    values: [Prefix; MAX_SPARSE_PREFIXES];
 }
 
-public data SparseCoreVocabularyTable {
-    count: u64;
+data PubSparseOriginCreateOutcome {
+    case Ok(table: PubSparseOriginTable);
+    case Failed;
+}
+
+machine pub_sparse_origin_create(
+) -> PubSparseOriginCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PubSparseOriginCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
+            transition |dyn|::allocate::<PubSparseOriginEntry>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move buckets);
+                    PubSparseOriginCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                    PubSparseOriginCreateOutcome::Ok {
+                        table: PubSparseOriginTable {
+                            buckets: move buckets,
+                            entries: move entries,
+                            overflowed: false
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine pub_sparse_origin_release(
+    table: PubSparseOriginTable
+)
+    reaches |vm|::OsPageMemory {
+    let { buckets, entries, overflowed as _ } = move table;
+    |dyn|::release::<PubSparseOriginEntry>(move entries);
+    |dyn|::release::<u32>(move buckets);
+}
+
+machine pub_sparse_origin_clear(
+    table: @mutable PubSparseOriginTable
+)
+    reaches none {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    |dyn|::clear::<PubSparseOriginEntry>(@mutable table.entries);
+    table.overflowed = false;
+}
+
+machine pub_sparse_origin_find(
+    table: @PubSparseOriginTable,
+    slot: u64
+) -> u64
+    reaches none {
+    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparseOriginEntry] = |dyn|::as_slice::<PubSparseOriginEntry>(@table.entries);
+    transition slot > PUB_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u64 = slot + 1u64;
+            let start: u64 = pub_hash_u64(key, buckets.length);
+            probe(buckets, entries, key, start, buckets.length)
+        }
+    }
+
+    machine probe(
+        buckets: @[u32],
+        entries: @[PubSparseOriginEntry],
+        key: u64,
+        pos: u64,
+        remaining: u64
+    ) -> u64
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> 0u64,
+            false -> {
+                let raw: u64 = buckets[pos] as u64;
+                transition raw > 0u64 {
+                    false -> 0u64,
+                    true -> {
+                        let entry_index: u64 = raw - 1u64;
+                        transition entry_index < entries.length && entries[entry_index].key == key {
+                            true -> raw,
+                            false -> probe(buckets, entries, key, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_origin_rehash(
+    table: @mutable PubSparseOriginTable,
+    new_bucket_len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+        true -> false,
+        false -> {
+            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparseOriginEntry] = |dyn|::as_slice::<PubSparseOriginEntry>(@table.entries);
+            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+                true -> false,
+                false -> reinsert(buckets, entries, 0u64)
+            }
+        }
+    }
+
+    machine place(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine reinsert(
+        buckets: @mutable [u32],
+        entries: @[PubSparseOriginEntry],
+        index: u64
+    ) -> bool8
+        requires buckets.length > 0u64, index <= entries.length, entries.length <= 4294967294u64
+        reaches none
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> true,
+            false -> {
+                let start: u64 = pub_hash_u64(entries[index].key, buckets.length);
+                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                    true -> reinsert(buckets, entries, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_origin_set(
+    table: @mutable PubSparseOriginTable,
+    slot: u64,
+    value: Origin
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot > PUB_MAX_SPARSE_SLOT {
+        true -> {
+            table.overflowed = true;
+            false
+        },
+        false -> {
+            let existing: u64 = pub_sparse_origin_find(@($table), slot);
+            transition existing > 0u64 {
+                true -> {
+                    let entries: @mutable [PubSparseOriginEntry] = |dyn|::as_mut_slice::<PubSparseOriginEntry>(@mutable table.entries);
+                    match existing <= entries.length {
+                        true -> {
+                            entries[existing - 1u64].value = value;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> {
+                    transition value.source_id == 0u64 && value.span.start == 0u64 && value.span.end == 0u64 {
+                        true -> true,
+                        false -> insert_new(table, slot + 1u64, value)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_new(
+        table: @mutable PubSparseOriginTable,
+        key: u64,
+        value: Origin
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let count: u64 = table.entries.length;
+        transition count >= 4294967294u64 {
+            true -> {
+                table.overflowed = true;
+                false
+            },
+            false -> {
+                let needed_buckets: u64 = match table.buckets.length == 0u64 {
+                    true -> PUB_INITIAL_BUCKETS,
+                    false ->
+                        match count + 1u64 > table.buckets.length / 2u64 {
+                            true ->
+                                match table.buckets.length <= 2147483648u64 {
+                                    true -> table.buckets.length * 2u64,
+                                    false -> 0u64
+                                },
+                            false -> 0u64
+                        }
+                };
+                let grown: bool8 = match needed_buckets > 0u64 {
+                    true -> pub_sparse_origin_rehash(table, needed_buckets),
+                    false -> true
+                };
+                transition !grown || !|dyn|::push_in_place::<PubSparseOriginEntry>(@mutable table.entries, PubSparseOriginEntry { key: key, value: value }) {
+                    true -> {
+                        table.overflowed = true;
+                        false
+                    },
+                    false -> {
+                        let next_len: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                            true -> {
+                                table.overflowed = true;
+                                false
+                            },
+                            false -> {
+                                let new_one_based: u32 = next_len as u32;
+                                let start: u64 = pub_hash_u64(key, buckets.length);
+                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                    true -> true,
+                                    false -> {
+                                        table.overflowed = true;
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_entry(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place_entry(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+data PubSparsePrefixEntry [copy] {
+    key: u64;
+    value: Prefix;
+}
+
+data PubSparsePrefixTable [linear] {
+    buckets: |dyn|::DynamicBuffer<u32>;
+    entries: |dyn|::DynamicBuffer<PubSparsePrefixEntry>;
     overflowed: bool8;
-    buckets: [u16; CORE_VOCAB_BUCKETS];
-    keys: [u32; MAX_SPARSE_CORE_VOCAB];
-    entry_buckets: [u16; MAX_SPARSE_CORE_VOCAB];
-    values: [|vocabulary|::CoreVocabularyResult; MAX_SPARSE_CORE_VOCAB];
 }
 
-public data SparseIndexInsert [copy] {
-    entry_index: u64;
-    inserted: bool8;
-    ok: bool8;
+data PubSparsePrefixCreateOutcome {
+    case Ok(table: PubSparsePrefixTable);
+    case Failed;
 }
 
-public const MAX_SPARSE_PARAMETER_STARTS: u64 = 32768u64;
-public const SPARSE_PARAMETER_START_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_LIFETIME_COUNTS: u64 = 32768u64;
-public const SPARSE_LIFETIME_COUNT_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_STORED_VIEW_OWNERS: u64 = 16384u64;
-public const SPARSE_STORED_VIEW_OWNER_BUCKETS: u64 = 32768u64;
+machine pub_sparse_prefix_create(
+) -> PubSparsePrefixCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PubSparsePrefixCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
+            transition |dyn|::allocate::<PubSparsePrefixEntry>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move buckets);
+                    PubSparsePrefixCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                    PubSparsePrefixCreateOutcome::Ok {
+                        table: PubSparsePrefixTable {
+                            buckets: move buckets,
+                            entries: move entries,
+                            overflowed: false
+                        }
+                    }
+            }
+        }
+    }
+}
 
-public data SparseU32MediumTable {
-    count: u64;
+machine pub_sparse_prefix_release(
+    table: PubSparsePrefixTable
+)
+    reaches |vm|::OsPageMemory {
+    let { buckets, entries, overflowed as _ } = move table;
+    |dyn|::release::<PubSparsePrefixEntry>(move entries);
+    |dyn|::release::<u32>(move buckets);
+}
+
+machine pub_sparse_prefix_clear(
+    table: @mutable PubSparsePrefixTable
+)
+    reaches none {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    |dyn|::clear::<PubSparsePrefixEntry>(@mutable table.entries);
+    table.overflowed = false;
+}
+
+machine pub_sparse_prefix_find(
+    table: @PubSparsePrefixTable,
+    slot: u64
+) -> u64
+    reaches none {
+    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparsePrefixEntry] = |dyn|::as_slice::<PubSparsePrefixEntry>(@table.entries);
+    transition slot > PUB_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u64 = slot + 1u64;
+            let start: u64 = pub_hash_u64(key, buckets.length);
+            probe(buckets, entries, key, start, buckets.length)
+        }
+    }
+
+    machine probe(
+        buckets: @[u32],
+        entries: @[PubSparsePrefixEntry],
+        key: u64,
+        pos: u64,
+        remaining: u64
+    ) -> u64
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> 0u64,
+            false -> {
+                let raw: u64 = buckets[pos] as u64;
+                transition raw > 0u64 {
+                    false -> 0u64,
+                    true -> {
+                        let entry_index: u64 = raw - 1u64;
+                        transition entry_index < entries.length && entries[entry_index].key == key {
+                            true -> raw,
+                            false -> probe(buckets, entries, key, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_prefix_rehash(
+    table: @mutable PubSparsePrefixTable,
+    new_bucket_len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+        true -> false,
+        false -> {
+            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparsePrefixEntry] = |dyn|::as_slice::<PubSparsePrefixEntry>(@table.entries);
+            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+                true -> false,
+                false -> reinsert(buckets, entries, 0u64)
+            }
+        }
+    }
+
+    machine place(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine reinsert(
+        buckets: @mutable [u32],
+        entries: @[PubSparsePrefixEntry],
+        index: u64
+    ) -> bool8
+        requires buckets.length > 0u64, index <= entries.length, entries.length <= 4294967294u64
+        reaches none
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> true,
+            false -> {
+                let start: u64 = pub_hash_u64(entries[index].key, buckets.length);
+                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                    true -> reinsert(buckets, entries, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_prefix_set(
+    table: @mutable PubSparsePrefixTable,
+    slot: u64,
+    value: Prefix
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot > PUB_MAX_SPARSE_SLOT {
+        true -> {
+            table.overflowed = true;
+            false
+        },
+        false -> {
+            let existing: u64 = pub_sparse_prefix_find(@($table), slot);
+            transition existing > 0u64 {
+                true -> {
+                    let entries: @mutable [PubSparsePrefixEntry] = |dyn|::as_mut_slice::<PubSparsePrefixEntry>(@mutable table.entries);
+                    match existing <= entries.length {
+                        true -> {
+                            entries[existing - 1u64].value = value;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> {
+                    transition value.used == 0u64 {
+                        true -> true,
+                        false -> insert_new(table, slot + 1u64, value)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_new(
+        table: @mutable PubSparsePrefixTable,
+        key: u64,
+        value: Prefix
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let count: u64 = table.entries.length;
+        transition count >= 4294967294u64 {
+            true -> {
+                table.overflowed = true;
+                false
+            },
+            false -> {
+                let needed_buckets: u64 = match table.buckets.length == 0u64 {
+                    true -> PUB_INITIAL_BUCKETS,
+                    false ->
+                        match count + 1u64 > table.buckets.length / 2u64 {
+                            true ->
+                                match table.buckets.length <= 2147483648u64 {
+                                    true -> table.buckets.length * 2u64,
+                                    false -> 0u64
+                                },
+                            false -> 0u64
+                        }
+                };
+                let grown: bool8 = match needed_buckets > 0u64 {
+                    true -> pub_sparse_prefix_rehash(table, needed_buckets),
+                    false -> true
+                };
+                transition !grown || !|dyn|::push_in_place::<PubSparsePrefixEntry>(@mutable table.entries, PubSparsePrefixEntry { key: key, value: value }) {
+                    true -> {
+                        table.overflowed = true;
+                        false
+                    },
+                    false -> {
+                        let next_len: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                            true -> {
+                                table.overflowed = true;
+                                false
+                            },
+                            false -> {
+                                let new_one_based: u32 = next_len as u32;
+                                let start: u64 = pub_hash_u64(key, buckets.length);
+                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                    true -> true,
+                                    false -> {
+                                        table.overflowed = true;
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_entry(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place_entry(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+data PubSparseVocabEntry [copy] {
+    key: u64;
+    value: |vocabulary|::CoreVocabularyResult;
+}
+
+data PubSparseVocabTable [linear] {
+    buckets: |dyn|::DynamicBuffer<u32>;
+    entries: |dyn|::DynamicBuffer<PubSparseVocabEntry>;
     overflowed: bool8;
-    buckets: [u16; SPARSE_PARAMETER_START_BUCKETS];
-    keys: [u32; MAX_SPARSE_PARAMETER_STARTS];
-    entry_buckets: [u16; MAX_SPARSE_PARAMETER_STARTS];
-    values: [u32; MAX_SPARSE_PARAMETER_STARTS];
 }
 
-public const MAX_SPARSE_PUB_U8: u64 = 8192u64;
-public const SPARSE_PUB_U8_BUCKETS: u64 = 16384u64;
-
-public data SparsePubU8Table {
-    count: u64;
-    overflowed: bool8;
-    buckets: [u16; SPARSE_PUB_U8_BUCKETS];
-    keys: [u32; MAX_SPARSE_PUB_U8];
-    entry_buckets: [u16; MAX_SPARSE_PUB_U8];
-    values: [u8; MAX_SPARSE_PUB_U8];
+data PubSparseVocabCreateOutcome {
+    case Ok(table: PubSparseVocabTable);
+    case Failed;
 }
 
-public data SparseU32SmallTable {
-    count: u64;
-    overflowed: bool8;
-    buckets: [u16; SPARSE_STORED_VIEW_OWNER_BUCKETS];
-    keys: [u32; MAX_SPARSE_STORED_VIEW_OWNERS];
-    entry_buckets: [u16; MAX_SPARSE_STORED_VIEW_OWNERS];
-    values: [u32; MAX_SPARSE_STORED_VIEW_OWNERS];
+machine pub_sparse_vocab_create(
+) -> PubSparseVocabCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PubSparseVocabCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
+            transition |dyn|::allocate::<PubSparseVocabEntry>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move buckets);
+                    PubSparseVocabCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                    PubSparseVocabCreateOutcome::Ok {
+                        table: PubSparseVocabTable {
+                            buckets: move buckets,
+                            entries: move entries,
+                            overflowed: false
+                        }
+                    }
+            }
+        }
+    }
 }
 
-public data Publication {
+machine pub_sparse_vocab_release(
+    table: PubSparseVocabTable
+)
+    reaches |vm|::OsPageMemory {
+    let { buckets, entries, overflowed as _ } = move table;
+    |dyn|::release::<PubSparseVocabEntry>(move entries);
+    |dyn|::release::<u32>(move buckets);
+}
+
+machine pub_sparse_vocab_clear(
+    table: @mutable PubSparseVocabTable
+)
+    reaches none {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    |dyn|::clear::<PubSparseVocabEntry>(@mutable table.entries);
+    table.overflowed = false;
+}
+
+machine pub_sparse_vocab_find(
+    table: @PubSparseVocabTable,
+    slot: u64
+) -> u64
+    reaches none {
+    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparseVocabEntry] = |dyn|::as_slice::<PubSparseVocabEntry>(@table.entries);
+    transition slot > PUB_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let key: u64 = slot + 1u64;
+            let start: u64 = pub_hash_u64(key, buckets.length);
+            probe(buckets, entries, key, start, buckets.length)
+        }
+    }
+
+    machine probe(
+        buckets: @[u32],
+        entries: @[PubSparseVocabEntry],
+        key: u64,
+        pos: u64,
+        remaining: u64
+    ) -> u64
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> 0u64,
+            false -> {
+                let raw: u64 = buckets[pos] as u64;
+                transition raw > 0u64 {
+                    false -> 0u64,
+                    true -> {
+                        let entry_index: u64 = raw - 1u64;
+                        transition entry_index < entries.length && entries[entry_index].key == key {
+                            true -> raw,
+                            false -> probe(buckets, entries, key, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_vocab_rehash(
+    table: @mutable PubSparseVocabTable,
+    new_bucket_len: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::clear::<u32>(@mutable table.buckets);
+    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+        true -> false,
+        false -> {
+            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparseVocabEntry] = |dyn|::as_slice::<PubSparseVocabEntry>(@table.entries);
+            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+                true -> false,
+                false -> reinsert(buckets, entries, 0u64)
+            }
+        }
+    }
+
+    machine place(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine reinsert(
+        buckets: @mutable [u32],
+        entries: @[PubSparseVocabEntry],
+        index: u64
+    ) -> bool8
+        requires buckets.length > 0u64, index <= entries.length, entries.length <= 4294967294u64
+        reaches none
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> true,
+            false -> {
+                let start: u64 = pub_hash_u64(entries[index].key, buckets.length);
+                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                    true -> reinsert(buckets, entries, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine pub_sparse_vocab_set(
+    table: @mutable PubSparseVocabTable,
+    slot: u64,
+    value: |vocabulary|::CoreVocabularyResult
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot > PUB_MAX_SPARSE_SLOT {
+        true -> {
+            table.overflowed = true;
+            false
+        },
+        false -> {
+            let existing: u64 = pub_sparse_vocab_find(@($table), slot);
+            transition existing > 0u64 {
+                true -> {
+                    let entries: @mutable [PubSparseVocabEntry] = |dyn|::as_mut_slice::<PubSparseVocabEntry>(@mutable table.entries);
+                    match existing <= entries.length {
+                        true -> {
+                            entries[existing - 1u64].value = value;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> {
+                    transition !value.found {
+                        true -> true,
+                        false -> insert_new(table, slot + 1u64, value)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_new(
+        table: @mutable PubSparseVocabTable,
+        key: u64,
+        value: |vocabulary|::CoreVocabularyResult
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
+        let count: u64 = table.entries.length;
+        transition count >= 4294967294u64 {
+            true -> {
+                table.overflowed = true;
+                false
+            },
+            false -> {
+                let needed_buckets: u64 = match table.buckets.length == 0u64 {
+                    true -> PUB_INITIAL_BUCKETS,
+                    false ->
+                        match count + 1u64 > table.buckets.length / 2u64 {
+                            true ->
+                                match table.buckets.length <= 2147483648u64 {
+                                    true -> table.buckets.length * 2u64,
+                                    false -> 0u64
+                                },
+                            false -> 0u64
+                        }
+                };
+                let grown: bool8 = match needed_buckets > 0u64 {
+                    true -> pub_sparse_vocab_rehash(table, needed_buckets),
+                    false -> true
+                };
+                transition !grown || !|dyn|::push_in_place::<PubSparseVocabEntry>(@mutable table.entries, PubSparseVocabEntry { key: key, value: value }) {
+                    true -> {
+                        table.overflowed = true;
+                        false
+                    },
+                    false -> {
+                        let next_len: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
+                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                            true -> {
+                                table.overflowed = true;
+                                false
+                            },
+                            false -> {
+                                let new_one_based: u32 = next_len as u32;
+                                let start: u64 = pub_hash_u64(key, buckets.length);
+                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                    true -> true,
+                                    false -> {
+                                        table.overflowed = true;
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine place_entry(
+        buckets: @mutable [u32],
+        one_based: u32,
+        pos: u64,
+        remaining: u64
+    ) -> bool8
+        requires buckets.length > 0u64, pos < buckets.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition buckets[pos] == 0u32 {
+                    true -> {
+                        buckets[pos] = one_based;
+                        true
+                    },
+                    false -> place_entry(buckets, one_based, pub_next_bucket(pos, buckets.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data Publication [linear] {
     names: NamePool;
     symbol_count: u32;
     build_plan: u32;
@@ -352,53 +1578,665 @@ public data Publication {
     selection_target: u32;
     primitives: Primitives;
     product_package: |provenance|::PackageKeyIdentity;
-    imported_files: [ModuleFile; 4096];
+    imported_files: |dyn|::DynamicBuffer<ModuleFile>;
     imported_file_count: u64;
-    first_member: [u32; MAX_SYMBOLS];
-    next_member: [u32; MAX_SYMBOLS];
-    parameter_start: SparseU32MediumTable;
-    parameter_count: [u32; MAX_SYMBOLS];
-    lifetime_count: SparseU32MediumTable;
-    // Packed per-symbol boolean flags (`PUB_FLAG_*`): replaces 7 separate bool8 arrays (-7.50 MiB).
-    symbol_flags: [u8; MAX_SYMBOLS];
-    prefix: SparsePrefixTable;
-    build_role: SparsePubU8Table;
-    protocol_id: SparsePubU8Table;
-    installed_core: SparsePubU8Table;
-    machine_origin: SparseOriginTable;
-    symbol_kind: [u8; MAX_SYMBOLS];
-    symbol_name: [u32; MAX_SYMBOLS];
-    symbol_parent: [u32; MAX_SYMBOLS];
+    first_member: |dyn|::DynamicBuffer<u32>;
+    next_member: |dyn|::DynamicBuffer<u32>;
+    parameter_count: |dyn|::DynamicBuffer<u32>;
+    // Packed per-symbol boolean flags (`PUB_FLAG_*`).
+    symbol_flags: |dyn|::DynamicBuffer<u8>;
+    symbol_kind: |dyn|::DynamicBuffer<u8>;
+    symbol_name: |dyn|::DynamicBuffer<u32>;
+    symbol_parent: |dyn|::DynamicBuffer<u32>;
+    symbol_decl_index: |dyn|::DynamicBuffer<u32>;
+    module_filename: |dyn|::DynamicBuffer<u32>;
+    multiplicity: |dyn|::DynamicBuffer<u8>;
+    sparse_scalars: PubSparseScalarTable;
+    prefix: PubSparsePrefixTable;
+    machine_origin: PubSparseOriginTable;
+    core_vocabulary: PubSparseVocabTable;
+}
 
-    symbol_decl_index: [u32; MAX_SYMBOLS];
-    module_filename: [u32; MAX_SYMBOLS];
-    data_lifetime_count: SparseU32MediumTable;
-    stored_view_owner: SparseU32SmallTable;
-    multiplicity: [u8; MAX_SYMBOLS];
-    build_prelude_data: SparsePubU8Table;
-    machine_attached_data: SparseU32MediumTable;
-    core_vocabulary: SparseCoreVocabularyTable;
+public data PublicationCreateOutcome {
+    case Ok(publication: Publication);
+    case Failed;
+}
+
+data PubDensePartA [linear] {
+    imported_files: |dyn|::DynamicBuffer<ModuleFile>;
+    first_member: |dyn|::DynamicBuffer<u32>;
+    next_member: |dyn|::DynamicBuffer<u32>;
+    parameter_count: |dyn|::DynamicBuffer<u32>;
+    symbol_flags: |dyn|::DynamicBuffer<u8>;
+    symbol_kind: |dyn|::DynamicBuffer<u8>;
+}
+
+data PubDensePartACreate {
+    case Ok(part: PubDensePartA);
+    case Failed;
+}
+
+machine pub_dense_a_step2(
+    imported_files: |dyn|::DynamicBuffer<ModuleFile>,
+    first_member: |dyn|::DynamicBuffer<u32>,
+    next_member: |dyn|::DynamicBuffer<u32>
+) -> PubDensePartACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move next_member);
+            |dyn|::release::<u32>(move first_member);
+            |dyn|::release::<ModuleFile>(move imported_files);
+            PubDensePartACreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as parameter_count } ->
+            match |dyn|::allocate::<u8>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move parameter_count);
+                    |dyn|::release::<u32>(move next_member);
+                    |dyn|::release::<u32>(move first_member);
+                    |dyn|::release::<ModuleFile>(move imported_files);
+                    PubDensePartACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as symbol_flags } ->
+                    match |dyn|::allocate::<u8>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u8>(move symbol_flags);
+                            |dyn|::release::<u32>(move parameter_count);
+                            |dyn|::release::<u32>(move next_member);
+                            |dyn|::release::<u32>(move first_member);
+                            |dyn|::release::<ModuleFile>(move imported_files);
+                            PubDensePartACreate::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as symbol_kind } ->
+                            PubDensePartACreate::Ok {
+                                part: PubDensePartA {
+                                    imported_files: move imported_files,
+                                    first_member: move first_member,
+                                    next_member: move next_member,
+                                    parameter_count: move parameter_count,
+                                    symbol_flags: move symbol_flags,
+                                    symbol_kind: move symbol_kind
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine pub_dense_a_create(
+) -> PubDensePartACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<ModuleFile>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PubDensePartACreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as imported_files } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<ModuleFile>(move imported_files);
+                    PubDensePartACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as first_member } ->
+                    match |dyn|::allocate::<u32>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move first_member);
+                            |dyn|::release::<ModuleFile>(move imported_files);
+                            PubDensePartACreate::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as next_member } -> pub_dense_a_step2(move imported_files, move first_member, move next_member)
+                    }
+            }
+    }
+}
+
+machine pub_dense_a_release(
+    part: PubDensePartA
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        imported_files,
+        first_member,
+        next_member,
+        parameter_count,
+        symbol_flags,
+        symbol_kind
+    } = move part;
+    |dyn|::release::<u8>(move symbol_kind);
+    |dyn|::release::<u8>(move symbol_flags);
+    |dyn|::release::<u32>(move parameter_count);
+    |dyn|::release::<u32>(move next_member);
+    |dyn|::release::<u32>(move first_member);
+    |dyn|::release::<ModuleFile>(move imported_files);
+}
+
+data PubDensePartB [linear] {
+    symbol_name: |dyn|::DynamicBuffer<u32>;
+    symbol_parent: |dyn|::DynamicBuffer<u32>;
+    symbol_decl_index: |dyn|::DynamicBuffer<u32>;
+    module_filename: |dyn|::DynamicBuffer<u32>;
+    multiplicity: |dyn|::DynamicBuffer<u8>;
+}
+
+data PubDensePartBCreate {
+    case Ok(part: PubDensePartB);
+    case Failed;
+}
+
+machine pub_dense_b_step2(
+    symbol_name: |dyn|::DynamicBuffer<u32>,
+    symbol_parent: |dyn|::DynamicBuffer<u32>,
+    symbol_decl_index: |dyn|::DynamicBuffer<u32>
+) -> PubDensePartBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move symbol_decl_index);
+            |dyn|::release::<u32>(move symbol_parent);
+            |dyn|::release::<u32>(move symbol_name);
+            PubDensePartBCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as module_filename } ->
+            match |dyn|::allocate::<u8>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move module_filename);
+                    |dyn|::release::<u32>(move symbol_decl_index);
+                    |dyn|::release::<u32>(move symbol_parent);
+                    |dyn|::release::<u32>(move symbol_name);
+                    PubDensePartBCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as multiplicity } ->
+                    PubDensePartBCreate::Ok {
+                        part: PubDensePartB {
+                            symbol_name: move symbol_name,
+                            symbol_parent: move symbol_parent,
+                            symbol_decl_index: move symbol_decl_index,
+                            module_filename: move module_filename,
+                            multiplicity: move multiplicity
+                        }
+                    }
+            }
+    }
+}
+
+machine pub_dense_b_create(
+) -> PubDensePartBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u32>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PubDensePartBCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as symbol_name } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u32>(move symbol_name);
+                    PubDensePartBCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as symbol_parent } ->
+                    match |dyn|::allocate::<u32>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move symbol_parent);
+                            |dyn|::release::<u32>(move symbol_name);
+                            PubDensePartBCreate::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as symbol_decl_index } ->
+                            pub_dense_b_step2(move symbol_name, move symbol_parent, move symbol_decl_index)
+                    }
+            }
+    }
+}
+
+machine pub_dense_b_release(
+    part: PubDensePartB
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        symbol_name,
+        symbol_parent,
+        symbol_decl_index,
+        module_filename,
+        multiplicity
+    } = move part;
+    |dyn|::release::<u8>(move multiplicity);
+    |dyn|::release::<u32>(move module_filename);
+    |dyn|::release::<u32>(move symbol_decl_index);
+    |dyn|::release::<u32>(move symbol_parent);
+    |dyn|::release::<u32>(move symbol_name);
+}
+
+data PubSparseBundle [linear] {
+    sparse_scalars: PubSparseScalarTable;
+    prefix: PubSparsePrefixTable;
+    machine_origin: PubSparseOriginTable;
+    core_vocabulary: PubSparseVocabTable;
+}
+
+data PubSparseBundleCreate {
+    case Ok(bundle: PubSparseBundle);
+    case Failed;
+}
+
+machine pub_sparse_bundle_create(
+) -> PubSparseBundleCreate
+    reaches |vm|::OsPageMemory {
+    transition pub_sparse_scalar_create() {
+        PubSparseScalarCreateOutcome::Failed -> PubSparseBundleCreate::Failed,
+        PubSparseScalarCreateOutcome::Ok { table as sparse_scalars } -> {
+            transition pub_sparse_prefix_create() {
+                PubSparsePrefixCreateOutcome::Failed -> {
+                    pub_sparse_scalar_release(move sparse_scalars);
+                    PubSparseBundleCreate::Failed
+                },
+                PubSparsePrefixCreateOutcome::Ok { table as prefix } -> {
+                    transition pub_sparse_origin_create() {
+                        PubSparseOriginCreateOutcome::Failed -> {
+                            pub_sparse_prefix_release(move prefix);
+                            pub_sparse_scalar_release(move sparse_scalars);
+                            PubSparseBundleCreate::Failed
+                        },
+                        PubSparseOriginCreateOutcome::Ok { table as machine_origin } -> {
+                            transition pub_sparse_vocab_create() {
+                                PubSparseVocabCreateOutcome::Failed -> {
+                                    pub_sparse_origin_release(move machine_origin);
+                                    pub_sparse_prefix_release(move prefix);
+                                    pub_sparse_scalar_release(move sparse_scalars);
+                                    PubSparseBundleCreate::Failed
+                                },
+                                PubSparseVocabCreateOutcome::Ok { table as core_vocabulary } ->
+                                    PubSparseBundleCreate::Ok {
+                                        bundle: PubSparseBundle {
+                                            sparse_scalars: move sparse_scalars,
+                                            prefix: move prefix,
+                                            machine_origin: move machine_origin,
+                                            core_vocabulary: move core_vocabulary
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publication_create(
+) -> PublicationCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition name_pool_create() {
+        NamePoolCreateOutcome::Failed -> PublicationCreateOutcome::Failed,
+        NamePoolCreateOutcome::Ok { pool as names } -> {
+            transition pub_dense_a_create() {
+                PubDensePartACreate::Failed -> {
+                    name_pool_release(move names);
+                    PublicationCreateOutcome::Failed
+                },
+                PubDensePartACreate::Ok { part as dense_a } -> {
+                    transition pub_dense_b_create() {
+                        PubDensePartBCreate::Failed -> {
+                            pub_dense_a_release(move dense_a);
+                            name_pool_release(move names);
+                            PublicationCreateOutcome::Failed
+                        },
+                        PubDensePartBCreate::Ok { part as dense_b } -> {
+                            transition pub_sparse_bundle_create() {
+                                PubSparseBundleCreate::Failed -> {
+                                    pub_dense_b_release(move dense_b);
+                                    pub_dense_a_release(move dense_a);
+                                    name_pool_release(move names);
+                                    PublicationCreateOutcome::Failed
+                                },
+                                PubSparseBundleCreate::Ok { bundle as sparse } -> {
+                                    let {
+                                        imported_files,
+                                        first_member,
+                                        next_member,
+                                        parameter_count,
+                                        symbol_flags,
+                                        symbol_kind
+                                    } = move dense_a;
+                                    let {
+                                        symbol_name,
+                                        symbol_parent,
+                                        symbol_decl_index,
+                                        module_filename,
+                                        multiplicity
+                                    } = move dense_b;
+                                    let { sparse_scalars, prefix, machine_origin, core_vocabulary } = move sparse;
+                                    PublicationCreateOutcome::Ok {
+                                        publication: Publication {
+                                            names: move names,
+                                            symbol_count: 0u32,
+                                            build_plan: 0u32,
+                                            request_protocol: 0u32,
+                                            filesystem_protocol: 0u32,
+                                            selection_protocol: 0u32,
+                                            selection_receiver: 0u32,
+                                            selection_target: 0u32,
+                                            primitives: Primitives { .. },
+                                            product_package: |provenance|::PackageKeyIdentity { .. },
+                                            imported_files: move imported_files,
+                                            imported_file_count: 0u64,
+                                            first_member: move first_member,
+                                            next_member: move next_member,
+                                            parameter_count: move parameter_count,
+                                            symbol_flags: move symbol_flags,
+                                            symbol_kind: move symbol_kind,
+                                            symbol_name: move symbol_name,
+                                            symbol_parent: move symbol_parent,
+                                            symbol_decl_index: move symbol_decl_index,
+                                            module_filename: move module_filename,
+                                            multiplicity: move multiplicity,
+                                            sparse_scalars: move sparse_scalars,
+                                            prefix: move prefix,
+                                            machine_origin: move machine_origin,
+                                            core_vocabulary: move core_vocabulary
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publication_release(
+    facts: Publication
+)
+    reaches |vm|::OsPageMemory {
+    let {
+        names,
+        symbol_count as _,
+        build_plan as _,
+        request_protocol as _,
+        filesystem_protocol as _,
+        selection_protocol as _,
+        selection_receiver as _,
+        selection_target as _,
+        primitives as _,
+        product_package as _,
+        imported_files,
+        imported_file_count as _,
+        first_member,
+        next_member,
+        parameter_count,
+        symbol_flags,
+        symbol_kind,
+        symbol_name,
+        symbol_parent,
+        symbol_decl_index,
+        module_filename,
+        multiplicity,
+        sparse_scalars,
+        prefix,
+        machine_origin,
+        core_vocabulary
+    } = move facts;
+    pub_sparse_vocab_release(move core_vocabulary);
+    pub_sparse_origin_release(move machine_origin);
+    pub_sparse_prefix_release(move prefix);
+    pub_sparse_scalar_release(move sparse_scalars);
+    |dyn|::release::<u8>(move multiplicity);
+    |dyn|::release::<u32>(move module_filename);
+    |dyn|::release::<u32>(move symbol_decl_index);
+    |dyn|::release::<u32>(move symbol_parent);
+    |dyn|::release::<u32>(move symbol_name);
+    |dyn|::release::<u8>(move symbol_kind);
+    |dyn|::release::<u8>(move symbol_flags);
+    |dyn|::release::<u32>(move parameter_count);
+    |dyn|::release::<u32>(move next_member);
+    |dyn|::release::<u32>(move first_member);
+    |dyn|::release::<ModuleFile>(move imported_files);
+    name_pool_release(move names);
+}
+
+public machine clear_publication_sparse_tables(
+    facts: @mutable Publication
+)
+    reaches none {
+    pub_sparse_scalar_clear(@mutable facts.sparse_scalars);
+    pub_sparse_prefix_clear(@mutable facts.prefix);
+    pub_sparse_origin_clear(@mutable facts.machine_origin);
+    pub_sparse_vocab_clear(@mutable facts.core_vocabulary);
+}
+
+public machine publication_clear(
+    facts: @mutable Publication
+)
+    reaches none {
+    name_pool_clear(@mutable facts.names);
+    facts.symbol_count = 0u32;
+    facts.build_plan = 0u32;
+    facts.request_protocol = 0u32;
+    facts.filesystem_protocol = 0u32;
+    facts.selection_protocol = 0u32;
+    facts.selection_receiver = 0u32;
+    facts.selection_target = 0u32;
+    facts.primitives = Primitives { .. };
+    facts.product_package = |provenance|::PackageKeyIdentity { .. };
+    |dyn|::clear::<ModuleFile>(@mutable facts.imported_files);
+    facts.imported_file_count = 0u64;
+    |dyn|::clear::<u32>(@mutable facts.first_member);
+    |dyn|::clear::<u32>(@mutable facts.next_member);
+    |dyn|::clear::<u32>(@mutable facts.parameter_count);
+    |dyn|::clear::<u8>(@mutable facts.symbol_flags);
+    |dyn|::clear::<u8>(@mutable facts.symbol_kind);
+    |dyn|::clear::<u32>(@mutable facts.symbol_name);
+    |dyn|::clear::<u32>(@mutable facts.symbol_parent);
+    |dyn|::clear::<u32>(@mutable facts.symbol_decl_index);
+    |dyn|::clear::<u32>(@mutable facts.module_filename);
+    |dyn|::clear::<u8>(@mutable facts.multiplicity);
+    clear_publication_sparse_tables(facts);
+}
+
+public machine ensure_publication_symbol_capacity(
+    facts: @mutable Publication,
+    symbol_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.first_member, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable facts.next_member,
+        symbol_count
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.parameter_count, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+        @mutable facts.symbol_flags,
+        symbol_count
+    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable facts.symbol_kind, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable facts.symbol_name,
+        symbol_count
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.symbol_parent, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+        @mutable facts.symbol_decl_index,
+        symbol_count
+    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.module_filename, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+        @mutable facts.multiplicity,
+        symbol_count
+    )
+}
+
+public machine imported_files_slice(
+    facts: @Publication
+) -> @[ModuleFile]
+    reaches none
+    ensures result.length == facts.imported_files.length {
+    |dyn|::as_slice::<ModuleFile>(@facts.imported_files)
+}
+
+public machine imported_files_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [ModuleFile]
+    reaches none
+    ensures result.length == facts.imported_files.length {
+    |dyn|::as_mut_slice::<ModuleFile>(@mutable facts.imported_files)
+}
+
+public machine push_imported_file(
+    facts: @mutable Publication,
+    file: ModuleFile
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let slot: u64 = facts.imported_file_count;
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<ModuleFile>(@mutable facts.imported_files, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let slice: @mutable [ModuleFile] = |dyn|::as_mut_slice::<ModuleFile>(@mutable facts.imported_files);
+                    slice[slot] = file;
+                    facts.imported_file_count = slot + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine parameter_count_slice(
+    facts: @Publication
+) -> @[u32]
+    reaches none
+    ensures result.length == facts.parameter_count.length {
+    |dyn|::as_slice::<u32>(@facts.parameter_count)
+}
+
+public machine parameter_count_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == facts.parameter_count.length {
+    |dyn|::as_mut_slice::<u32>(@mutable facts.parameter_count)
+}
+
+public machine symbol_flags_slice(
+    facts: @Publication
+) -> @[u8]
+    reaches none
+    ensures result.length == facts.symbol_flags.length {
+    |dyn|::as_slice::<u8>(@facts.symbol_flags)
+}
+
+public machine symbol_kind_slice(
+    facts: @Publication
+) -> @[u8]
+    reaches none
+    ensures result.length == facts.symbol_kind.length {
+    |dyn|::as_slice::<u8>(@facts.symbol_kind)
+}
+
+public machine symbol_kind_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [u8]
+    reaches none
+    ensures result.length == facts.symbol_kind.length {
+    |dyn|::as_mut_slice::<u8>(@mutable facts.symbol_kind)
+}
+
+public machine symbol_name_slice(
+    facts: @Publication
+) -> @[u32]
+    reaches none
+    ensures result.length == facts.symbol_name.length {
+    |dyn|::as_slice::<u32>(@facts.symbol_name)
+}
+
+public machine symbol_name_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == facts.symbol_name.length {
+    |dyn|::as_mut_slice::<u32>(@mutable facts.symbol_name)
+}
+
+public machine symbol_parent_slice(
+    facts: @Publication
+) -> @[u32]
+    reaches none
+    ensures result.length == facts.symbol_parent.length {
+    |dyn|::as_slice::<u32>(@facts.symbol_parent)
+}
+
+public machine symbol_parent_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == facts.symbol_parent.length {
+    |dyn|::as_mut_slice::<u32>(@mutable facts.symbol_parent)
+}
+
+public machine symbol_decl_index_slice(
+    facts: @Publication
+) -> @[u32]
+    reaches none
+    ensures result.length == facts.symbol_decl_index.length {
+    |dyn|::as_slice::<u32>(@facts.symbol_decl_index)
+}
+
+public machine symbol_decl_index_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == facts.symbol_decl_index.length {
+    |dyn|::as_mut_slice::<u32>(@mutable facts.symbol_decl_index)
+}
+
+public machine module_filename_slice(
+    facts: @Publication
+) -> @[u32]
+    reaches none
+    ensures result.length == facts.module_filename.length {
+    |dyn|::as_slice::<u32>(@facts.module_filename)
+}
+
+public machine module_filename_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [u32]
+    reaches none
+    ensures result.length == facts.module_filename.length {
+    |dyn|::as_mut_slice::<u32>(@mutable facts.module_filename)
+}
+
+public machine multiplicity_slice(
+    facts: @Publication
+) -> @[u8]
+    reaches none
+    ensures result.length == facts.multiplicity.length {
+    |dyn|::as_slice::<u8>(@facts.multiplicity)
+}
+
+public machine multiplicity_mut_slice(
+    facts: @mutable Publication
+) -> @mutable [u8]
+    reaches none
+    ensures result.length == facts.multiplicity.length {
+    |dyn|::as_mut_slice::<u8>(@mutable facts.multiplicity)
+}
+
+public machine publication_sparse_overflowed(
+    facts: @Publication
+) -> bool8
+    reaches none {
+    facts.sparse_scalars.overflowed || facts.prefix.overflowed || facts.machine_origin.overflowed || facts.core_vocabulary.overflowed
 }
 
 public machine first_child_symbol(
     facts: @Publication,
     parent: u32
-) -> u32 {
+) -> u32
+    reaches none {
     let id: u64 = parent as u64;
-    transition id > 0 && id <= MAX_SYMBOLS && parent <= facts.symbol_count {
-        true -> first_member_at(facts, id - 1),
-        false -> 0
+    transition id > 0u64 && parent <= facts.symbol_count {
+        true -> first_member_at(facts, id - 1u64),
+        false -> 0u32
     }
 }
 
 public machine next_sibling_symbol(
     facts: @Publication,
     child: u32
-) -> u32 {
+) -> u32
+    reaches none {
     let id: u64 = child as u64;
-    transition id > 0 && id <= MAX_SYMBOLS && child <= facts.symbol_count {
-        true -> next_member_at(facts, id - 1),
-        false -> 0
+    transition id > 0u64 && child <= facts.symbol_count {
+        true -> next_member_at(facts, id - 1u64),
+        false -> 0u32
     }
 }
 
@@ -407,7 +2245,8 @@ public machine find_child_by_decl_and_kind(
     parent: u32,
     index: u32,
     kind: u8
-) -> u32 {
+) -> u32
+    reaches none {
     search(facts, first_child_symbol(facts, parent), index, kind, facts.symbol_count)
 
     machine search(
@@ -417,12 +2256,15 @@ public machine find_child_by_decl_and_kind(
         kind: u8,
         remaining: u32
     ) -> u32
+        reaches none
         terminates by remaining {
         let id: u64 = child as u64;
+        let kinds: @[u8] = |dyn|::as_slice::<u8>(@facts.symbol_kind);
+        let decl_indices: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_decl_index);
         transition {
-            remaining == 0 || child > facts.symbol_count || id == 0 || id > MAX_SYMBOLS -> 0,
-            facts.symbol_kind[id - 1] == kind && facts.symbol_decl_index[id - 1] == index -> child,
-            _ -> search(facts, next_sibling_symbol(facts, child), index, kind, remaining - 1)
+            remaining == 0u32 || child > facts.symbol_count || id == 0u64 || id > kinds.length || id > decl_indices.length -> 0u32,
+            kinds[id - 1u64] == kind && decl_indices[id - 1u64] == index -> child,
+            _ -> search(facts, next_sibling_symbol(facts, child), index, kind, remaining - 1u32)
         }
     }
 }
@@ -439,9 +2281,11 @@ public machine symbol_flag_at(
     facts: @Publication,
     slot: u64,
     flag: u8
-) -> bool8 {
-    transition slot < facts.symbol_flags.length {
-        true -> (facts.symbol_flags[slot] & flag) != 0u8,
+) -> bool8
+    reaches none {
+    let flags: @[u8] = |dyn|::as_slice::<u8>(@facts.symbol_flags);
+    transition slot < flags.length {
+        true -> (flags[slot] & flag) != 0u8,
         false -> false
     }
 }
@@ -451,37 +2295,47 @@ public machine set_symbol_flag(
     slot: u64,
     flag: u8,
     value: bool8
-) {
-    transition slot < facts.symbol_flags.length {
-        true -> {
-            facts.symbol_flags[slot] = match value {
-                true -> facts.symbol_flags[slot] | flag,
-                false -> facts.symbol_flags[slot] & (flag ^ 255u8)
-            };
-        },
-        false -> {}
+)
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> {},
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable facts.symbol_flags, slot + 1u64) {
+                false -> {},
+                true -> {
+                    let flags: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable facts.symbol_flags);
+                    flags[slot] = match value {
+                        true -> flags[slot] | flag,
+                        false -> flags[slot] & (flag ^ 255u8)
+                    };
+                }
+            }
+        }
     }
 }
 
 public machine contract_module(
     facts: @Publication,
     scope: u32
-) -> bool8 {
+) -> bool8
+    reaches none {
     let id: u64 = scope as u64;
-    id > 0 && id <= MAX_SYMBOLS && scope <= facts.symbol_count && symbol_flag_at(facts, id - 1, PUB_FLAG_CONTRACT)
+    id > 0u64 && scope <= facts.symbol_count && symbol_flag_at(facts, id - 1u64, PUB_FLAG_CONTRACT)
 }
 
 public machine symbol_vocabulary(
     resolved: @Publication,
     symbol: u32
-) -> |vocabulary|::CoreVocabularyResult {
+) -> |vocabulary|::CoreVocabularyResult
+    reaches none {
     let id: u64 = symbol as u64;
     transition {
-        id == 0u64 || id >(resolved.symbol_count as u64) || id > MAX_SYMBOLS -> |vocabulary|::CoreVocabularyResult { found: false, .. },
+        id == 0u64 || id >(resolved.symbol_count as u64) -> |vocabulary|::CoreVocabularyResult { found: false, .. },
         _ -> {
-            let raw: u64 = pub_sparse_find(@resolved.core_vocabulary.buckets[..], @resolved.core_vocabulary.keys[..], resolved.core_vocabulary.count, id - 1u64);
-            match raw > 0u64 && raw - 1u64 < resolved.core_vocabulary.values.length {
-                true -> resolved.core_vocabulary.values[raw - 1u64],
+            let raw: u64 = pub_sparse_vocab_find(@resolved.core_vocabulary, id - 1u64);
+            let entries: @[PubSparseVocabEntry] = |dyn|::as_slice::<PubSparseVocabEntry>(@resolved.core_vocabulary.entries);
+            match raw > 0u64 && raw <= entries.length {
+                true -> entries[raw - 1u64].value,
                 false -> |vocabulary|::CoreVocabularyResult { found: false, .. }
             }
         }
@@ -491,19 +2345,21 @@ public machine symbol_vocabulary(
 public machine declaration_file(
     resolved: @Publication,
     scope: u32
-) -> ModuleFile {
-    let slot: u64 = (scope as u64) -| 1;
+) -> ModuleFile
+    reaches none {
+    let slot: u64 = (scope as u64) -| 1u64;
     let count: u64 = resolved.imported_file_count;
+    let filenames: @[u32] = |dyn|::as_slice::<u32>(@resolved.module_filename);
+    let files: @[ModuleFile] = |dyn|::as_slice::<ModuleFile>(@resolved.imported_files);
     transition {
-        scope == 0 || scope > resolved.symbol_count || slot >= resolved.module_filename.length -> ModuleFile { .. },
-        resolved.module_filename[slot] != 0 ->
-            ModuleFile {
+        scope == 0u32 || scope > resolved.symbol_count || slot >= filenames.length -> ModuleFile { .. },
+        filenames[slot] != 0u32 -> ModuleFile {
                 scope: scope,
-                filename: resolved.module_filename[slot],
+                filename: filenames[slot],
                 owner: FileOwner::Package { key: resolved.product_package }
             },
-        count > resolved.imported_files.length -> ModuleFile { .. },
-        _ -> find_file(@resolved.imported_files[..count], scope, 0)
+        count > files.length -> ModuleFile { .. },
+        _ -> find_file(@files[..count], scope, 0u64)
     }
 
     machine find_file(
@@ -512,11 +2368,12 @@ public machine declaration_file(
         index: u64
     ) -> ModuleFile
         requires index <= files.length
+        reaches none
         terminates by files.length - index {
         transition {
             index == files.length -> ModuleFile { .. },
             files[index].scope == scope -> files[index],
-            _ -> find_file(files, scope, index + 1)
+            _ -> find_file(files, scope, index + 1u64)
         }
     }
 }
@@ -524,14 +2381,16 @@ public machine declaration_file(
 public machine module_prefix(
     facts: @Publication,
     scope: u32
-) -> Prefix {
+) -> Prefix
+    reaches none {
     let id: u64 = scope as u64;
     transition {
-        id == 0u64 || id > MAX_SYMBOLS || scope > facts.symbol_count -> Prefix { .. },
+        id == 0u64 || scope > facts.symbol_count -> Prefix { .. },
         _ -> {
-            let raw: u64 = pub_sparse_find(@facts.prefix.buckets[..], @facts.prefix.keys[..], facts.prefix.count, id - 1u64);
-            match raw > 0u64 && raw - 1u64 < facts.prefix.values.length && facts.prefix.values[raw - 1u64].used <= 16u64 {
-                true -> facts.prefix.values[raw - 1u64],
+            let raw: u64 = pub_sparse_prefix_find(@facts.prefix, id - 1u64);
+            let entries: @[PubSparsePrefixEntry] = |dyn|::as_slice::<PubSparsePrefixEntry>(@facts.prefix.entries);
+            match raw > 0u64 && raw <= entries.length && entries[raw - 1u64].value.used <= 16u64 {
+                true -> entries[raw - 1u64].value,
                 false -> Prefix { .. }
             }
         }
@@ -542,8 +2401,9 @@ public machine matches_protocol(
     facts: @Publication,
     slot: u64,
     protocol: u8
-) -> bool8 {
-    slot < (facts.symbol_count as u64) && slot < MAX_SYMBOLS && protocol < 255 && protocol_id_at(facts, slot) == protocol + 1
+) -> bool8
+    reaches none {
+    slot < (facts.symbol_count as u64) && protocol < 255u8 && protocol_id_at(facts, slot) == protocol + 1u8
 }
 
 machine bytes_equal_slice(
@@ -553,6 +2413,7 @@ machine bytes_equal_slice(
     offset: u64
 ) -> bool8
     requires offset <= target.length && start <= pool_bytes.length && target.length <= pool_bytes.length - start
+    reaches none
     terminates by target.length - offset {
     transition offset < target.length {
         true -> {
@@ -569,17 +2430,21 @@ public machine matches_text(
     pool: @NamePool,
     name_id: u32,
     target: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches none {
     transition name_id == 0u32 {
         true -> false,
         false -> {
             let slot: u64 = (name_id - 1u32) as u64;
-            transition slot < (pool.count as u64) && slot < MAX_NAMES {
+            let starts: @[u32] = |dyn|::as_slice::<u32>(@pool.starts);
+            let lengths: @[u16] = |dyn|::as_slice::<u16>(@pool.lengths);
+            let bytes: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
+            transition slot < (pool.count as u64) && slot < starts.length && slot < lengths.length {
                 true -> {
-                    let start: u64 = pool.starts[slot] as u64;
-                    let length: u64 = pool.lengths[slot] as u64;
-                    transition length == target.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
-                        true -> bytes_equal_slice(@pool.bytes[..], start, target, 0u64),
+                    let start: u64 = starts[slot] as u64;
+                    let length: u64 = lengths[slot] as u64;
+                    transition length == target.length && start <= bytes.length && length <= bytes.length - start {
+                        true -> bytes_equal_slice(bytes, start, target, 0u64),
                         false -> false
                     }
                 },
@@ -592,16 +2457,20 @@ public machine matches_text(
 public machine path(
     names: @NamePool,
     id: u32
-) -> @[u8] {
-    let index: u64 = (id as u64) -| 1;
+) -> @[u8]
+    reaches none {
+    let index: u64 = (id as u64) -| 1u64;
+    let starts: @[u32] = |dyn|::as_slice::<u32>(@names.starts);
+    let lengths: @[u16] = |dyn|::as_slice::<u16>(@names.lengths);
+    let bytes: @[u8] = |dyn|::as_slice::<u8>(@names.bytes);
     transition {
-        id == 0 || id > names.count || index >= names.starts.length || index >= names.lengths.length -> @names.bytes[..0],
+        id == 0u32 || id > names.count || index >= starts.length || index >= lengths.length -> @bytes[..0],
         _ -> {
-            let start: u64 = names.starts[index] as u64;
-            let end: u64 = start + (names.lengths[index] as u64);
-            transition start < end && end <= (names.byte_len as u64) && end <= names.bytes.length {
-                true -> @names.bytes[start..end],
-                false -> @names.bytes[..0]
+            let start: u64 = starts[index] as u64;
+            let end: u64 = start + (lengths[index] as u64);
+            transition start < end && end <= (names.byte_len as u64) && end <= bytes.length {
+                true -> @bytes[start..end],
+                false -> @bytes[..0]
             }
         }
     }
@@ -609,487 +2478,19 @@ public machine path(
 
 public machine bounded(
     names: @NamePool
-) -> bool8 {
+) -> bool8
+    reaches none {
     (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
-}
-
-machine pub_sparse_hash(
-    key: u32,
-    bucket_len: u64
-) -> u64
-    requires bucket_len > 0u64 {
-    let mixed: u64 = (key as u64) * 2654435761u64;
-    let folded: u64 = mixed ^ (mixed >> 16u64);
-    let mask: u64 = bucket_len - 1u64;
-    let raw: u64 = folded & mask;
-    match raw < bucket_len {
-        true -> raw,
-        false -> 0u64
-    }
-}
-
-machine pub_sparse_next(
-    position: u64,
-    bucket_len: u64
-) -> u64
-    requires bucket_len > 0u64 {
-    match position < bucket_len - 1u64 {
-        true -> position + 1u64,
-        false -> 0u64
-    }
-}
-
-machine pub_probe_find(
-    buckets: @[u16],
-    keys: @[u32],
-    count: u64,
-    key: u32,
-    position: u64,
-    remaining: u64
-) -> u64
-    terminates by remaining {
-    transition {
-        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> 0u64,
-        _ -> {
-            let raw: u64 = buckets[position] as u64;
-            transition {
-                raw == 0u64 -> 0u64,
-                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
-                _ -> pub_probe_find(buckets, keys, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
-            }
-        }
-    }
-}
-
-public machine pub_sparse_find(
-    buckets: @[u16],
-    keys: @[u32],
-    count: u64,
-    slot: u64
-) -> u64 {
-    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
-        true -> 0u64,
-        false -> {
-            let key: u32 = (slot + 1u64) as u32;
-            let start: u64 = pub_sparse_hash(key, buckets.length);
-            pub_probe_find(buckets, keys, count, key, start, buckets.length)
-        }
-    }
-}
-
-machine pub_probe_insert(
-    buckets: @mutable [u16],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
-    count: u64,
-    key: u32,
-    position: u64,
-    remaining: u64
-) -> SparseIndexInsert
-    terminates by remaining {
-    transition {
-        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
-        _ -> {
-            let raw: u64 = buckets[position] as u64;
-            transition {
-                raw == 0u64 -> {
-                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && position <= 65535u64 {
-                        true -> {
-                            keys[count] = key;
-                            entry_buckets[count] = position as u16;
-                            buckets[position] = (count + 1u64) as u16;
-                            SparseIndexInsert { entry_index: count, inserted: true, ok: true }
-                        },
-                        false -> SparseIndexInsert { .. }
-                    }
-                },
-                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
-                    SparseIndexInsert { entry_index: raw - 1u64, inserted: false, ok: true },
-                _ -> pub_probe_insert(buckets, keys, entry_buckets, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
-            }
-        }
-    }
-}
-
-public machine pub_sparse_insert(
-    buckets: @mutable [u16],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
-    count: u64,
-    slot: u64
-) -> SparseIndexInsert {
-    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
-        true -> SparseIndexInsert { .. },
-        false -> {
-            let key: u32 = (slot + 1u64) as u32;
-            let start: u64 = pub_sparse_hash(key, buckets.length);
-            pub_probe_insert(buckets, keys, entry_buckets, count, key, start, buckets.length)
-        }
-    }
-}
-
-public machine pub_clear_sparse_index(
-    buckets: @mutable [u16],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
-    entry: u64,
-    limit: u64
-)
-    requires entry <= limit
-    terminates by limit - entry {
-    transition entry < limit && entry < keys.length && entry < entry_buckets.length {
-        true -> {
-            let bucket: u64 = entry_buckets[entry] as u64;
-            match bucket < buckets.length {
-                true -> {
-                    buckets[bucket] = 0u16;
-                },
-                false -> {}
-            };
-            entry_buckets[entry] = 0u16;
-            keys[entry] = 0u32;
-            pub_clear_sparse_index(buckets, keys, entry_buckets, entry + 1u64, limit)
-        },
-        false -> {}
-    }
-}
-
-machine pub_probe_find_u32(
-    buckets: @[u32],
-    keys: @[u32],
-    count: u64,
-    key: u32,
-    position: u64,
-    remaining: u64
-) -> u64
-    terminates by remaining {
-    transition {
-        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> 0u64,
-        _ -> {
-            let raw: u64 = buckets[position] as u64;
-            transition {
-                raw == 0u64 -> 0u64,
-                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
-                _ -> pub_probe_find_u32(buckets, keys, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
-            }
-        }
-    }
-}
-
-public machine pub_sparse_find_u32(
-    buckets: @[u32],
-    keys: @[u32],
-    count: u64,
-    slot: u64
-) -> u64 {
-    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
-        true -> 0u64,
-        false -> {
-            let key: u32 = (slot + 1u64) as u32;
-            let start: u64 = pub_sparse_hash(key, buckets.length);
-            pub_probe_find_u32(buckets, keys, count, key, start, buckets.length)
-        }
-    }
-}
-
-machine pub_probe_insert_u32(
-    buckets: @mutable [u32],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u32],
-    count: u64,
-    key: u32,
-    position: u64,
-    remaining: u64
-) -> SparseIndexInsert
-    terminates by remaining {
-    transition {
-        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
-        _ -> {
-            let raw: u64 = buckets[position] as u64;
-            transition {
-                raw == 0u64 -> {
-                    transition count < keys.length && count < entry_buckets.length && count < 4294967295u64 && position <= 4294967295u64 {
-                        true -> {
-                            keys[count] = key;
-                            entry_buckets[count] = position as u32;
-                            buckets[position] = (count + 1u64) as u32;
-                            SparseIndexInsert { entry_index: count, inserted: true, ok: true }
-                        },
-                        false -> SparseIndexInsert { .. }
-                    }
-                },
-                raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
-                    SparseIndexInsert { entry_index: raw - 1u64, inserted: false, ok: true },
-                _ -> pub_probe_insert_u32(buckets, keys, entry_buckets, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
-            }
-        }
-    }
-}
-
-public machine pub_sparse_insert_u32(
-    buckets: @mutable [u32],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u32],
-    count: u64,
-    slot: u64
-) -> SparseIndexInsert {
-    transition slot >= MAX_SYMBOLS || count > keys.length || buckets.length == 0u64 {
-        true -> SparseIndexInsert { .. },
-        false -> {
-            let key: u32 = (slot + 1u64) as u32;
-            let start: u64 = pub_sparse_hash(key, buckets.length);
-            pub_probe_insert_u32(buckets, keys, entry_buckets, count, key, start, buckets.length)
-        }
-    }
-}
-
-public machine pub_clear_sparse_index_u32(
-    buckets: @mutable [u32],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u32],
-    entry: u64,
-    limit: u64
-)
-    requires entry <= limit
-    terminates by limit - entry {
-    transition entry < limit && entry < keys.length && entry < entry_buckets.length {
-        true -> {
-            let bucket: u64 = entry_buckets[entry] as u64;
-            match bucket < buckets.length {
-                true -> {
-                    buckets[bucket] = 0u32;
-                },
-                false -> {}
-            };
-            entry_buckets[entry] = 0u32;
-            keys[entry] = 0u32;
-            pub_clear_sparse_index_u32(buckets, keys, entry_buckets, entry + 1u64, limit)
-        },
-        false -> {}
-    }
-}
-
-public machine clear_publication_sparse_tables(
-    facts: @mutable Publication
-) {
-    match facts.machine_origin.count == 0u64 && !facts.machine_origin.overflowed {
-        true -> {},
-        false -> {
-            let limit: u64 = match facts.machine_origin.count <= MAX_SPARSE_MACHINE_ORIGINS {
-                true -> facts.machine_origin.count,
-                false -> MAX_SPARSE_MACHINE_ORIGINS
-            };
-            pub_clear_sparse_index_u32(
-                @mutable facts.machine_origin.buckets[..],
-                @mutable facts.machine_origin.keys[..],
-                @mutable facts.machine_origin.entry_buckets[..],
-                0u64,
-                limit
-            );
-            facts.machine_origin.count = 0u64;
-            facts.machine_origin.overflowed = false;
-        }
-    };
-    match facts.prefix.count == 0u64 && !facts.prefix.overflowed {
-        true -> {},
-        false -> {
-            let limit: u64 = match facts.prefix.count <= MAX_SPARSE_PREFIXES {
-                true -> facts.prefix.count,
-                false -> MAX_SPARSE_PREFIXES
-            };
-            pub_clear_sparse_index(@mutable facts.prefix.buckets[..], @mutable facts.prefix.keys[..], @mutable facts.prefix.entry_buckets[..], 0u64, limit);
-            facts.prefix.count = 0u64;
-            facts.prefix.overflowed = false;
-        }
-    };
-    match facts.core_vocabulary.count == 0u64 && !facts.core_vocabulary.overflowed {
-        true -> {},
-        false -> {
-            let limit: u64 = match facts.core_vocabulary.count <= MAX_SPARSE_CORE_VOCAB {
-                true -> facts.core_vocabulary.count,
-                false -> MAX_SPARSE_CORE_VOCAB
-            };
-            pub_clear_sparse_index(
-                @mutable facts.core_vocabulary.buckets[..],
-                @mutable facts.core_vocabulary.keys[..],
-                @mutable facts.core_vocabulary.entry_buckets[..],
-                0u64,
-                limit
-            );
-            facts.core_vocabulary.count = 0u64;
-            facts.core_vocabulary.overflowed = false;
-        }
-    };
-    clear_u32_medium(@mutable facts.parameter_start);
-    clear_u32_medium(@mutable facts.lifetime_count);
-    clear_u32_small(@mutable facts.stored_view_owner);
-    clear_u32_medium(@mutable facts.data_lifetime_count);
-    clear_u32_medium(@mutable facts.machine_attached_data);
-    clear_u8(@mutable facts.build_role);
-    clear_u8(@mutable facts.protocol_id);
-    clear_u8(@mutable facts.installed_core);
-    clear_u8(@mutable facts.build_prelude_data);
-
-    machine clear_u32_medium(
-        table: @mutable SparseU32MediumTable
-    ) {
-        match table.count == 0u64 && !table.overflowed {
-            true -> {},
-            false -> {
-                let limit: u64 = match table.count <= MAX_SPARSE_PARAMETER_STARTS {
-                    true -> table.count,
-                    false -> MAX_SPARSE_PARAMETER_STARTS
-                };
-                pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
-                table.count = 0u64;
-                table.overflowed = false;
-            }
-        }
-    }
-
-    machine clear_u8(
-        table: @mutable SparsePubU8Table
-    ) {
-        match table.count == 0u64 && !table.overflowed {
-            true -> {},
-            false -> {
-                let limit: u64 = match table.count <= MAX_SPARSE_PUB_U8 {
-                    true -> table.count,
-                    false -> MAX_SPARSE_PUB_U8
-                };
-                pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
-                table.count = 0u64;
-                table.overflowed = false;
-            }
-        }
-    }
-
-    machine clear_u32_small(
-        table: @mutable SparseU32SmallTable
-    ) {
-        match table.count == 0u64 && !table.overflowed {
-            true -> {},
-            false -> {
-                let limit: u64 = match table.count <= MAX_SPARSE_STORED_VIEW_OWNERS {
-                    true -> table.count,
-                    false -> MAX_SPARSE_STORED_VIEW_OWNERS
-                };
-                pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
-                table.count = 0u64;
-                table.overflowed = false;
-            }
-        }
-    }
-}
-
-public machine publication_sparse_overflowed(
-    facts: @Publication
-) -> bool8 {
-    facts.machine_origin.overflowed || facts.prefix.overflowed || facts.core_vocabulary.overflowed || facts.parameter_start.overflowed || facts.lifetime_count.overflowed
-        || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed || facts.machine_attached_data.overflowed || facts.build_role.overflowed
-        || facts.protocol_id.overflowed || facts.installed_core.overflowed || facts.build_prelude_data.overflowed
-}
-
-public machine pub_u32_table_at(
-    buckets: @[u16],
-    keys: @[u32],
-    values: @[u32],
-    count: u64,
-    slot: u64
-) -> u32 {
-    let raw: u64 = pub_sparse_find(buckets, keys, count, slot);
-    match raw > 0u64 && raw - 1u64 < values.length {
-        true -> values[raw - 1u64],
-        false -> 0u32
-    }
-}
-
-public machine pub_u32_table_set(
-    buckets: @mutable [u16],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
-    values: @mutable [u32],
-    count: u64,
-    slot: u64,
-    value: u32
-) -> SparseIndexInsert {
-    match value == 0u32 {
-        true -> {
-            let raw: u64 = pub_sparse_find(buckets, keys, count, slot);
-            match raw > 0u64 && raw - 1u64 < values.length {
-                true -> {
-                    values[raw - 1u64] = 0u32;
-                },
-                false -> {}
-            };
-            SparseIndexInsert { entry_index: 0u64, inserted: false, ok: true }
-        },
-        false -> {
-            let outcome: SparseIndexInsert = pub_sparse_insert(buckets, keys, entry_buckets, count, slot);
-            match outcome.ok && outcome.entry_index < values.length {
-                true -> {
-                    values[outcome.entry_index] = value;
-                    outcome
-                },
-                false -> SparseIndexInsert { .. }
-            }
-        }
-    }
-}
-
-public machine pub_u8_table_at(
-    buckets: @[u16],
-    keys: @[u32],
-    values: @[u8],
-    count: u64,
-    slot: u64
-) -> u8 {
-    let raw: u64 = pub_sparse_find(buckets, keys, count, slot);
-    match raw > 0u64 && raw - 1u64 < values.length {
-        true -> values[raw - 1u64],
-        false -> 0u8
-    }
-}
-
-public machine pub_u8_table_set(
-    buckets: @mutable [u16],
-    keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
-    values: @mutable [u8],
-    count: u64,
-    slot: u64,
-    value: u8
-) -> SparseIndexInsert {
-    match value == 0u8 {
-        true -> {
-            let raw: u64 = pub_sparse_find(buckets, keys, count, slot);
-            match raw > 0u64 && raw - 1u64 < values.length {
-                true -> {
-                    values[raw - 1u64] = 0u8;
-                },
-                false -> {}
-            };
-            SparseIndexInsert { entry_index: 0u64, inserted: false, ok: true }
-        },
-        false -> {
-            let outcome: SparseIndexInsert = pub_sparse_insert(buckets, keys, entry_buckets, count, slot);
-            match outcome.ok && outcome.entry_index < values.length {
-                true -> {
-                    values[outcome.entry_index] = value;
-                    outcome
-                },
-                false -> SparseIndexInsert { .. }
-            }
-        }
-    }
 }
 
 public machine first_member_at(
     facts: @Publication,
     slot: u64
-) -> u32 {
-    match slot < MAX_SYMBOLS {
-        true -> facts.first_member[slot],
+) -> u32
+    reaches none {
+    let slice: @[u32] = |dyn|::as_slice::<u32>(@facts.first_member);
+    match slot < slice.length {
+        true -> slice[slot],
         false -> 0u32
     }
 }
@@ -1098,22 +2499,31 @@ public machine set_first_member(
     facts: @mutable Publication,
     slot: u64,
     value: u32
-) -> bool8 {
-    match slot < MAX_SYMBOLS {
-        true -> {
-            facts.first_member[slot] = value;
-            true
-        },
-        false -> false
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.first_member, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.first_member);
+                    slice[slot] = value;
+                    true
+                }
+            }
+        }
     }
 }
 
 public machine next_member_at(
     facts: @Publication,
     slot: u64
-) -> u32 {
-    match slot < MAX_SYMBOLS {
-        true -> facts.next_member[slot],
+) -> u32
+    reaches none {
+    let slice: @[u32] = |dyn|::as_slice::<u32>(@facts.next_member);
+    match slot < slice.length {
+        true -> slice[slot],
         false -> 0u32
     }
 }
@@ -1122,143 +2532,83 @@ public machine set_next_member(
     facts: @mutable Publication,
     slot: u64,
     value: u32
-) -> bool8 {
-    match slot < MAX_SYMBOLS {
-        true -> {
-            facts.next_member[slot] = value;
-            true
-        },
-        false -> false
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
+            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.next_member, slot + 1u64) {
+                false -> false,
+                true -> {
+                    let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.next_member);
+                    slice[slot] = value;
+                    true
+                }
+            }
+        }
     }
 }
 
 public machine parameter_start_at(
     facts: @Publication,
     slot: u64
-) -> u32 {
-    pub_u32_table_at(@facts.parameter_start.buckets[..], @facts.parameter_start.keys[..], @facts.parameter_start.values[..], facts.parameter_start.count, slot)
+) -> u32
+    reaches none {
+    pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_PARAMETER_START)
 }
 
 public machine set_parameter_start(
     facts: @mutable Publication,
     slot: u64,
     value: u32
-) -> bool8 {
-    let outcome: SparseIndexInsert = pub_u32_table_set(
-        @mutable facts.parameter_start.buckets[..],
-        @mutable facts.parameter_start.keys[..],
-        @mutable facts.parameter_start.entry_buckets[..],
-        @mutable facts.parameter_start.values[..],
-        facts.parameter_start.count,
-        slot,
-        value
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.parameter_start.count < MAX_SPARSE_PARAMETER_STARTS {
-                true -> {
-                    facts.parameter_start.count = facts.parameter_start.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.parameter_start.overflowed = true;
-            false
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_PARAMETER_START, value)
 }
 
 public machine lifetime_count_at(
     facts: @Publication,
     slot: u64
-) -> u32 {
-    pub_u32_table_at(@facts.lifetime_count.buckets[..], @facts.lifetime_count.keys[..], @facts.lifetime_count.values[..], facts.lifetime_count.count, slot)
+) -> u32
+    reaches none {
+    pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_LIFETIME_COUNT)
 }
 
 public machine set_lifetime_count(
     facts: @mutable Publication,
     slot: u64,
     value: u32
-) -> bool8 {
-    let outcome: SparseIndexInsert = pub_u32_table_set(
-        @mutable facts.lifetime_count.buckets[..],
-        @mutable facts.lifetime_count.keys[..],
-        @mutable facts.lifetime_count.entry_buckets[..],
-        @mutable facts.lifetime_count.values[..],
-        facts.lifetime_count.count,
-        slot,
-        value
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.lifetime_count.count < MAX_SPARSE_LIFETIME_COUNTS {
-                true -> {
-                    facts.lifetime_count.count = facts.lifetime_count.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.lifetime_count.overflowed = true;
-            false
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_LIFETIME_COUNT, value)
 }
 
 public machine stored_view_owner_at(
     facts: @Publication,
     slot: u64
-) -> u32 {
-    pub_u32_table_at(
-        @facts.stored_view_owner.buckets[..],
-        @facts.stored_view_owner.keys[..],
-        @facts.stored_view_owner.values[..],
-        facts.stored_view_owner.count,
-        slot
-    )
+) -> u32
+    reaches none {
+    pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_STORED_VIEW_OWNER)
 }
 
 public machine set_stored_view_owner(
     facts: @mutable Publication,
     slot: u64,
     value: u32
-) -> bool8 {
-    let outcome: SparseIndexInsert = pub_u32_table_set(
-        @mutable facts.stored_view_owner.buckets[..],
-        @mutable facts.stored_view_owner.keys[..],
-        @mutable facts.stored_view_owner.entry_buckets[..],
-        @mutable facts.stored_view_owner.values[..],
-        facts.stored_view_owner.count,
-        slot,
-        value
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.stored_view_owner.count < MAX_SPARSE_STORED_VIEW_OWNERS {
-                true -> {
-                    facts.stored_view_owner.count = facts.stored_view_owner.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.stored_view_owner.overflowed = true;
-            false
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_STORED_VIEW_OWNER, value)
 }
 
 public machine machine_origin_at(
     facts: @Publication,
     slot: u64
-) -> Origin {
-    let raw: u64 = pub_sparse_find_u32(@facts.machine_origin.buckets[..], @facts.machine_origin.keys[..], facts.machine_origin.count, slot);
-    match raw > 0u64 && raw - 1u64 < facts.machine_origin.values.length {
-        true -> facts.machine_origin.values[raw - 1u64],
+) -> Origin
+    reaches none {
+    let raw: u64 = pub_sparse_origin_find(@facts.machine_origin, slot);
+    let entries: @[PubSparseOriginEntry] = |dyn|::as_slice::<PubSparseOriginEntry>(@facts.machine_origin.entries);
+    match raw > 0u64 && raw <= entries.length {
+        true -> entries[raw - 1u64].value,
         false -> Origin { .. }
     }
 }
@@ -1267,199 +2617,68 @@ public machine set_machine_origin(
     facts: @mutable Publication,
     slot: u64,
     value: Origin
-) -> bool8 {
-    transition value.source_id == 0u64 && value.span.start == 0u64 && value.span.end == 0u64 {
-        true -> true,
-        false -> {
-            let outcome: SparseIndexInsert = pub_sparse_insert_u32(
-                @mutable facts.machine_origin.buckets[..],
-                @mutable facts.machine_origin.keys[..],
-                @mutable facts.machine_origin.entry_buckets[..],
-                facts.machine_origin.count,
-                slot
-            );
-            match outcome.ok && outcome.entry_index < facts.machine_origin.values.length {
-                true -> {
-                    facts.machine_origin.values[outcome.entry_index] = value;
-                    match outcome.inserted && facts.machine_origin.count < facts.machine_origin.keys.length {
-                        true -> {
-                            facts.machine_origin.count = facts.machine_origin.count + 1u64;
-                        },
-                        false -> {}
-                    };
-                    true
-                },
-                false -> {
-                    facts.machine_origin.overflowed = true;
-                    false
-                }
-            }
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_origin_set(@mutable facts.machine_origin, slot, value)
 }
 
 public machine set_module_prefix(
     facts: @mutable Publication,
     slot: u64,
     value: Prefix
-) -> bool8 {
-    transition value.used == 0u64 {
-        true -> true,
-        false -> {
-            let outcome: SparseIndexInsert = pub_sparse_insert(
-                @mutable facts.prefix.buckets[..],
-                @mutable facts.prefix.keys[..],
-                @mutable facts.prefix.entry_buckets[..],
-                facts.prefix.count,
-                slot
-            );
-            match outcome.ok && outcome.entry_index < facts.prefix.values.length {
-                true -> {
-                    facts.prefix.values[outcome.entry_index] = value;
-                    match outcome.inserted && facts.prefix.count < facts.prefix.keys.length {
-                        true -> {
-                            facts.prefix.count = facts.prefix.count + 1u64;
-                        },
-                        false -> {}
-                    };
-                    true
-                },
-                false -> {
-                    facts.prefix.overflowed = true;
-                    false
-                }
-            }
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_prefix_set(@mutable facts.prefix, slot, value)
 }
 
 public machine set_core_vocabulary(
     facts: @mutable Publication,
     slot: u64,
     value: |vocabulary|::CoreVocabularyResult
-) -> bool8 {
-    transition !value.found {
-        true -> true,
-        false -> {
-            let outcome: SparseIndexInsert = pub_sparse_insert(
-                @mutable facts.core_vocabulary.buckets[..],
-                @mutable facts.core_vocabulary.keys[..],
-                @mutable facts.core_vocabulary.entry_buckets[..],
-                facts.core_vocabulary.count,
-                slot
-            );
-            match outcome.ok && outcome.entry_index < facts.core_vocabulary.values.length {
-                true -> {
-                    facts.core_vocabulary.values[outcome.entry_index] = value;
-                    match outcome.inserted && facts.core_vocabulary.count < facts.core_vocabulary.keys.length {
-                        true -> {
-                            facts.core_vocabulary.count = facts.core_vocabulary.count + 1u64;
-                        },
-                        false -> {}
-                    };
-                    true
-                },
-                false -> {
-                    facts.core_vocabulary.overflowed = true;
-                    false
-                }
-            }
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_vocab_set(@mutable facts.core_vocabulary, slot, value)
 }
 
 public machine data_lifetime_count_at(
     facts: @Publication,
     slot: u64
-) -> u32 {
-    pub_u32_table_at(
-        @facts.data_lifetime_count.buckets[..],
-        @facts.data_lifetime_count.keys[..],
-        @facts.data_lifetime_count.values[..],
-        facts.data_lifetime_count.count,
-        slot
-    )
+) -> u32
+    reaches none {
+    pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_DATA_LIFETIME_COUNT)
 }
 
 public machine set_data_lifetime_count(
     facts: @mutable Publication,
     slot: u64,
     value: u32
-) -> bool8 {
-    let outcome: SparseIndexInsert = pub_u32_table_set(
-        @mutable facts.data_lifetime_count.buckets[..],
-        @mutable facts.data_lifetime_count.keys[..],
-        @mutable facts.data_lifetime_count.entry_buckets[..],
-        @mutable facts.data_lifetime_count.values[..],
-        facts.data_lifetime_count.count,
-        slot,
-        value
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.data_lifetime_count.count < MAX_SPARSE_PARAMETER_STARTS {
-                true -> {
-                    facts.data_lifetime_count.count = facts.data_lifetime_count.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.data_lifetime_count.overflowed = true;
-            false
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_DATA_LIFETIME_COUNT, value)
 }
 
 public machine machine_attached_data_at(
     facts: @Publication,
     slot: u64
-) -> u32 {
-    pub_u32_table_at(
-        @facts.machine_attached_data.buckets[..],
-        @facts.machine_attached_data.keys[..],
-        @facts.machine_attached_data.values[..],
-        facts.machine_attached_data.count,
-        slot
-    )
+) -> u32
+    reaches none {
+    pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_MACHINE_ATTACHED_DATA)
 }
 
 public machine set_machine_attached_data(
     facts: @mutable Publication,
     slot: u64,
     value: u32
-) -> bool8 {
-    let outcome: SparseIndexInsert = pub_u32_table_set(
-        @mutable facts.machine_attached_data.buckets[..],
-        @mutable facts.machine_attached_data.keys[..],
-        @mutable facts.machine_attached_data.entry_buckets[..],
-        @mutable facts.machine_attached_data.values[..],
-        facts.machine_attached_data.count,
-        slot,
-        value
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.machine_attached_data.count < MAX_SPARSE_PARAMETER_STARTS {
-                true -> {
-                    facts.machine_attached_data.count = facts.machine_attached_data.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.machine_attached_data.overflowed = true;
-            false
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_MACHINE_ATTACHED_DATA, value)
 }
 
 public machine has_body_at(
     facts: @Publication,
     slot: u64
-) -> bool8 {
+) -> bool8
+    reaches none {
     symbol_flag_at(facts, slot, PUB_FLAG_HAS_BODY)
 }
 
@@ -1467,178 +2686,209 @@ public machine set_has_body(
     facts: @mutable Publication,
     slot: u64,
     value: bool8
-) -> bool8 {
-    transition slot < facts.symbol_flags.length {
-        true -> {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition slot == 18446744073709551615u64 {
+        true -> false,
+        false -> {
             set_symbol_flag(facts, slot, PUB_FLAG_HAS_BODY, value);
             true
-        },
-        false -> false
+        }
     }
 }
 
 public machine build_role_at(
     facts: @Publication,
     slot: u64
-) -> u8 {
-    pub_u8_table_at(@facts.build_role.buckets[..], @facts.build_role.keys[..], @facts.build_role.values[..], facts.build_role.count, slot)
+) -> u8
+    reaches none {
+    (pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_BUILD_ROLE) & 255u32) as u8
 }
 
 public machine set_build_role(
     facts: @mutable Publication,
     slot: u64,
     value: u8
-) -> bool8 {
-    let outcome: SparseIndexInsert = pub_u8_table_set(
-        @mutable facts.build_role.buckets[..],
-        @mutable facts.build_role.keys[..],
-        @mutable facts.build_role.entry_buckets[..],
-        @mutable facts.build_role.values[..],
-        facts.build_role.count,
-        slot,
-        value
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.build_role.count < MAX_SPARSE_PUB_U8 {
-                true -> {
-                    facts.build_role.count = facts.build_role.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.build_role.overflowed = true;
-            false
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_BUILD_ROLE, value as u32)
 }
 
 public machine protocol_id_at(
     facts: @Publication,
     slot: u64
-) -> u8 {
-    pub_u8_table_at(@facts.protocol_id.buckets[..], @facts.protocol_id.keys[..], @facts.protocol_id.values[..], facts.protocol_id.count, slot)
+) -> u8
+    reaches none {
+    (pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_PROTOCOL_ID) & 255u32) as u8
 }
 
 public machine set_protocol_id(
     facts: @mutable Publication,
     slot: u64,
     value: u8
-) -> bool8 {
-    let outcome: SparseIndexInsert = pub_u8_table_set(
-        @mutable facts.protocol_id.buckets[..],
-        @mutable facts.protocol_id.keys[..],
-        @mutable facts.protocol_id.entry_buckets[..],
-        @mutable facts.protocol_id.values[..],
-        facts.protocol_id.count,
-        slot,
-        value
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.protocol_id.count < MAX_SPARSE_PUB_U8 {
-                true -> {
-                    facts.protocol_id.count = facts.protocol_id.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.protocol_id.overflowed = true;
-            false
-        }
-    }
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_PROTOCOL_ID, value as u32)
 }
 
 public machine installed_core_at(
     facts: @Publication,
     slot: u64
-) -> bool8 {
-    pub_u8_table_at(@facts.installed_core.buckets[..], @facts.installed_core.keys[..], @facts.installed_core.values[..], facts.installed_core.count, slot) != 0u8
+) -> bool8
+    reaches none {
+    pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_INSTALLED_CORE) != 0u32
 }
 
 public machine set_installed_core(
     facts: @mutable Publication,
     slot: u64,
     value: bool8
-) -> bool8 {
-    let encoded: u8 = match value {
-        true -> 1u8,
-        false -> 0u8
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let encoded: u32 = match value {
+        true -> 1u32,
+        false -> 0u32
     };
-    let outcome: SparseIndexInsert = pub_u8_table_set(
-        @mutable facts.installed_core.buckets[..],
-        @mutable facts.installed_core.keys[..],
-        @mutable facts.installed_core.entry_buckets[..],
-        @mutable facts.installed_core.values[..],
-        facts.installed_core.count,
-        slot,
-        encoded
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.installed_core.count < MAX_SPARSE_PUB_U8 {
-                true -> {
-                    facts.installed_core.count = facts.installed_core.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.installed_core.overflowed = true;
-            false
-        }
-    }
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_INSTALLED_CORE, encoded)
 }
 
 public machine build_prelude_data_at(
     facts: @Publication,
     slot: u64
-) -> bool8 {
-    pub_u8_table_at(
-        @facts.build_prelude_data.buckets[..],
-        @facts.build_prelude_data.keys[..],
-        @facts.build_prelude_data.values[..],
-        facts.build_prelude_data.count,
-        slot
-    ) != 0u8
+) -> bool8
+    reaches none {
+    pub_sparse_scalar_get(@facts.sparse_scalars, slot, PUB_SCALAR_BUILD_PRELUDE_DATA) != 0u32
 }
 
 public machine set_build_prelude_data(
     facts: @mutable Publication,
     slot: u64,
     value: bool8
-) -> bool8 {
-    let encoded: u8 = match value {
-        true -> 1u8,
-        false -> 0u8
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let encoded: u32 = match value {
+        true -> 1u32,
+        false -> 0u32
     };
-    let outcome: SparseIndexInsert = pub_u8_table_set(
-        @mutable facts.build_prelude_data.buckets[..],
-        @mutable facts.build_prelude_data.keys[..],
-        @mutable facts.build_prelude_data.entry_buckets[..],
-        @mutable facts.build_prelude_data.values[..],
-        facts.build_prelude_data.count,
-        slot,
-        encoded
-    );
-    match outcome.ok {
-        true -> {
-            match outcome.inserted && facts.build_prelude_data.count < MAX_SPARSE_PUB_U8 {
-                true -> {
-                    facts.build_prelude_data.count = facts.build_prelude_data.count + 1u64;
-                },
-                false -> {}
-            };
-            true
-        },
-        false -> {
-            facts.build_prelude_data.overflowed = true;
-            false
-        }
+    pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_BUILD_PRELUDE_DATA, encoded)
+}
+
+public machine parameter_count_at(
+    facts: @Publication,
+    slot: u64
+) -> u32
+    reaches none {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.parameter_count);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine symbol_kind_at(
+    facts: @Publication,
+    slot: u64
+) -> u8
+    reaches none {
+    let s: @[u8] = |dyn|::as_slice::<u8>(@facts.symbol_kind);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u8
+    }
+}
+
+public machine symbol_name_at(
+    facts: @Publication,
+    slot: u64
+) -> u32
+    reaches none {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_name);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine symbol_parent_at(
+    facts: @Publication,
+    slot: u64
+) -> u32
+    reaches none {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_parent);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine symbol_decl_index_at(
+    facts: @Publication,
+    slot: u64
+) -> u32
+    reaches none {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_decl_index);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine module_filename_at(
+    facts: @Publication,
+    slot: u64
+) -> u32
+    reaches none {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.module_filename);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine multiplicity_at(
+    facts: @Publication,
+    slot: u64
+) -> u8
+    reaches none {
+    let s: @[u8] = |dyn|::as_slice::<u8>(@facts.multiplicity);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u8
+    }
+}
+
+public machine name_start_at(
+    pool: @NamePool,
+    slot: u64
+) -> u32
+    reaches none {
+    let s: @[u32] = |dyn|::as_slice::<u32>(@pool.starts);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u32
+    }
+}
+
+public machine name_length_at(
+    pool: @NamePool,
+    slot: u64
+) -> u16
+    reaches none {
+    let s: @[u16] = |dyn|::as_slice::<u16>(@pool.lengths);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u16
+    }
+}
+
+public machine name_byte_at(
+    pool: @NamePool,
+    slot: u64
+) -> u8
+    reaches none {
+    let s: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
+    match slot < s.length {
+        true -> s[slot],
+        false -> 0u8
     }
 }

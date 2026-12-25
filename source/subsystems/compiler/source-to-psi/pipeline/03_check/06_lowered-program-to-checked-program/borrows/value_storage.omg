@@ -179,7 +179,7 @@ machine next(
                         cursor.variant >= count -> Step::Finished,
                         index >= program.case_count || index >= program.cases.length -> Step::MayCarryReference,
                         _ -> {
-                            let row: |lpir|::SourceCase = program.cases[index];
+                            let row: |lpir|::SourceCase = |lpir|::cases_at(program, index);
                             transition cursor.field >= row.count {
                                 false -> field(program, facts, carrier, cursor, row.first, row.count),
                                 true -> {
@@ -210,7 +210,7 @@ machine field(
         cursor.field >= count -> Step::Finished,
         index >= program.field_count || index >= program.fields.length -> Step::MayCarryReference,
         _ -> {
-            let row: |lpir|::SourceField = program.fields[index];
+            let row: |lpir|::SourceField = |lpir|::fields_at(program, index);
             let concrete: bool8 = |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_DATA;
             let applied: u32 = match concrete {
                 true -> row.type_id,
@@ -241,7 +241,7 @@ machine field(
                         false -> Step::MayCarryReference,
                         true -> {
                             cursor.argument = cursor.argument + 1;
-                            Step::Child { carrier: facts.pool.args[arg] }
+                            Step::Child { carrier: |types|::pool_arg_at(@facts.pool, arg) }
                         }
                     }
                 }

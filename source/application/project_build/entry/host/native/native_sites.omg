@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use publication_inputs.omg as retained_inputs;
 // The source companion pairs native calls by a one-based preparation
 // row. Runtime tickets are shared with the other Build operations.
@@ -34,7 +34,7 @@ public data Selection [copy] {
 public data Bindings {
     count: u64;
     owner: |tickets|::Owner;
-    names: |facts|::NamePool;
+    names: |companion_names|::CompanionNames;
     // Native.index selects the declaration. The Build publication may
     // already be reused when Product scope resolves the retained name.
     selections: [Selection; |tickets|::MAX_BINDING_PAIRS];
@@ -55,14 +55,14 @@ public machine clear(
 
 machine retain(
     request: |source|::Request,
-    original: @|facts|::NamePool,
-    names: @mutable |facts|::NamePool
+    original: @|companion_names|::CompanionNames,
+    names: @mutable |companion_names|::CompanionNames
 ) -> Declaration {
     transition request {
         |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
-            let path: @[u8] = |facts|::path(original, operand.subject.name);
+            let path: @[u8] = |companion_names|::path(original, operand.subject.name);
             mutable saved: |types|::ProductOperands = |retained_inputs|::operands(operand);
-            saved.subject.name = |facts|::intern_name(names, path);
+            saved.subject.name = |companion_names|::intern_name(names, path);
             Declaration {
                 occurrence: occurrence,
                 selecting_machine: |retained_inputs|::origin(selecting_machine),
@@ -181,7 +181,7 @@ public machine install(
                                 false,
                             operand.source_span.span.end >= operand.subject.written.start || operand.subject.written.start >= operand.subject.written.end ->
                                 false,
-                            |facts|::path(@companion.native_names, operand.subject.name).length == 0 -> false,
+                            |companion_names|::path(@companion.native_names, operand.subject.name).length == 0 -> false,
                             _ -> collect(bindings, host, buffers, companion, index + 1, prepared + 1)
                         }
                     },
