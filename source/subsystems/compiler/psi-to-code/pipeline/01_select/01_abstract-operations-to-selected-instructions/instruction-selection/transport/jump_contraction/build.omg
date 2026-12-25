@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use jump_contraction_test.omg as tests;
+use peephole_fusion_test.omg as pf_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "jump_contraction" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions/analyses" }));
     _ = builder.tests.group::<|tests|::JumpContractionTests::run, |tests|::run_jump_contraction_test>();
+    _ = builder.tests.group::<|pf_tests|::PeepholeFusionTests::run, |pf_tests|::run_peephole_fusion_test>();
 }

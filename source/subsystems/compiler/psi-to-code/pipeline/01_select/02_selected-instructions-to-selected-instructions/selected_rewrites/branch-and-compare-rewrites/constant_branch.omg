@@ -1,0 +1,500 @@
+// Constant-branch folding for flag-driven conditional terminators. Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
+// branch_and_compare_rewrites/constant_branch/{constant_branch,admission,pair}.rs`.
+
+use condition_state.omg as cs;
+
+public const CBR_OK: u8 = 0u8;
+public const CBR_ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const CBR_ERR_UNSUPPORTED_INSTRUCTION: u8 = 2u8;
+public const CBR_ERR_UNSUPPORTED_USE: u8 = 3u8;
+public const CBR_ERR_UNSUPPORTED_PRODUCER: u8 = 4u8;
+public const CBR_ERR_UNSUPPORTED_LITERAL: u8 = 5u8;
+public const CBR_ERR_CONSTRAINT_MISMATCH: u8 = 6u8;
+public const CBR_ERR_EFFECT_SURFACE_MISMATCH: u8 = 7u8;
+public const CBR_ERR_WORK_BUDGET_EXCEEDED: u8 = 8u8;
+public const CBR_ERR_IDENTITY_OVERFLOW: u8 = 9u8;
+
+public data JumpConstraintSurface [copy] {
+    present: bool8;
+    operand_count: u8;
+    implicit_uses_mask: u64;
+    implicit_defs_mask: u64;
+    clobbers_mask: u64;
+}
+
+public data BranchEffectSurface [copy] {
+    target_matches: bool8;
+    constraints_match: bool8;
+    keys_match: bool8;
+    consumer_isolated_branch: bool8;
+    rewritten_isolated_jump: bool8;
+}
+
+public data ConstantBranchResult [copy] {
+    status: u8;
+    taken_target_block: u64;
+    compare_site: |cs|::EventSite;
+    work: |cs|::ConditionWork;
+}
+
+machine map_cs_error(
+    status: u8
+) -> u8 {
+    match status == |cs|::CS_ERR_USE {
+        true -> CBR_ERR_UNSUPPORTED_USE,
+        false ->
+            match status == |cs|::CS_ERR_PRODUCER {
+                true -> CBR_ERR_UNSUPPORTED_PRODUCER,
+                false ->
+                    match status == |cs|::CS_ERR_LITERAL {
+                        true -> CBR_ERR_UNSUPPORTED_LITERAL,
+                        false ->
+                            match status == |cs|::CS_ERR_OVERFLOW {
+                                true -> CBR_ERR_IDENTITY_OVERFLOW,
+                                false -> CBR_ERR_WORK_BUDGET_EXCEEDED
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_declared_branch_consumer(
+    kind: u8
+) -> bool8 {
+    kind == |cs|::INST_BRANCH_NZ || kind == |cs|::INST_BRANCH_Z || kind == |cs|::INST_BRANCH_U64_LT || kind == |cs|::INST_BRANCH_I64_LT
+}
+
+// All 12 `(compare producer, ConditionalBranch* terminator)` pairs from
+// `constant_branch/pair.rs::TERMINATOR_PAIR_RULES`.
+public machine branch_pair_resolution(
+    producer_kind: u8,
+    consumer_kind: u8
+) -> u8 {
+    transition !is_declared_branch_consumer(consumer_kind) {
+        true -> 255u8,
+        false ->
+            match producer_kind == |cs|::INST_CMP_I64 {
+                true -> |cs|::RES_TWO_REGISTERS,
+                false ->
+                    match producer_kind == |cs|::INST_CMP_I64_IMM {
+                        true -> |cs|::RES_REG_AND_IMM,
+                        false ->
+                            match producer_kind == |cs|::INST_CMP_I64_ZERO {
+                                true -> |cs|::RES_REG_AND_ZERO,
+                                false -> 255u8
+                            }
+                    }
+            }
+    }
+}
+
+public machine branch_picks_primary_successor(
+    consumer_kind: u8,
+    left: u64,
+    right: u64
+) -> bool8 {
+    let sign_bit: u64 = 9223372036854775808u64;
+    match consumer_kind == |cs|::INST_BRANCH_NZ {
+        true -> left != right,
+        false ->
+            match consumer_kind == |cs|::INST_BRANCH_Z {
+                true -> left == right,
+                false ->
+                    match consumer_kind == |cs|::INST_BRANCH_U64_LT {
+                        true -> left < right,
+                        false -> (left ^ sign_bit) < (right ^ sign_bit)
+                    }
+            }
+    }
+}
+
+// Mirrors `constant_branch/admission.rs::admit` + `constant_branch.rs`.
+public machine admit_and_fold_constant_branch(
+    vregs: @[|cs|::CondVregInfo],
+    blocks: @[|cs|::CondBlock],
+    instructions: @mutable [|cs|::CondInstruction],
+    edge_params: @[u32],
+    block_index: u64,
+    primary_successor: u64,
+    secondary_successor: u64,
+    flag_universe_mask: u64,
+    jump_constraint: JumpConstraintSurface,
+    jump_key: u32,
+    effects: BranchEffectSurface,
+    reaching_compare_site: |cs|::EventSite,
+    has_reaching_compare: bool8,
+    unique_flag_match: bool8,
+    work: |cs|::ConditionWork
+) -> ConstantBranchResult {
+    let none_site: |cs|::EventSite = |cs|::EventSite { block_index: |cs|::NO_SITE, position: |cs|::NO_SITE };
+    let charged: |cs|::ChargeResult = |cs|::work_charge(work, 1u64);
+    transition charged.status != |cs|::CS_OK {
+        true -> ConstantBranchResult {
+                status: map_cs_error(charged.status),
+                taken_target_block: 0u64,
+                compare_site: none_site,
+                work: charged.work
+            },
+        false -> {
+            let cur_work: |cs|::ConditionWork = charged.work;
+            transition !effects.target_matches || block_index >= blocks.length {
+                true -> ConstantBranchResult {
+                        status: CBR_ERR_SOURCE_MISMATCH,
+                        taken_target_block: 0u64,
+                        compare_site: none_site,
+                        work: cur_work
+                    },
+                false -> {
+                    transition !effects.constraints_match || !effects.keys_match {
+                        true ->
+                            ConstantBranchResult {
+                                status: CBR_ERR_EFFECT_SURFACE_MISMATCH,
+                                taken_target_block: 0u64,
+                                compare_site: none_site,
+                                work: cur_work
+                            },
+                        false -> {
+                            let blk: |cs|::CondBlock = blocks[block_index];
+                            transition blk.terminator_index >= instructions.length {
+                                true ->
+                                    ConstantBranchResult {
+                                        status: CBR_ERR_SOURCE_MISMATCH,
+                                        taken_target_block: 0u64,
+                                        compare_site: none_site,
+                                        work: cur_work
+                                    },
+                                false ->
+                                    continue_branch(
+                                        vregs,
+                                        blocks,
+                                        instructions,
+                                        edge_params,
+                                        blk.terminator_index,
+                                        primary_successor,
+                                        secondary_successor,
+                                        flag_universe_mask,
+                                        jump_constraint,
+                                        jump_key,
+                                        effects,
+                                        reaching_compare_site,
+                                        has_reaching_compare,
+                                        unique_flag_match,
+                                        cur_work,
+                                        none_site
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine continue_branch(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @mutable [|cs|::CondInstruction],
+        edge_params: @[u32],
+        term_pos: u64,
+        primary_successor: u64,
+        secondary_successor: u64,
+        flag_universe_mask: u64,
+        jump_constraint: JumpConstraintSurface,
+        jump_key: u32,
+        effects: BranchEffectSurface,
+        compare_site: |cs|::EventSite,
+        has_reaching_compare: bool8,
+        unique_flag_match: bool8,
+        cur_work: |cs|::ConditionWork,
+        none_site: |cs|::EventSite
+    ) -> ConstantBranchResult
+        requires term_pos < instructions.length {
+        let branch_inst: |cs|::CondInstruction = instructions[term_pos];
+        let shape_ok: bool8 = is_declared_branch_consumer(branch_inst.kind) && branch_inst.operand_count == 0u8 && branch_inst.implicit_uses_mask != 0u64;
+        transition !shape_ok {
+            true -> ConstantBranchResult {
+                    status: CBR_ERR_UNSUPPORTED_INSTRUCTION,
+                    taken_target_block: 0u64,
+                    compare_site: none_site,
+                    work: cur_work
+                },
+            false -> {
+                let jump_row_ok: bool8 = jump_constraint.present && jump_constraint.operand_count == 0u8 && jump_constraint.implicit_defs_mask == branch_inst.implicit_defs_mask
+                    && jump_constraint.clobbers_mask == branch_inst.clobbers_mask;
+                transition !jump_row_ok {
+                    true -> ConstantBranchResult {
+                            status: CBR_ERR_CONSTRAINT_MISMATCH,
+                            taken_target_block: 0u64,
+                            compare_site: none_site,
+                            work: cur_work
+                        },
+                    false ->
+                        check_branch_flags(
+                            vregs,
+                            blocks,
+                            instructions,
+                            edge_params,
+                            term_pos,
+                            branch_inst,
+                            primary_successor,
+                            secondary_successor,
+                            flag_universe_mask,
+                            jump_constraint,
+                            jump_key,
+                            effects,
+                            compare_site,
+                            has_reaching_compare,
+                            unique_flag_match,
+                            cur_work,
+                            none_site
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_branch_flags(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @mutable [|cs|::CondInstruction],
+        edge_params: @[u32],
+        term_pos: u64,
+        branch_inst: |cs|::CondInstruction,
+        primary_successor: u64,
+        secondary_successor: u64,
+        flag_universe_mask: u64,
+        jump_constraint: JumpConstraintSurface,
+        jump_key: u32,
+        effects: BranchEffectSurface,
+        compare_site: |cs|::EventSite,
+        has_reaching_compare: bool8,
+        unique_flag_match: bool8,
+        cur_work: |cs|::ConditionWork,
+        none_site: |cs|::EventSite
+    ) -> ConstantBranchResult
+        requires term_pos < instructions.length {
+        let jump_surface: u64 = jump_constraint.implicit_uses_mask | jump_constraint.implicit_defs_mask | jump_constraint.clobbers_mask;
+        let flag_uses: u64 = branch_inst.implicit_uses_mask & flag_universe_mask;
+        let plain_uses: u64 = branch_inst.implicit_uses_mask & (flag_universe_mask ^ |cs|::MAX_U64);
+        transition (plain_uses & jump_surface) != plain_uses {
+            true -> ConstantBranchResult {
+                    status: CBR_ERR_UNSUPPORTED_USE,
+                    taken_target_block: 0u64,
+                    compare_site: none_site,
+                    work: cur_work
+                },
+            false -> {
+                transition flag_uses == 0u64 {
+                    true -> ConstantBranchResult {
+                            status: CBR_ERR_UNSUPPORTED_INSTRUCTION,
+                            taken_target_block: 0u64,
+                            compare_site: none_site,
+                            work: cur_work
+                        },
+                    false -> {
+                        transition !has_reaching_compare || !unique_flag_match || compare_site.block_index >= blocks.length {
+                            true -> ConstantBranchResult {
+                                    status: CBR_ERR_UNSUPPORTED_USE,
+                                    taken_target_block: 0u64,
+                                    compare_site: none_site,
+                                    work: cur_work
+                                },
+                            false ->
+                                finish_branch(
+                                    vregs,
+                                    blocks,
+                                    instructions,
+                                    edge_params,
+                                    term_pos,
+                                    branch_inst,
+                                    primary_successor,
+                                    secondary_successor,
+                                    flag_uses,
+                                    plain_uses,
+                                    jump_constraint,
+                                    jump_key,
+                                    effects,
+                                    compare_site,
+                                    cur_work,
+                                    none_site
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_branch(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @mutable [|cs|::CondInstruction],
+        edge_params: @[u32],
+        term_pos: u64,
+        branch_inst: |cs|::CondInstruction,
+        primary_successor: u64,
+        secondary_successor: u64,
+        flag_uses: u64,
+        plain_uses: u64,
+        jump_constraint: JumpConstraintSurface,
+        jump_key: u32,
+        effects: BranchEffectSurface,
+        compare_site: |cs|::EventSite,
+        cur_work: |cs|::ConditionWork,
+        none_site: |cs|::EventSite
+    ) -> ConstantBranchResult
+        requires term_pos < instructions.length && compare_site.block_index <
+        blocks.length {
+        let cmp_block: |cs|::CondBlock = blocks[compare_site.block_index];
+        let cmp_pos: u64 = cmp_block.inst_start +| compare_site.position;
+        transition compare_site.position > cmp_block.inst_count || cmp_pos >= instructions.length {
+            true -> ConstantBranchResult {
+                    status: CBR_ERR_UNSUPPORTED_USE,
+                    taken_target_block: 0u64,
+                    compare_site: none_site,
+                    work: cur_work
+                },
+            false -> {
+                let cmp_inst: |cs|::CondInstruction = instructions[cmp_pos];
+                let resolution: u8 = branch_pair_resolution(cmp_inst.kind, branch_inst.kind);
+                transition (cmp_inst.implicit_defs_mask & flag_uses) != flag_uses {
+                    true -> ConstantBranchResult {
+                            status: CBR_ERR_UNSUPPORTED_USE,
+                            taken_target_block: 0u64,
+                            compare_site: none_site,
+                            work: cur_work
+                        },
+                    false -> {
+                        transition resolution == 255u8 {
+                            true ->
+                                ConstantBranchResult {
+                                    status: CBR_ERR_UNSUPPORTED_PRODUCER,
+                                    taken_target_block: 0u64,
+                                    compare_site: none_site,
+                                    work: cur_work
+                                },
+                            false ->
+                                check_and_rewrite_branch(
+                                    vregs,
+                                    blocks,
+                                    instructions,
+                                    edge_params,
+                                    cmp_inst,
+                                    branch_inst,
+                                    term_pos,
+                                    primary_successor,
+                                    secondary_successor,
+                                    resolution,
+                                    flag_uses,
+                                    plain_uses,
+                                    jump_key,
+                                    jump_constraint,
+                                    effects,
+                                    compare_site,
+                                    cur_work,
+                                    none_site
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_and_rewrite_branch(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @mutable [|cs|::CondInstruction],
+        edge_params: @[u32],
+        cmp_inst: |cs|::CondInstruction,
+        branch_inst: |cs|::CondInstruction,
+        term_pos: u64,
+        primary_successor: u64,
+        secondary_successor: u64,
+        resolution: u8,
+        flag_uses: u64,
+        plain_uses: u64,
+        jump_key: u32,
+        jump_constraint: JumpConstraintSurface,
+        effects: BranchEffectSurface,
+        compare_site: |cs|::EventSite,
+        cur_work: |cs|::ConditionWork,
+        none_site: |cs|::EventSite
+    ) -> ConstantBranchResult
+        requires term_pos < instructions.length {
+        let flow_ok: bool8 = |cs|::resolved_unit_surface(
+            flag_uses,
+            plain_uses,
+            branch_inst.implicit_uses_mask,
+            branch_inst.implicit_defs_mask,
+            branch_inst.clobbers_mask,
+            jump_constraint.implicit_uses_mask,
+            jump_constraint.implicit_defs_mask,
+            jump_constraint.clobbers_mask
+        );
+        transition !flow_ok {
+            true -> ConstantBranchResult {
+                    status: CBR_ERR_UNSUPPORTED_USE,
+                    taken_target_block: 0u64,
+                    compare_site: none_site,
+                    work: cur_work
+                },
+            false -> {
+                let ops: |cs|::OperandsResult = |cs|::resolved_compare_operands(vregs, blocks, @instructions[..], edge_params, cmp_inst, resolution, cur_work);
+                transition ops.status != |cs|::CS_OK {
+                    true -> ConstantBranchResult {
+                            status: map_cs_error(ops.status),
+                            taken_target_block: 0u64,
+                            compare_site: none_site,
+                            work: ops.work
+                        },
+                    false -> {
+                        transition !effects.consumer_isolated_branch || !effects.rewritten_isolated_jump {
+                            true ->
+                                ConstantBranchResult {
+                                    status: CBR_ERR_EFFECT_SURFACE_MISMATCH,
+                                    taken_target_block: 0u64,
+                                    compare_site: none_site,
+                                    work: ops.work
+                                },
+                            false -> {
+                                let chosen: u64 = match branch_picks_primary_successor(branch_inst.kind, ops.left, ops.right) {
+                                    true -> primary_successor,
+                                    false -> secondary_successor
+                                };
+                                instructions[term_pos] = |cs|::CondInstruction {
+                                    inst_id: branch_inst.inst_id,
+                                    kind: |cs|::INST_JUMP,
+                                    constraint_key: jump_key,
+                                    imm_is_signed: false,
+                                    imm_signed: 0i64,
+                                    imm_unsigned: 0u64,
+                                    imm_in_range: false,
+                                    operand_count: 0u8,
+                                    op0: branch_inst.op0,
+                                    op1: branch_inst.op1,
+                                    implicit_uses_mask: jump_constraint.implicit_uses_mask,
+                                    implicit_defs_mask: jump_constraint.implicit_defs_mask,
+                                    clobbers_mask: jump_constraint.clobbers_mask,
+                                    is_call: false,
+                                    is_memory_access: false,
+                                    has_any_obligations: branch_inst.has_any_obligations,
+                                    has_edge_provenance: branch_inst.has_edge_provenance,
+                                    has_edge_work: branch_inst.has_edge_work
+                                };
+                                ConstantBranchResult {
+                                    status: CBR_OK,
+                                    taken_target_block: chosen,
+                                    compare_site: compare_site,
+                                    work: ops.work
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

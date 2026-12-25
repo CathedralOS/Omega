@@ -1,0 +1,920 @@
+// Removal of dead, redundant, and value-equivalent scalar compare instructions
+// (`CompareI64`, `CompareI64Immediate`, `CompareI64Zero`). Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
+// branch_and_compare_rewrites/dead_compare/{dead_compare,admission}.rs`,
+// `equivalent/admission.rs`, and `redundant/admission.rs`.
+//
+// All DFS stacks, visited bitsets, block offsets, and settlement slices are
+// flat caller-owned slices with dense indices (zero fixed-capacity arrays in
+// data declarations and zero hash maps).
+
+use condition_state.omg as cs;
+
+public const DC_OK: u8 = 0u8;
+public const DC_ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const DC_ERR_UNSUPPORTED_INSTRUCTION: u8 = 2u8;
+public const DC_ERR_UNSUPPORTED_USE: u8 = 3u8;
+public const DC_ERR_CONSTRAINT_MISMATCH: u8 = 4u8;
+public const DC_ERR_WORK_BUDGET_EXCEEDED: u8 = 5u8;
+public const DC_ERR_IDENTITY_OVERFLOW: u8 = 6u8;
+
+public const SHADOW_MODE_REDUNDANT: u8 = 0u8;
+public const SHADOW_MODE_EQUIVALENT: u8 = 1u8;
+
+public data CompareConstraintRow [copy] {
+    present: bool8;
+    operand_count: u8;
+    op0_index: u16;
+    op0_access: u8;
+    op0_class: u16;
+    op1_index: u16;
+    op1_access: u8;
+    op1_class: u16;
+    implicit_uses_mask: u64;
+    implicit_defs_mask: u64;
+    clobbers_mask: u64;
+}
+
+public data BoundarySettlementRow [copy] {
+    block_index: u64;
+    instruction_index: u64;
+}
+
+public data DeadCompareResult [copy] {
+    status: u8;
+    block_index: u64;
+    compare_index: u64;
+    work: |cs|::ConditionWork;
+}
+
+public machine compare_operand_arity(
+    kind: u8
+) -> u8 {
+    match kind == |cs|::INST_CMP_I64 {
+        true -> 2u8,
+        false ->
+            match kind == |cs|::INST_CMP_I64_IMM || kind == |cs|::INST_CMP_I64_ZERO {
+                true -> 1u8,
+                false -> 0u8
+            }
+    }
+}
+
+public machine canonical_compare_arity(
+    inst: |cs|::CondInstruction
+) -> u8 {
+    let arity: u8 = compare_operand_arity(inst.kind);
+    let units_mask: u64 = inst.implicit_defs_mask | inst.clobbers_mask;
+    let op0_ok: bool8 = arity < 1u8 || (inst.op0.operand_index == 0u16 && inst.op0.access == |cs|::OP_ACCESS_USE && inst.op0.is_plain && !inst.op0.early_clobber);
+    let op1_ok: bool8 = arity < 2u8 || (inst.op1.operand_index == 1u16 && inst.op1.access == |cs|::OP_ACCESS_USE && inst.op1.is_plain && !inst.op1.early_clobber);
+    match arity > 0u8 && arity == inst.operand_count && inst.implicit_uses_mask == 0u64 && units_mask != 0u64 && op0_ok && op1_ok {
+        true -> arity,
+        false -> 0u8
+    }
+}
+
+machine any_vreg_origin_references(
+    vregs: @[|cs|::CondVregInfo],
+    inst_id: u32,
+    index: u64
+) -> bool8
+    requires index <= vregs.length
+    terminates by vregs.length - index {
+    transition index < vregs.length {
+        false -> false,
+        true -> {
+            let row: |cs|::CondVregInfo = vregs[index];
+            match row.has_origin_instruction && row.origin_instruction == inst_id {
+                true -> true,
+                false -> any_vreg_origin_references(vregs, inst_id, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `dead_compare/admission.rs::agree_compare_removal_row`.
+public machine agree_compare_removal_row(
+    vregs: @[|cs|::CondVregInfo],
+    compare_inst: |cs|::CondInstruction,
+    arity: u8,
+    row: CompareConstraintRow
+) -> u8 {
+    let row_header_ok: bool8 = row.present && row.operand_count == arity && row.implicit_uses_mask == compare_inst.implicit_uses_mask && row.implicit_defs_mask == compare_inst.implicit_defs_mask
+        && row.clobbers_mask == compare_inst.clobbers_mask;
+    transition !row_header_ok {
+        true -> DC_ERR_CONSTRAINT_MISMATCH,
+        false -> {
+            let op0_ok: bool8 = arity < 1u8 || (compare_inst.op0.vreg != |cs|::NO_VREG && (compare_inst.op0.vreg as u64) < vregs.length && row.op0_index == compare_inst.op0.operand_index
+                && row.op0_access == |cs|::OP_ACCESS_USE && row.op0_class == vregs[compare_inst.op0.vreg as u64].reg_class);
+            let op1_ok: bool8 = arity < 2u8 || (compare_inst.op1.vreg != |cs|::NO_VREG && (compare_inst.op1.vreg as u64) < vregs.length && row.op1_index == compare_inst.op1.operand_index
+                && row.op1_access == |cs|::OP_ACCESS_USE && row.op1_class == vregs[compare_inst.op1.vreg as u64].reg_class);
+            transition !op0_ok || !op1_ok {
+                true -> DC_ERR_CONSTRAINT_MISMATCH,
+                false -> {
+                    let custody_blocked: bool8 = compare_inst.is_call || compare_inst.is_memory_access || compare_inst.has_any_obligations || compare_inst.has_edge_provenance
+                        || compare_inst.has_edge_work || any_vreg_origin_references(vregs, compare_inst.inst_id, 0u64);
+                    match custody_blocked {
+                        true -> DC_ERR_UNSUPPORTED_INSTRUCTION,
+                        false -> DC_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `dead_compare/admission.rs::audit_dead_unit` using caller-owned
+// `visited` and `frontier` buffers.
+public machine audit_dead_unit_mask(
+    blocks: @[|cs|::CondBlock],
+    succ_targets: @[u64],
+    instructions: @[|cs|::CondInstruction],
+    block_index: u64,
+    compare_local_index: u64,
+    unit_bit: u64,
+    visited: @mutable [bool8],
+    frontier: @mutable [u64]
+) -> u8 {
+    let block_count: u64 = blocks.length;
+    transition block_index >= block_count || visited.length < block_count || frontier.length < block_count {
+        true -> DC_ERR_SOURCE_MISMATCH,
+        false -> {
+            let start_blk: |cs|::CondBlock = blocks[block_index];
+            transition compare_local_index >= start_blk.inst_count || start_blk.inst_start > instructions.length || start_blk.inst_count > instructions.length - start_blk.inst_start
+                    || start_blk.terminator_index >= instructions.length || start_blk.succ_start > succ_targets.length || start_blk.succ_count > succ_targets.length - start_blk.succ_start {
+                true -> DC_ERR_SOURCE_MISMATCH,
+                false -> {
+                    let tail_status: u8 = scan_block_for_unit(
+                        instructions,
+                        start_blk.inst_start,
+                        compare_local_index + 1u64,
+                        start_blk.inst_count,
+                        start_blk.terminator_index,
+                        unit_bit
+                    );
+                    transition tail_status == 2u8 {
+                        true -> DC_ERR_UNSUPPORTED_USE,
+                        false -> {
+                            transition tail_status == 1u8 {
+                                true -> DC_OK,
+                                false -> start_dead_dfs(blocks, succ_targets, instructions, start_blk, unit_bit, visited, frontier)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine start_dead_dfs(
+        blocks: @[|cs|::CondBlock],
+        succ_targets: @[u64],
+        instructions: @[|cs|::CondInstruction],
+        start_blk: |cs|::CondBlock,
+        unit_bit: u64,
+        visited: @mutable [bool8],
+        frontier: @mutable [u64]
+    ) -> u8
+        requires
+        blocks.length <= visited.length && start_blk.succ_start <= succ_targets.length && start_blk.succ_count <= succ_targets.length - start_blk.succ_start {
+        transition start_blk.succ_count == 0u64 {
+            true -> DC_OK,
+            false -> {
+                clear_bools(visited, blocks.length, 0u64);
+                let initial_len: u64 = push_successors(succ_targets, start_blk.succ_start, start_blk.succ_count, 0u64, blocks.length, frontier, 0u64);
+                transition initial_len == |cs|::NO_SITE || initial_len > frontier.length {
+                    true -> DC_ERR_UNSUPPORTED_USE,
+                    false ->
+                        walk_dead_dfs(
+                            blocks,
+                            succ_targets,
+                            instructions,
+                            unit_bit,
+                            visited,
+                            frontier,
+                            initial_len,
+                            (blocks.length *| 4u64) +| succ_targets.length +| 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine clear_bools(
+        buffer: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                buffer[index] = false;
+                clear_bools(buffer, count, index + 1u64)
+            }
+        }
+    }
+
+    // Returns 0 = still live at block exit, 1 = killed cleanly, 2 = read (refuse).
+    machine scan_body(
+        instructions: @[|cs|::CondInstruction],
+        inst_start: u64,
+        pos: u64,
+        inst_count: u64,
+        unit_bit: u64
+    ) -> u8
+        requires inst_start <= instructions.length && inst_count <= instructions.length - inst_start && pos <= inst_count
+        terminates by inst_count - pos {
+        transition pos < inst_count {
+            false -> 0u8,
+            true -> {
+                let row: |cs|::CondInstruction = instructions[inst_start + pos];
+                match (row.implicit_uses_mask & unit_bit) != 0u64 {
+                    true -> 2u8,
+                    false ->
+                        match ((row.implicit_defs_mask | row.clobbers_mask) & unit_bit) != 0u64 {
+                            true -> 1u8,
+                            false -> scan_body(instructions, inst_start, pos + 1u64, inst_count, unit_bit)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_block_for_unit(
+        instructions: @[|cs|::CondInstruction],
+        inst_start: u64,
+        start_pos: u64,
+        inst_count: u64,
+        terminator_index: u64,
+        unit_bit: u64
+    ) -> u8
+        requires inst_start <= instructions.length
+            && inst_count <= instructions.length - inst_start
+            && start_pos <= inst_count
+            && terminator_index < instructions.length {
+        let body_status: u8 = scan_body(instructions, inst_start, start_pos, inst_count, unit_bit);
+        match body_status != 0u8 {
+            true -> body_status,
+            false -> {
+                let term: |cs|::CondInstruction = instructions[terminator_index];
+                match (term.implicit_uses_mask & unit_bit) != 0u64 {
+                    true -> 2u8,
+                    false ->
+                        match ((term.implicit_defs_mask | term.clobbers_mask) & unit_bit) != 0u64 {
+                            true -> 1u8,
+                            false -> 0u8
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_successors(
+        succ_targets: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        block_count: u64,
+        frontier: @mutable [u64],
+        len: u64
+    ) -> u64
+        requires start <= succ_targets.length && count <= succ_targets.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> len,
+            true -> {
+                let target: u64 = succ_targets[start + offset];
+                transition target >= block_count || len >= frontier.length {
+                    true -> |cs|::NO_SITE,
+                    false -> {
+                        frontier[len] = target;
+                        push_successors(succ_targets, start, count, offset + 1u64, block_count, frontier, len + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_dead_block(
+        blocks: @[|cs|::CondBlock],
+        succ_targets: @[u64],
+        instructions: @[|cs|::CondInstruction],
+        current: u64,
+        unit_bit: u64,
+        visited: @mutable [bool8],
+        frontier: @mutable [u64],
+        next_top: u64,
+        next_remaining: u64
+    ) -> u8
+        requires current <
+        blocks.length &&
+        blocks.length <= visited.length && next_top <= frontier.length {
+        visited[current] = true;
+        let blk: |cs|::CondBlock = blocks[current];
+        transition blk.inst_start > instructions.length || blk.inst_count > instructions.length - blk.inst_start || blk.terminator_index >= instructions.length
+                || blk.succ_start > succ_targets.length || blk.succ_count > succ_targets.length - blk.succ_start {
+            true -> DC_ERR_UNSUPPORTED_USE,
+            false -> {
+                let blk_status: u8 = scan_block_for_unit(instructions, blk.inst_start, 0u64, blk.inst_count, blk.terminator_index, unit_bit);
+                transition blk_status == 2u8 {
+                    true -> DC_ERR_UNSUPPORTED_USE,
+                    false -> {
+                        transition blk_status == 1u8 {
+                            true -> walk_dead_dfs(blocks, succ_targets, instructions, unit_bit, visited, frontier, next_top, next_remaining),
+                            false -> {
+                                let pushed: u64 = push_successors(succ_targets, blk.succ_start, blk.succ_count, 0u64, blocks.length, frontier, next_top);
+                                transition pushed == |cs|::NO_SITE || pushed > frontier.length {
+                                    true -> DC_ERR_UNSUPPORTED_USE,
+                                    false -> walk_dead_dfs(blocks, succ_targets, instructions, unit_bit, visited, frontier, pushed, next_remaining)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_dead_dfs(
+        blocks: @[|cs|::CondBlock],
+        succ_targets: @[u64],
+        instructions: @[|cs|::CondInstruction],
+        unit_bit: u64,
+        visited: @mutable [bool8],
+        frontier: @mutable [u64],
+        frontier_len: u64,
+        remaining_steps: u64
+    ) -> u8
+        requires
+        blocks.length <= visited.length && frontier_len <= frontier.length
+        terminates by remaining_steps {
+        transition frontier_len == 0u64 {
+            true -> DC_OK,
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> DC_ERR_WORK_BUDGET_EXCEEDED,
+                    false -> {
+                        let next_top: u64 = frontier_len - 1u64;
+                        let current: u64 = frontier[next_top];
+                        transition current >= blocks.length {
+                            true -> DC_ERR_UNSUPPORTED_USE,
+                            false -> {
+                                transition visited[current] {
+                                    true -> walk_dead_dfs(blocks, succ_targets, instructions, unit_bit, visited, frontier, next_top, remaining_steps - 1u64),
+                                    false ->
+                                        step_dead_block(
+                                            blocks,
+                                            succ_targets,
+                                            instructions,
+                                            current,
+                                            unit_bit,
+                                            visited,
+                                            frontier,
+                                            next_top,
+                                            remaining_steps - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `dead_compare/admission.rs::apply` settlement shifting.
+public machine shift_boundary_settlements_after_remove(
+    settlements: @mutable [BoundarySettlementRow],
+    block_index: u64,
+    compare_index: u64
+) -> bool8 {
+    walk(settlements, block_index, compare_index, 0u64)
+
+    machine walk(
+        settlements: @mutable [BoundarySettlementRow],
+        block_index: u64,
+        compare_index: u64,
+        index: u64
+    ) -> bool8
+        requires index <= settlements.length
+        terminates by settlements.length - index {
+        transition index < settlements.length {
+            false -> true,
+            true -> {
+                let row: BoundarySettlementRow = settlements[index];
+                match row.block_index == block_index && row.instruction_index > compare_index {
+                    true -> {
+                        settlements[index] = BoundarySettlementRow {
+                            block_index: row.block_index,
+                            instruction_index: row.instruction_index - 1u64
+                        };
+                    },
+                    false -> {}
+                };
+                walk(settlements, block_index, compare_index, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `dead_compare/redundant/admission.rs` and `dead_compare/equivalent/admission.rs`
+// shadow-compare agreement check.
+public machine shadowed_compares_agree(
+    mode: u8,
+    vregs: @[|cs|::CondVregInfo],
+    blocks: @[|cs|::CondBlock],
+    instructions: @[|cs|::CondInstruction],
+    edge_params: @[u32],
+    victim: |cs|::CondInstruction,
+    shadow: |cs|::CondInstruction,
+    work: |cs|::ConditionWork
+) -> |cs|::OperandsResult {
+    let victim_arity: u8 = canonical_compare_arity(victim);
+    let shadow_arity: u8 = canonical_compare_arity(shadow);
+    let mismatch: |cs|::OperandsResult = |cs|::OperandsResult {
+        status: |cs|::CS_ERR_USE,
+        left: 0u64,
+        right: 0u64,
+        work: work
+    };
+    transition victim_arity == 0u8 || shadow_arity == 0u8 {
+        true -> mismatch,
+        false -> {
+            match mode == SHADOW_MODE_REDUNDANT {
+                true -> {
+                    let same_ops: bool8 = victim.kind == shadow.kind && victim_arity == shadow_arity && victim.op0.vreg == shadow.op0.vreg && (victim_arity < 2u8
+                        || victim.op1.vreg == shadow.op1.vreg);
+                    match same_ops {
+                        true -> |cs|::OperandsResult { status: |cs|::CS_OK, left: 1u64, right: 0u64, work: work },
+                        false -> mismatch
+                    }
+                },
+                false -> {
+                    transition mode != SHADOW_MODE_EQUIVALENT {
+                        true -> mismatch,
+                        false -> check_equivalent(vregs, blocks, instructions, edge_params, victim, shadow, work, mismatch)
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_right_bits(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @[|cs|::CondInstruction],
+        edge_params: @[u32],
+        inst: |cs|::CondInstruction,
+        work: |cs|::ConditionWork
+    ) -> |cs|::OperandsResult {
+        match inst.kind == |cs|::INST_CMP_I64 {
+            true -> |cs|::materialized_bits(vregs, blocks, instructions, edge_params, inst.op1.vreg, work),
+            false ->
+                match inst.kind == |cs|::INST_CMP_I64_ZERO {
+                    true -> |cs|::OperandsResult { status: |cs|::CS_OK, left: 0u64, right: 0u64, work: work },
+                    false -> |cs|::condition_immediate_bits(inst.imm_is_signed, inst.imm_signed, inst.imm_unsigned, inst.imm_in_range)
+                }
+        }
+    }
+
+    machine check_equiv_left(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @[|cs|::CondInstruction],
+        edge_params: @[u32],
+        victim: |cs|::CondInstruction,
+        shadow: |cs|::CondInstruction,
+        work: |cs|::ConditionWork
+    ) -> |cs|::OperandsResult {
+        transition victim.op0.vreg == shadow.op0.vreg {
+            true -> |cs|::OperandsResult { status: |cs|::CS_OK, left: 1u64, right: 0u64, work: work },
+            false -> {
+                let vb: |cs|::OperandsResult = |cs|::materialized_bits(vregs, blocks, instructions, edge_params, victim.op0.vreg, work);
+                transition vb.status == |cs|::CS_ERR_OVERFLOW || vb.status == |cs|::CS_ERR_BUDGET {
+                    true -> vb,
+                    false -> {
+                        transition vb.status != |cs|::CS_OK {
+                            true -> |cs|::OperandsResult {
+                                    status: |cs|::CS_ERR_USE,
+                                    left: 0u64,
+                                    right: 0u64,
+                                    work: vb.work
+                                },
+                            false -> {
+                                let sb: |cs|::OperandsResult = |cs|::materialized_bits(vregs, blocks, instructions, edge_params, shadow.op0.vreg, vb.work);
+                                transition sb.status == |cs|::CS_ERR_OVERFLOW || sb.status == |cs|::CS_ERR_BUDGET {
+                                    true -> sb,
+                                    false ->
+                                        |cs|::OperandsResult {
+                                            status: match sb.status == |cs|::CS_OK && vb.left == sb.left {
+                                                true -> |cs|::CS_OK,
+                                                false -> |cs|::CS_ERR_USE
+                                            },
+                                            left: 1u64,
+                                            right: 0u64,
+                                            work: sb.work
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_equivalent(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @[|cs|::CondInstruction],
+        edge_params: @[u32],
+        victim: |cs|::CondInstruction,
+        shadow: |cs|::CondInstruction,
+        work: |cs|::ConditionWork,
+        mismatch: |cs|::OperandsResult
+    ) -> |cs|::OperandsResult {
+        let left_res: |cs|::OperandsResult = check_equiv_left(vregs, blocks, instructions, edge_params, victim, shadow, work);
+        transition left_res.status != |cs|::CS_OK {
+            true -> left_res,
+            false -> check_equiv_right(vregs, blocks, instructions, edge_params, victim, shadow, left_res)
+        }
+    }
+
+    machine check_equiv_right(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @[|cs|::CondInstruction],
+        edge_params: @[u32],
+        victim: |cs|::CondInstruction,
+        shadow: |cs|::CondInstruction,
+        left_res: |cs|::OperandsResult
+    ) -> |cs|::OperandsResult {
+        let both_reg_same: bool8 = victim.kind == |cs|::INST_CMP_I64 && shadow.kind == |cs|::INST_CMP_I64 && victim.op1.vreg == shadow.op1.vreg;
+        transition both_reg_same {
+            true -> left_res,
+            false -> {
+                let vr: |cs|::OperandsResult = resolve_right_bits(vregs, blocks, instructions, edge_params, victim, left_res.work);
+                transition vr.status == |cs|::CS_ERR_OVERFLOW || vr.status == |cs|::CS_ERR_BUDGET {
+                    true -> vr,
+                    false -> {
+                        transition vr.status != |cs|::CS_OK {
+                            true -> |cs|::OperandsResult {
+                                    status: |cs|::CS_ERR_USE,
+                                    left: 0u64,
+                                    right: 0u64,
+                                    work: vr.work
+                                },
+                            false -> {
+                                let sr: |cs|::OperandsResult = resolve_right_bits(vregs, blocks, instructions, edge_params, shadow, vr.work);
+                                transition sr.status == |cs|::CS_ERR_OVERFLOW || sr.status == |cs|::CS_ERR_BUDGET {
+                                    true -> sr,
+                                    false ->
+                                        |cs|::OperandsResult {
+                                            status: match sr.status == |cs|::CS_OK && vr.left == sr.left {
+                                                true -> |cs|::CS_OK,
+                                                false -> |cs|::CS_ERR_USE
+                                            },
+                                            left: 1u64,
+                                            right: 0u64,
+                                            work: sr.work
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `dead_compare/admission.rs::admit` (forward dead-flag removal).
+public machine admit_dead_compare(
+    vregs: @[|cs|::CondVregInfo],
+    blocks: @[|cs|::CondBlock],
+    succ_targets: @[u64],
+    instructions: @[|cs|::CondInstruction],
+    block_index: u64,
+    compare_index: u64,
+    constraint_row: CompareConstraintRow,
+    visited: @mutable [bool8],
+    frontier: @mutable [u64],
+    work: |cs|::ConditionWork
+) -> DeadCompareResult {
+    transition block_index >= blocks.length {
+        true -> DeadCompareResult {
+                status: DC_ERR_SOURCE_MISMATCH,
+                block_index: block_index,
+                compare_index: compare_index,
+                work: work
+            },
+        false -> {
+            let blk: |cs|::CondBlock = blocks[block_index];
+            let pos: u64 = blk.inst_start +| compare_index;
+            transition compare_index >= blk.inst_count || pos >= instructions.length {
+                true -> DeadCompareResult {
+                        status: DC_ERR_SOURCE_MISMATCH,
+                        block_index: block_index,
+                        compare_index: compare_index,
+                        work: work
+                    },
+                false ->
+                    check_dead_compare_at(
+                        vregs,
+                        blocks,
+                        succ_targets,
+                        instructions,
+                        block_index,
+                        compare_index,
+                        instructions[pos],
+                        constraint_row,
+                        visited,
+                        frontier,
+                        work
+                    )
+            }
+        }
+    }
+
+    machine check_dead_compare_at(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        succ_targets: @[u64],
+        instructions: @[|cs|::CondInstruction],
+        block_index: u64,
+        compare_index: u64,
+        cmp_inst: |cs|::CondInstruction,
+        constraint_row: CompareConstraintRow,
+        visited: @mutable [bool8],
+        frontier: @mutable [u64],
+        work: |cs|::ConditionWork
+    ) -> DeadCompareResult {
+        let arity: u8 = canonical_compare_arity(cmp_inst);
+        transition arity == 0u8 {
+            true -> DeadCompareResult {
+                    status: DC_ERR_UNSUPPORTED_INSTRUCTION,
+                    block_index: block_index,
+                    compare_index: compare_index,
+                    work: work
+                },
+            false -> {
+                let row_status: u8 = agree_compare_removal_row(vregs, cmp_inst, arity, constraint_row);
+                transition row_status != DC_OK {
+                    true -> DeadCompareResult {
+                            status: row_status,
+                            block_index: block_index,
+                            compare_index: compare_index,
+                            work: work
+                        },
+                    false -> {
+                        let units_mask: u64 = cmp_inst.implicit_defs_mask | cmp_inst.clobbers_mask;
+                        let dead_status: u8 = audit_all_unit_bits(
+                            blocks,
+                            succ_targets,
+                            instructions,
+                            block_index,
+                            compare_index,
+                            units_mask,
+                            0u64,
+                            visited,
+                            frontier
+                        );
+                        transition dead_status != DC_OK {
+                            true -> DeadCompareResult {
+                                    status: dead_status,
+                                    block_index: block_index,
+                                    compare_index: compare_index,
+                                    work: work
+                                },
+                            false -> {
+                                let charged: |cs|::ChargeResult = |cs|::work_charge(work, instructions.length +| succ_targets.length);
+                                DeadCompareResult {
+                                    status: match charged.status == |cs|::CS_OK {
+                                        true -> DC_OK,
+                                        false -> DC_ERR_WORK_BUDGET_EXCEEDED
+                                    },
+                                    block_index: block_index,
+                                    compare_index: compare_index,
+                                    work: charged.work
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine audit_all_unit_bits(
+        blocks: @[|cs|::CondBlock],
+        succ_targets: @[u64],
+        instructions: @[|cs|::CondInstruction],
+        block_index: u64,
+        compare_index: u64,
+        units_mask: u64,
+        bit_index: u64,
+        visited: @mutable [bool8],
+        frontier: @mutable [u64]
+    ) -> u8
+        requires bit_index <= 64u64
+        terminates by 64u64 - bit_index {
+        transition bit_index >= 64u64 || units_mask == 0u64 {
+            true -> DC_OK,
+            false -> {
+                let unit_bit: u64 = 1u64 << bit_index;
+                match (units_mask & unit_bit) != 0u64 {
+                    false ->
+                        audit_all_unit_bits(blocks, succ_targets, instructions, block_index, compare_index, units_mask, bit_index + 1u64, visited, frontier),
+                    true -> {
+                        let status: u8 = audit_dead_unit_mask(blocks, succ_targets, instructions, block_index, compare_index, unit_bit, visited, frontier);
+                        match status != DC_OK {
+                            true -> status,
+                            false ->
+                                audit_all_unit_bits(
+                                    blocks,
+                                    succ_targets,
+                                    instructions,
+                                    block_index,
+                                    compare_index,
+                                    units_mask,
+                                    bit_index + 1u64,
+                                    visited,
+                                    frontier
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `dead_compare/admission.rs::admit_shadowed_compare` (checks
+// non-self reaching site requirement, e.g. refusing unreachable self-loops).
+public machine admit_shadowed_same_block_compare(
+    mode: u8,
+    vregs: @[|cs|::CondVregInfo],
+    blocks: @[|cs|::CondBlock],
+    instructions: @[|cs|::CondInstruction],
+    edge_params: @[u32],
+    block_index: u64,
+    compare_index: u64,
+    shadow_index: u64,
+    has_non_self_shadow: bool8,
+    constraint_row: CompareConstraintRow,
+    work: |cs|::ConditionWork
+) -> DeadCompareResult {
+    transition block_index >= blocks.length {
+        true -> DeadCompareResult {
+                status: DC_ERR_SOURCE_MISMATCH,
+                block_index: block_index,
+                compare_index: compare_index,
+                work: work
+            },
+        false -> {
+            let blk: |cs|::CondBlock = blocks[block_index];
+            let victim_pos: u64 = blk.inst_start +| compare_index;
+            let shadow_pos: u64 = blk.inst_start +| shadow_index;
+            transition compare_index >= blk.inst_count || shadow_index >= blk.inst_count || victim_pos >= instructions.length || shadow_pos >= instructions.length {
+                true -> DeadCompareResult {
+                        status: DC_ERR_SOURCE_MISMATCH,
+                        block_index: block_index,
+                        compare_index: compare_index,
+                        work: work
+                    },
+                false ->
+                    check_shadowed_pair(
+                        mode,
+                        vregs,
+                        blocks,
+                        instructions,
+                        edge_params,
+                        blk.inst_start,
+                        block_index,
+                        compare_index,
+                        shadow_index,
+                        instructions[victim_pos],
+                        instructions[shadow_pos],
+                        has_non_self_shadow,
+                        constraint_row,
+                        work
+                    )
+            }
+        }
+    }
+
+    machine check_shadowed_pair(
+        mode: u8,
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @[|cs|::CondInstruction],
+        edge_params: @[u32],
+        inst_start: u64,
+        block_index: u64,
+        compare_index: u64,
+        shadow_index: u64,
+        victim: |cs|::CondInstruction,
+        shadow: |cs|::CondInstruction,
+        has_non_self_shadow: bool8,
+        constraint_row: CompareConstraintRow,
+        work: |cs|::ConditionWork
+    ) -> DeadCompareResult {
+        let arity: u8 = canonical_compare_arity(victim);
+        transition arity == 0u8 {
+            true -> DeadCompareResult {
+                    status: DC_ERR_UNSUPPORTED_INSTRUCTION,
+                    block_index: block_index,
+                    compare_index: compare_index,
+                    work: work
+                },
+            false -> {
+                let row_status: u8 = agree_compare_removal_row(vregs, victim, arity, constraint_row);
+                transition row_status != DC_OK {
+                    true -> DeadCompareResult {
+                            status: row_status,
+                            block_index: block_index,
+                            compare_index: compare_index,
+                            work: work
+                        },
+                    false -> {
+                        transition !has_non_self_shadow || shadow_index >= compare_index || inst_start > instructions.length {
+                            true -> DeadCompareResult {
+                                    status: DC_ERR_UNSUPPORTED_USE,
+                                    block_index: block_index,
+                                    compare_index: compare_index,
+                                    work: work
+                                },
+                            false -> {
+                                let agrees: |cs|::OperandsResult = shadowed_compares_agree(mode, vregs, blocks, instructions, edge_params, victim, shadow, work);
+                                transition agrees.status != |cs|::CS_OK {
+                                    true ->
+                                        DeadCompareResult {
+                                            status: DC_ERR_UNSUPPORTED_USE,
+                                            block_index: block_index,
+                                            compare_index: compare_index,
+                                            work: agrees.work
+                                        },
+                                    false -> {
+                                        let path_ok: bool8 = same_block_operands_stable(instructions, inst_start, shadow_index + 1u64, compare_index, victim);
+                                        DeadCompareResult {
+                                            status: match path_ok {
+                                                true -> DC_OK,
+                                                false -> DC_ERR_UNSUPPORTED_USE
+                                            },
+                                            block_index: block_index,
+                                            compare_index: compare_index,
+                                            work: agrees.work
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine op_clobbers_victim_operand(
+        inst: |cs|::CondInstruction,
+        victim: |cs|::CondInstruction
+    ) -> bool8 {
+        let hit0_a: bool8 = inst.operand_count >= 1u8 && (inst.op0.access != |cs|::OP_ACCESS_USE || inst.op0.early_clobber) && inst.op0.vreg == victim.op0.vreg;
+        let hit0_b: bool8 = victim.operand_count >= 2u8 && inst.operand_count >= 1u8 && (inst.op0.access != |cs|::OP_ACCESS_USE || inst.op0.early_clobber)
+            && inst.op0.vreg == victim.op1.vreg;
+        let hit1_a: bool8 = inst.operand_count >= 2u8 && (inst.op1.access != |cs|::OP_ACCESS_USE || inst.op1.early_clobber) && inst.op1.vreg == victim.op0.vreg;
+        let hit1_b: bool8 = victim.operand_count >= 2u8 && inst.operand_count >= 2u8 && (inst.op1.access != |cs|::OP_ACCESS_USE || inst.op1.early_clobber)
+            && inst.op1.vreg == victim.op1.vreg;
+        hit0_a || hit0_b || hit1_a || hit1_b
+    }
+
+    machine same_block_operands_stable(
+        instructions: @[|cs|::CondInstruction],
+        inst_start: u64,
+        pos: u64,
+        end_exclusive: u64,
+        victim: |cs|::CondInstruction
+    ) -> bool8
+        requires inst_start <= instructions.length && pos <= end_exclusive
+        terminates by end_exclusive - pos {
+        transition pos >= end_exclusive {
+            true -> true,
+            false -> {
+                transition pos >= instructions.length - inst_start {
+                    true -> false,
+                    false -> {
+                        let cur: |cs|::CondInstruction = instructions[inst_start + pos];
+                        match op_clobbers_victim_operand(cur, victim) {
+                            true -> false,
+                            false -> same_block_operands_stable(instructions, inst_start, pos + 1u64, end_exclusive, victim)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

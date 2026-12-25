@@ -1,0 +1,1348 @@
+// Condition-state resolution and reaching flag-write analysis over the
+// selected CFG under a bounded `ConditionWork` step budget. Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
+// rewrites/condition_state.rs`.
+//
+// All CSR adjacency arrays, cones, worklists, and writer-site bitsets are
+// flat caller-owned slices with dense IDs (zero fixed-capacity arrays in data
+// declarations and zero hash maps).
+
+public const CS_OK: u8 = 0u8;
+public const CS_ERR_USE: u8 = 1u8;
+public const CS_ERR_PRODUCER: u8 = 2u8;
+public const CS_ERR_LITERAL: u8 = 3u8;
+public const CS_ERR_OVERFLOW: u8 = 4u8;
+public const CS_ERR_BUDGET: u8 = 5u8;
+
+public const NO_SITE: u64 = 18446744073709551615u64;
+public const NO_VREG: u32 = 4294967295u32;
+public const MAX_U64: u64 = 18446744073709551615u64;
+
+public const OP_ACCESS_USE: u8 = 0u8;
+public const OP_ACCESS_DEF: u8 = 1u8;
+public const OP_ACCESS_USE_DEF: u8 = 2u8;
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_MAT_I64: u8 = 1u8;
+public const INST_CMP_I64: u8 = 2u8;
+public const INST_CMP_I64_IMM: u8 = 3u8;
+public const INST_CMP_I64_ZERO: u8 = 4u8;
+public const INST_MAT_BOOL_EQ: u8 = 5u8;
+public const INST_MAT_BOOL_NE: u8 = 6u8;
+public const INST_MAT_BOOL_U64_LT: u8 = 7u8;
+public const INST_MAT_BOOL_I64_LT: u8 = 8u8;
+public const INST_MAT_BOOL_U64_LE: u8 = 9u8;
+public const INST_MAT_BOOL_I64_LE: u8 = 10u8;
+public const INST_BRANCH_NZ: u8 = 11u8;
+public const INST_BRANCH_Z: u8 = 12u8;
+public const INST_BRANCH_U64_LT: u8 = 13u8;
+public const INST_BRANCH_I64_LT: u8 = 14u8;
+public const INST_JUMP: u8 = 15u8;
+
+public const RES_TWO_REGISTERS: u8 = 0u8;
+public const RES_REG_AND_IMM: u8 = 1u8;
+public const RES_REG_AND_ZERO: u8 = 2u8;
+
+public const LATTICE_UNSET: u8 = 0u8;
+public const LATTICE_UNKNOWN: u8 = 1u8;
+public const LATTICE_AT_SITE: u8 = 2u8;
+public const LATTICE_MULTIPLE: u8 = 3u8;
+
+public data ConditionWork [copy] {
+    used: u64;
+    limit: u64;
+}
+
+public data ChargeResult [copy] {
+    status: u8;
+    work: ConditionWork;
+}
+
+public data EventSite [copy] {
+    block_index: u64;
+    position: u64;
+}
+
+public data SiteLookupResult [copy] {
+    status: u8;
+    found: bool8;
+    site: EventSite;
+    work: ConditionWork;
+}
+
+public data OperandsResult [copy] {
+    status: u8;
+    left: u64;
+    right: u64;
+    work: ConditionWork;
+}
+
+public data ReachingSitesResult [copy] {
+    status: u8;
+    site_count: u64;
+    work: ConditionWork;
+}
+
+public data CondOperand [copy] {
+    operand_index: u16;
+    vreg: u32;
+    access: u8;
+    reg_class: u16;
+    is_plain: bool8;
+    early_clobber: bool8;
+}
+
+public data CondVregInfo [copy] {
+    vreg_id: u32;
+    reg_class: u16;
+    is_entry_defined: bool8;
+    has_entry_fixed_view: bool8;
+    is_block_param: bool8;
+    origin_instruction: u32;
+    has_origin_instruction: bool8;
+}
+
+public data CondInstruction [copy] {
+    inst_id: u32;
+    kind: u8;
+    constraint_key: u32;
+    imm_is_signed: bool8;
+    imm_signed: i64;
+    imm_unsigned: u64;
+    imm_in_range: bool8;
+    operand_count: u8;
+    op0: CondOperand;
+    op1: CondOperand;
+    implicit_uses_mask: u64;
+    implicit_defs_mask: u64;
+    clobbers_mask: u64;
+    is_call: bool8;
+    is_memory_access: bool8;
+    has_any_obligations: bool8;
+    has_edge_provenance: bool8;
+    has_edge_work: bool8;
+}
+
+public data CondBlock [copy] {
+    inst_start: u64;
+    inst_count: u64;
+    terminator_index: u64;
+    succ_start: u64;
+    succ_count: u64;
+    pred_start: u64;
+    pred_count: u64;
+    edge_param_start: u64;
+    edge_param_count: u64;
+}
+
+public data LatticeEvent [copy] {
+    state: u8;
+    site: EventSite;
+}
+
+public machine work_charge(
+    work: ConditionWork,
+    steps: u64
+) -> ChargeResult {
+    transition work.used > MAX_U64 - steps {
+        true -> ChargeResult { status: CS_ERR_OVERFLOW, work: work },
+        false -> {
+            let next_used: u64 = work.used + steps;
+            let next_work: ConditionWork = ConditionWork { used: next_used, limit: work.limit };
+            match next_used > work.limit {
+                true -> ChargeResult { status: CS_ERR_BUDGET, work: next_work },
+                false -> ChargeResult { status: CS_OK, work: next_work }
+            }
+        }
+    }
+}
+
+public machine condition_immediate_bits(
+    imm_is_signed: bool8,
+    imm_signed: i64,
+    imm_unsigned: u64,
+    imm_in_range: bool8
+) -> OperandsResult {
+    let invalid: OperandsResult = OperandsResult {
+        status: CS_ERR_LITERAL,
+        left: 0u64,
+        right: 0u64,
+        work: ConditionWork { used: 0u64, limit: 0u64 }
+    };
+    match !imm_in_range {
+        true -> invalid,
+        false ->
+            match imm_is_signed {
+                false -> OperandsResult {
+                        status: CS_OK,
+                        left: imm_unsigned,
+                        right: 0u64,
+                        work: ConditionWork { used: 0u64, limit: 0u64 }
+                    },
+                true ->
+                    match imm_signed >= 0i64 {
+                        true -> OperandsResult {
+                                status: CS_OK,
+                                left: imm_signed as u64,
+                                right: 0u64,
+                                work: ConditionWork { used: 0u64, limit: 0u64 }
+                            },
+                        false -> invalid
+                    }
+            }
+    }
+}
+
+public machine condition_literal_bits(
+    imm_is_signed: bool8,
+    imm_signed: i64,
+    imm_unsigned: u64,
+    imm_in_range: bool8
+) -> OperandsResult {
+    let invalid: OperandsResult = OperandsResult {
+        status: CS_ERR_LITERAL,
+        left: 0u64,
+        right: 0u64,
+        work: ConditionWork { used: 0u64, limit: 0u64 }
+    };
+    match !imm_in_range {
+        true -> invalid,
+        false ->
+            match imm_is_signed {
+                false -> OperandsResult {
+                        status: CS_OK,
+                        left: imm_unsigned,
+                        right: 0u64,
+                        work: ConditionWork { used: 0u64, limit: 0u64 }
+                    },
+                true -> {
+                    let bits: u64 = signed_i64_to_bits(imm_signed);
+                    OperandsResult {
+                        status: CS_OK,
+                        left: bits,
+                        right: 0u64,
+                        work: ConditionWork { used: 0u64, limit: 0u64 }
+                    }
+                }
+            }
+    }
+
+    machine signed_i64_to_bits(
+        value: i64
+    ) -> u64 {
+        transition value >= 0i64 {
+            true -> value as u64,
+            false -> MAX_U64 - ((-1i64 - value) as u64)
+        }
+    }
+}
+
+public machine unit_writes_mask(
+    inst: CondInstruction,
+    unit_bit: u64
+) -> bool8 {
+    ((inst.implicit_defs_mask | inst.clobbers_mask) & unit_bit) != 0u64
+}
+
+public machine resolved_unit_surface(
+    flag_uses_mask: u64,
+    plain_uses_mask: u64,
+    consumer_implicit_uses: u64,
+    consumer_implicit_defs: u64,
+    consumer_clobbers: u64,
+    rewritten_implicit_uses: u64,
+    rewritten_implicit_defs: u64,
+    rewritten_clobbers: u64
+) -> bool8 {
+    flag_uses_mask != 0u64 && (plain_uses_mask & rewritten_implicit_uses) == plain_uses_mask && rewritten_implicit_defs == consumer_implicit_defs
+        && rewritten_clobbers == consumer_clobbers && (rewritten_implicit_uses & consumer_implicit_uses) == rewritten_implicit_uses
+}
+
+public machine materialized_literal(
+    producer: CondInstruction,
+    register: u32
+) -> OperandsResult {
+    let bad: OperandsResult = OperandsResult {
+        status: CS_ERR_PRODUCER,
+        left: 0u64,
+        right: 0u64,
+        work: ConditionWork { used: 0u64, limit: 0u64 }
+    };
+    let ok_shape: bool8 = producer.kind == INST_MAT_I64 && producer.operand_count == 1u8 && producer.op0.operand_index == 0u16 && producer.op0.access == OP_ACCESS_DEF
+        && producer.op0.vreg == register && producer.op0.is_plain && !producer.op0.early_clobber && producer.implicit_uses_mask == 0u64 && producer.implicit_defs_mask == 0u64
+        && producer.clobbers_mask == 0u64;
+    match !ok_shape {
+        true -> bad,
+        false -> condition_literal_bits(producer.imm_is_signed, producer.imm_signed, producer.imm_unsigned, producer.imm_in_range)
+    }
+}
+
+machine operand_defines_reg(
+    inst: CondInstruction,
+    target_reg: u32
+) -> bool8 {
+    let d0: bool8 = inst.operand_count >= 1u8 && inst.op0.access != OP_ACCESS_USE && inst.op0.vreg == target_reg;
+    let d1: bool8 = inst.operand_count >= 2u8 && inst.op1.access != OP_ACCESS_USE && inst.op1.vreg == target_reg;
+    d0 || d1
+}
+
+machine slice_contains_u32(
+    values: @[u32],
+    start: u64,
+    count: u64,
+    target: u32,
+    offset: u64
+) -> bool8
+    requires start <= values.length && count <= values.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> false,
+        true ->
+            match values[start + offset] == target {
+                true -> true,
+                false -> slice_contains_u32(values, start, count, target, offset + 1u64)
+            }
+    }
+}
+
+// Mirrors `condition_state.rs::materialized_bits`.
+public machine materialized_bits(
+    vregs: @[CondVregInfo],
+    blocks: @[CondBlock],
+    instructions: @[CondInstruction],
+    edge_params: @[u32],
+    register: u32,
+    work: ConditionWork
+) -> OperandsResult {
+    let fail_prod: OperandsResult = OperandsResult { status: CS_ERR_PRODUCER, left: 0u64, right: 0u64, work: work };
+    transition register == NO_VREG || (register as u64) >= vregs.length {
+        true -> {
+            let charged: ChargeResult = work_charge(work, 1u64);
+            match charged.status != CS_OK {
+                true -> OperandsResult {
+                        status: charged.status,
+                        left: 0u64,
+                        right: 0u64,
+                        work: charged.work
+                    },
+                false -> OperandsResult {
+                        status: CS_ERR_PRODUCER,
+                        left: 0u64,
+                        right: 0u64,
+                        work: charged.work
+                    }
+            }
+        },
+        false -> {
+            let info: CondVregInfo = vregs[register as u64];
+            transition info.is_entry_defined || info.has_entry_fixed_view || info.is_block_param {
+                true -> {
+                    let charged: ChargeResult = work_charge(work, 1u64);
+                    match charged.status != CS_OK {
+                        true -> OperandsResult {
+                                status: charged.status,
+                                left: 0u64,
+                                right: 0u64,
+                                work: charged.work
+                            },
+                        false -> OperandsResult {
+                                status: CS_ERR_PRODUCER,
+                                left: 0u64,
+                                right: 0u64,
+                                work: charged.work
+                            }
+                    }
+                },
+                false -> scan_blocks(blocks, instructions, edge_params, register, work, 0u64, false, NO_SITE, 0u64)
+            }
+        }
+    }
+
+    machine charge_and_fail_producer(
+        work: ConditionWork,
+        scanned: u64
+    ) -> OperandsResult {
+        let steps: u64 = match scanned > 0u64 {
+            true -> scanned,
+            false -> 1u64
+        };
+        let charged: ChargeResult = work_charge(work, steps);
+        match charged.status != CS_OK {
+            true -> OperandsResult {
+                    status: charged.status,
+                    left: 0u64,
+                    right: 0u64,
+                    work: charged.work
+                },
+            false -> OperandsResult {
+                    status: CS_ERR_PRODUCER,
+                    left: 0u64,
+                    right: 0u64,
+                    work: charged.work
+                }
+        }
+    }
+
+    machine scan_inst_range(
+        instructions: @[CondInstruction],
+        start: u64,
+        count: u64,
+        offset: u64,
+        register: u32,
+        found_any: bool8,
+        found_index: u64,
+        scanned: u64
+    ) -> OperandsResult
+        requires start <= instructions.length && count <= instructions.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false ->
+                OperandsResult {
+                    status: match found_any {
+                        true -> CS_OK,
+                        false -> CS_ERR_USE
+                    },
+                    left: found_index,
+                    right: scanned,
+                    work: ConditionWork { used: 0u64, limit: 0u64 }
+                },
+            true -> {
+                let idx: u64 = start + offset;
+                let next_scanned: u64 = match scanned < MAX_U64 {
+                    true -> scanned + 1u64,
+                    false -> scanned
+                };
+                match operand_defines_reg(instructions[idx], register) {
+                    false -> scan_inst_range(instructions, start, count, offset + 1u64, register, found_any, found_index, next_scanned),
+                    true ->
+                        match found_any {
+                            true ->
+                                OperandsResult {
+                                    status: CS_ERR_PRODUCER,
+                                    left: NO_SITE,
+                                    right: next_scanned,
+                                    work: ConditionWork { used: 0u64, limit: 0u64 }
+                                },
+                            false -> scan_inst_range(instructions, start, count, offset + 1u64, register, true, idx, next_scanned)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        blocks: @[CondBlock],
+        instructions: @[CondInstruction],
+        edge_params: @[u32],
+        register: u32,
+        work: ConditionWork,
+        block_index: u64,
+        found_any: bool8,
+        found_index: u64,
+        scanned: u64
+    ) -> OperandsResult
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index {
+        transition block_index < blocks.length {
+            false -> {
+                let steps: u64 = match scanned > 0u64 {
+                    true -> scanned,
+                    false -> 1u64
+                };
+                let charged: ChargeResult = work_charge(work, steps);
+                transition charged.status != CS_OK {
+                    true -> OperandsResult {
+                            status: charged.status,
+                            left: 0u64,
+                            right: 0u64,
+                            work: charged.work
+                        },
+                    false -> {
+                        transition !found_any || found_index >= instructions.length {
+                            true -> OperandsResult {
+                                    status: CS_ERR_PRODUCER,
+                                    left: 0u64,
+                                    right: 0u64,
+                                    work: charged.work
+                                },
+                            false -> {
+                                let lit: OperandsResult = materialized_literal(instructions[found_index], register);
+                                OperandsResult {
+                                    status: lit.status,
+                                    left: lit.left,
+                                    right: 0u64,
+                                    work: charged.work
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            true -> {
+                let blk: CondBlock = blocks[block_index];
+                transition blk.inst_start > instructions.length || blk.inst_count > instructions.length - blk.inst_start || blk.terminator_index >= instructions.length
+                        || blk.edge_param_start > edge_params.length || blk.edge_param_count > edge_params.length - blk.edge_param_start {
+                    true -> charge_and_fail_producer(work, scanned),
+                    false -> {
+                        let body_res: OperandsResult = scan_inst_range(
+                            instructions,
+                            blk.inst_start,
+                            blk.inst_count,
+                            0u64,
+                            register,
+                            found_any,
+                            found_index,
+                            scanned
+                        );
+                        transition body_res.status == CS_ERR_PRODUCER {
+                            true -> charge_and_fail_producer(work, body_res.right),
+                            false -> {
+                                let term_hits: bool8 = operand_defines_reg(instructions[blk.terminator_index], register);
+                                let next_scanned: u64 = match body_res.right < MAX_U64 {
+                                    true -> body_res.right + 1u64,
+                                    false -> body_res.right
+                                };
+                                let edge_hits: bool8 = slice_contains_u32(edge_params, blk.edge_param_start, blk.edge_param_count, register, 0u64);
+                                let body_found: bool8 = body_res.status == CS_OK;
+                                let dup_def: bool8 = term_hits && body_found;
+                                transition edge_hits || dup_def {
+                                    true -> charge_and_fail_producer(work, next_scanned),
+                                    false -> {
+                                        let next_found: bool8 = body_found || term_hits;
+                                        let next_idx: u64 = match term_hits {
+                                            true -> blk.terminator_index,
+                                            false -> body_res.left
+                                        };
+                                        scan_blocks(blocks, instructions, edge_params, register, work, block_index + 1u64, next_found, next_idx, next_scanned)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plain_use_reg(
+    inst: CondInstruction,
+    slot: u16
+) -> u32 {
+    let operand: CondOperand = match slot == 0u16 {
+        true -> inst.op0,
+        false -> inst.op1
+    };
+    transition slot >= 256u16 {
+        true -> NO_VREG,
+        false -> {
+            let ok: bool8 = (slot as u8) < inst.operand_count && operand.operand_index == slot && operand.access == OP_ACCESS_USE && operand.is_plain
+                && !operand.early_clobber && operand.vreg != NO_VREG;
+            match ok {
+                true -> operand.vreg,
+                false -> NO_VREG
+            }
+        }
+    }
+}
+
+// Mirrors `condition_state.rs::constant_operands` and `resolved_operands`.
+public machine resolved_compare_operands(
+    vregs: @[CondVregInfo],
+    blocks: @[CondBlock],
+    instructions: @[CondInstruction],
+    edge_params: @[u32],
+    compare: CondInstruction,
+    resolution: u8,
+    work: ConditionWork
+) -> OperandsResult {
+    let bad_use: OperandsResult = OperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64, work: work };
+    let grammar_ok: bool8 = (resolution == RES_TWO_REGISTERS && compare.kind == INST_CMP_I64) || (resolution == RES_REG_AND_IMM && compare.kind == INST_CMP_I64_IMM)
+        || (resolution == RES_REG_AND_ZERO && compare.kind == INST_CMP_I64_ZERO);
+    transition !grammar_ok {
+        true -> bad_use,
+        false ->
+            match compare.kind == INST_CMP_I64 {
+                true -> resolve_two_register_compare(vregs, blocks, instructions, edge_params, compare, work, bad_use),
+                false -> resolve_single_register_compare(vregs, blocks, instructions, edge_params, compare, work, bad_use)
+            }
+    }
+
+    machine resolve_two_register_compare(
+        vregs: @[CondVregInfo],
+        blocks: @[CondBlock],
+        instructions: @[CondInstruction],
+        edge_params: @[u32],
+        compare: CondInstruction,
+        work: ConditionWork,
+        bad_use: OperandsResult
+    ) -> OperandsResult {
+        transition compare.operand_count != 2u8 {
+            true -> bad_use,
+            false -> {
+                let left_reg: u32 = plain_use_reg(compare, 0u16);
+                let right_reg: u32 = plain_use_reg(compare, 1u16);
+                transition left_reg == NO_VREG || right_reg == NO_VREG {
+                    true -> bad_use,
+                    false -> {
+                        match left_reg == right_reg {
+                            true -> {
+                                let charged: ChargeResult = work_charge(work, 1u64);
+                                OperandsResult {
+                                    status: charged.status,
+                                    left: 0u64,
+                                    right: 0u64,
+                                    work: charged.work
+                                }
+                            },
+                            false -> {
+                                let left_res: OperandsResult = materialized_bits(vregs, blocks, instructions, edge_params, left_reg, work);
+                                transition left_res.status != CS_OK {
+                                    true -> left_res,
+                                    false -> {
+                                        let right_res: OperandsResult = materialized_bits(vregs, blocks, instructions, edge_params, right_reg, left_res.work);
+                                        OperandsResult {
+                                            status: right_res.status,
+                                            left: left_res.left,
+                                            right: right_res.left,
+                                            work: right_res.work
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_single_register_compare(
+        vregs: @[CondVregInfo],
+        blocks: @[CondBlock],
+        instructions: @[CondInstruction],
+        edge_params: @[u32],
+        compare: CondInstruction,
+        work: ConditionWork,
+        bad_use: OperandsResult
+    ) -> OperandsResult {
+        transition compare.operand_count != 1u8 {
+            true -> bad_use,
+            false -> {
+                let left_reg: u32 = plain_use_reg(compare, 0u16);
+                transition left_reg == NO_VREG {
+                    true -> bad_use,
+                    false -> {
+                        match compare.kind == INST_CMP_I64_ZERO {
+                            true -> {
+                                let left_res: OperandsResult = materialized_bits(vregs, blocks, instructions, edge_params, left_reg, work);
+                                OperandsResult {
+                                    status: left_res.status,
+                                    left: left_res.left,
+                                    right: 0u64,
+                                    work: left_res.work
+                                }
+                            },
+                            false -> {
+                                let imm: OperandsResult = condition_immediate_bits(
+                                    compare.imm_is_signed,
+                                    compare.imm_signed,
+                                    compare.imm_unsigned,
+                                    compare.imm_in_range
+                                );
+                                transition imm.status != CS_OK {
+                                    true -> OperandsResult { status: imm.status, left: 0u64, right: 0u64, work: work },
+                                    false -> {
+                                        let left_res: OperandsResult = materialized_bits(vregs, blocks, instructions, edge_params, left_reg, work);
+                                        OperandsResult {
+                                            status: left_res.status,
+                                            left: left_res.left,
+                                            right: imm.left,
+                                            work: left_res.work
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `condition_state.rs::backward_cone`.
+public machine compute_backward_cone(
+    blocks: @[CondBlock],
+    pred_targets: @[u64],
+    target_block: u64,
+    cone_out: @mutable [bool8],
+    frontier: @mutable [u64]
+) -> bool8 {
+    let block_count: u64 = blocks.length;
+    transition target_block >= block_count || cone_out.length < block_count || frontier.length < block_count {
+        true -> false,
+        false -> {
+            clear_bools(cone_out, block_count, 0u64);
+            cone_out[target_block] = true;
+            frontier[0u64] = target_block;
+            walk_frontier(blocks, pred_targets, cone_out, frontier, 1u64, (block_count *| 4u64) +| pred_targets.length +| 1u64)
+        }
+    }
+
+    machine clear_bools(
+        buffer: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                buffer[index] = false;
+                clear_bools(buffer, count, index + 1u64)
+            }
+        }
+    }
+
+    machine push_preds(
+        pred_targets: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        cone_out: @mutable [bool8],
+        frontier: @mutable [u64],
+        frontier_len: u64
+    ) -> u64
+        requires start <= pred_targets.length && count <= pred_targets.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> frontier_len,
+            true -> {
+                let pred: u64 = pred_targets[start + offset];
+                let next_len: u64 = match pred < cone_out.length && !cone_out[pred] && frontier_len < frontier.length {
+                    true -> {
+                        cone_out[pred] = true;
+                        frontier[frontier_len] = pred;
+                        frontier_len + 1u64
+                    },
+                    false -> frontier_len
+                };
+                push_preds(pred_targets, start, count, offset + 1u64, cone_out, frontier, next_len)
+            }
+        }
+    }
+
+    machine walk_frontier(
+        blocks: @[CondBlock],
+        pred_targets: @[u64],
+        cone_out: @mutable [bool8],
+        frontier: @mutable [u64],
+        frontier_len: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires frontier_len <= frontier.length
+        terminates by remaining_steps {
+        transition frontier_len == 0u64 {
+            true -> true,
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> false,
+                    false -> {
+                        let next_top: u64 = frontier_len - 1u64;
+                        let current: u64 = frontier[next_top];
+                        transition current >= blocks.length {
+                            true -> false,
+                            false -> {
+                                let blk: CondBlock = blocks[current];
+                                let pred_start: u64 = blk.pred_start;
+                                let pred_count: u64 = blk.pred_count;
+                                transition pred_start > pred_targets.length || pred_count > pred_targets.length - pred_start {
+                                    true -> false,
+                                    false -> {
+                                        let pushed_len: u64 = push_preds(pred_targets, pred_start, pred_count, 0u64, cone_out, frontier, next_top);
+                                        transition pushed_len <= frontier.length {
+                                            false -> false,
+                                            true -> walk_frontier(blocks, pred_targets, cone_out, frontier, pushed_len, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `condition_state.rs::same_block_reaching_event`.
+public machine same_block_reaching_event(
+    block: CondBlock,
+    block_index: u64,
+    instructions: @[CondInstruction],
+    read_position: u64,
+    unit_bit: u64,
+    work: ConditionWork
+) -> SiteLookupResult {
+    let none_site: EventSite = EventSite { block_index: NO_SITE, position: NO_SITE };
+    let inst_start: u64 = block.inst_start;
+    let inst_count: u64 = block.inst_count;
+    transition inst_start > instructions.length || read_position > inst_count || inst_count > instructions.length - inst_start || read_position > instructions.length - inst_start {
+        true -> SiteLookupResult {
+                status: CS_ERR_USE,
+                found: false,
+                site: none_site,
+                work: work
+            },
+        false -> scan_rev(instructions, inst_start, block_index, unit_bit, read_position, 0u64, work, none_site)
+    }
+
+    machine scan_rev(
+        instructions: @[CondInstruction],
+        inst_start: u64,
+        block_index: u64,
+        unit_bit: u64,
+        remaining: u64,
+        scanned: u64,
+        work: ConditionWork,
+        none_site: EventSite
+    ) -> SiteLookupResult
+        requires inst_start <= instructions.length && remaining <= instructions.length - inst_start
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {
+                let steps: u64 = match scanned > 0u64 {
+                    true -> scanned,
+                    false -> 1u64
+                };
+                let charged: ChargeResult = work_charge(work, steps);
+                SiteLookupResult {
+                    status: charged.status,
+                    found: false,
+                    site: none_site,
+                    work: charged.work
+                }
+            },
+            false -> {
+                let pos: u64 = remaining - 1u64;
+                let idx: u64 = inst_start +| pos;
+                let next_scanned: u64 = match scanned < MAX_U64 {
+                    true -> scanned + 1u64,
+                    false -> scanned
+                };
+                transition idx < instructions.length {
+                    false -> SiteLookupResult {
+                            status: CS_ERR_USE,
+                            found: false,
+                            site: none_site,
+                            work: work
+                        },
+                    true -> {
+                        match unit_writes_mask(instructions[idx], unit_bit) {
+                            true -> {
+                                let charged: ChargeResult = work_charge(work, next_scanned);
+                                SiteLookupResult {
+                                    status: charged.status,
+                                    found: charged.status == CS_OK,
+                                    site: EventSite { block_index: block_index, position: pos },
+                                    work: charged.work
+                                }
+                            },
+                            false -> scan_rev(instructions, inst_start, block_index, unit_bit, pos, next_scanned, work, none_site)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine block_last_unit_write(
+    block: CondBlock,
+    block_index: u64,
+    instructions: @[CondInstruction],
+    unit_bit: u64
+) -> SiteLookupResult {
+    let none_site: EventSite = EventSite { block_index: NO_SITE, position: NO_SITE };
+    let zero_work: ConditionWork = ConditionWork { used: 0u64, limit: 0u64 };
+    transition block.inst_start > instructions.length || block.inst_count > instructions.length - block.inst_start || block.terminator_index >= instructions.length {
+        true -> SiteLookupResult {
+                status: CS_ERR_USE,
+                found: false,
+                site: none_site,
+                work: zero_work
+            },
+        false -> {
+            match unit_writes_mask(instructions[block.terminator_index], unit_bit) {
+                true ->
+                    SiteLookupResult {
+                        status: CS_OK,
+                        found: true,
+                        site: EventSite { block_index: block_index, position: block.inst_count },
+                        work: ConditionWork { used: 1u64, limit: 0u64 }
+                    },
+                false -> scan_body(instructions, block.inst_start, block_index, unit_bit, block.inst_count, 1u64, none_site)
+            }
+        }
+    }
+
+    machine scan_body(
+        instructions: @[CondInstruction],
+        inst_start: u64,
+        block_index: u64,
+        unit_bit: u64,
+        remaining: u64,
+        scanned: u64,
+        none_site: EventSite
+    ) -> SiteLookupResult
+        requires inst_start <= instructions.length && remaining <= instructions.length - inst_start
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> SiteLookupResult {
+                    status: CS_OK,
+                    found: false,
+                    site: none_site,
+                    work: ConditionWork { used: scanned, limit: 0u64 }
+                },
+            false -> {
+                let pos: u64 = remaining - 1u64;
+                let idx: u64 = inst_start +| pos;
+                let next_scanned: u64 = match scanned < MAX_U64 {
+                    true -> scanned + 1u64,
+                    false -> scanned
+                };
+                transition idx < instructions.length {
+                    false -> SiteLookupResult {
+                            status: CS_ERR_USE,
+                            found: false,
+                            site: none_site,
+                            work: ConditionWork { used: scanned, limit: 0u64 }
+                        },
+                    true -> {
+                        match unit_writes_mask(instructions[idx], unit_bit) {
+                            true ->
+                                SiteLookupResult {
+                                    status: CS_OK,
+                                    found: true,
+                                    site: EventSite { block_index: block_index, position: pos },
+                                    work: ConditionWork { used: next_scanned, limit: 0u64 }
+                                },
+                            false -> scan_body(instructions, inst_start, block_index, unit_bit, pos, next_scanned, none_site)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine join_lattice_event(
+    current: LatticeEvent,
+    incoming: LatticeEvent
+) -> LatticeEvent {
+    match current.state == LATTICE_MULTIPLE || incoming.state == LATTICE_UNSET {
+        true -> current,
+        false ->
+            match current.state == LATTICE_UNSET {
+                true -> incoming,
+                false ->
+                    match incoming.state == LATTICE_MULTIPLE {
+                        true -> LatticeEvent { state: LATTICE_MULTIPLE, site: current.site },
+                        false ->
+                            match current.state == incoming.state && (current.state == LATTICE_UNKNOWN || (current.site.block_index == incoming.site.block_index
+                                    && current.site.position == incoming.site.position)) {
+                                true -> current,
+                                false -> LatticeEvent { state: LATTICE_MULTIPLE, site: current.site }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `condition_state.rs::reaching_event` (single reaching writer at
+// `target_block` entry, failing closed on `Unset`, `Unknown`, or `Multiple`).
+public machine reaching_unique_event(
+    blocks: @[CondBlock],
+    succ_targets: @[u64],
+    instructions: @[CondInstruction],
+    entry_block: u64,
+    target_block: u64,
+    cone: @[bool8],
+    unit_bit: u64,
+    last_has_write: @mutable [bool8],
+    last_site: @mutable [EventSite],
+    entry_events: @mutable [LatticeEvent],
+    in_queue: @mutable [bool8],
+    queue: @mutable [u64],
+    work: ConditionWork
+) -> SiteLookupResult {
+    let block_count: u64 = blocks.length;
+    let none_site: EventSite = EventSite { block_index: NO_SITE, position: NO_SITE };
+    transition entry_block >= block_count || target_block >= block_count || cone.length < block_count || last_has_write.length < block_count || last_site.length < block_count
+            || entry_events.length < block_count || in_queue.length < block_count || queue.length < block_count {
+        true -> SiteLookupResult {
+                status: CS_ERR_USE,
+                found: false,
+                site: none_site,
+                work: work
+            },
+        false -> {
+            let init_res: SiteLookupResult = init_blocks(
+                blocks,
+                instructions,
+                entry_block,
+                cone,
+                unit_bit,
+                last_has_write,
+                last_site,
+                entry_events,
+                in_queue,
+                queue,
+                0u64,
+                0u64,
+                0u64,
+                none_site
+            );
+            transition init_res.status != CS_OK {
+                true -> SiteLookupResult {
+                        status: init_res.status,
+                        found: false,
+                        site: none_site,
+                        work: work
+                    },
+                false -> {
+                    let steps: u64 = match init_res.site.block_index > 0u64 {
+                        true -> init_res.site.block_index,
+                        false -> 1u64
+                    };
+                    let charged: ChargeResult = work_charge(work, steps);
+                    transition charged.status != CS_OK {
+                        true -> SiteLookupResult {
+                                status: charged.status,
+                                found: false,
+                                site: none_site,
+                                work: charged.work
+                            },
+                        false -> {
+                            entry_events[entry_block] = LatticeEvent { state: LATTICE_UNKNOWN, site: none_site };
+                            let step_limit: u64 = (block_count *| 4u64) +| succ_targets.length +| 1u64;
+                            let run_res: SiteLookupResult = process_queue(
+                                blocks,
+                                succ_targets,
+                                cone,
+                                target_block,
+                                @last_has_write[..],
+                                @last_site[..],
+                                entry_events,
+                                in_queue,
+                                queue,
+                                0u64,
+                                init_res.site.position,
+                                charged.work,
+                                step_limit,
+                                none_site
+                            );
+                            run_res
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_blocks(
+        blocks: @[CondBlock],
+        instructions: @[CondInstruction],
+        entry_block: u64,
+        cone: @[bool8],
+        unit_bit: u64,
+        last_has_write: @mutable [bool8],
+        last_site: @mutable [EventSite],
+        entry_events: @mutable [LatticeEvent],
+        in_queue: @mutable [bool8],
+        queue: @mutable [u64],
+        index: u64,
+        q_tail: u64,
+        scan_steps: u64,
+        none_site: EventSite
+    ) -> SiteLookupResult
+        requires index <=
+        blocks.length &&
+        blocks.length <= cone.length &&
+        blocks.length <= last_has_write.length &&
+        blocks.length <= last_site.length &&
+        blocks.length <= entry_events.length &&
+        blocks.length <= in_queue.length &&
+        blocks.length <= queue.length
+        terminates by
+        blocks.length - index {
+        transition index < blocks.length {
+            false ->
+                SiteLookupResult {
+                    status: CS_OK,
+                    found: true,
+                    site: EventSite { block_index: scan_steps, position: q_tail },
+                    work: ConditionWork { used: 0u64, limit: 0u64 }
+                },
+            true -> {
+                entry_events[index] = LatticeEvent { state: LATTICE_UNSET, site: none_site };
+                in_queue[index] = false;
+                let w_res: SiteLookupResult = match cone[index] {
+                    true -> block_last_unit_write(blocks[index], index, instructions, unit_bit),
+                    false -> SiteLookupResult {
+                            status: CS_OK,
+                            found: false,
+                            site: none_site,
+                            work: ConditionWork { used: 0u64, limit: 0u64 }
+                        }
+                };
+                transition w_res.status != CS_OK {
+                    true -> SiteLookupResult {
+                            status: w_res.status,
+                            found: false,
+                            site: none_site,
+                            work: ConditionWork { used: 0u64, limit: 0u64 }
+                        },
+                    false -> {
+                        transition scan_steps > MAX_U64 - w_res.work.used {
+                            true -> SiteLookupResult {
+                                    status: CS_ERR_OVERFLOW,
+                                    found: false,
+                                    site: none_site,
+                                    work: ConditionWork { used: 0u64, limit: 0u64 }
+                                },
+                            false -> {
+                                last_has_write[index] = w_res.found;
+                                last_site[index] = w_res.site;
+                                let should_enqueue: bool8 = cone[index] && (index == entry_block || w_res.found) && q_tail < queue.length;
+                                let next_tail: u64 = match should_enqueue {
+                                    true -> {
+                                        in_queue[index] = true;
+                                        queue[q_tail] = index;
+                                        q_tail + 1u64
+                                    },
+                                    false -> q_tail
+                                };
+                                init_blocks(
+                                    blocks,
+                                    instructions,
+                                    entry_block,
+                                    cone,
+                                    unit_bit,
+                                    last_has_write,
+                                    last_site,
+                                    entry_events,
+                                    in_queue,
+                                    queue,
+                                    index + 1u64,
+                                    next_tail,
+                                    scan_steps + w_res.work.used,
+                                    none_site
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_succs(
+        succ_targets: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        cone: @[bool8],
+        contribution: LatticeEvent,
+        entry_events: @mutable [LatticeEvent],
+        in_queue: @mutable [bool8],
+        queue: @mutable [u64],
+        q_tail: u64
+    ) -> u64
+        requires start <= succ_targets.length && count <= succ_targets.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> q_tail,
+            true -> {
+                let succ: u64 = succ_targets[start + offset];
+                let next_tail: u64 = match succ < cone.length && cone[succ] && succ < entry_events.length && succ < in_queue.length {
+                    false -> q_tail,
+                    true -> {
+                        let prev: LatticeEvent = entry_events[succ];
+                        let joined: LatticeEvent = join_lattice_event(prev, contribution);
+                        let changed: bool8 = joined.state != prev.state || joined.site.block_index != prev.site.block_index || joined.site.position != prev.site.position;
+                        entry_events[succ] = joined;
+                        match changed && !in_queue[succ] && q_tail < queue.length {
+                            true -> {
+                                in_queue[succ] = true;
+                                queue[q_tail] = succ;
+                                q_tail + 1u64
+                            },
+                            false -> q_tail
+                        }
+                    }
+                };
+                push_succs(succ_targets, start, count, offset + 1u64, cone, contribution, entry_events, in_queue, queue, next_tail)
+            }
+        }
+    }
+
+    machine process_queue(
+        blocks: @[CondBlock],
+        succ_targets: @[u64],
+        cone: @[bool8],
+        target_block: u64,
+        last_has_write: @[bool8],
+        last_site: @[EventSite],
+        entry_events: @mutable [LatticeEvent],
+        in_queue: @mutable [bool8],
+        queue: @mutable [u64],
+        q_head: u64,
+        q_tail: u64,
+        work: ConditionWork,
+        remaining_steps: u64,
+        none_site: EventSite
+    ) -> SiteLookupResult
+        requires target_block < entry_events.length
+        terminates by remaining_steps {
+        transition q_head >= q_tail || q_head >= queue.length {
+            true -> {
+                let final_ev: LatticeEvent = entry_events[target_block];
+                match final_ev.state == LATTICE_AT_SITE {
+                    true -> SiteLookupResult { status: CS_OK, found: true, site: final_ev.site, work: work },
+                    false -> SiteLookupResult {
+                            status: CS_ERR_USE,
+                            found: false,
+                            site: none_site,
+                            work: work
+                        }
+                }
+            },
+            false -> {
+                transition remaining_steps == 0u64 {
+                    true -> SiteLookupResult {
+                            status: CS_ERR_BUDGET,
+                            found: false,
+                            site: none_site,
+                            work: work
+                        },
+                    false -> {
+                        let current: u64 = queue[q_head];
+                        transition current >= blocks.length || current >= in_queue.length || current >= last_has_write.length || current >= last_site.length
+                                || current >= entry_events.length {
+                            true -> SiteLookupResult {
+                                    status: CS_ERR_USE,
+                                    found: false,
+                                    site: none_site,
+                                    work: work
+                                },
+                            false ->
+                                step_queue_block(
+                                    blocks,
+                                    succ_targets,
+                                    cone,
+                                    target_block,
+                                    current,
+                                    last_has_write,
+                                    last_site,
+                                    entry_events,
+                                    in_queue,
+                                    queue,
+                                    q_head,
+                                    q_tail,
+                                    work,
+                                    remaining_steps - 1u64,
+                                    none_site
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_queue_block(
+        blocks: @[CondBlock],
+        succ_targets: @[u64],
+        cone: @[bool8],
+        target_block: u64,
+        current: u64,
+        last_has_write: @[bool8],
+        last_site: @[EventSite],
+        entry_events: @mutable [LatticeEvent],
+        in_queue: @mutable [bool8],
+        queue: @mutable [u64],
+        q_head: u64,
+        q_tail: u64,
+        work: ConditionWork,
+        next_remaining: u64,
+        none_site: EventSite
+    ) -> SiteLookupResult
+        requires target_block < entry_events.length && current <
+        blocks.length && current < in_queue.length && current < last_has_write.length && current < last_site.length && current < entry_events.length {
+        in_queue[current] = false;
+        let blk: CondBlock = blocks[current];
+        transition blk.succ_start > succ_targets.length || blk.succ_count > succ_targets.length - blk.succ_start {
+            true -> SiteLookupResult {
+                    status: CS_ERR_USE,
+                    found: false,
+                    site: none_site,
+                    work: work
+                },
+            false -> {
+                let charged: ChargeResult = work_charge(work, 1u64 +| blk.succ_count);
+                transition charged.status != CS_OK {
+                    true -> SiteLookupResult {
+                            status: charged.status,
+                            found: false,
+                            site: none_site,
+                            work: charged.work
+                        },
+                    false -> {
+                        let contribution: LatticeEvent = match last_has_write[current] {
+                            true -> LatticeEvent { state: LATTICE_AT_SITE, site: last_site[current] },
+                            false -> entry_events[current]
+                        };
+                        let next_tail: u64 = match contribution.
+                        state == LATTICE_UNSET {
+                            true -> q_tail, false -> push_succs(
+                                succ_targets,
+                                blk.succ_start,
+                                blk.succ_count,
+                                0u64,
+                                cone,
+                                contribution,
+                                entry_events,
+                                in_queue,
+                                queue,
+                                q_tail
+                            )
+                        }
+                        ;
+                        process_queue(
+                            blocks,
+                            succ_targets,
+                            cone,
+                            target_block,
+                            last_has_write,
+                            last_site,
+                            entry_events,
+                            in_queue,
+                            queue,
+                            q_head +| 1u64,
+                            next_tail,
+                            charged.work,
+                            next_remaining,
+                            none_site
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

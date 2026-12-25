@@ -1,0 +1,483 @@
+// Constant-boolean folding for flag-reading `MaterializeBoolean*` instructions.
+// Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
+// branch_and_compare_rewrites/constant_boolean/{constant_boolean,admission,pair}.rs`.
+
+use condition_state.omg as cs;
+
+public const CB_OK: u8 = 0u8;
+public const CB_ERR_SOURCE_MISMATCH: u8 = 1u8;
+public const CB_ERR_UNSUPPORTED_INSTRUCTION: u8 = 2u8;
+public const CB_ERR_UNSUPPORTED_USE: u8 = 3u8;
+public const CB_ERR_UNSUPPORTED_PRODUCER: u8 = 4u8;
+public const CB_ERR_UNSUPPORTED_LITERAL: u8 = 5u8;
+public const CB_ERR_CONSTRAINT_MISMATCH: u8 = 6u8;
+public const CB_ERR_EFFECT_SURFACE_MISMATCH: u8 = 7u8;
+public const CB_ERR_WORK_BUDGET_EXCEEDED: u8 = 8u8;
+public const CB_ERR_IDENTITY_OVERFLOW: u8 = 9u8;
+
+public data EffectSurfaceFlags [copy] {
+    target_matches: bool8;
+    constraints_match: bool8;
+    keys_match: bool8;
+    consumer_isolated: bool8;
+    rewritten_isolated: bool8;
+    consumer_alt_transparent_flags_only: bool8;
+    rewritten_alt_transparent: bool8;
+}
+
+public data MaterializeBooleanConstraint [copy] {
+    present: bool8;
+    operand_count: u8;
+    operand_index: u16;
+    access: u8;
+    reg_class: u16;
+    is_plain: bool8;
+    early_clobber: bool8;
+    implicit_uses_mask: u64;
+    implicit_defs_mask: u64;
+    clobbers_mask: u64;
+}
+
+public data ConstantBooleanResult [copy] {
+    status: u8;
+    folded_value: u64;
+    compare_site: |cs|::EventSite;
+    work: |cs|::ConditionWork;
+}
+
+machine map_cs_error(
+    status: u8
+) -> u8 {
+    match status == |cs|::CS_ERR_USE {
+        true -> CB_ERR_UNSUPPORTED_USE,
+        false ->
+            match status == |cs|::CS_ERR_PRODUCER {
+                true -> CB_ERR_UNSUPPORTED_PRODUCER,
+                false ->
+                    match status == |cs|::CS_ERR_LITERAL {
+                        true -> CB_ERR_UNSUPPORTED_LITERAL,
+                        false ->
+                            match status == |cs|::CS_ERR_OVERFLOW {
+                                true -> CB_ERR_IDENTITY_OVERFLOW,
+                                false -> CB_ERR_WORK_BUDGET_EXCEEDED
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_declared_bool_consumer(
+    kind: u8
+) -> bool8 {
+    kind == |cs|::INST_MAT_BOOL_EQ || kind == |cs|::INST_MAT_BOOL_U64_LT || kind == |cs|::INST_MAT_BOOL_I64_LT || kind == |cs|::INST_MAT_BOOL_U64_LE
+        || kind == |cs|::INST_MAT_BOOL_I64_LE
+}
+
+public machine is_declared_compare_producer(
+    kind: u8
+) -> bool8 {
+    kind == |cs|::INST_CMP_I64 || kind == |cs|::INST_CMP_I64_IMM || kind == |cs|::INST_CMP_I64_ZERO
+}
+
+// All 15 `(compare producer, MaterializeBoolean* consumer)` pairs from
+// `constant_boolean/pair.rs::CONDITION_MATERIALIZATION_RULES`.
+public machine bool_pair_resolution(
+    producer_kind: u8,
+    consumer_kind: u8
+) -> u8 {
+    transition !is_declared_bool_consumer(consumer_kind) {
+        true -> 255u8,
+        false ->
+            match producer_kind == |cs|::INST_CMP_I64 {
+                true -> |cs|::RES_TWO_REGISTERS,
+                false ->
+                    match producer_kind == |cs|::INST_CMP_I64_IMM {
+                        true -> |cs|::RES_REG_AND_IMM,
+                        false ->
+                            match producer_kind == |cs|::INST_CMP_I64_ZERO {
+                                true -> |cs|::RES_REG_AND_ZERO,
+                                false -> 255u8
+                            }
+                    }
+            }
+    }
+}
+
+public machine decide_boolean_value(
+    consumer_kind: u8,
+    left: u64,
+    right: u64
+) -> u64 {
+    let sign_bit: u64 = 9223372036854775808u64;
+    let holds: bool8 = match consumer_kind == |cs|::INST_MAT_BOOL_EQ {
+        true -> left == right,
+        false ->
+            match consumer_kind == |cs|::INST_MAT_BOOL_NE {
+                true -> left != right,
+                false ->
+                    match consumer_kind == |cs|::INST_MAT_BOOL_U64_LT {
+                        true -> left < right,
+                        false ->
+                            match consumer_kind == |cs|::INST_MAT_BOOL_I64_LT {
+                                true -> (left ^ sign_bit) < (right ^ sign_bit),
+                                false ->
+                                    match consumer_kind == |cs|::INST_MAT_BOOL_U64_LE {
+                                        true -> left <= right,
+                                        false -> (left ^ sign_bit) <= (right ^ sign_bit)
+                                    }
+                            }
+                    }
+            }
+    };
+    match holds {
+        true -> 1u64,
+        false -> 0u64
+    }
+}
+
+// Mirrors `constant_boolean/admission.rs::admit` + `constant_boolean.rs`.
+public machine admit_and_fold_constant_boolean(
+    vregs: @[|cs|::CondVregInfo],
+    blocks: @[|cs|::CondBlock],
+    instructions: @mutable [|cs|::CondInstruction],
+    edge_params: @[u32],
+    block_index: u64,
+    local_index: u64,
+    flag_universe_mask: u64,
+    consumer_constraint: MaterializeBooleanConstraint,
+    mat_i64_constraint: MaterializeBooleanConstraint,
+    mat_i64_key: u32,
+    effects: EffectSurfaceFlags,
+    reaching_compare_site: |cs|::EventSite,
+    has_reaching_compare: bool8,
+    unique_flag_match: bool8,
+    work: |cs|::ConditionWork
+) -> ConstantBooleanResult {
+    let none_site: |cs|::EventSite = |cs|::EventSite { block_index: |cs|::NO_SITE, position: |cs|::NO_SITE };
+    let charged: |cs|::ChargeResult = |cs|::work_charge(work, 1u64);
+    transition charged.status != |cs|::CS_OK {
+        true -> ConstantBooleanResult {
+                status: map_cs_error(charged.status),
+                folded_value: 0u64,
+                compare_site: none_site,
+                work: charged.work
+            },
+        false -> {
+            let cur_work: |cs|::ConditionWork = charged.work;
+            transition !effects.target_matches {
+                true -> ConstantBooleanResult {
+                        status: CB_ERR_SOURCE_MISMATCH,
+                        folded_value: 0u64,
+                        compare_site: none_site,
+                        work: cur_work
+                    },
+                false -> {
+                    transition !effects.constraints_match || !effects.keys_match {
+                        true -> ConstantBooleanResult {
+                                status: CB_ERR_EFFECT_SURFACE_MISMATCH,
+                                folded_value: 0u64,
+                                compare_site: none_site,
+                                work: cur_work
+                            },
+                        false -> {
+                            transition block_index >= blocks.length {
+                                true -> ConstantBooleanResult {
+                                        status: CB_ERR_SOURCE_MISMATCH,
+                                        folded_value: 0u64,
+                                        compare_site: none_site,
+                                        work: cur_work
+                                    },
+                                false -> {
+                                    let blk: |cs|::CondBlock = blocks[block_index];
+                                    let mat_pos: u64 = blk.inst_start +| local_index;
+                                    transition local_index >= blk.inst_count || mat_pos >= instructions.length {
+                                        true ->
+                                            ConstantBooleanResult {
+                                                status: CB_ERR_SOURCE_MISMATCH,
+                                                folded_value: 0u64,
+                                                compare_site: none_site,
+                                                work: cur_work
+                                            },
+                                        false ->
+                                            continue_admit(
+                                                vregs,
+                                                blocks,
+                                                instructions,
+                                                edge_params,
+                                                mat_pos,
+                                                flag_universe_mask,
+                                                consumer_constraint,
+                                                mat_i64_constraint,
+                                                mat_i64_key,
+                                                effects,
+                                                reaching_compare_site,
+                                                has_reaching_compare,
+                                                unique_flag_match,
+                                                cur_work,
+                                                none_site
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine continue_admit(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @mutable [|cs|::CondInstruction],
+        edge_params: @[u32],
+        mat_pos: u64,
+        flag_universe_mask: u64,
+        consumer_constraint: MaterializeBooleanConstraint,
+        mat_i64_constraint: MaterializeBooleanConstraint,
+        mat_i64_key: u32,
+        effects: EffectSurfaceFlags,
+        reaching_compare_site: |cs|::EventSite,
+        has_reaching_compare: bool8,
+        unique_flag_match: bool8,
+        cur_work: |cs|::ConditionWork,
+        none_site: |cs|::EventSite
+    ) -> ConstantBooleanResult
+        requires mat_pos < instructions.length {
+        let consumer: |cs|::CondInstruction = instructions[mat_pos];
+        let shape_ok: bool8 = is_declared_bool_consumer(consumer.kind) && consumer.operand_count == 1u8 && consumer.implicit_uses_mask != 0u64
+            && consumer.implicit_defs_mask == 0u64 && consumer.clobbers_mask == 0u64 && consumer.op0.operand_index == 0u16 && consumer.op0.access == |cs|::OP_ACCESS_DEF
+            && consumer.op0.is_plain && !consumer.op0.early_clobber;
+        transition !shape_ok {
+            true -> ConstantBooleanResult {
+                    status: CB_ERR_UNSUPPORTED_INSTRUCTION,
+                    folded_value: 0u64,
+                    compare_site: none_site,
+                    work: cur_work
+                },
+            false -> {
+                transition consumer.op0.vreg == |cs|::NO_VREG || (consumer.op0.vreg as u64) >= vregs.length {
+                    true -> ConstantBooleanResult {
+                            status: CB_ERR_UNSUPPORTED_USE,
+                            folded_value: 0u64,
+                            compare_site: none_site,
+                            work: cur_work
+                        },
+                    false -> {
+                        let result_class: u16 = vregs[consumer.op0.vreg as u64].reg_class;
+                        let consumer_row_ok: bool8 = consumer_constraint.present && consumer_constraint.operand_count == 1u8 && consumer_constraint.operand_index == 0u16
+                            && consumer_constraint.access == |cs|::OP_ACCESS_DEF;
+                        let mat_row_ok: bool8 = mat_i64_constraint.present && mat_i64_constraint.operand_count == 1u8 && mat_i64_constraint.operand_index == 0u16
+                            && mat_i64_constraint.access == |cs|::OP_ACCESS_DEF && mat_i64_constraint.reg_class == result_class && mat_i64_constraint.is_plain
+                            && !mat_i64_constraint.early_clobber && mat_i64_constraint.implicit_uses_mask == 0u64 && mat_i64_constraint.implicit_defs_mask == 0u64
+                            && mat_i64_constraint.clobbers_mask == 0u64;
+                        transition !consumer_row_ok || !mat_row_ok {
+                            true -> ConstantBooleanResult {
+                                    status: CB_ERR_CONSTRAINT_MISMATCH,
+                                    folded_value: 0u64,
+                                    compare_site: none_site,
+                                    work: cur_work
+                                },
+                            false -> {
+                                let flag_uses: u64 = consumer.implicit_uses_mask & flag_universe_mask;
+                                let plain_uses: u64 = consumer.implicit_uses_mask & (flag_universe_mask ^ |cs|::MAX_U64);
+                                transition !has_reaching_compare || !unique_flag_match || flag_uses == 0u64 || reaching_compare_site.block_index >= blocks.length {
+                                    true ->
+                                        ConstantBooleanResult {
+                                            status: CB_ERR_UNSUPPORTED_USE,
+                                            folded_value: 0u64,
+                                            compare_site: none_site,
+                                            work: cur_work
+                                        },
+                                    false ->
+                                        finish_fold(
+                                            vregs,
+                                            blocks,
+                                            instructions,
+                                            edge_params,
+                                            mat_pos,
+                                            consumer,
+                                            flag_uses,
+                                            plain_uses,
+                                            mat_i64_constraint,
+                                            mat_i64_key,
+                                            effects,
+                                            reaching_compare_site,
+                                            cur_work,
+                                            none_site
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_fold(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @mutable [|cs|::CondInstruction],
+        edge_params: @[u32],
+        mat_pos: u64,
+        consumer: |cs|::CondInstruction,
+        flag_uses: u64,
+        plain_uses: u64,
+        mat_i64_constraint: MaterializeBooleanConstraint,
+        mat_i64_key: u32,
+        effects: EffectSurfaceFlags,
+        compare_site: |cs|::EventSite,
+        cur_work: |cs|::ConditionWork,
+        none_site: |cs|::EventSite
+    ) -> ConstantBooleanResult
+        requires mat_pos < instructions.length && compare_site.block_index <
+        blocks.length {
+        let cmp_block: |cs|::CondBlock = blocks[compare_site.block_index];
+        let cmp_pos: u64 = cmp_block.inst_start +| compare_site.position;
+        transition compare_site.position > cmp_block.inst_count || cmp_pos >= instructions.length {
+            true -> ConstantBooleanResult {
+                    status: CB_ERR_UNSUPPORTED_USE,
+                    folded_value: 0u64,
+                    compare_site: none_site,
+                    work: cur_work
+                },
+            false -> {
+                let cmp_inst: |cs|::CondInstruction = instructions[cmp_pos];
+                let covers_flags: bool8 = (cmp_inst.implicit_defs_mask & flag_uses) == flag_uses;
+                let resolution: u8 = bool_pair_resolution(cmp_inst.kind, consumer.kind);
+                transition !covers_flags {
+                    true -> ConstantBooleanResult {
+                            status: CB_ERR_UNSUPPORTED_USE,
+                            folded_value: 0u64,
+                            compare_site: none_site,
+                            work: cur_work
+                        },
+                    false -> {
+                        transition resolution == 255u8 {
+                            true -> ConstantBooleanResult {
+                                    status: CB_ERR_UNSUPPORTED_PRODUCER,
+                                    folded_value: 0u64,
+                                    compare_site: none_site,
+                                    work: cur_work
+                                },
+                            false ->
+                                check_and_rewrite_boolean(
+                                    vregs,
+                                    blocks,
+                                    instructions,
+                                    edge_params,
+                                    cmp_inst,
+                                    consumer,
+                                    mat_pos,
+                                    resolution,
+                                    flag_uses,
+                                    plain_uses,
+                                    mat_i64_key,
+                                    mat_i64_constraint,
+                                    effects,
+                                    compare_site,
+                                    cur_work,
+                                    none_site
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_and_rewrite_boolean(
+        vregs: @[|cs|::CondVregInfo],
+        blocks: @[|cs|::CondBlock],
+        instructions: @mutable [|cs|::CondInstruction],
+        edge_params: @[u32],
+        cmp_inst: |cs|::CondInstruction,
+        consumer: |cs|::CondInstruction,
+        mat_pos: u64,
+        resolution: u8,
+        flag_uses: u64,
+        plain_uses: u64,
+        mat_i64_key: u32,
+        mat_i64_constraint: MaterializeBooleanConstraint,
+        effects: EffectSurfaceFlags,
+        compare_site: |cs|::EventSite,
+        cur_work: |cs|::ConditionWork,
+        none_site: |cs|::EventSite
+    ) -> ConstantBooleanResult
+        requires mat_pos < instructions.length {
+        let flow_ok: bool8 = |cs|::resolved_unit_surface(
+            flag_uses,
+            plain_uses,
+            consumer.implicit_uses_mask,
+            consumer.implicit_defs_mask,
+            consumer.clobbers_mask,
+            mat_i64_constraint.implicit_uses_mask,
+            mat_i64_constraint.implicit_defs_mask,
+            mat_i64_constraint.clobbers_mask
+        );
+        transition !flow_ok {
+            true -> ConstantBooleanResult {
+                    status: CB_ERR_UNSUPPORTED_USE,
+                    folded_value: 0u64,
+                    compare_site: none_site,
+                    work: cur_work
+                },
+            false -> {
+                let ops: |cs|::OperandsResult = |cs|::resolved_compare_operands(vregs, blocks, @instructions[..], edge_params, cmp_inst, resolution, cur_work);
+                transition ops.status != |cs|::CS_OK {
+                    true -> ConstantBooleanResult {
+                            status: map_cs_error(ops.status),
+                            folded_value: 0u64,
+                            compare_site: none_site,
+                            work: ops.work
+                        },
+                    false -> {
+                        let effects_ok: bool8 = effects.consumer_isolated && effects.rewritten_isolated && effects.consumer_alt_transparent_flags_only
+                            && effects.rewritten_alt_transparent;
+                        transition !effects_ok {
+                            true ->
+                                ConstantBooleanResult {
+                                    status: CB_ERR_EFFECT_SURFACE_MISMATCH,
+                                    folded_value: 0u64,
+                                    compare_site: none_site,
+                                    work: ops.work
+                                },
+                            false -> {
+                                let folded: u64 = decide_boolean_value(consumer.kind, ops.left, ops.right);
+                                instructions[mat_pos] = |cs|::CondInstruction {
+                                    inst_id: consumer.inst_id,
+                                    kind: |cs|::INST_MAT_I64,
+                                    constraint_key: mat_i64_key,
+                                    imm_is_signed: false,
+                                    imm_signed: 0i64,
+                                    imm_unsigned: folded,
+                                    imm_in_range: true,
+                                    operand_count: 1u8,
+                                    op0: consumer.op0,
+                                    op1: consumer.op1,
+                                    implicit_uses_mask: mat_i64_constraint.implicit_uses_mask,
+                                    implicit_defs_mask: mat_i64_constraint.implicit_defs_mask,
+                                    clobbers_mask: mat_i64_constraint.clobbers_mask,
+                                    is_call: false,
+                                    is_memory_access: false,
+                                    has_any_obligations: consumer.has_any_obligations,
+                                    has_edge_provenance: consumer.has_edge_provenance,
+                                    has_edge_work: consumer.has_edge_work
+                                };
+                                ConstantBooleanResult {
+                                    status: CB_OK,
+                                    folded_value: folded,
+                                    compare_site: compare_site,
+                                    work: ops.work
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

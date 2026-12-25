@@ -1,0 +1,1788 @@
+// Place-use auditing and in-place rewriting for invariant structural
+// block-parameter elimination. Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 01_abstract-operations-to-selected-instructions/target-lowering/src/
+// preparation/legalization/source/invariant_block_parameters/
+// structural_audit_rewrite.rs`.
+//
+// All candidate tables, dominance matrices, resolved roots, rejection sets,
+// and renumbered positions are flat caller-owned slices indexed by dense
+// place/block IDs (zero fixed-capacity arrays in data declarations and zero
+// hash maps). Unknown instruction or terminator tags fail closed by rejecting
+// every mentioned candidate place.
+
+public const NO_PLACE_ID: u32 = 4294967295u32;
+public const NO_POSITION: u32 = 4294967295u32;
+
+public const ACCESS_SHARED_BORROW: u8 = 0u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const ACCESS_WRITE_ONLY: u8 = 2u8;
+public const ACCESS_OWNED: u8 = 3u8;
+
+public const ORIGIN_EMPTY: u8 = 0u8;
+public const ORIGIN_OPAQUE: u8 = 1u8;
+public const ORIGIN_ARGUMENT: u8 = 2u8;
+public const ORIGIN_LITERAL: u8 = 3u8;
+
+public const CALL_SOURCE_OTHER: u8 = 0u8;
+public const CALL_SOURCE_BLOCK_PARAM: u8 = 1u8;
+public const CALL_SOURCE_PARAMETER: u8 = 2u8;
+public const CALL_SOURCE_OWNED_HOME: u8 = 3u8;
+
+public const STORE_DEST_PARAMETER: u8 = 0u8;
+public const STORE_DEST_OWNED_BLOCK_PARAM: u8 = 1u8;
+public const STORE_DEST_OWNED_RESULT: u8 = 2u8;
+
+public const CASE_SOURCE_BLOCK_PARAM: u8 = 0u8;
+public const CASE_SOURCE_PARAMETER: u8 = 1u8;
+public const CASE_SOURCE_OWNED_HOME: u8 = 2u8;
+public const CASE_SOURCE_OTHER: u8 = 3u8;
+
+public const INST_CLASS_CALL: u8 = 0u8;
+public const INST_CLASS_GENERIC_NO_OWNED_HOME: u8 = 1u8;
+public const INST_CLASS_GENERIC_ALLOW_OWNED_HOME: u8 = 2u8;
+public const INST_CLASS_SCALAR_OR_WRITE_ONLY_STORE: u8 = 3u8;
+public const INST_CLASS_STRUCTURAL_FIELD_STORE: u8 = 4u8;
+public const INST_CLASS_PAIR_GENERIC_NO_OWNED: u8 = 5u8;
+public const INST_CLASS_TRIPLE_GENERIC_NO_OWNED: u8 = 6u8;
+public const INST_CLASS_RECORD_OR_CASE_OR_ARRAY: u8 = 7u8;
+public const INST_CLASS_FAIL_CLOSED_REJECT_ALL: u8 = 8u8;
+public const INST_CLASS_PURE_NO_STRUCTURAL_PLACE: u8 = 9u8;
+public const INST_CLASS_CORE_RESIDENT_NON_STRUCTURAL: u8 = 10u8;
+public const INST_CLASS_PREFETCH_READ: u8 = 11u8;
+
+public const TERM_JUMP: u8 = 0u8;
+public const TERM_CONDITIONAL: u8 = 1u8;
+public const TERM_STRUCTURAL_CASE: u8 = 2u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 3u8;
+public const TERM_ELIMINATE_EMPTY: u8 = 4u8;
+public const TERM_EXTERNAL_COMPLETION: u8 = 5u8;
+public const TERM_RETURN: u8 = 6u8;
+public const TERM_RETURN_CLEANUP: u8 = 7u8;
+public const TERM_PRIVILEGE_EXIT: u8 = 8u8;
+public const TERM_CRASH: u8 = 9u8;
+
+public const RET_VAL_UNIT_OR_SCALAR: u8 = 0u8;
+public const RET_VAL_SHARED_OR_PARAM: u8 = 1u8;
+public const RET_VAL_STRUCTURAL: u8 = 2u8;
+
+public data DominanceTable [copy] {
+    block_count: u64;
+    entry_block: u64;
+}
+
+public data StructuralCandidate [copy] {
+    present: bool8;
+    param_block_index: u64;
+    param_block_id: u32;
+    structural_type_id: u64;
+    access: u8;
+}
+
+public data ResolvedStructuralRoot [copy] {
+    present: bool8;
+    root_place: u32;
+    def_block_index: u64;
+    has_def_block: bool8;
+    is_owned_home: bool8;
+    has_store_destination: bool8;
+    new_store_dest_kind: u8;
+    new_store_dest_place: u32;
+    new_store_dest_position: u32;
+    new_call_source_kind: u8;
+    new_call_source_block: u32;
+    has_case_source: bool8;
+    new_case_source_kind: u8;
+    new_case_source_place: u32;
+    new_case_source_position: u32;
+}
+
+public data DescriptorOriginRow [copy] {
+    kind: u8;
+    place: u32;
+}
+
+public data CallStructuralArgRow [copy] {
+    semantic_place: u32;
+    target_place: u32;
+    root_structural_type_id: u64;
+    target_source_kind: u8;
+    target_source_block: u32;
+}
+
+public data CallAuditDesc [copy] {
+    origin_start: u64;
+    origin_count: u64;
+    has_access_bindings: bool8;
+    arg_start: u64;
+    arg_count: u64;
+}
+
+public data InstructionPlaceRow [copy] {
+    instruction_class: u8;
+    call_index: u64;
+    place_a: u32;
+    place_b: u32;
+    place_c: u32;
+    store_dest_kind: u8;
+    store_dest_position: u32;
+    store_path_empty: bool8;
+    ref_start: u64;
+    ref_count: u64;
+}
+
+public data StructuralBindingRow [copy] {
+    parameter_place: u32;
+    argument_place: u32;
+    removed: bool8;
+}
+
+public data SuccessorAuditDesc [copy] {
+    cleanup_call_start: u64;
+    cleanup_call_count: u64;
+    binding_start: u64;
+    binding_count: u64;
+}
+
+public data CaseArmAuditDesc [copy] {
+    cleanup_action_start: u64;
+    cleanup_action_count: u64;
+    cleanup_call_start: u64;
+    cleanup_call_count: u64;
+    binding_start: u64;
+    binding_count: u64;
+}
+
+public data TerminatorAuditDesc [copy] {
+    kind: u8;
+    succ_a_index: u64;
+    succ_b_index: u64;
+    case_source_kind: u8;
+    case_source_place: u32;
+    case_source_position: u32;
+    case_start: u64;
+    case_count: u64;
+    invoke_call_index: u64;
+    single_place: u32;
+    has_restored_registers: bool8;
+    ext_arg_start: u64;
+    ext_arg_count: u64;
+    return_val_kind: u8;
+    return_place: u32;
+    return_case_source_kind: u8;
+    return_case_source_position: u32;
+    return_call_start: u64;
+    return_call_count: u64;
+}
+
+// `dom_matrix` is a flat row-major boolean matrix where entry
+// `dom_matrix[dominator * block_count + target]` is true iff `dominator`
+// dominates `target`.
+public machine dom_table_dominates(
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    dominator: u64,
+    target: u64
+) -> bool8 {
+    transition dom_table.block_count == 0u64 || dominator >= dom_table.block_count || target >= dom_table.block_count {
+        true -> false,
+        false -> {
+            transition dominator > 18446744073709551615u64 / dom_table.block_count {
+                true -> false,
+                false -> {
+                    let row_offset: u64 = dominator *| dom_table.block_count;
+                    transition row_offset <= 18446744073709551615u64 - target && row_offset + target < dom_matrix.length {
+                        true -> dom_matrix[row_offset + target],
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine effective_def_block(
+    root: ResolvedStructuralRoot,
+    entry_block: u64
+) -> u64 {
+    match root.has_def_block {
+        true -> root.def_block_index,
+        false -> entry_block
+    }
+}
+
+machine is_resolved_candidate(
+    resolved: @[ResolvedStructuralRoot],
+    place: u32
+) -> bool8 {
+    transition place == NO_PLACE_ID || (place as u64) >= resolved.length {
+        true -> false,
+        false -> resolved[place as u64].present
+    }
+}
+
+machine reject_place(
+    rejected: @mutable [bool8],
+    place: u32
+) {
+    match place != NO_PLACE_ID && (place as u64) < rejected.length {
+        true -> {
+            rejected[place as u64] = true;
+        },
+        false -> {}
+    };
+}
+
+machine reject_if_resolved(
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8],
+    place: u32
+) {
+    match is_resolved_candidate(resolved, place) {
+        true -> {
+            reject_place(rejected, place);
+        },
+        false -> {}
+    };
+}
+
+machine check_generic_use(
+    place: u32,
+    allow_owned_home: bool8,
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) {
+    transition place == NO_PLACE_ID || (place as u64) >= resolved.length {
+        true -> {},
+        false -> {
+            let root: ResolvedStructuralRoot = resolved[place as u64];
+            match !root.present {
+                true -> {},
+                false -> {
+                    let def_block: u64 = effective_def_block(root, dom_table.entry_block);
+                    let dominated: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index);
+                    match !dominated || (!allow_owned_home && root.is_owned_home) {
+                        true -> {
+                            reject_place(rejected, place);
+                        },
+                        false -> {}
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine check_store_destination(
+    destination_place: u32,
+    destination_kind: u8,
+    path_empty: bool8,
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    candidates: @[StructuralCandidate],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) {
+    transition destination_place == NO_PLACE_ID || (destination_place as u64) >= resolved.length {
+        true -> {},
+        false -> {
+            let root: ResolvedStructuralRoot = resolved[destination_place as u64];
+            match !root.present {
+                true -> {},
+                false -> {
+                    let is_view_descriptor: bool8 = (destination_place as u64) < candidates.length && candidates[destination_place as u64].present
+                        && candidates[destination_place as u64].access == ACCESS_OWNED;
+                    let dest_ok: bool8 = match destination_kind == STORE_DEST_PARAMETER {
+                        true -> true,
+                        false ->
+                            match destination_kind == STORE_DEST_OWNED_BLOCK_PARAM {
+                                true -> is_view_descriptor && !path_empty,
+                                false -> false
+                            }
+                    };
+                    let def_block: u64 = effective_def_block(root, dom_table.entry_block);
+                    let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index) && dest_ok && (!is_view_descriptor || !path_empty)
+                        && root.has_store_destination;
+                    match ok {
+                        true -> {},
+                        false -> {
+                            reject_place(rejected, destination_place);
+                        }
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine reject_place_slice(
+    places: @[u32],
+    start: u64,
+    count: u64,
+    offset: u64,
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+)
+    requires start <= places.length && count <= places.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            reject_if_resolved(resolved, rejected, places[start + offset]);
+            reject_place_slice(places, start, count, offset + 1u64, resolved, rejected)
+        }
+    }
+}
+
+machine check_generic_place_slice(
+    places: @[u32],
+    start: u64,
+    count: u64,
+    offset: u64,
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+)
+    requires start <= places.length && count <= places.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            check_generic_use(places[start + offset], false, use_block_index, dom_table, dom_matrix, resolved, rejected);
+            check_generic_place_slice(places, start, count, offset + 1u64, use_block_index, dom_table, dom_matrix, resolved, rejected)
+        }
+    }
+}
+
+// Mirrors `structural_audit_rewrite.rs::audit_call_places`.
+public machine audit_call_places(
+    call_desc: CallAuditDesc,
+    descriptor_origins: @[DescriptorOriginRow],
+    call_args: @[CallStructuralArgRow],
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    candidates: @[StructuralCandidate],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) -> bool8 {
+    transition call_desc.origin_start > descriptor_origins.length || call_desc.origin_count > descriptor_origins.length - call_desc.origin_start
+            || call_desc.arg_start > call_args.length || call_desc.arg_count > call_args.length - call_desc.arg_start {
+        true -> false,
+        false -> {
+            audit_origins(descriptor_origins, call_desc.origin_start, call_desc.origin_count, 0u64, resolved, rejected);
+            audit_args(
+                call_args,
+                call_desc.arg_start,
+                call_desc.arg_count,
+                0u64,
+                call_desc.has_access_bindings,
+                use_block_index,
+                dom_table,
+                dom_matrix,
+                candidates,
+                resolved,
+                rejected
+            );
+            true
+        }
+    }
+
+    machine audit_origins(
+        origins: @[DescriptorOriginRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    )
+        requires start <= origins.length && count <= origins.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> {},
+            true -> {
+                let row: DescriptorOriginRow = origins[start + offset];
+                match row.kind == ORIGIN_ARGUMENT || row.kind == ORIGIN_LITERAL {
+                    true -> {
+                        reject_if_resolved(resolved, rejected, row.place);
+                    },
+                    false -> {
+                        match row.kind == ORIGIN_EMPTY || row.kind == ORIGIN_OPAQUE {
+                            true -> {},
+                            false -> {
+                                reject_if_resolved(resolved, rejected, row.place);
+                            }
+                        };
+                    }
+                };
+                audit_origins(origins, start, count, offset + 1u64, resolved, rejected)
+            }
+        }
+    }
+
+    machine audit_single_arg(
+        arg: CallStructuralArgRow,
+        has_access_bindings: bool8,
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) {
+        match has_access_bindings {
+            true -> {
+                reject_if_resolved(resolved, rejected, arg.semantic_place);
+                reject_if_resolved(resolved, rejected, arg.target_place);
+            },
+            false -> {}
+        };
+        let touches: bool8 = is_resolved_candidate(resolved, arg.semantic_place) || is_resolved_candidate(resolved, arg.target_place);
+        transition !touches {
+            true -> {},
+            false -> audit_touching_arg(arg, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
+        }
+    }
+
+    machine audit_touching_arg(
+        arg: CallStructuralArgRow,
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) {
+        transition arg.semantic_place != arg.target_place {
+            true -> {
+                reject_place(rejected, arg.semantic_place);
+                reject_place(rejected, arg.target_place);
+            },
+            false -> {
+                let place: u32 = arg.semantic_place;
+                transition place == NO_PLACE_ID || (place as u64) >= resolved.length {
+                    true -> {},
+                    false -> {
+                        let root: ResolvedStructuralRoot = resolved[place as u64];
+                        transition !root.present {
+                            true -> {},
+                            false -> {
+                                transition (place as u64) >= candidates.length || !candidates[place as u64].present {
+                                    true -> {
+                                        reject_place(rejected, place);
+                                    },
+                                    false -> {
+                                        let cand: StructuralCandidate = candidates[place as u64];
+                                        let def_block: u64 = effective_def_block(root, dom_table.entry_block);
+                                        let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index) && arg.root_structural_type_id == cand.structural_type_id
+                                            && arg.target_source_kind == CALL_SOURCE_BLOCK_PARAM && arg.target_source_block == cand.param_block_id;
+                                        match ok {
+                                            true -> {},
+                                            false -> {
+                                                reject_place(rejected, place);
+                                            }
+                                        };
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine audit_args(
+        args: @[CallStructuralArgRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        has_access_bindings: bool8,
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    )
+        requires start <= args.length && count <= args.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> {},
+            true -> {
+                audit_single_arg(args[start + offset], has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected);
+                audit_args(args, start, count, offset + 1u64, has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
+            }
+        }
+    }
+}
+
+// Mirrors `structural_audit_rewrite.rs::audit_instruction_places`.
+// Fails closed on unknown instruction classes by rejecting `place_a/b/c` and
+// all entries in `ref_places[ref_start..ref_start + ref_count]`.
+public machine audit_instruction_places(
+    instruction: InstructionPlaceRow,
+    calls: @[CallAuditDesc],
+    descriptor_origins: @[DescriptorOriginRow],
+    call_args: @[CallStructuralArgRow],
+    ref_places: @[u32],
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    candidates: @[StructuralCandidate],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) -> bool8 {
+    let kind: u8 = instruction.instruction_class;
+    transition kind == INST_CLASS_CALL {
+        true -> {
+            transition instruction.call_index < calls.length {
+                false -> false,
+                true ->
+                    audit_call_places(
+                        calls[instruction.call_index],
+                        descriptor_origins,
+                        call_args,
+                        use_block_index,
+                        dom_table,
+                        dom_matrix,
+                        candidates,
+                        resolved,
+                        rejected
+                    )
+            }
+        },
+        false -> {
+            match kind == INST_CLASS_GENERIC_NO_OWNED_HOME {
+                true -> {
+                    check_generic_use(instruction.place_a, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                    true
+                },
+                false -> audit_non_single_generic_instruction(instruction, ref_places, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
+            }
+        }
+    }
+
+    machine audit_non_single_generic_instruction(
+        instruction: InstructionPlaceRow,
+        ref_places: @[u32],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8 {
+        let kind: u8 = instruction.instruction_class;
+        match kind == INST_CLASS_GENERIC_ALLOW_OWNED_HOME {
+            true -> {
+                check_generic_use(instruction.place_a, true, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                true
+            },
+            false ->
+                match kind == INST_CLASS_SCALAR_OR_WRITE_ONLY_STORE {
+                    true -> {
+                        check_store_destination(
+                            instruction.place_a,
+                            instruction.store_dest_kind,
+                            instruction.store_path_empty,
+                            use_block_index,
+                            dom_table,
+                            dom_matrix,
+                            candidates,
+                            resolved,
+                            rejected
+                        );
+                        true
+                    },
+                    false ->
+                        match kind == INST_CLASS_STRUCTURAL_FIELD_STORE {
+                            true -> {
+                                check_store_destination(
+                                    instruction.place_a,
+                                    instruction.store_dest_kind,
+                                    instruction.store_path_empty,
+                                    use_block_index,
+                                    dom_table,
+                                    dom_matrix,
+                                    candidates,
+                                    resolved,
+                                    rejected
+                                );
+                                reject_if_resolved(resolved, rejected, instruction.place_b);
+                                true
+                            },
+                            false -> audit_multi_place_or_fail_closed(instruction, ref_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
+                        }
+                }
+        }
+    }
+
+    machine audit_multi_place_or_fail_closed(
+        instruction: InstructionPlaceRow,
+        ref_places: @[u32],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8 {
+        let kind: u8 = instruction.instruction_class;
+        match kind == INST_CLASS_PAIR_GENERIC_NO_OWNED {
+            true -> {
+                check_generic_use(instruction.place_a, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                check_generic_use(instruction.place_b, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                true
+            },
+            false ->
+                match kind == INST_CLASS_TRIPLE_GENERIC_NO_OWNED {
+                    true -> {
+                        check_generic_use(instruction.place_a, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                        check_generic_use(instruction.place_b, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                        check_generic_use(instruction.place_c, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                        true
+                    },
+                    false -> audit_ref_slice_or_fail_closed(instruction, ref_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
+                }
+        }
+    }
+
+    machine audit_ref_slice_or_fail_closed(
+        instruction: InstructionPlaceRow,
+        ref_places: @[u32],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8 {
+        let kind: u8 = instruction.instruction_class;
+        let refs_valid: bool8 = instruction.ref_start <= ref_places.length && instruction.ref_count <= ref_places.length - instruction.ref_start;
+        match kind == INST_CLASS_RECORD_OR_CASE_OR_ARRAY {
+            true -> {
+                transition refs_valid {
+                    false -> false,
+                    true -> {
+                        check_generic_place_slice(
+                            ref_places,
+                            instruction.ref_start,
+                            instruction.ref_count,
+                            0u64,
+                            use_block_index,
+                            dom_table,
+                            dom_matrix,
+                            resolved,
+                            rejected
+                        );
+                        true
+                    }
+                }
+            },
+            false ->
+                match kind == INST_CLASS_PURE_NO_STRUCTURAL_PLACE || kind == INST_CLASS_CORE_RESIDENT_NON_STRUCTURAL {
+                    true -> true,
+                    false ->
+                        match kind == INST_CLASS_PREFETCH_READ {
+                            true -> {
+                                reject_if_resolved(resolved, rejected, instruction.place_a);
+                                true
+                            },
+                            false -> {
+                                // `INST_CLASS_FAIL_CLOSED_REJECT_ALL` or any unknown tag fails closed.
+                                reject_if_resolved(resolved, rejected, instruction.place_a);
+                                reject_if_resolved(resolved, rejected, instruction.place_b);
+                                reject_if_resolved(resolved, rejected, instruction.place_c);
+                                transition refs_valid {
+                                    true -> {
+                                        reject_place_slice(ref_places, instruction.ref_start, instruction.ref_count, 0u64, resolved, rejected);
+                                        kind == INST_CLASS_FAIL_CLOSED_REJECT_ALL
+                                    },
+                                    false -> false
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+machine audit_cleanup_call_slice(
+    calls: @[CallAuditDesc],
+    start: u64,
+    count: u64,
+    offset: u64,
+    descriptor_origins: @[DescriptorOriginRow],
+    call_args: @[CallStructuralArgRow],
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    candidates: @[StructuralCandidate],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) -> bool8
+    requires start <= calls.length && count <= calls.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> true,
+        true -> {
+            let ok: bool8 = audit_call_places(
+                calls[start + offset],
+                descriptor_origins,
+                call_args,
+                use_block_index,
+                dom_table,
+                dom_matrix,
+                candidates,
+                resolved,
+                rejected
+            );
+            match ok {
+                false -> false,
+                true ->
+                    audit_cleanup_call_slice(
+                        calls,
+                        start,
+                        count,
+                        offset + 1u64,
+                        descriptor_origins,
+                        call_args,
+                        use_block_index,
+                        dom_table,
+                        dom_matrix,
+                        candidates,
+                        resolved,
+                        rejected
+                    )
+            }
+        }
+    }
+}
+
+machine audit_binding_slice(
+    bindings: @[StructuralBindingRow],
+    start: u64,
+    count: u64,
+    offset: u64,
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+)
+    requires start <= bindings.length && count <= bindings.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            let row: StructuralBindingRow = bindings[start + offset];
+            match !is_resolved_candidate(resolved, row.parameter_place) {
+                true -> {
+                    check_generic_use(row.argument_place, true, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                },
+                false -> {}
+            };
+            audit_binding_slice(bindings, start, count, offset + 1u64, use_block_index, dom_table, dom_matrix, resolved, rejected)
+        }
+    }
+}
+
+machine audit_successor(
+    succ: SuccessorAuditDesc,
+    calls: @[CallAuditDesc],
+    descriptor_origins: @[DescriptorOriginRow],
+    call_args: @[CallStructuralArgRow],
+    bindings: @[StructuralBindingRow],
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    candidates: @[StructuralCandidate],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) -> bool8 {
+    transition succ.cleanup_call_start > calls.length || succ.cleanup_call_count > calls.length - succ.cleanup_call_start || succ.binding_start > bindings.length
+            || succ.binding_count > bindings.length - succ.binding_start {
+        true -> false,
+        false -> {
+            let calls_ok: bool8 = audit_cleanup_call_slice(
+                calls,
+                succ.cleanup_call_start,
+                succ.cleanup_call_count,
+                0u64,
+                descriptor_origins,
+                call_args,
+                use_block_index,
+                dom_table,
+                dom_matrix,
+                candidates,
+                resolved,
+                rejected
+            );
+            audit_binding_slice(bindings, succ.binding_start, succ.binding_count, 0u64, use_block_index, dom_table, dom_matrix, resolved, rejected);
+            calls_ok
+        }
+    }
+}
+
+machine audit_return_value(
+    return_val_kind: u8,
+    return_place: u32,
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) -> bool8 {
+    match return_val_kind == RET_VAL_UNIT_OR_SCALAR {
+        true -> true,
+        false ->
+            match return_val_kind == RET_VAL_SHARED_OR_PARAM || return_val_kind == RET_VAL_STRUCTURAL {
+                true -> {
+                    reject_if_resolved(resolved, rejected, return_place);
+                    true
+                },
+                false -> {
+                    reject_if_resolved(resolved, rejected, return_place);
+                    false
+                }
+            }
+    }
+}
+
+// Mirrors `structural_audit_rewrite.rs::audit_terminator_places`.
+public machine audit_terminator_places(
+    terminator: TerminatorAuditDesc,
+    successors: @[SuccessorAuditDesc],
+    case_arms: @[CaseArmAuditDesc],
+    calls: @[CallAuditDesc],
+    descriptor_origins: @[DescriptorOriginRow],
+    call_args: @[CallStructuralArgRow],
+    bindings: @[StructuralBindingRow],
+    places: @[u32],
+    use_block_index: u64,
+    dom_table: DominanceTable,
+    dom_matrix: @[bool8],
+    candidates: @[StructuralCandidate],
+    resolved: @[ResolvedStructuralRoot],
+    rejected: @mutable [bool8]
+) -> bool8 {
+    let kind: u8 = terminator.kind;
+    transition kind == TERM_JUMP {
+        true -> {
+            transition terminator.succ_a_index < successors.length {
+                false -> false,
+                true ->
+                    audit_successor(
+                        successors[terminator.succ_a_index],
+                        calls,
+                        descriptor_origins,
+                        call_args,
+                        bindings,
+                        use_block_index,
+                        dom_table,
+                        dom_matrix,
+                        candidates,
+                        resolved,
+                        rejected
+                    )
+            }
+        },
+        false ->
+            audit_non_jump_terminator(
+                terminator,
+                successors,
+                case_arms,
+                calls,
+                descriptor_origins,
+                call_args,
+                bindings,
+                places,
+                use_block_index,
+                dom_table,
+                dom_matrix,
+                candidates,
+                resolved,
+                rejected
+            )
+    }
+
+    machine audit_case_arms(
+        arms: @[CaseArmAuditDesc],
+        start: u64,
+        count: u64,
+        offset: u64,
+        calls: @[CallAuditDesc],
+        descriptor_origins: @[DescriptorOriginRow],
+        call_args: @[CallStructuralArgRow],
+        bindings: @[StructuralBindingRow],
+        places: @[u32],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8
+        requires start <= arms.length && count <= arms.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> true,
+            true -> {
+                let arm: CaseArmAuditDesc = arms[start + offset];
+                let action_start: u64 = arm.cleanup_action_start;
+                let action_count: u64 = arm.cleanup_action_count;
+                let call_start: u64 = arm.cleanup_call_start;
+                let call_count: u64 = arm.cleanup_call_count;
+                let bind_start: u64 = arm.binding_start;
+                let bind_count: u64 = arm.binding_count;
+                transition action_start > places.length || action_count > places.length - action_start || call_start > calls.length || call_count > calls.length - call_start
+                        || bind_start > bindings.length || bind_count > bindings.length - bind_start {
+                    true -> false,
+                    false -> {
+                        reject_place_slice(places, action_start, action_count, 0u64, resolved, rejected);
+                        let ok: bool8 = audit_cleanup_call_slice(
+                            calls,
+                            call_start,
+                            call_count,
+                            0u64,
+                            descriptor_origins,
+                            call_args,
+                            use_block_index,
+                            dom_table,
+                            dom_matrix,
+                            candidates,
+                            resolved,
+                            rejected
+                        );
+                        audit_binding_slice(bindings, bind_start, bind_count, 0u64, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                        match ok {
+                            false -> false,
+                            true ->
+                                audit_case_arms(
+                                    arms,
+                                    start,
+                                    count,
+                                    offset + 1u64,
+                                    calls,
+                                    descriptor_origins,
+                                    call_args,
+                                    bindings,
+                                    places,
+                                    use_block_index,
+                                    dom_table,
+                                    dom_matrix,
+                                    candidates,
+                                    resolved,
+                                    rejected
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine audit_non_jump_terminator(
+        terminator: TerminatorAuditDesc,
+        successors: @[SuccessorAuditDesc],
+        case_arms: @[CaseArmAuditDesc],
+        calls: @[CallAuditDesc],
+        descriptor_origins: @[DescriptorOriginRow],
+        call_args: @[CallStructuralArgRow],
+        bindings: @[StructuralBindingRow],
+        places: @[u32],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8 {
+        let kind: u8 = terminator.kind;
+        match kind == TERM_CONDITIONAL {
+            true -> {
+                transition terminator.succ_a_index < successors.length && terminator.succ_b_index < successors.length {
+                    false -> false,
+                    true -> {
+                        let ok_a: bool8 = audit_successor(
+                            successors[terminator.succ_a_index],
+                            calls,
+                            descriptor_origins,
+                            call_args,
+                            bindings,
+                            use_block_index,
+                            dom_table,
+                            dom_matrix,
+                            candidates,
+                            resolved,
+                            rejected
+                        );
+                        let ok_b: bool8 = audit_successor(
+                            successors[terminator.succ_b_index],
+                            calls,
+                            descriptor_origins,
+                            call_args,
+                            bindings,
+                            use_block_index,
+                            dom_table,
+                            dom_matrix,
+                            candidates,
+                            resolved,
+                            rejected
+                        );
+                        ok_a && ok_b
+                    }
+                }
+            },
+            false ->
+                audit_case_or_exit_terminator(
+                    terminator,
+                    case_arms,
+                    calls,
+                    descriptor_origins,
+                    call_args,
+                    bindings,
+                    places,
+                    use_block_index,
+                    dom_table,
+                    dom_matrix,
+                    candidates,
+                    resolved,
+                    rejected
+                )
+        }
+    }
+
+    machine check_case_source_place(
+        terminator: TerminatorAuditDesc,
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) {
+        let src_place: u32 = terminator.case_source_place;
+        transition src_place != NO_PLACE_ID && (src_place as u64) < resolved.length && resolved[src_place as u64].present {
+            true -> {
+                let root: ResolvedStructuralRoot = resolved[src_place as u64];
+                let def_block: u64 = effective_def_block(root, dom_table.entry_block);
+                let ok: bool8 = dom_table_dominates(dom_table, dom_matrix, def_block, use_block_index) && terminator.case_source_kind == CASE_SOURCE_BLOCK_PARAM
+                    && root.has_case_source;
+                match ok {
+                    true -> {},
+                    false -> {
+                        reject_place(rejected, src_place);
+                    }
+                };
+            },
+            false -> {}
+        }
+    }
+
+    machine audit_case_or_exit_terminator(
+        terminator: TerminatorAuditDesc,
+        case_arms: @[CaseArmAuditDesc],
+        calls: @[CallAuditDesc],
+        descriptor_origins: @[DescriptorOriginRow],
+        call_args: @[CallStructuralArgRow],
+        bindings: @[StructuralBindingRow],
+        places: @[u32],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8 {
+        let kind: u8 = terminator.kind;
+        match kind == TERM_STRUCTURAL_CASE {
+            true -> {
+                check_case_source_place(terminator, use_block_index, dom_table, dom_matrix, resolved, rejected);
+                transition terminator.case_start <= case_arms.length && terminator.case_count <= case_arms.length - terminator.case_start {
+                    false -> false,
+                    true ->
+                        audit_case_arms(
+                            case_arms,
+                            terminator.case_start,
+                            terminator.case_count,
+                            0u64,
+                            calls,
+                            descriptor_origins,
+                            call_args,
+                            bindings,
+                            places,
+                            use_block_index,
+                            dom_table,
+                            dom_matrix,
+                            candidates,
+                            resolved,
+                            rejected
+                        )
+                }
+            },
+            false ->
+                audit_terminal_exit(
+                    terminator,
+                    calls,
+                    descriptor_origins,
+                    call_args,
+                    places,
+                    use_block_index,
+                    dom_table,
+                    dom_matrix,
+                    candidates,
+                    resolved,
+                    rejected
+                )
+        }
+    }
+
+    machine audit_terminal_exit(
+        terminator: TerminatorAuditDesc,
+        calls: @[CallAuditDesc],
+        descriptor_origins: @[DescriptorOriginRow],
+        call_args: @[CallStructuralArgRow],
+        places: @[u32],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8 {
+        let kind: u8 = terminator.kind;
+        match kind == TERM_INVOKE_NO_NORMAL {
+            true -> {
+                transition terminator.invoke_call_index < calls.length {
+                    false -> false,
+                    true ->
+                        audit_call_places(
+                            calls[terminator.invoke_call_index],
+                            descriptor_origins,
+                            call_args,
+                            use_block_index,
+                            dom_table,
+                            dom_matrix,
+                            candidates,
+                            resolved,
+                            rejected
+                        )
+                }
+            },
+            false ->
+                match kind == TERM_ELIMINATE_EMPTY {
+                    true -> {
+                        reject_if_resolved(resolved, rejected, terminator.single_place);
+                        true
+                    },
+                    false ->
+                        match kind == TERM_EXTERNAL_COMPLETION {
+                            true -> {
+                                transition terminator.ext_arg_start <= places.length && terminator.ext_arg_count <= places.length - terminator.ext_arg_start {
+                                    false -> false,
+                                    true -> {
+                                        reject_place_slice(places, terminator.ext_arg_start, terminator.ext_arg_count, 0u64, resolved, rejected);
+                                        true
+                                    }
+                                }
+                            },
+                            false ->
+                                audit_return_or_crash_exit(
+                                    terminator,
+                                    calls,
+                                    descriptor_origins,
+                                    call_args,
+                                    use_block_index,
+                                    dom_table,
+                                    dom_matrix,
+                                    candidates,
+                                    resolved,
+                                    rejected
+                                )
+                        }
+                }
+        }
+    }
+
+    machine audit_return_or_crash_exit(
+        terminator: TerminatorAuditDesc,
+        calls: @[CallAuditDesc],
+        descriptor_origins: @[DescriptorOriginRow],
+        call_args: @[CallStructuralArgRow],
+        use_block_index: u64,
+        dom_table: DominanceTable,
+        dom_matrix: @[bool8],
+        candidates: @[StructuralCandidate],
+        resolved: @[ResolvedStructuralRoot],
+        rejected: @mutable [bool8]
+    ) -> bool8 {
+        let kind: u8 = terminator.kind;
+        match kind == TERM_RETURN {
+            true -> audit_return_value(terminator.return_val_kind, terminator.return_place, resolved, rejected),
+            false ->
+                match kind == TERM_RETURN_CLEANUP {
+                    true -> {
+                        let ret_ok: bool8 = audit_return_value(terminator.return_val_kind, terminator.return_place, resolved, rejected);
+                        transition terminator.return_call_start <= calls.length && terminator.return_call_count <= calls.length - terminator.return_call_start {
+                            false -> false,
+                            true -> {
+                                let calls_ok: bool8 = audit_cleanup_call_slice(
+                                    calls,
+                                    terminator.return_call_start,
+                                    terminator.return_call_count,
+                                    0u64,
+                                    descriptor_origins,
+                                    call_args,
+                                    use_block_index,
+                                    dom_table,
+                                    dom_matrix,
+                                    candidates,
+                                    resolved,
+                                    rejected
+                                );
+                                ret_ok && calls_ok
+                            }
+                        }
+                    },
+                    false ->
+                        match kind == TERM_PRIVILEGE_EXIT {
+                            true -> {
+                                match terminator.has_restored_registers {
+                                    true -> {
+                                        reject_if_resolved(resolved, rejected, terminator.single_place);
+                                    },
+                                    false -> {}
+                                };
+                                true
+                            },
+                            false -> kind == TERM_CRASH
+                        }
+                }
+        }
+    }
+}
+
+machine rewrite_place_value(
+    place: u32,
+    resolved: @[ResolvedStructuralRoot]
+) -> u32 {
+    transition place != NO_PLACE_ID && (place as u64) < resolved.length && resolved[place as u64].present {
+        true -> resolved[place as u64].root_place,
+        false -> place
+    }
+}
+
+machine lookup_renumbered_position(
+    renumbered_positions: @[u32],
+    place: u32,
+    fallback: u32
+) -> u32 {
+    transition place != NO_PLACE_ID && (place as u64) < renumbered_positions.length {
+        false -> fallback,
+        true -> {
+            let mapped: u32 = renumbered_positions[place as u64];
+            match mapped != NO_POSITION {
+                true -> mapped,
+                false -> fallback
+            }
+        }
+    }
+}
+
+machine rewrite_call_arg_slice(
+    call_args: @mutable [CallStructuralArgRow],
+    start: u64,
+    count: u64,
+    offset: u64,
+    resolved: @[ResolvedStructuralRoot]
+)
+    requires start <= call_args.length && count <= call_args.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            let index: u64 = start + offset;
+            let arg: CallStructuralArgRow = call_args[index];
+            let sem_place: u32 = arg.semantic_place;
+            transition sem_place != NO_PLACE_ID && (sem_place as u64) < resolved.length && resolved[sem_place as u64].present {
+                true -> {
+                    let root: ResolvedStructuralRoot = resolved[sem_place as u64];
+                    call_args[index] = CallStructuralArgRow {
+                        semantic_place: root.root_place,
+                        target_place: root.root_place,
+                        root_structural_type_id: arg.root_structural_type_id,
+                        target_source_kind: root.new_call_source_kind,
+                        target_source_block: root.new_call_source_block
+                    };
+                    rewrite_call_arg_slice(call_args, start, count, offset + 1u64, resolved)
+                },
+                false -> rewrite_call_arg_slice(call_args, start, count, offset + 1u64, resolved)
+            }
+        }
+    }
+}
+
+// Mirrors `structural_audit_rewrite.rs::rewrite_instruction_places`.
+public machine rewrite_instruction_places(
+    instruction: InstructionPlaceRow,
+    calls: @[CallAuditDesc],
+    call_args: @mutable [CallStructuralArgRow],
+    ref_places: @mutable [u32],
+    resolved: @[ResolvedStructuralRoot],
+    renumbered_positions: @[u32]
+) -> InstructionPlaceRow {
+    let kind: u8 = instruction.instruction_class;
+    transition kind == INST_CLASS_CALL {
+        true -> {
+            match instruction.call_index < calls.length {
+                true -> {
+                    let call_desc: CallAuditDesc = calls[instruction.call_index];
+                    match call_desc.arg_start <= call_args.length && call_desc.arg_count <= call_args.length - call_desc.arg_start {
+                        true -> {
+                            rewrite_call_arg_slice(call_args, call_desc.arg_start, call_desc.arg_count, 0u64, resolved);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            instruction
+        },
+        false -> rewrite_non_call_instruction(instruction, ref_places, resolved, renumbered_positions)
+    }
+
+    machine rewrite_place_slice(
+        places: @mutable [u32],
+        start: u64,
+        count: u64,
+        offset: u64,
+        resolved: @[ResolvedStructuralRoot]
+    )
+        requires start <= places.length && count <= places.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> {},
+            true -> {
+                let index: u64 = start + offset;
+                places[index] = rewrite_place_value(places[index], resolved);
+                rewrite_place_slice(places, start, count, offset + 1u64, resolved)
+            }
+        }
+    }
+
+    machine rewrite_store_dest(
+        instruction: InstructionPlaceRow,
+        resolved: @[ResolvedStructuralRoot],
+        renumbered_positions: @[u32]
+    ) -> InstructionPlaceRow {
+        let place_a: u32 = instruction.place_a;
+        let use_root: bool8 = place_a != NO_PLACE_ID && (place_a as u64) < resolved.length && resolved[place_a as u64].present && resolved[place_a as u64].has_store_destination;
+        let swapped_kind: u8 = match use_root && place_a != NO_PLACE_ID && (place_a as u64) < resolved.length {
+            true -> resolved[place_a as u64].new_store_dest_kind,
+            false -> instruction.store_dest_kind
+        };
+        let swapped_place: u32 = match use_root && place_a != NO_PLACE_ID && (place_a as u64) < resolved.length {
+            true -> resolved[place_a as u64].new_store_dest_place,
+            false -> place_a
+        };
+        let base_pos: u32 = match use_root && place_a != NO_PLACE_ID && (place_a as u64) < resolved.length {
+            true -> resolved[place_a as u64].new_store_dest_position,
+            false -> instruction.store_dest_position
+        };
+        let updated_pos: u32 = match swapped_kind == STORE_DEST_PARAMETER || swapped_kind == STORE_DEST_OWNED_BLOCK_PARAM {
+            true -> lookup_renumbered_position(renumbered_positions, swapped_place, base_pos),
+            false -> base_pos
+        };
+        InstructionPlaceRow {
+            instruction_class: instruction.instruction_class,
+            call_index: instruction.call_index,
+            place_a: swapped_place,
+            place_b: instruction.place_b,
+            place_c: instruction.place_c,
+            store_dest_kind: swapped_kind,
+            store_dest_position: updated_pos,
+            store_path_empty: instruction.store_path_empty,
+            ref_start: instruction.ref_start,
+            ref_count: instruction.ref_count
+        }
+    }
+
+    machine rewrite_non_call_instruction(
+        instruction: InstructionPlaceRow,
+        ref_places: @mutable [u32],
+        resolved: @[ResolvedStructuralRoot],
+        renumbered_positions: @[u32]
+    ) -> InstructionPlaceRow {
+        let kind: u8 = instruction.instruction_class;
+        match kind == INST_CLASS_GENERIC_NO_OWNED_HOME || kind == INST_CLASS_GENERIC_ALLOW_OWNED_HOME {
+            true ->
+                InstructionPlaceRow {
+                    instruction_class: instruction.instruction_class,
+                    call_index: instruction.call_index,
+                    place_a: rewrite_place_value(instruction.place_a, resolved),
+                    place_b: instruction.place_b,
+                    place_c: instruction.place_c,
+                    store_dest_kind: instruction.store_dest_kind,
+                    store_dest_position: instruction.store_dest_position,
+                    store_path_empty: instruction.store_path_empty,
+                    ref_start: instruction.ref_start,
+                    ref_count: instruction.ref_count
+                },
+            false ->
+                match kind == INST_CLASS_SCALAR_OR_WRITE_ONLY_STORE || kind == INST_CLASS_STRUCTURAL_FIELD_STORE {
+                    true -> rewrite_store_dest(instruction, resolved, renumbered_positions),
+                    false ->
+                        match kind == INST_CLASS_PAIR_GENERIC_NO_OWNED {
+                            true ->
+                                InstructionPlaceRow {
+                                    instruction_class: instruction.instruction_class,
+                                    call_index: instruction.call_index,
+                                    place_a: rewrite_place_value(instruction.place_a, resolved),
+                                    place_b: rewrite_place_value(instruction.place_b, resolved),
+                                    place_c: instruction.place_c,
+                                    store_dest_kind: instruction.store_dest_kind,
+                                    store_dest_position: instruction.store_dest_position,
+                                    store_path_empty: instruction.store_path_empty,
+                                    ref_start: instruction.ref_start,
+                                    ref_count: instruction.ref_count
+                                },
+                            false ->
+                                match kind == INST_CLASS_TRIPLE_GENERIC_NO_OWNED {
+                                    true ->
+                                        InstructionPlaceRow {
+                                            instruction_class: instruction.instruction_class,
+                                            call_index: instruction.call_index,
+                                            place_a: rewrite_place_value(instruction.place_a, resolved),
+                                            place_b: rewrite_place_value(instruction.place_b, resolved),
+                                            place_c: rewrite_place_value(instruction.place_c, resolved),
+                                            store_dest_kind: instruction.store_dest_kind,
+                                            store_dest_position: instruction.store_dest_position,
+                                            store_path_empty: instruction.store_path_empty,
+                                            ref_start: instruction.ref_start,
+                                            ref_count: instruction.ref_count
+                                        },
+                                    false -> {
+                                        match kind == INST_CLASS_RECORD_OR_CASE_OR_ARRAY && instruction.ref_start <= ref_places.length && instruction.ref_count <= ref_places.length - instruction.ref_start {
+                                            true -> {
+                                                rewrite_place_slice(ref_places, instruction.ref_start, instruction.ref_count, 0u64, resolved);
+                                            },
+                                            false -> {}
+                                        };
+                                        instruction
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+machine rewrite_binding_slice(
+    bindings: @mutable [StructuralBindingRow],
+    start: u64,
+    count: u64,
+    offset: u64,
+    resolved: @[ResolvedStructuralRoot]
+)
+    requires start <= bindings.length && count <= bindings.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            let index: u64 = start + offset;
+            let row: StructuralBindingRow = bindings[index];
+            let drop_row: bool8 = is_resolved_candidate(resolved, row.parameter_place);
+            let next_arg: u32 = match drop_row {
+                true -> row.argument_place,
+                false -> rewrite_place_value(row.argument_place, resolved)
+            };
+            bindings[index] = StructuralBindingRow {
+                parameter_place: row.parameter_place,
+                argument_place: next_arg,
+                removed: row.removed || drop_row
+            };
+            rewrite_binding_slice(bindings, start, count, offset + 1u64, resolved)
+        }
+    }
+}
+
+machine rewrite_cleanup_call_slice(
+    calls: @[CallAuditDesc],
+    start: u64,
+    count: u64,
+    offset: u64,
+    call_args: @mutable [CallStructuralArgRow],
+    resolved: @[ResolvedStructuralRoot]
+)
+    requires start <= calls.length && count <= calls.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            let call_desc: CallAuditDesc = calls[start + offset];
+            match call_desc.arg_start <= call_args.length && call_desc.arg_count <= call_args.length - call_desc.arg_start {
+                true -> {
+                    rewrite_call_arg_slice(call_args, call_desc.arg_start, call_desc.arg_count, 0u64, resolved);
+                },
+                false -> {}
+            };
+            rewrite_cleanup_call_slice(calls, start, count, offset + 1u64, call_args, resolved)
+        }
+    }
+}
+
+machine rewrite_successor(
+    succ: SuccessorAuditDesc,
+    calls: @[CallAuditDesc],
+    call_args: @mutable [CallStructuralArgRow],
+    bindings: @mutable [StructuralBindingRow],
+    resolved: @[ResolvedStructuralRoot]
+) {
+    match succ.cleanup_call_start <= calls.length && succ.cleanup_call_count <= calls.length - succ.cleanup_call_start {
+        true -> {
+            rewrite_cleanup_call_slice(calls, succ.cleanup_call_start, succ.cleanup_call_count, 0u64, call_args, resolved);
+        },
+        false -> {}
+    };
+    match succ.binding_start <= bindings.length && succ.binding_count <= bindings.length - succ.binding_start {
+        true -> {
+            rewrite_binding_slice(bindings, succ.binding_start, succ.binding_count, 0u64, resolved);
+        },
+        false -> {}
+    };
+}
+
+// Mirrors `structural_audit_rewrite.rs::rewrite_terminator_places`.
+public machine rewrite_terminator_places(
+    terminator: TerminatorAuditDesc,
+    successors: @[SuccessorAuditDesc],
+    case_arms: @[CaseArmAuditDesc],
+    calls: @[CallAuditDesc],
+    call_args: @mutable [CallStructuralArgRow],
+    bindings: @mutable [StructuralBindingRow],
+    resolved: @[ResolvedStructuralRoot],
+    renumbered_positions: @[u32]
+) -> TerminatorAuditDesc {
+    let kind: u8 = terminator.kind;
+    match kind == TERM_JUMP && terminator.succ_a_index < successors.length {
+        true -> {
+            rewrite_successor(successors[terminator.succ_a_index], calls, call_args, bindings, resolved);
+            terminator
+        },
+        false ->
+            match kind == TERM_CONDITIONAL {
+                true -> {
+                    match terminator.succ_a_index < successors.length {
+                        true -> {
+                            rewrite_successor(successors[terminator.succ_a_index], calls, call_args, bindings, resolved);
+                        },
+                        false -> {}
+                    };
+                    match terminator.succ_b_index < successors.length {
+                        true -> {
+                            rewrite_successor(successors[terminator.succ_b_index], calls, call_args, bindings, resolved);
+                        },
+                        false -> {}
+                    };
+                    terminator
+                },
+                false -> rewrite_case_or_return_terminator(terminator, case_arms, calls, call_args, bindings, resolved, renumbered_positions)
+            }
+    }
+
+    machine rewrite_case_arms(
+        arms: @[CaseArmAuditDesc],
+        start: u64,
+        count: u64,
+        offset: u64,
+        calls: @[CallAuditDesc],
+        call_args: @mutable [CallStructuralArgRow],
+        bindings: @mutable [StructuralBindingRow],
+        resolved: @[ResolvedStructuralRoot]
+    )
+        requires start <= arms.length && count <= arms.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> {},
+            true -> {
+                let arm: CaseArmAuditDesc = arms[start + offset];
+                match arm.cleanup_call_start <= calls.length && arm.cleanup_call_count <= calls.length - arm.cleanup_call_start {
+                    true -> {
+                        rewrite_cleanup_call_slice(calls, arm.cleanup_call_start, arm.cleanup_call_count, 0u64, call_args, resolved);
+                    },
+                    false -> {}
+                };
+                match arm.binding_start <= bindings.length && arm.binding_count <= bindings.length - arm.binding_start {
+                    true -> {
+                        rewrite_binding_slice(bindings, arm.binding_start, arm.binding_count, 0u64, resolved);
+                    },
+                    false -> {}
+                };
+                rewrite_case_arms(arms, start, count, offset + 1u64, calls, call_args, bindings, resolved)
+            }
+        }
+    }
+
+    machine rewrite_case_fields(
+        source_kind: u8,
+        source_place: u32,
+        source_pos: u32,
+        resolved: @[ResolvedStructuralRoot],
+        renumbered_positions: @[u32]
+    ) -> StructuralBindingRow {
+        let valid_idx: bool8 = source_place != NO_PLACE_ID && (source_place as u64) < resolved.length;
+        transition !valid_idx {
+            true ->
+                StructuralBindingRow {
+                    parameter_place: source_place,
+                    argument_place: match source_kind == CASE_SOURCE_BLOCK_PARAM {
+                        true -> lookup_renumbered_position(renumbered_positions, source_place, source_pos),
+                        false -> source_pos
+                    },
+                    removed: source_kind == CASE_SOURCE_BLOCK_PARAM
+                },
+            false -> {
+                let root: ResolvedStructuralRoot = resolved[source_place as u64];
+                let use_root: bool8 = root.present && root.has_case_source;
+                let next_kind: u8 = match use_root {
+                    true -> root.new_case_source_kind,
+                    false -> source_kind
+                };
+                let next_place: u32 = match use_root {
+                    true -> root.new_case_source_place,
+                    false -> source_place
+                };
+                let base_pos: u32 = match use_root {
+                    true -> root.new_case_source_position,
+                    false -> source_pos
+                };
+                let next_pos: u32 = match next_kind == CASE_SOURCE_BLOCK_PARAM {
+                    true -> lookup_renumbered_position(renumbered_positions, next_place, base_pos),
+                    false -> base_pos
+                };
+                StructuralBindingRow {
+                    parameter_place: next_place,
+                    argument_place: next_pos,
+                    removed: next_kind == CASE_SOURCE_BLOCK_PARAM
+                }
+            }
+        }
+    }
+
+    machine rewrite_case_or_return_terminator(
+        terminator: TerminatorAuditDesc,
+        case_arms: @[CaseArmAuditDesc],
+        calls: @[CallAuditDesc],
+        call_args: @mutable [CallStructuralArgRow],
+        bindings: @mutable [StructuralBindingRow],
+        resolved: @[ResolvedStructuralRoot],
+        renumbered_positions: @[u32]
+    ) -> TerminatorAuditDesc {
+        let kind: u8 = terminator.kind;
+        match kind == TERM_STRUCTURAL_CASE {
+            true -> {
+                match terminator.case_start <= case_arms.length && terminator.case_count <= case_arms.length - terminator.case_start {
+                    true -> {
+                        rewrite_case_arms(case_arms, terminator.case_start, terminator.case_count, 0u64, calls, call_args, bindings, resolved);
+                    },
+                    false -> {}
+                };
+                let updated: StructuralBindingRow = rewrite_case_fields(
+                    terminator.case_source_kind,
+                    terminator.case_source_place,
+                    terminator.case_source_position,
+                    resolved,
+                    renumbered_positions
+                );
+                let src_place: u32 = terminator.case_source_place;
+                let next_kind: u8 = match src_place != NO_PLACE_ID && (src_place as u64) < resolved.length && resolved[src_place as u64].present
+                        && resolved[src_place as u64].has_case_source {
+                    true -> resolved[src_place as u64].new_case_source_kind,
+                    false -> terminator.case_source_kind
+                };
+                TerminatorAuditDesc {
+                    kind: terminator.kind,
+                    succ_a_index: terminator.succ_a_index,
+                    succ_b_index: terminator.succ_b_index,
+                    case_source_kind: next_kind,
+                    case_source_place: updated.parameter_place,
+                    case_source_position: updated.argument_place,
+                    case_start: terminator.case_start,
+                    case_count: terminator.case_count,
+                    invoke_call_index: terminator.invoke_call_index,
+                    single_place: terminator.single_place,
+                    has_restored_registers: terminator.has_restored_registers,
+                    ext_arg_start: terminator.ext_arg_start,
+                    ext_arg_count: terminator.ext_arg_count,
+                    return_val_kind: terminator.return_val_kind,
+                    return_place: terminator.return_place,
+                    return_case_source_kind: terminator.return_case_source_kind,
+                    return_case_source_position: terminator.return_case_source_position,
+                    return_call_start: terminator.return_call_start,
+                    return_call_count: terminator.return_call_count
+                }
+            },
+            false -> {
+                match kind == TERM_INVOKE_NO_NORMAL && terminator.invoke_call_index < calls.length {
+                    true -> {
+                        let call_desc: CallAuditDesc = calls[terminator.invoke_call_index];
+                        match call_desc.arg_start <= call_args.length && call_desc.arg_count <= call_args.length - call_desc.arg_start {
+                            true -> {
+                                rewrite_call_arg_slice(call_args, call_desc.arg_start, call_desc.arg_count, 0u64, resolved);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match kind == TERM_RETURN_CLEANUP && terminator.return_call_start <= calls.length && terminator.return_call_count <= calls.length - terminator.return_call_start {
+                    true -> {
+                        rewrite_cleanup_call_slice(calls, terminator.return_call_start, terminator.return_call_count, 0u64, call_args, resolved);
+                    },
+                    false -> {}
+                };
+                match (kind == TERM_RETURN || kind == TERM_RETURN_CLEANUP) && terminator.return_val_kind == RET_VAL_STRUCTURAL {
+                    false -> terminator,
+                    true -> {
+                        let updated: StructuralBindingRow = rewrite_case_fields(
+                            terminator.return_case_source_kind,
+                            terminator.return_place,
+                            terminator.return_case_source_position,
+                            resolved,
+                            renumbered_positions
+                        );
+                        let ret_place: u32 = terminator.return_place;
+                        let next_ret_kind: u8 = match ret_place != NO_PLACE_ID && (ret_place as u64) < resolved.length && resolved[ret_place as u64].present
+                                && resolved[ret_place as u64].has_case_source {
+                            true -> resolved[ret_place as u64].new_case_source_kind,
+                            false -> terminator.return_case_source_kind
+                        };
+                        TerminatorAuditDesc {
+                            kind: terminator.kind,
+                            succ_a_index: terminator.succ_a_index,
+                            succ_b_index: terminator.succ_b_index,
+                            case_source_kind: terminator.case_source_kind,
+                            case_source_place: terminator.case_source_place,
+                            case_source_position: terminator.case_source_position,
+                            case_start: terminator.case_start,
+                            case_count: terminator.case_count,
+                            invoke_call_index: terminator.invoke_call_index,
+                            single_place: terminator.single_place,
+                            has_restored_registers: terminator.has_restored_registers,
+                            ext_arg_start: terminator.ext_arg_start,
+                            ext_arg_count: terminator.ext_arg_count,
+                            return_val_kind: terminator.return_val_kind,
+                            return_place: updated.parameter_place,
+                            return_case_source_kind: next_ret_kind,
+                            return_case_source_position: updated.argument_place,
+                            return_call_start: terminator.return_call_start,
+                            return_call_count: terminator.return_call_count
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
