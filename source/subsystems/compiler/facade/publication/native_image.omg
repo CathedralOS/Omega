@@ -1,5 +1,6 @@
 // Native image compilation starts from saved Psi or a verified program.
 // Keep allocation inspection tied to the workspace that emitted the image.
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {compiler_psi_to_code}/driver/psi_to_native.omg as driver;
@@ -78,6 +79,19 @@ public machine allocation_summary(
 public machine no_imports(
 ) -> ExternalImports {
     |bridge|::no_imports()
+}
+
+public data BoundaryImportLookup [copy] {
+    found: bool8;
+    index: u64;
+}
+
+public machine find_boundary_import(
+    imports: @ExternalImports,
+    boundary_id: u64
+) -> BoundaryImportLookup {
+    let hit: |bridge|::BoundaryImportLookup = |bridge|::find_boundary_import(imports, boundary_id);
+    BoundaryImportLookup { found: hit.found, index: hit.index }
 }
 
 public machine compile_saved_psi_to_native_with_optimizations_and_buffers(
@@ -247,6 +261,88 @@ public machine compile_saved_psi_to_wasm_with_optimizations(
         output,
         identities,
         scratch
+    ))
+}
+
+public machine compile_verified_psi_program_with_imports_and_optimizations(
+    profile: u8,
+    optimizations: OptimizationSelections,
+    imports: ExternalImports,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> Emission
+    reaches |vm|::OsPageMemory {
+    emission(|driver|::compile_verified_psi_program_with_imports_and_optimizations(
+        profile,
+        optimizations,
+        imports,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        output
+    ))
+}
+
+public machine compile_verified_psi_wasm_with_imports(
+    profile: u8,
+    imports: ExternalImports,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable Workspace,
+    wasm_workspace: @mutable WasmWorkspace,
+    output: @mutable [u8]
+) -> Emission
+    reaches |vm|::OsPageMemory {
+    emission(|driver|::compile_verified_psi_wasm_with_imports(
+        profile,
+        imports,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        wasm_workspace,
+        output
     ))
 }
 

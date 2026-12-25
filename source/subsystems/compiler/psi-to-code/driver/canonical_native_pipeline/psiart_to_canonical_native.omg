@@ -103,6 +103,40 @@ public machine no_imports(
     imports
 }
 
+public data BoundaryImportLookup [copy] {
+    found: bool8;
+    index: u64;
+}
+
+public machine find_boundary_import(
+    imports: @ExternalImports,
+    boundary_id: u64
+) -> BoundaryImportLookup {
+    let limit: u64 = match imports.table.count <= imports.table.entries.length {
+        true -> imports.table.count,
+        false -> imports.table.entries.length
+    };
+    scan_imports(@imports.table, boundary_id, limit, 0u64)
+
+    machine scan_imports(
+        table: @|publication|::ExternalImportTable,
+        target_id: u64,
+        limit: u64,
+        index: u64
+    ) -> BoundaryImportLookup
+        requires index <= limit && limit <= table.entries.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> BoundaryImportLookup { found: false, index: 0u64 },
+            false ->
+                match !table.entries[index].is_process_exit && table.entries[index].boundary_id == target_id {
+                    true -> BoundaryImportLookup { found: true, index: index },
+                    false -> scan_imports(table, target_id, limit, index + 1u64)
+                }
+        }
+    }
+}
+
 public machine register_import(
     imports: @mutable ExternalImports,
     source: BoundaryImport,
@@ -550,6 +584,48 @@ machine run_saved_psi_with_sbufs(
     }
 }
 
+public machine compile_program_with_imports_and_optimizations(
+    selected_profile: u8,
+    optimizations: SavedOptimizationSelections,
+    imports: ExternalImports,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
+    emit_inspected_program(
+        selected_profile,
+        optimizations,
+        imports,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        @mutable workspace.input_program,
+        @mutable workspace.pipeline_workspace,
+        image_output
+    )
+}
+
 public machine compile_program_with_optimizations(
     selected_profile: u8,
     optimizations: SavedOptimizationSelections,
@@ -567,8 +643,9 @@ public machine compile_program_with_optimizations(
     rr_rows: @[|inputs|::RecordResult],
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult {
-    emit_inspected_program(
+) -> |driver|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
+    compile_program_with_imports_and_optimizations(
         selected_profile,
         optimizations,
         no_imports(),
@@ -584,8 +661,7 @@ public machine compile_program_with_optimizations(
         proof_rows,
         rt_rows,
         rr_rows,
-        @mutable workspace.input_program,
-        @mutable workspace.pipeline_workspace,
+        workspace,
         image_output
     )
 }
@@ -1062,8 +1138,9 @@ machine run_saved_psi_wasm_with_sbufs(
     }
 }
 
-public machine compile_program_wasm(
+public machine compile_program_wasm_with_imports(
     selected_profile: u8,
+    imports: ExternalImports,
     program: @mutable |scalar_inspection|::ScalarProgram,
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -1079,9 +1156,10 @@ public machine compile_program_wasm(
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
     image_output: @mutable [u8]
-) -> |driver|::CanonicalNativeResult {
+) -> |driver|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
     workspace.pipeline_workspace.completed = |driver|::AllocationSummary { .. };
-    mutable declarations: |publication|::ExternalImportTable = no_imports().table;
+    mutable declarations: |publication|::ExternalImportTable = imports.table;
     transition program.blocks.count <= block_rows.length && |admission|::complete_imports(
             @mutable declarations,
             selected_profile,
@@ -1158,6 +1236,46 @@ public machine compile_program_wasm(
             }
         }
     }
+}
+
+public machine compile_program_wasm(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
+    compile_program_wasm_with_imports(
+        selected_profile,
+        no_imports(),
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        wasm_workspace,
+        image_output
+    )
 }
 
 public data IncrementalRequest {

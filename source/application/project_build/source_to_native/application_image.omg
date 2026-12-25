@@ -8,6 +8,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use installed_application.omg as installed;
+use direct_native_bridge.omg as direct_bridge;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_facade}/publication/installed_publication.omg as publication_api;
@@ -239,81 +240,300 @@ machine finish_staged_application(
     workspace.last_written = 0u64;
     transition !staged.ok || staged.entry_machine_id == 0 {
         true -> Outcome::PublicationFailed,
-        false -> {
-            // The native reader installs provider candidates against the selected
-            // entry contract. Append the installed policy before encoding once.
-            // On non-portable native emission, compact to reachable machines
-            // before encoding so encode+inspect skip unreachable library bodies.
-            let needs_policy: bool8 = portable || |publication_api|::target_input(@workspace.publication.publication).boundary_machine_count != 0;
-            let staged_ok: bool8 = match needs_policy {
-                true ->
-                    |installed|::stage_policy(
-                        slot,
-                        staged.entry_machine_id,
-                        @mutable workspace.policy_sources,
-                        installed_policy,
-                        @mutable workspace.publication.publication
-                    ),
-                false -> true
-            };
-            let effective_entry: u64 = match staged_ok && !portable {
-                true -> |publication_api|::prune_reachable_for_native(@mutable workspace.publication.publication, staged.entry_machine_id),
-                false -> staged.entry_machine_id
-            };
-            let application: |frontend|::ApplicationPublication = match staged_ok && artifact_buf.length != 0 {
-                true -> {
-                    let encoded: |canonical|::CanonicalPublishResult = |publication_api|::encode_installed_source(
-                        @mutable workspace.publication.publication,
-                        artifact_buf
-                    );
-                    |frontend|::ApplicationPublication {
-                        ok: encoded.ok,
-                        written: encoded.written,
-                        fingerprint: encoded.fingerprint,
-                        entry_machine_id: effective_entry
-                    }
-                },
-                false -> |frontend|::ApplicationPublication { .. }
-            };
-            mutable imports: |native|::ExternalImports = |native|::no_imports();
-            transition {
-                portable -> verify_portable_application(application, slot.owner, workspace, artifact_buf),
-                !application.ok || application.written == 0 || application.written > artifact_buf.length -> Outcome::PublicationFailed,
-                !|publication_api|::populate_external_imports(slot.owner, @workspace.publication.publication, @mutable imports) ->
-                    Outcome::EmissionFailed {
+        false ->
+            match !portable {
+                true -> finish_direct_or_fallback(staged, slot, installed_policy, workspace, artifact_buf, image),
+                false -> finish_wire_application(staged, slot, true, installed_policy, workspace, artifact_buf, image)
+            }
+    }
+}
+
+machine finish_direct_or_fallback(
+    staged: |frontend|::ApplicationPublication,
+    slot: |targets|::EntrySlotInfo,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
+    workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8],
+    image: @mutable [u8]
+) -> Outcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable imports: |native|::ExternalImports = |native|::no_imports();
+    transition {
+        !|direct_bridge|::can_stage_direct(|publication_api|::target_input(@workspace.publication.publication), staged.entry_machine_id) ->
+            finish_wire_application(staged, slot, false, installed_policy, workspace, artifact_buf, image),
+        !|publication_api|::populate_external_imports(slot.owner, @workspace.publication.publication, @mutable imports) ->
+            Outcome::EmissionFailed {
+                stage: |native|::BRIDGE_STAGE_DECODE,
+                code: |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                site: 0u64
+            },
+        _ -> {
+            let effective_entry: u64 = |publication_api|::prune_reachable_for_native(@mutable workspace.publication.publication, staged.entry_machine_id);
+            match alloc_verified_block_buffers() {
+                VerifiedBlockBuffersOutcome::Failed -> Outcome::EmissionFailed {
                         stage: |native|::BRIDGE_STAGE_DECODE,
-                        code: |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                        site: 0u64
+                        code: 625u32,
+                        site: effective_entry
                     },
-                _ -> {
-                    workspace.last_written = application.written;
-                    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-                    let emitted: Outcome = emit_image(
-                        imports,
-                        @artifact_buf[..application.written],
+                VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
+                    mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
+                    let emitted: Outcome = run_direct_with_bufs(
+                        staged.entry_machine_id,
+                        effective_entry,
                         slot.owner,
-                        application.entry_machine_id,
-                        application.fingerprint,
-                        workspace.optimizations,
-                        @mutable workspace.verification.scalar_parameters[..],
-                        @mutable workspace.verification.scalar_operations[..],
-                        @mutable workspace.verification.scalar_arguments[..],
-                        @mutable workspace.backend_workspace,
-                        @mutable workspace.wasm_workspace,
-                        @mutable ids[..],
-                        @mutable workspace.verification.inspection,
+                        imports,
+                        workspace,
+                        artifact_buf,
+                        |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
+                        |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_params),
+                        |dyn|::as_mut_slice::<u8>(@mutable vbufs.block_literals),
+                        |dyn|::as_mut_slice::<|inputs|::Input>(@mutable vbufs.record_rows),
+                        |dyn|::as_mut_slice::<[u64; 4]>(@mutable vbufs.proof_rows),
+                        |dyn|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.rt_rows),
+                        |dyn|::as_mut_slice::<|inputs|::RecordResult>(@mutable vbufs.rr_rows),
                         image
                     );
-                    match emitted {
-                        Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
-                            Outcome::Ready {
-                                length: length,
-                                wit_length: wit_length,
-                                entry_machine_id: staged.entry_machine_id
-                            },
-                        _ -> emitted
-                    }
+                    release_verified_block_buffers(move vbufs);
+                    emitted
                 }
+            }
+        }
+    }
+}
+
+machine run_direct_with_bufs(
+    original_entry: u64,
+    effective_entry: u64,
+    target: u8,
+    imports: |native|::ExternalImports,
+    workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    image: @mutable [u8]
+) -> Outcome
+    reaches |vm|::OsPageMemory {
+    let direct: |direct_bridge|::DirectBridgeOutcome = |direct_bridge|::stage_direct_scalar_program(
+        |publication_api|::target_input(@workspace.publication.publication),
+        effective_entry,
+        target,
+        @imports,
+        artifact_buf,
+        machines,
+        @mutable workspace.verification.scalar_parameters[..],
+        @mutable workspace.verification.scalar_operations[..],
+        @mutable workspace.verification.scalar_arguments[..],
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        @mutable workspace.verification.inspection
+    );
+    match direct.ok {
+        true -> {
+            let fp: [u8; 32] = workspace.verification.inspection.summary.identity.program_fingerprint;
+            let emitted: Outcome = emit_direct_image(
+                imports,
+                target,
+                effective_entry,
+                fp,
+                workspace.optimizations,
+                @mutable workspace.verification.inspection.summary,
+                @machines[..],
+                @mutable workspace.verification.scalar_parameters[..],
+                @mutable workspace.verification.scalar_operations[..],
+                @mutable workspace.verification.scalar_arguments[..],
+                block_rows,
+                block_params,
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                rt_rows,
+                @rr_rows[..],
+                @mutable workspace.backend_workspace,
+                @mutable workspace.wasm_workspace,
+                image
+            );
+            match emitted {
+                Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+                    Outcome::Ready {
+                        length: length,
+                        wit_length: wit_length,
+                        entry_machine_id: original_entry
+                    },
+                _ -> emitted
+            }
+        },
+        false -> Outcome::EmissionFailed {
+                stage: |native|::BRIDGE_STAGE_DECODE,
+                code: 600u32 +| (direct.fail_step as u32),
+                site: direct.fail_machine
+            }
+    }
+}
+
+machine emit_direct_image(
+    imports: |native|::ExternalImports,
+    target: u8,
+    entry: u64,
+    fingerprint: [u8; 32],
+    optimizations: |native|::OptimizationSelections,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable |native|::Workspace,
+    wasm_workspace: @mutable |native|::WasmWorkspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |vm|::OsPageMemory {
+    let emitted: |native|::Emission = match |targets|::profile_is_wasm(target) {
+        true ->
+            |native|::compile_verified_psi_wasm_with_imports(
+                target,
+                imports,
+                program,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                workspace,
+                wasm_workspace,
+                image
+            ),
+        false ->
+            |native|::compile_verified_psi_program_with_imports_and_optimizations(
+                target,
+                optimizations,
+                imports,
+                program,
+                machines,
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                workspace,
+                image
+            )
+    };
+    native_outcome(emitted, target, entry, fingerprint, image.length)
+}
+
+machine finish_wire_application(
+    staged: |frontend|::ApplicationPublication,
+    slot: |targets|::EntrySlotInfo,
+    portable: bool8,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
+    workspace: @mutable Workspace,
+    artifact_buf: @mutable [u8],
+    image: @mutable [u8]
+) -> Outcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // The native reader installs provider candidates against the selected
+    // entry contract. Append the installed policy before encoding once.
+    // On non-portable native emission, compact to reachable machines
+    // before encoding so encode+inspect skip unreachable library bodies.
+    let needs_policy: bool8 = portable || |publication_api|::target_input(@workspace.publication.publication).boundary_machine_count != 0;
+    let staged_ok: bool8 = match needs_policy {
+        true ->
+            |installed|::stage_policy(
+                slot,
+                staged.entry_machine_id,
+                @mutable workspace.policy_sources,
+                installed_policy,
+                @mutable workspace.publication.publication
+            ),
+        false -> true
+    };
+    let effective_entry: u64 = match staged_ok && !portable {
+        true -> |publication_api|::prune_reachable_for_native(@mutable workspace.publication.publication, staged.entry_machine_id),
+        false -> staged.entry_machine_id
+    };
+    let application: |frontend|::ApplicationPublication = match staged_ok && artifact_buf.length != 0 {
+        true -> {
+            let encoded: |canonical|::CanonicalPublishResult = |publication_api|::encode_installed_source(
+                @mutable workspace.publication.publication,
+                artifact_buf
+            );
+            |frontend|::ApplicationPublication {
+                ok: encoded.ok,
+                written: encoded.written,
+                fingerprint: encoded.fingerprint,
+                entry_machine_id: effective_entry
+            }
+        },
+        false -> |frontend|::ApplicationPublication { .. }
+    };
+    mutable imports: |native|::ExternalImports = |native|::no_imports();
+    transition {
+        portable -> verify_portable_application(application, slot.owner, workspace, artifact_buf),
+        !application.ok || application.written == 0 || application.written > artifact_buf.length -> Outcome::PublicationFailed,
+        !|publication_api|::populate_external_imports(slot.owner, @workspace.publication.publication, @mutable imports) ->
+            Outcome::EmissionFailed {
+                stage: |native|::BRIDGE_STAGE_DECODE,
+                code: |native|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                site: 0u64
+            },
+        _ -> {
+            workspace.last_written = application.written;
+            mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+            let emitted: Outcome = emit_image(
+                imports,
+                @artifact_buf[..application.written],
+                slot.owner,
+                application.entry_machine_id,
+                application.fingerprint,
+                workspace.optimizations,
+                @mutable workspace.verification.scalar_parameters[..],
+                @mutable workspace.verification.scalar_operations[..],
+                @mutable workspace.verification.scalar_arguments[..],
+                @mutable workspace.backend_workspace,
+                @mutable workspace.wasm_workspace,
+                @mutable ids[..],
+                @mutable workspace.verification.inspection,
+                image
+            );
+            match emitted {
+                Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+                    Outcome::Ready {
+                        length: length,
+                        wit_length: wit_length,
+                        entry_machine_id: staged.entry_machine_id
+                    },
+                _ -> emitted
             }
         }
     }

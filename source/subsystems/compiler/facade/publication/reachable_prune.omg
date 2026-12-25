@@ -5,6 +5,7 @@
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+use {psi_artifact_codec}/publication/providers/provider_candidates.omg as candidates;
 use {psi_artifact_codec}/publication/machines/graph/recursive_calls.omg as rec;
 use {psi_artifact_codec}/publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
@@ -67,7 +68,34 @@ machine enqueue_machine(
     }
 }
 
-machine enqueue_candidates(
+machine enqueue_boundary_candidates(
+    input: @|canon|::CanonicalPublishInput,
+    boundary_id: u64,
+    machine_count: u64,
+    index: u64,
+    limit: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires index <= limit && limit <= input.candidates.length && machine_count <= kept.length && machine_count <= queue.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> true,
+        false -> {
+            let row_ok: bool8 = match input.candidates[index].boundary == boundary_id {
+                true -> enqueue_machine(input.candidates[index].candidate, machine_count, kept, queue, tail),
+                false -> true
+            };
+            transition row_ok {
+                false -> false,
+                true -> enqueue_boundary_candidates(input, boundary_id, machine_count, index + 1u64, limit, kept, queue, tail)
+            }
+        }
+    }
+}
+
+machine seed_all_candidates(
     input: @|canon|::CanonicalPublishInput,
     machine_count: u64,
     index: u64,
@@ -83,21 +111,85 @@ machine enqueue_candidates(
         false ->
             match enqueue_machine(input.candidates[index].candidate, machine_count, kept, queue, tail) {
                 false -> false,
-                true -> enqueue_candidates(input, machine_count, index + 1u64, limit, kept, queue, tail)
+                true -> seed_all_candidates(input, machine_count, index + 1u64, limit, kept, queue, tail)
             }
+    }
+}
+
+machine enqueue_block_exit_candidates(
+    input: @|canon|::CanonicalPublishInput,
+    block_slot: u64,
+    machine_count: u64,
+    cand_limit: u64,
+    exit_index: u64,
+    exit_limit: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires exit_index <= exit_limit
+        && exit_limit <= input.external_exits.length
+        && cand_limit <= input.candidates.length
+        && machine_count <= kept.length
+        && machine_count <= queue.length
+    terminates by exit_limit - exit_index {
+    transition exit_index == exit_limit {
+        true -> true,
+        false -> {
+            let ext: |canon|::PublishedExternalExit = input.external_exits[exit_index];
+            let step_ok: bool8 = match ext.block_slot == block_slot {
+                true -> enqueue_boundary_candidates(input, ext.boundary_id, machine_count, 0u64, cand_limit, kept, queue, tail),
+                false -> true
+            };
+            transition step_ok {
+                false -> false,
+                true -> enqueue_block_exit_candidates(input, block_slot, machine_count, cand_limit, exit_index + 1u64, exit_limit, kept, queue, tail)
+            }
+        }
+    }
+}
+
+machine scan_struct_op_for_calls(
+    input: @|canon|::CanonicalPublishInput,
+    machine_count: u64,
+    cand_limit: u64,
+    struct_op_index: u64,
+    kept: @mutable [u8],
+    queue: @mutable [u32],
+    tail: @mutable u64
+) -> bool8
+    requires cand_limit <= input.candidates.length && machine_count <= kept.length && machine_count <= queue.length {
+    match struct_op_index < input.struct_op_count && struct_op_index < input.struct_ops.length {
+        false -> false,
+        true -> {
+            let sop: |canon|::PublishedStructOp = input.struct_ops[struct_op_index];
+            match is_struct_direct_call(sop.op_tag) {
+                true -> enqueue_machine(sop.id_a, machine_count, kept, queue, tail),
+                false ->
+                    match sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL {
+                        true -> enqueue_boundary_candidates(input, sop.id_a, machine_count, 0u64, cand_limit, kept, queue, tail),
+                        false -> true
+                    }
+            }
+        }
     }
 }
 
 machine scan_ops_for_calls(
     input: @|canon|::CanonicalPublishInput,
     machine_count: u64,
+    cand_limit: u64,
     op_index: u64,
     op_end: u64,
     kept: @mutable [u8],
     queue: @mutable [u32],
     tail: @mutable u64
 ) -> bool8
-    requires op_index <= op_end && op_end <= input.ops.length && machine_count <= kept.length && machine_count <= queue.length
+    requires op_index <= op_end
+        && op_end <= input.ops.length
+        && cand_limit <= input.candidates.length
+        && machine_count <= kept.length
+        && machine_count <= queue.length
     terminates by op_end - op_index {
     transition op_index == op_end {
         true -> true,
@@ -111,23 +203,13 @@ machine scan_ops_for_calls(
                         false ->
                             match operation.kind == |canon|::OP_STRUCTURAL_DISPATCH {
                                 false -> true,
-                                true ->
-                                    match operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length {
-                                        false -> false,
-                                        true -> {
-                                            let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
-                                            match is_struct_direct_call(sop.op_tag) {
-                                                true -> enqueue_machine(sop.id_a, machine_count, kept, queue, tail),
-                                                false -> true
-                                            }
-                                        }
-                                    }
+                                true -> scan_struct_op_for_calls(input, machine_count, cand_limit, operation.constant, kept, queue, tail)
                             }
                     }
             };
             transition step_ok {
                 false -> false,
-                true -> scan_ops_for_calls(input, machine_count, op_index + 1u64, op_end, kept, queue, tail)
+                true -> scan_ops_for_calls(input, machine_count, cand_limit, op_index + 1u64, op_end, kept, queue, tail)
             }
         }
     }
@@ -136,6 +218,8 @@ machine scan_ops_for_calls(
 machine scan_machine_blocks(
     input: @|canon|::CanonicalPublishInput,
     machine_count: u64,
+    cand_limit: u64,
+    exit_limit: u64,
     block_index: u64,
     block_end: u64,
     kept: @mutable [u8],
@@ -143,7 +227,11 @@ machine scan_machine_blocks(
     tail: @mutable u64
 ) -> bool8
     requires block_index <= block_end && block_end <= input.
-    blocks.rows.length && machine_count <= kept.length && machine_count <= queue.length
+    blocks.rows.length
+        && cand_limit <= input.candidates.length
+        && exit_limit <= input.external_exits.length
+        && machine_count <= kept.length
+        && machine_count <= queue.length
     terminates by block_end - block_index {
     transition block_index == block_end {
         true -> true,
@@ -154,9 +242,19 @@ machine scan_machine_blocks(
             transition op_start <= input.op_count && op_count <= input.op_count - op_start && op_start <= input.ops.length && op_count <= input.ops.length - op_start {
                 false -> false,
                 true ->
-                    match scan_ops_for_calls(input, machine_count, op_start, op_start + op_count, kept, queue, tail) {
+                    match scan_ops_for_calls(input, machine_count, cand_limit, op_start, op_start + op_count, kept, queue, tail) && enqueue_block_exit_candidates(
+                            input,
+                            block_index,
+                            machine_count,
+                            cand_limit,
+                            0u64,
+                            exit_limit,
+                            kept,
+                            queue,
+                            tail
+                        ) {
                         false -> false,
-                        true -> scan_machine_blocks(input, machine_count, block_index + 1u64, block_end, kept, queue, tail)
+                        true -> scan_machine_blocks(input, machine_count, cand_limit, exit_limit, block_index + 1u64, block_end, kept, queue, tail)
                     }
             }
         }
@@ -166,12 +264,19 @@ machine scan_machine_blocks(
 machine run_bfs(
     input: @|canon|::CanonicalPublishInput,
     machine_count: u64,
+    cand_limit: u64,
+    exit_limit: u64,
     head: u64,
     kept: @mutable [u8],
     queue: @mutable [u32],
     tail: @mutable u64
 ) -> bool8
-    requires head <= machine_count && machine_count <= input.machines.length && machine_count <= kept.length && machine_count <= queue.length
+    requires head <= machine_count
+        && machine_count <= input.machines.length
+        && cand_limit <= input.candidates.length
+        && exit_limit <= input.external_exits.length
+        && machine_count <= kept.length
+        && machine_count <= queue.length
     terminates by machine_count - head {
     transition head >= $tail || head >= machine_count {
         true -> true,
@@ -186,9 +291,9 @@ machine run_bfs(
                     transition fb <= input.blocks.count && bc <= input.blocks.count - fb && fb <= input.blocks.rows.length && bc <= input.blocks.rows.length - fb {
                         false -> false,
                         true ->
-                            match scan_machine_blocks(input, machine_count, fb, fb + bc, kept, queue, tail) {
+                            match scan_machine_blocks(input, machine_count, cand_limit, exit_limit, fb, fb + bc, kept, queue, tail) {
                                 false -> false,
-                                true -> run_bfs(input, machine_count, head + 1u64, kept, queue, tail)
+                                true -> run_bfs(input, machine_count, cand_limit, exit_limit, head + 1u64, kept, queue, tail)
                             }
                     }
                 }
@@ -324,26 +429,32 @@ machine remap_all_kept_machine_ops(
     }
 }
 
-machine remap_candidates(
+machine compact_and_remap_candidates(
     input: @mutable |canon|::CanonicalPublishInput,
     old_count: u64,
     remap: @[u32],
     index: u64,
-    limit: u64
-)
-    requires index <= limit && limit <= input.candidates.length && old_count <= remap.length
+    limit: u64,
+    written: u64
+) -> u64
+    requires index <= limit && limit <= input.candidates.length && written <= index && old_count <= remap.length
     terminates by limit - index {
     transition index == limit {
-        true -> {},
+        true -> written,
         false -> {
-            let old_target: u64 = input.candidates[index].candidate;
-            match old_target > 0u64 && old_target <= old_count {
-                true -> {
-                    input.candidates[index].candidate = remap[old_target - 1u64] as u64;
-                },
-                false -> {}
+            mutable row: |candidates|::Candidate = input.candidates[index];
+            let remapped: u32 = match row.candidate > 0u64 && row.candidate <= old_count {
+                true -> remap[row.candidate - 1u64],
+                false -> 0u32
             };
-            remap_candidates(input, old_count, remap, index + 1u64, limit)
+            match remapped != 0u32 {
+                true -> {
+                    row.candidate = remapped as u64;
+                    input.candidates[written] = row;
+                    compact_and_remap_candidates(input, old_count, remap, index + 1u64, limit, written + 1u64)
+                },
+                false -> compact_and_remap_candidates(input, old_count, remap, index + 1u64, limit, written)
+            }
         }
     }
 }
@@ -628,19 +739,15 @@ machine prune_with_buffers(
         true -> input.interfaces.entries[0].policy,
         false -> |interfaces|::PolicyProgram { .. }
     };
-    let seeded: bool8 = enqueue_machine(entry_machine_id, old_count, kept, queue, @mutable tail) && enqueue_candidates(
-        input,
-        old_count,
-        0u64,
-        cand_count,
-        kept,
-        queue,
-        @mutable tail
-    ) && match has_entry_contract && old_policy.selected != 0u64 {
-        true -> enqueue_machine(old_policy.selected, old_count, kept, queue, @mutable tail),
+    let seeded: bool8 = enqueue_machine(entry_machine_id, old_count, kept, queue, @mutable tail) && match has_entry_contract {
+        true ->
+            match old_policy.selected != 0u64 {
+                true -> enqueue_machine(old_policy.selected, old_count, kept, queue, @mutable tail),
+                false -> true
+            } && seed_all_candidates(input, old_count, 0u64, cand_count, kept, queue, @mutable tail),
         false -> true
     };
-    transition !seeded || !run_bfs(input, old_count, 0u64, kept, queue, @mutable tail) || tail == 0u64 || tail >= old_count {
+    transition !seeded || !run_bfs(input, old_count, cand_count, exit_count, 0u64, kept, queue, @mutable tail) || tail == 0u64 || tail >= old_count {
         true -> entry_machine_id,
         false -> {
             mutable new_base: u64 = 0u64;
@@ -652,7 +759,7 @@ machine prune_with_buffers(
                     input.machine_count = kept_count;
                     input.entry = |prefix|::CallableEntry::Machine { id: new_entry_id };
                     remap_all_kept_machine_ops(input, old_count, kept_count, @remap[..], 0u64);
-                    remap_candidates(input, old_count, @remap[..], 0u64, cand_count);
+                    input.candidate_count = compact_and_remap_candidates(input, old_count, @remap[..], 0u64, cand_count, 0u64);
                     match has_entry_contract {
                         true -> {
                             input.interfaces.entries[0].machine_id = new_entry_id;
