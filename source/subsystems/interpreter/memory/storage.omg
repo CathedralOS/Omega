@@ -48,6 +48,7 @@ public const MAX_HOST_ADAPTERS: u64 = 64u64;
 public const MAX_CLEANUP_SPILL: u64 = 128u64;
 public const MAX_TRACKED_PATHS: u64 = 256u64;
 public const MAX_PATH_DEPTH: u64 = 8u64;
+public const PATH_OVERFLOW_LEN: u8 = 255u8;
 
 public const CLEANUP_NONE: u8 = 0u8;
 public const CLEANUP_RETURN_UNIT: u8 = 1u8;
@@ -87,8 +88,8 @@ public const SEG_KIND_CASE_FIELD: u8 = 4u8;
 
 public data PathKey [copy] {
     len: u8;
-    // One byte per segment. Scalar fields keep large arrays of bindings
-    // eligible for repeated zero initialization with zero fixed-capacity arrays.
+    // One byte per segment; `PATH_OVERFLOW_LEN` (255) marks an overflowed/invalid
+    // path so depth > MAX_PATH_DEPTH fails closed instead of aliasing an ancestor.
     tags: u64;
     id0: u64;
     id1: u64;
@@ -521,6 +522,32 @@ public data FieldMeta [copy] {
     layout: ScalarViewLayout;
 }
 
+public data ScalarAppEntry [copy] {
+    application_id: u64;
+    value: |vals|::ScalarVal;
+}
+
+public const EXTERNAL_COMPLETION_PROCESS_EXIT: u8 = 1u8;
+
+public data ExternalCompletionGrant [copy] {
+    active: bool8;
+    boundary_id: u64;
+    program_semantic_hash: u64;
+    has_process_domain: bool8;
+    process_domain_id: u64;
+    completion_kind: u8;
+}
+
+public data ExternalCompletionRecord [copy] {
+    present: bool8;
+    machine_id: u64;
+    block_id: u64;
+    edge_id: u64;
+    boundary_id: u64;
+    completion_kind: u8;
+    return_code: i32;
+}
+
 public data OptionalBufferInner<T [copy]> {
     case Empty;
     case Live(buffer: |dyn|::DynamicBuffer<T>);
@@ -934,6 +961,18 @@ public data InterpreterState [linear] {
     host_adapter_count: u64;
     host_adapters: OptionalBuffer<HostAdapterSlot>;
 
+    // Host-supplied closed scalar applications for `ReadScalarApplication` (tag 132).
+    scalar_app_count: u64;
+    scalar_apps: OptionalBuffer<ScalarAppEntry>;
+
+    // Host-supplied `ProcessExit` admission grants and context for `ExternalCompletion` (tag 17).
+    external_grant_count: u64;
+    external_grants: OptionalBuffer<ExternalCompletionGrant>;
+    program_semantic_hash: u64;
+    has_process_domain: bool8;
+    process_domain_id: u64;
+    external_completion: ExternalCompletionRecord;
+
     // Host-supplied stdin stream for Console::read_line.
     stdin_buf: OptionalBuffer<u8>;
     stdin_len: u64;
@@ -1091,6 +1130,20 @@ public machine create_interpreter_state(
                             cpu_observations: CpuFeatureObservations::Absent,
                             contained: false,
                             host_adapter_count: 0u64,
+                            scalar_app_count: 0u64,
+                            external_grant_count: 0u64,
+                            program_semantic_hash: 0u64,
+                            has_process_domain: false,
+                            process_domain_id: 0u64,
+                            external_completion: ExternalCompletionRecord {
+                                present: false,
+                                machine_id: 0u64,
+                                block_id: 0u64,
+                                edge_id: 0u64,
+                                boundary_id: 0u64,
+                                completion_kind: 0u8,
+                                return_code: 0i32
+                            },
                             stdin_len: 0u64,
                             stdin_pos: 0u64,
                             owned_provider_candidate_count: 0u64,
@@ -1143,6 +1196,8 @@ public machine create_interpreter_state(
                             work: |meter|::WorkMeter { .. },
                             next_root_id: 0u64,
                             host_adapters: opt_empty::<HostAdapterSlot>(),
+                            scalar_apps: opt_empty::<ScalarAppEntry>(),
+                            external_grants: opt_empty::<ExternalCompletionGrant>(),
                             stdin_buf: opt_empty::<u8>(),
                             owned_provider_candidates: opt_empty::<OwnedProviderCandidate>(),
                             owned_providers: opt_empty::<OwnedProviderSlot>(),
@@ -1209,6 +1264,12 @@ public machine release_interpreter_state(
         private_fs_active as _,
         pending_private_fs as _,
         host_adapter_count as _,
+        scalar_app_count as _,
+        external_grant_count as _,
+        program_semantic_hash as _,
+        has_process_domain as _,
+        process_domain_id as _,
+        external_completion as _,
         stdin_len as _,
         stdin_pos as _,
         owned_provider_candidate_count as _,
@@ -1261,6 +1322,8 @@ public machine release_interpreter_state(
         work as _,
         next_root_id as _,
         host_adapters,
+        scalar_apps,
+        external_grants,
         stdin_buf,
         owned_provider_candidates,
         owned_providers,
@@ -1340,6 +1403,8 @@ public machine release_interpreter_state(
     opt_release::<OwnedProviderSlot>(move owned_providers);
     opt_release::<OwnedProviderCandidate>(move owned_provider_candidates);
     opt_release::<u8>(move stdin_buf);
+    opt_release::<ExternalCompletionGrant>(move external_grants);
+    opt_release::<ScalarAppEntry>(move scalar_apps);
     opt_release::<HostAdapterSlot>(move host_adapters);
 }
 
@@ -1523,6 +1588,20 @@ public machine reset_interpreter_state(
     vm.case_compaction_epoch = 0u64;
     vm.byte_field_compaction_epoch = 0u64;
     vm.host_adapter_count = 0u64;
+    vm.scalar_app_count = 0u64;
+    vm.external_grant_count = 0u64;
+    vm.program_semantic_hash = 0u64;
+    vm.has_process_domain = false;
+    vm.process_domain_id = 0u64;
+    vm.external_completion = ExternalCompletionRecord {
+        present: false,
+        machine_id: 0u64,
+        block_id: 0u64,
+        edge_id: 0u64,
+        boundary_id: 0u64,
+        completion_kind: 0u8,
+        return_code: 0i32
+    };
     vm.stdin_len = 0u64;
     vm.stdin_pos = 0u64;
     vm.provider_count = 0u64;
@@ -1563,6 +1642,8 @@ public machine reset_interpreter_state(
     vm.owned_provider_candidate_count = 0u64;
     opt_clear::<OwnedProviderCandidate>(@mutable vm.owned_provider_candidates);
     opt_clear::<HostAdapterSlot>(@mutable vm.host_adapters);
+    opt_clear::<ScalarAppEntry>(@mutable vm.scalar_apps);
+    opt_clear::<ExternalCompletionGrant>(@mutable vm.external_grants);
     opt_clear::<u8>(@mutable vm.stdin_buf);
     reset_run_buffers(vm);
 }
@@ -1894,6 +1975,17 @@ public machine single_seg_path(
     PathKey { len: 1u8, tags: seg_tag as u64, id0: seg_id, .. }
 }
 
+public machine invalid_path(
+) -> PathKey {
+    PathKey { len: PATH_OVERFLOW_LEN, .. }
+}
+
+public machine path_is_valid(
+    path: @PathKey
+) -> bool8 {
+    (path.len as u64) <= MAX_PATH_DEPTH
+}
+
 public machine path_append(
     base: PathKey,
     seg_tag: u8,
@@ -1901,7 +1993,7 @@ public machine path_append(
 ) -> PathKey {
     let index: u64 = base.len as u64;
     transition index < MAX_PATH_DEPTH {
-        false -> base,
+        false -> invalid_path(),
         true -> {
             mutable out: PathKey = base;
             let shift: u8 = ((index * 8u64) & 63u64) as u8;
@@ -1921,9 +2013,16 @@ public machine path_concat_loop(
     requires index <= MAX_PATH_DEPTH
     terminates by MAX_PATH_DEPTH - index {
     transition {
+        !path_is_valid(@left) || !path_is_valid(@right) -> invalid_path(),
         index >= (right.len as u64) || index >= MAX_PATH_DEPTH -> left,
         index == 0u64 && left.len == 0u8 -> right,
-        _ -> path_concat_loop(path_append(left, path_tag(right.tags, index), path_id_at(@right, index)), right, index + 1u64)
+        _ -> {
+            let appended: PathKey = path_append(left, path_tag(right.tags, index), path_id_at(@right, index));
+            match path_is_valid(@appended) {
+                false -> invalid_path(),
+                true -> path_concat_loop(appended, right, index + 1u64)
+            }
+        }
     }
 }
 
@@ -1934,13 +2033,18 @@ public machine path_equal_loop(
 ) -> bool8
     requires index <= MAX_PATH_DEPTH
     terminates by MAX_PATH_DEPTH - index {
-    transition index >= (left.len as u64) || index >= MAX_PATH_DEPTH {
-        true -> true,
-        false ->
-            match path_tag(left.tags, index) == path_tag(right.tags, index) && path_id_at(@left, index) == path_id_at(@right, index) {
-                false -> false,
-                true -> path_equal_loop(left, right, index + 1u64)
+    transition !path_is_valid(@left) || !path_is_valid(@right) || left.len != right.len {
+        true -> false,
+        false -> {
+            transition index >= (left.len as u64) || index >= MAX_PATH_DEPTH {
+                true -> true,
+                false ->
+                    match path_tag(left.tags, index) == path_tag(right.tags, index) && path_id_at(@left, index) == path_id_at(@right, index) {
+                        false -> false,
+                        true -> path_equal_loop(left, right, index + 1u64)
+                    }
             }
+        }
     }
 }
 
@@ -1964,7 +2068,7 @@ public machine path_equal_ref(
     left: @PathKey,
     right: @PathKey
 ) -> bool8 {
-    transition left.len == right.len {
+    transition path_is_valid(left) && path_is_valid(right) && left.len == right.len {
         false -> false,
         true -> {
             let mask: u64 = path_tag_mask(left.len);
@@ -2658,7 +2762,7 @@ public machine frame_set_place_ref(
     let depth: u64 = vm.frame_depth;
     let has_quals: bool8 = vm.has_place_quals;
     let frames_ro: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
-    transition depth > 0u64 && depth <= frames_ro.length {
+    transition depth > 0u64 && depth <= frames_ro.length && path_is_valid(@binding.path) {
         false -> false,
         true -> {
             let fidx: u64 = depth - 1u64;
@@ -3077,7 +3181,7 @@ public machine cell_get_ref(
 ) -> ScalarLookupResult {
     let count: u64 = vm.cell_count;
     let cells: @[LeafCell] = cell_storage(vm);
-    transition count <= cells.length {
+    transition path_is_valid(path) && count <= cells.length {
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
             let found: IndexLookupResult = cell_lookup_fast(vm, root_id, path, count);
@@ -3130,7 +3234,7 @@ public machine cell_set_ref(
     reaches |vmem|::OsPageMemory {
     let count: u64 = vm.cell_count;
     let cells_len: u64 = |dyn|::len::<LeafCell>(@vm.cells);
-    transition count <= cells_len {
+    transition path_is_valid(path) && count <= cells_len {
         false -> false,
         true -> {
             match count > SMALL_INDEX_THRESHOLD && (vm.cell_index_dirty || vm.cell_indexed_count != count || !hash_slots_ready(@vm.cell_slots, count)) {
@@ -3183,7 +3287,7 @@ machine write_leaf_ref(
     reaches |vmem|::OsPageMemory {
     let count: u64 = vm.cell_count;
     let cells_len: u64 = |dyn|::len::<LeafCell>(@vm.cells);
-    transition count <= cells_len {
+    transition path_is_valid(@leaf.path) && count <= cells_len {
         false -> false,
         true -> {
             match count > SMALL_INDEX_THRESHOLD && (vm.cell_index_dirty || vm.cell_indexed_count != count || !hash_slots_ready(@vm.cell_slots, count)) {
@@ -3777,7 +3881,7 @@ public machine case_get_ref(
     path: @PathKey
 ) -> CaseLookupResult {
     let count: u64 = vm.case_count;
-    transition count == 0u64 {
+    transition !path_is_valid(path) || count == 0u64 {
         true -> CaseLookupResult { found: false, case_id: 0u64 },
         false -> {
             let cases: @[CaseCell] = opt_as_slice::<CaseCell>(@vm.cases);
@@ -3812,7 +3916,7 @@ public machine case_set(
     reaches |vmem|::OsPageMemory {
     let count: u64 = vm.case_count;
     let cases_len: u64 = opt_len::<CaseCell>(@vm.cases);
-    transition count <= cases_len {
+    transition path_is_valid(@path) && count <= cases_len {
         false -> false,
         true -> {
             match count > SMALL_INDEX_THRESHOLD && (vm.case_index_dirty || vm.case_indexed_count != count || !hash_slots_ready(@vm.case_slots, count)) {
@@ -4054,30 +4158,36 @@ machine path_has_prefix_ref_loop(
     requires index <= MAX_PATH_DEPTH {
     let plen: u8 = prefix.len;
     let mask: u64 = path_tag_mask(plen);
-    transition index == 0u64 {
-        true ->
-            match (full.tags & mask) == (prefix.tags & mask) {
-                false -> false,
+    transition !path_is_valid(full) || !path_is_valid(prefix) {
+        true -> false,
+        false -> {
+            transition index == 0u64 {
                 true ->
-                    match plen {
-                        0u8 -> true,
-                        1u8 -> full.id0 == prefix.id0,
-                        2u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1,
-                        3u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2,
-                        4u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3,
-                        5u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4,
-                        6u8 ->
-                            full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
-                                && full.id5 == prefix.id5,
-                        7u8 ->
-                            full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
-                                && full.id5 == prefix.id5 && full.id6 == prefix.id6,
-                        _ ->
-                            full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
-                                && full.id5 == prefix.id5 && full.id6 == prefix.id6 && full.id7 == prefix.id7
-                    }
-            },
-        false -> path_has_prefix_tail(full, prefix, index)
+                    match (full.tags & mask) == (prefix.tags & mask) {
+                        false -> false,
+                        true ->
+                            match plen {
+                                0u8 -> true,
+                                1u8 -> full.id0 == prefix.id0,
+                                2u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1,
+                                3u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2,
+                                4u8 -> full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3,
+                                5u8 ->
+                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4,
+                                6u8 ->
+                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
+                                        && full.id5 == prefix.id5,
+                                7u8 ->
+                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
+                                        && full.id5 == prefix.id5 && full.id6 == prefix.id6,
+                                _ ->
+                                    full.id0 == prefix.id0 && full.id1 == prefix.id1 && full.id2 == prefix.id2 && full.id3 == prefix.id3 && full.id4 == prefix.id4
+                                        && full.id5 == prefix.id5 && full.id6 == prefix.id6 && full.id7 == prefix.id7
+                            }
+                    },
+                false -> path_has_prefix_tail(full, prefix, index)
+            }
+        }
     }
 
     machine path_has_prefix_tail(
@@ -4114,7 +4224,7 @@ machine fits_at_destination_ref(
     source: @PathKey,
     destination: @PathKey
 ) -> bool8 {
-    (destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= MAX_PATH_DEPTH
+    path_is_valid(path) && path_is_valid(source) && path_is_valid(destination) && (destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= MAX_PATH_DEPTH
 }
 
 machine path_append_suffix_in_place(
@@ -4124,20 +4234,29 @@ machine path_append_suffix_in_place(
 )
     requires index <= MAX_PATH_DEPTH
     terminates by MAX_PATH_DEPTH - index {
-    transition index >= (full.len as u64) || index >= MAX_PATH_DEPTH {
-        true -> {},
+    transition dst.len > MAX_PATH_DEPTH || !path_is_valid(full) {
+        true -> {
+            dst.len = PATH_OVERFLOW_LEN;
+        },
         false -> {
-            let dst_index: u64 = dst.len as u64;
-            match dst_index < MAX_PATH_DEPTH {
-                true -> {
-                    let seg_tag: u8 = path_tag(full.tags, index);
-                    let shift: u8 = ((dst_index * 8u64) & 63u64) as u8;
-                    dst.tags = (dst.tags & ~|vals|::wshl64(255u64, shift)) | |vals|::wshl64(seg_tag as u64, shift);
-                    path_set_id(dst, dst_index, path_id_at(full, index));
-                    dst.len = (dst_index + 1u64) as u8;
-                    path_append_suffix_in_place(dst, full, index + 1u64)
-                },
-                false -> {}
+            transition index >= (full.len as u64) || index >= MAX_PATH_DEPTH {
+                true -> {},
+                false -> {
+                    let dst_index: u64 = dst.len as u64;
+                    match dst_index < MAX_PATH_DEPTH {
+                        true -> {
+                            let seg_tag: u8 = path_tag(full.tags, index);
+                            let shift: u8 = ((dst_index * 8u64) & 63u64) as u8;
+                            dst.tags = (dst.tags & ~|vals|::wshl64(255u64, shift)) | |vals|::wshl64(seg_tag as u64, shift);
+                            path_set_id(dst, dst_index, path_id_at(full, index));
+                            dst.len = (dst_index + 1u64) as u8;
+                            path_append_suffix_in_place(dst, full, index + 1u64)
+                        },
+                        false -> {
+                            dst.len = PATH_OVERFLOW_LEN;
+                        }
+                    }
+                }
             }
         }
     }
@@ -8105,7 +8224,7 @@ public machine byte_field_get(
     path: PathKey
 ) -> PlaceLookupResult {
     let count: u64 = vm.byte_field_count;
-    transition count == 0u64 {
+    transition !path_is_valid(@path) || count == 0u64 {
         true -> PlaceLookupResult { found: false, binding: empty_place() },
         false -> {
             let views: @[ByteFieldCell] = |dyn|::as_slice::<ByteFieldCell>(@vm.byte_fields);
@@ -8132,7 +8251,7 @@ public machine byte_field_set_ref(
     reaches |vmem|::OsPageMemory {
     let count: u64 = vm.byte_field_count;
     let views_len: u64 = |dyn|::len::<ByteFieldCell>(@vm.byte_fields);
-    transition count <= views_len {
+    transition path_is_valid(path) && path_is_valid(@binding.path) && count <= views_len {
         false -> false,
         true -> {
             match count > SMALL_INDEX_THRESHOLD && (vm.byte_field_index_dirty || vm.byte_field_indexed_count != count || !hash_slots_ready(
@@ -8448,7 +8567,7 @@ public machine mark_projected_released(
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     let count: u64 = vm.tracked_path_count;
-    transition count == MAX_U64 || vm.released_count == MAX_U64 || is_projected_released(vm, root_id, path) {
+    transition !path_is_valid(@path) || count == MAX_U64 || vm.released_count == MAX_U64 || is_projected_released(vm, root_id, path) {
         true -> false,
         false -> {
             let next_count: u64 = count + 1u64;
@@ -8498,7 +8617,7 @@ public machine mark_decomposed(
 ) -> bool8
     reaches |vmem|::OsPageMemory {
     let count: u64 = vm.tracked_path_count;
-    transition count == MAX_U64 || vm.decomposed_count == MAX_U64 || is_decomposed(vm, root_id, path) {
+    transition !path_is_valid(@path) || count == MAX_U64 || vm.decomposed_count == MAX_U64 || is_decomposed(vm, root_id, path) {
         true -> false,
         false -> {
             let next_count: u64 = count + 1u64;
@@ -8591,6 +8710,191 @@ public machine find_host_boundary_slot(
         true -> IndexLookupResult { found: false, index: 0u64 },
         false -> find_host_boundary_slot_loop(adapters, boundary_id, 0u64, count)
     }
+}
+
+machine find_scalar_application_loop(
+    entries: @[ScalarAppEntry],
+    application_id: u64,
+    cursor: u64,
+    count: u64
+) -> ScalarLookupResult
+    requires cursor <= count && count <= entries.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        false ->
+            match entries[cursor].application_id == application_id {
+                true -> ScalarLookupResult { found: true, val: entries[cursor].value },
+                false -> find_scalar_application_loop(entries, application_id, cursor + 1u64, count)
+            }
+    }
+}
+
+public machine lookup_scalar_application(
+    vm: @InterpreterState,
+    application_id: u64
+) -> ScalarLookupResult {
+    let count: u64 = vm.scalar_app_count;
+    let entries: @[ScalarAppEntry] = opt_as_slice::<ScalarAppEntry>(@vm.scalar_apps);
+    transition application_id == 0u64 || count > entries.length {
+        true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        false -> find_scalar_application_loop(entries, application_id, 0u64, count)
+    }
+}
+
+public machine install_scalar_application(
+    vm: @mutable InterpreterState,
+    application_id: u64,
+    value: |vals|::ScalarVal
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let count: u64 = vm.scalar_app_count;
+    transition application_id == 0u64 || value.tag == |vals|::VAL_UNIT || count == MAX_U64 || lookup_scalar_application(vm, application_id).found {
+        true -> false,
+        false -> {
+            let next_count: u64 = count + 1u64;
+            transition opt_ensure_len_zeroed_in_place::<ScalarAppEntry>(@mutable vm.scalar_apps, next_count) && opt_set_at::<ScalarAppEntry>(
+                    @mutable vm.scalar_apps,
+                    count,
+                    ScalarAppEntry { application_id: application_id, value: value }
+                ) {
+                false -> false,
+                true -> {
+                    vm.scalar_app_count = next_count;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine set_process_exit_context(
+    vm: @mutable InterpreterState,
+    program_semantic_hash: u64,
+    has_process_domain: bool8,
+    process_domain_id: u64
+)
+    reaches none {
+    vm.program_semantic_hash = program_semantic_hash;
+    vm.has_process_domain = has_process_domain;
+    vm.process_domain_id = process_domain_id;
+}
+
+machine find_external_grant_loop(
+    grants: @[ExternalCompletionGrant],
+    boundary_id: u64,
+    completion_kind: u8,
+    program_semantic_hash: u64,
+    has_process_domain: bool8,
+    process_domain_id: u64,
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires cursor <= count && count <= grants.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> false,
+        false -> {
+            let entry: ExternalCompletionGrant = grants[cursor];
+            let matched: bool8 = entry.active && entry.boundary_id == boundary_id && entry.completion_kind == completion_kind && entry.program_semantic_hash == program_semantic_hash
+                && has_process_domain && entry.has_process_domain && entry.process_domain_id == process_domain_id;
+            match matched {
+                true -> true,
+                false ->
+                    find_external_grant_loop(
+                        grants,
+                        boundary_id,
+                        completion_kind,
+                        program_semantic_hash,
+                        has_process_domain,
+                        process_domain_id,
+                        cursor + 1u64,
+                        count
+                    )
+            }
+        }
+    }
+}
+
+machine has_external_grant_boundary_loop(
+    grants: @[ExternalCompletionGrant],
+    boundary_id: u64,
+    cursor: u64,
+    count: u64
+) -> bool8
+    requires cursor <= count && count <= grants.length
+    terminates by count - cursor {
+    transition cursor >= count {
+        true -> false,
+        false ->
+            match grants[cursor].boundary_id == boundary_id {
+                true -> true,
+                false -> has_external_grant_boundary_loop(grants, boundary_id, cursor + 1u64, count)
+            }
+    }
+}
+
+public machine admits_external_completion_vm(
+    vm: @InterpreterState,
+    boundary_id: u64,
+    completion_kind: u8
+) -> bool8 {
+    let count: u64 = vm.external_grant_count;
+    let grants: @[ExternalCompletionGrant] = opt_as_slice::<ExternalCompletionGrant>(@vm.external_grants);
+    transition boundary_id == 0u64 || completion_kind != EXTERNAL_COMPLETION_PROCESS_EXIT || count > grants.length {
+        true -> false,
+        false ->
+            find_external_grant_loop(grants, boundary_id, completion_kind, vm.program_semantic_hash, vm.has_process_domain, vm.process_domain_id, 0u64, count)
+    }
+}
+
+public machine install_external_completion_grant(
+    vm: @mutable InterpreterState,
+    grant: ExternalCompletionGrant
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    let count: u64 = vm.external_grant_count;
+    let grants_ro: @[ExternalCompletionGrant] = opt_as_slice::<ExternalCompletionGrant>(@vm.external_grants);
+    let duplicate: bool8 = count <= grants_ro.length && has_external_grant_boundary_loop(grants_ro, grant.boundary_id, 0u64, count);
+    transition !grant.active || grant.boundary_id == 0u64 || grant.completion_kind != EXTERNAL_COMPLETION_PROCESS_EXIT || !grant.has_process_domain
+            || count == MAX_U64 || duplicate {
+        true -> false,
+        false -> {
+            let next_count: u64 = count + 1u64;
+            transition opt_ensure_len_zeroed_in_place::<ExternalCompletionGrant>(@mutable vm.external_grants, next_count) && opt_set_at::<ExternalCompletionGrant>(
+                    @mutable vm.external_grants,
+                    count,
+                    grant
+                ) {
+                false -> false,
+                true -> {
+                    vm.external_grant_count = next_count;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine record_external_completion(
+    vm: @mutable InterpreterState,
+    machine_id: u64,
+    block_id: u64,
+    edge_id: u64,
+    boundary_id: u64,
+    completion_kind: u8,
+    return_code: i32
+)
+    reaches none {
+    vm.external_completion = ExternalCompletionRecord {
+        present: true,
+        machine_id: machine_id,
+        block_id: block_id,
+        edge_id: edge_id,
+        boundary_id: boundary_id,
+        completion_kind: completion_kind,
+        return_code: return_code
+    };
 }
 
 public machine install_host_boundary_slot(

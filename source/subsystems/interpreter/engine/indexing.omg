@@ -79,10 +79,11 @@ machine local_operation(
         tag >= 1u8 && tag <= 32u8 -> true,
         tag == 37u8 || tag == 38u8 || tag == 40u8 || tag == 42u8 || tag == 43u8 || tag == 44u8 || tag == 46u8 || tag == 47u8 -> true,
         tag == 62u8 || tag == 64u8 || tag == 66u8 || tag == 68u8 || tag == 69u8 || tag == 70u8 || tag == 75u8 || tag == 78u8 || tag == 79u8 -> true,
-        tag == 83u8 || tag == 84u8 || tag == 85u8 || tag == 89u8 || tag == 90u8 || tag == 91u8 || tag == 94u8 || tag == 98u8 -> true,
+        tag == 83u8 || tag == 84u8 || tag == 85u8 || tag == 89u8 || tag == 90u8 || tag == 91u8 || tag == 93u8 || tag == 94u8 || tag == 98u8 -> true,
         tag == 101u8 || tag == 102u8 || tag == 103u8 || tag == 105u8 || tag == 108u8 || tag == 111u8 -> true,
-        tag >= 112u8 && tag <= 118u8 -> true,
-        tag == 124u8 || tag == 138u8 || tag == 140u8 || tag == 146u8 || tag == 151u8 || tag == 152u8 || tag == 155u8 || tag == 157u8 || tag == 159u8 -> true,
+        tag >= 112u8 && tag <= 119u8 -> true,
+        tag == 124u8 || tag == 131u8 || tag == 132u8 || tag == 138u8 || tag == 140u8 || tag == 146u8 || tag == 151u8 || tag == 152u8 || tag == 155u8 || tag == 157u8 || tag == 159u8 ->
+            true,
         _ -> false
     }
 }
@@ -90,7 +91,7 @@ machine local_operation(
 machine local_terminator(
     tag: u8
 ) -> bool8 {
-    tag == 2u8 || tag == 4u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 18u8
+    tag == 2u8 || tag == 4u8 || tag == 13u8 || tag == 14u8 || tag == 15u8 || tag == 16u8 || tag == 17u8 || tag == 18u8 || tag == 20u8
 }
 
 machine admitted_operation(
@@ -1231,7 +1232,7 @@ machine skip_ops_for_index(
             let after_offset: u64 = reader.offset;
             // The package's synthetic handler tests also build this index.
             // Only admitted_operation can authorize actual dispatch.
-            let synthetic: bool8 = site.tag == 35u8 || site.tag == 93u8 || site.tag == 131u8;
+            let synthetic: bool8 = site.tag == 35u8;
             let scalar_ok: bool8 = site.scalar.identity == 0u64 || |vals|::is_supported_scalar_type(site.scalar.scalar_type);
             let cur_slot: u64 = $op_slot;
             transition {

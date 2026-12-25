@@ -73,6 +73,15 @@ machine psi_outcome(
                     },
                 false -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid }
             },
+        |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code } ->
+            match run.can_exit {
+                true ->
+                    PsiOutcome::Observed {
+                        term: |assess|::PsiTermination { kind: |assess|::PSI_TERM_EXITED, exit_code: code, .. },
+                        termination: |diff|::End::ProcessExit { code: code }
+                    },
+                false -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid }
+            },
         |engine|::RunEvent::WorkExhausted { .. } -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiWorkExhausted },
         |engine|::RunEvent::Malformed { .. } -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid },
         |engine|::RunEvent::InvalidArtifact -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid },

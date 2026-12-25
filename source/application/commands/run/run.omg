@@ -195,6 +195,8 @@ machine execution_result(
             present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::CompleteUnit, |run_policy|::RunStatusKind::CompleteUnit, 0i32),
         |engine|::RunEvent::ExternalExit { code as _ } ->
             present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
+        |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code as _ } ->
+            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
         |engine|::RunEvent::Crashed { cause } -> {
             match cause == 2u8 {
                 true -> {

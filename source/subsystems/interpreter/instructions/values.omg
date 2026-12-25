@@ -586,7 +586,7 @@ machine max_val_for(
 // Mathematical integer comparisons (handles mixed signs and widths)
 // ============================================================================
 
-machine is_negative_val(
+public machine is_negative_val(
     value: ScalarVal
 ) -> bool8 {
     is_signed_int(value.sign) && (value.hi >> 63u8) != 0u64

@@ -817,6 +817,13 @@ machine exec_op_payload(
         85u8 -> |struct_ops|::exec_struct_leaf_copy(reader, semantic, stypes, vm, true, has_pres, pres_id, pres_ty),
         // 112: ElementViewLength
         112u8 -> |elem_ops|::exec_collection_length(reader, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
+        // 93: AtomicAccess, 131: restricted AtomicAccess
+        93u8 -> |scalar_ops|::exec_atomic_access_op(reader, semantic, stypes, vm, false, has_sres, sres_id, sres_ty, has_pres, pres_id, pres_ty),
+        131u8 -> |scalar_ops|::exec_atomic_access_op(reader, semantic, stypes, vm, true, has_sres, sres_id, sres_ty, has_pres, pres_id, pres_ty),
+        // 119: AtomicFence
+        119u8 -> |scalar_ops|::exec_atomic_fence(reader, semantic, has_sres, has_pres),
+        // 132: ReadScalarApplication
+        132u8 -> |scalar_ops|::exec_read_scalar_application(reader, semantic, vm, has_sres, sres_id, sres_ty, has_pres),
         // 159: CpuSupports
         159u8 -> |scalar_ops|::exec_cpu_supports(reader, semantic, vm, has_sres && sres_ty.tag == |places|::SCALAR_BOOLEAN, sres_id),
         // Binary scalar ops (3..8, 10..18, 22..32)
