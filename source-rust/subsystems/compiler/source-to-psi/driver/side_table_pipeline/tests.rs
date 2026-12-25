@@ -5029,7 +5029,11 @@ fn use_import_tail_structural_law_refusals() {
             "Bag(items) == Bag(before)",
             "Bag(items) == Bag(items)",
         ),
-        ("structural_proofs", "Succ { prev: b }", "Succ { prev: a }"),
+        (
+            "structural_proofs",
+            "Succ { prev: right }",
+            "Succ { prev: left }",
+        ),
     ] {
         let path = format!("samples/programs/verification/{program}/main.omg");
         let source = std::fs::read_to_string(root.join(path)).unwrap();

@@ -17,7 +17,7 @@ CallingRunner satisfies Runner {
     ) -> u32
         requires first_value < 100
         invokes field_value {
-        invoke f(first_value)
+        invoke field_value(first_value)
     }
 }
 
