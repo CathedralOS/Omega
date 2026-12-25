@@ -5,22 +5,23 @@ use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "allocation_replay" };
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment"
-        })
-    );
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    let home_assignment_dep: DependencyDescription = |dependency|::from_source(Source::Path {
+        location: "../../source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment"
+    });
+    _ = |dependency|::add(builder, home_assignment_dep, @vm_reach[..]);
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 3] = [
+    let system_reach: [BoundaryServiceReference; 4] = [
         Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|vm|::OsPageMemory>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);

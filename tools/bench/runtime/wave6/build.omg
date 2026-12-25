@@ -27,6 +27,10 @@ machine build(
     _ = |dependency|::add(builder, system, @allowed[..]);
     let harness: DependencyDescription = |dependency|::from_source(Source::Path { location: "../harness" });
     _ = |dependency|::add(builder, harness);
+    let tokens: DependencyDescription = |dependency|::from_source(Source::Path {
+        location: "../../../../source/subsystems/compiler/source-to-psi/representations/tokens"
+    });
+    _ = |dependency|::add(builder, tokens);
     let compiler: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/source-to-psi" });
     _ = |dependency|::add(builder, compiler);
 

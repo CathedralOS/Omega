@@ -1198,7 +1198,7 @@ public machine main()
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     mutable raw_command_line: [u8; 4096];
-    let command_len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw_command_line);
+    let command_len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw_command_line[..]);
     mutable arguments: ArgumentList;
     tokenize_command_line(@raw_command_line[0..command_len], @mutable arguments);
 
