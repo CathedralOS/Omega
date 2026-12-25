@@ -1,6 +1,7 @@
 // ELF loading for admitted provider images. Keep each handle live while any
 // caller can still use the symbols resolved through it.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/memory/unsafe.omg as authority;
 
 boundary trait PosixLoader {
@@ -79,26 +80,11 @@ machine terminated_name(
 ) -> bool8
     terminates? {
     transition name.length > 0 && name.length < 512 && |bytes|::no_nul(name) {
-        true -> copy_name(name, buffer, 0),
+        true -> {
+            _ = |slice_ops|::copy_bytes_range(name, @mutable buffer[..], 0u64, 0u64, name.length);
+            buffer[name.length] = 0;
+            true
+        },
         _ -> false
-    }
-
-    machine copy_name(
-        name: @[u8],
-        buffer: @mutable [u8; 512],
-        byte_index: u64
-    ) -> bool8
-        requires name.length < 512, byte_index <= name.length
-        terminates? {
-        transition byte_index < name.length {
-            true -> {
-                buffer[byte_index] = name[byte_index];
-                copy_name(name, buffer, byte_index + 1)
-            },
-            _ -> {
-                buffer[byte_index] = 0;
-                true
-            }
-        }
     }
 }

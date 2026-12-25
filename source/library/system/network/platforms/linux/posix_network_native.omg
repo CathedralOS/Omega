@@ -6,6 +6,7 @@
 use network/network.omg as net;
 use network/platforms/posix/network_host.omg as raw_net;
 use {omega}/language/core/authority/network_authority.omg as authority;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 public trait LinuxPosixNetworkIo {
     machine socket(
@@ -159,24 +160,7 @@ machine copy_sockaddr_out(
 )
     reaches none {
     let limit: u64 = clamp_u64(28, destination.length);
-    walk(source, destination, limit)
-
-    machine walk(
-        source: @[u8; 28],
-        destination: @mutable [u8],
-        remaining: u64
-    )
-        requires remaining <= 28 && remaining <= destination.length
-        terminates by remaining {
-        transition remaining > 0 {
-            true -> {
-                let index: u64 = remaining - 1;
-                destination[index] = source[index];
-                walk(source, destination, index)
-            },
-            false -> {}
-        }
-    }
+    _ = |slice_ops|::copy_bytes_range(@source[..], destination, 0u64, 0u64, limit);
 }
 
 machine clamp_u64(

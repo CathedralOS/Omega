@@ -3,6 +3,7 @@
 // current word's size across reads even after the caller's output fills.
 use arguments/arguments.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 trait ArgumentFile {
     machine open(
@@ -282,26 +283,16 @@ machine replace_nuls(
     requires capacity == buffer.length, limit <= capacity, position <= limit
     terminates by limit - position {
     transition position < limit {
-        true -> step_nul(buffer, position, limit, capacity),
-        false -> {}
-    }
-}
-
-machine step_nul(
-    buffer: @mutable [u8],
-    position: u64,
-    limit: u64,
-    capacity: u64
-)
-    requires capacity == buffer.length, limit <= capacity, position < limit
-    terminates by limit - position {
-    match buffer[position] == 0 {
         true -> {
-            buffer[position] = 32;
+            let found: u64 = |slice_ops|::find_byte(@buffer[..limit], 0u8, position);
+            transition found >= position && found < limit {
+                true -> {
+                    buffer[found] = 32;
+                    replace_nuls(buffer, found + 1, limit, capacity)
+                },
+                false -> {}
+            }
         },
         false -> {}
-    };
-    transition {
-        _ -> replace_nuls(buffer, position + 1, limit, capacity)
     }
 }

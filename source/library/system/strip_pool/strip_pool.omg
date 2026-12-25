@@ -1,5 +1,5 @@
 use strip_pool/strip_pool_state.omg as strip_state;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use thread/thread.omg;
 use virtual_memory/pages.omg;
 use virtual_memory/virtual_memory.omg as vmem;
@@ -263,49 +263,8 @@ public machine dispatch_strips(
         remaining: u64
     )
         requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
-        terminates by remaining
         reaches none {
-        transition remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
-            true -> {
-                let word0: u64 = |byte_obs|::load_u64_le(source, src_off);
-                let word1: u64 = |byte_obs|::load_u64_le(source, src_off + 8u64);
-                let word2: u64 = |byte_obs|::load_u64_le(source, src_off + 16u64);
-                let word3: u64 = |byte_obs|::load_u64_le(source, src_off + 24u64);
-                |byte_obs|::store_u64_le(destination, dst_off, word0);
-                |byte_obs|::store_u64_le(destination, dst_off + 8u64, word1);
-                |byte_obs|::store_u64_le(destination, dst_off + 16u64, word2);
-                |byte_obs|::store_u64_le(destination, dst_off + 24u64, word3);
-                copy_slice_words(destination, dst_off + 32u64, source, src_off + 32u64, remaining - 32u64)
-            },
-            false -> copy_slice_tail(destination, dst_off, source, src_off, remaining)
-        }
-
-        machine copy_slice_tail(
-            destination: @mutable [u8],
-            dst_off: u64,
-            source: @[u8],
-            src_off: u64,
-            remaining: u64
-        )
-            requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
-            terminates by remaining
-            reaches none {
-            transition {
-                remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 -> {
-                    |byte_obs|::store_u64_le(destination, dst_off, |byte_obs|::load_u64_le(source, src_off));
-                    copy_slice_tail(destination, dst_off + 8u64, source, src_off + 8u64, remaining - 8u64)
-                },
-                remaining >= 4u64 && destination.length >= 4u64 && dst_off <= destination.length - 4u64 && source.length >= 4u64 && src_off <= source.length - 4u64 -> {
-                    |byte_obs|::store_u32_le(destination, dst_off, |byte_obs|::load_u32_le(source, src_off));
-                    copy_slice_tail(destination, dst_off + 4u64, source, src_off + 4u64, remaining - 4u64)
-                },
-                remaining > 0u64 && dst_off < destination.length && src_off < source.length -> {
-                    destination[dst_off] = source[src_off];
-                    copy_slice_tail(destination, dst_off + 1u64, source, src_off + 1u64, remaining - 1u64)
-                },
-                _ -> noop()
-            }
-        }
+        _ = |slice_ops|::copy_bytes_range(source, destination, src_off, dst_off, remaining);
     }
 
     machine copy_bytes_in(

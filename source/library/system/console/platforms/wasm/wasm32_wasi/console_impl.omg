@@ -4,6 +4,7 @@ use filesystem/filesystem.omg;
 use console/stderr.omg;
 use calling/platforms/wasm/wasm32_wasi/calling.omg as wasm32_abi;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 
 data Wasi32IoVec [copy] {
     buf: u32;
@@ -61,24 +62,17 @@ machine copy_slice_to_4k(
     buffer: @mutable [u8; 4096],
     remaining: @[u8],
     dst_idx: u64
-)
-    terminates by remaining -> Slice::Length {
-    transition remaining.length > 0u64 && dst_idx < 4096u64 {
-        true -> step(buffer, remaining, dst_idx),
-        false -> done()
-    }
-
-    machine step(
-        buffer: @mutable [u8; 4096],
-        remaining: @[u8],
-        dst_idx: u64
-    )
-        requires remaining.length > 0u64, dst_idx < 4096u64 {
-        buffer[dst_idx] = remaining[0];
-        copy_slice_to_4k(buffer, remaining[1..], dst_idx + 1u64);
-    }
-
-    machine done() {
+) {
+    transition dst_idx < 4096u64 {
+        true -> {
+            let available: u64 = 4096u64 - dst_idx;
+            let take: u64 = match remaining.length <= available {
+                true -> remaining.length,
+                false -> available
+            };
+            _ = |slice_ops|::copy_bytes_range(remaining, @mutable buffer[..], 0u64, dst_idx, take);
+        },
+        false -> {}
     }
 }
 
@@ -633,12 +627,18 @@ public Wasm32WasiConsole satisfies |console|::Console {
             index: u64,
             count: u64
         )
-            requires index <= count
-            terminates by count - index {
-            transition index < count && index < buffer.length && index < 4096u64 {
+            requires index <= count {
+            let bounded_buf: u64 = match count <= buffer.length {
+                true -> count,
+                false -> buffer.length
+            };
+            let take: u64 = match bounded_buf <= 4096u64 {
+                true -> bounded_buf,
+                false -> 4096u64
+            };
+            transition index < take {
                 true -> {
-                    buffer[index] = temporary[index];
-                    copy_out(buffer, temporary, index + 1u64, count)
+                    _ = |slice_ops|::copy_bytes_range(@temporary[..], buffer, index, index, take - index);
                 },
                 false -> {}
             }
