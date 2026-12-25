@@ -834,6 +834,7 @@ fn byte_window_writes_restore_the_enclosing_maps_invariants() {
             "machine set_kind(entry: @mutable Entry) { entry.kind = 7; }\n\nmachine update(",
         );
     let scalar = direct
+        .replace("data Entry { kind: u32; pages: u64; }\n", "")
         .replace("@mutable Entry", "@mutable u64")
         .replace("off + 16]", "off + 8]")
         .replace("entry.kind = 7;", "$entry = 7u64;");

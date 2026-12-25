@@ -569,10 +569,6 @@ machine name(key: @Name) -> @[u8] {
     }
 }
 
-machine whole(key: @Name) -> @[u8] {
-    @key.bytes[..]
-}
-
 machine read(bytes: @[u8]) -> u8 {
     transition bytes.length > 0 {
         true -> bytes[0],
@@ -604,10 +600,22 @@ public machine main() crashes? Trap {
         &["build.omg"],
     );
 
-    let full = main.replace(
-        "name(@table.rows[index].key)",
-        "whole(@table.rows[index].key)",
-    );
+    let full = main
+        .replace(
+            r#"machine name(key: @Name) -> @[u8] {
+    transition key.length <= 4 {
+        true -> @key.bytes[0..key.length],
+        false -> @key.bytes[0..0]
+    }
+}"#,
+            r#"machine whole(key: @Name) -> @[u8] {
+    @key.bytes[..]
+}"#,
+        )
+        .replace(
+            "name(@table.rows[index].key)",
+            "whole(@table.rows[index].key)",
+        );
     observations::assert_silent_return(
         || stage("selected-whole-field-view", &full),
         &["build.omg"],
