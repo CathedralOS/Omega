@@ -682,7 +682,6 @@ machine inspect_build_with_slabs(
         ) {
         false -> false,
         true -> {
-            |bundled|::reset(@mutable scratch.children);
             transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
                 |db|::CreateOutcome::Failed -> false,
                 |db|::CreateOutcome::Ok { buffer } -> {
@@ -744,6 +743,7 @@ machine inspect_build_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> false,
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
             let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,

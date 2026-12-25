@@ -12,7 +12,6 @@
 56 source/application/commands/format.omg
 72 source/application/commands/inspect/inspect.omg
 56 source/application/commands/packages/build_edit.omg
-56 source/application/commands/packages/packages.omg
 80 source/application/commands/packages/recovery.omg
 56 source/application/commands/run/run.omg
 88 source/application/execution/observation_and_cases.omg

@@ -13,17 +13,72 @@ use {compiler_build_inputs_build_observations}/observations.omg;
 use {build_filesystem_authority}/filesystem_authority.omg as filesystem;
 use {backend_target}/target_profile.omg as targets;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/hashes/digest_encoder.omg as digest;
 
-// Keep in the child workspace. The compiler's canonical inventory adds
-// the root directory to the member rows from bundled_input::Batch.
-const MAX_INVENTORY: u64 = |bundle|::MAX_MEMBERS + 1u64;
-
 public data Workspace {
-    entries: [|capture|::CapturedMetadataRow; |bundle|::MAX_MEMBERS];
-    inventory: [|capture|::CapturedMetadataRow; MAX_INVENTORY];
     member_tree: |tree|::TreeIdentity;
     encoder: |digest|::DomainDigestEncoder;
+}
+
+data ObservationBuffers [linear] {
+    entries: |db|::DynamicBuffer<|capture|::CapturedMetadataRow>;
+    inventory: |db|::DynamicBuffer<|capture|::CapturedMetadataRow>;
+}
+
+data ObservationBuffersOutcome {
+    case Ok(buffers: ObservationBuffers);
+    case Failed;
+}
+
+machine release_observation_buffers(
+    buffers: ObservationBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { entries, inventory } = move buffers;
+    |db|::release::<|capture|::CapturedMetadataRow>(move inventory);
+    |db|::release::<|capture|::CapturedMetadataRow>(move entries);
+}
+
+machine allocate_observation_buffers(
+    member_count: u64
+) -> ObservationBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let inventory_count: u64 = member_count +| 1u64;
+    transition member_count > |bundle|::MAX_MEMBERS || inventory_count <= member_count {
+        true -> ObservationBuffersOutcome::Failed,
+        false ->
+            match |db|::allocate::<|capture|::CapturedMetadataRow>(member_count) {
+                |db|::CreateOutcome::Failed -> ObservationBuffersOutcome::Failed,
+                |db|::CreateOutcome::Ok { buffer as raw_entries } ->
+                    match |db|::resize_zeroed::<|capture|::CapturedMetadataRow>(move raw_entries, member_count) {
+                        |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                            |db|::release::<|capture|::CapturedMetadataRow>(move unchanged);
+                            ObservationBuffersOutcome::Failed
+                        },
+                        |db|::GrowOutcome::Ok { buffer as entries } ->
+                            match |db|::allocate::<|capture|::CapturedMetadataRow>(inventory_count) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<|capture|::CapturedMetadataRow>(move entries);
+                                    ObservationBuffersOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as raw_inv } ->
+                                    match |db|::resize_zeroed::<|capture|::CapturedMetadataRow>(move raw_inv, inventory_count) {
+                                        |db|::GrowOutcome::Failed { buffer as unchanged_inv } -> {
+                                            |db|::release::<|capture|::CapturedMetadataRow>(move unchanged_inv);
+                                            |db|::release::<|capture|::CapturedMetadataRow>(move entries);
+                                            ObservationBuffersOutcome::Failed
+                                        },
+                                        |db|::GrowOutcome::Ok { buffer as inventory } ->
+                                            ObservationBuffersOutcome::Ok {
+                                                buffers: ObservationBuffers { entries: move entries, inventory: move inventory }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
 }
 
 public data Result [copy] {
@@ -32,40 +87,67 @@ public data Result [copy] {
     case Observed(digest: [u8; 32]);
 }
 
+machine compute_with_buffers(
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    row: |bundle|::Source,
+    profile: u8,
+    work: @mutable Workspace,
+    entries: @mutable [|capture|::CapturedMetadataRow],
+    inventory: @mutable [|capture|::CapturedMetadataRow]
+) -> Result
+    requires members.length <= entries.length {
+    |tree|::begin(@mutable work.member_tree, row.count);
+    transition {
+        !collect(snapshot, members, entries, @mutable work.member_tree, 0) -> Result::Invalid,
+        !same_entry(snapshot, members, row.entry) || !same_content(@work.member_tree, @row.content, @mutable work.encoder) -> Result::Invalid,
+        _ -> {
+            let sealed: |capture|::RetainedInputResult = |capture|::build_retained_entries_input(
+                @mutable work.encoder,
+                snapshot,
+                entries,
+                members.length,
+                inventory,
+                |capture|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+            );
+            transition {
+                sealed.status != |capture|::SNAP_OK || sealed.row_count != members.length +| 1 -> Result::Invalid,
+                sealed.aggregate_content_bytes != row.byte_count -> Result::Invalid,
+                _ -> observe(row.package_key, profile, sealed, @mutable work.encoder)
+            }
+        }
+    }
+}
+
 public machine compute(
     snapshot: @[u8],
     members: @[|member|::Entry],
     row: |bundle|::Source,
     profile: u8,
     work: @mutable Workspace
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     transition {
         !|targets|::profile_is_valid(profile) -> Result::Unsupported,
         !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: row.package_key }) -> Result::Invalid,
         row.count == 0 || row.count != members.length || row.byte_count == 0 || row.byte_count > snapshot.length -> Result::Invalid,
-        members.length > work.entries.length -> Result::Unsupported,
-        row.first > work.entries.length - members.length -> Result::Invalid,
+        members.length > |bundle|::MAX_MEMBERS -> Result::Unsupported,
+        row.first > |bundle|::MAX_MEMBERS - members.length -> Result::Invalid,
         row.entry in |member|::EntryPath::Missing -> Result::Invalid,
         !(row.entry in |member|::EntryPath::Build) -> Result::Unsupported,
         _ -> {
-            |tree|::begin(@mutable work.member_tree, row.count);
-            transition {
-                !collect(snapshot, members, @mutable work.entries[..], @mutable work.member_tree, 0) -> Result::Invalid,
-                !same_entry(snapshot, members, row.entry) || !same_content(@work.member_tree, @row.content, @mutable work.encoder) -> Result::Invalid,
-                _ -> {
-                    let sealed: |capture|::RetainedInputResult = |capture|::build_retained_entries_input(
-                        @mutable work.encoder,
-                        snapshot,
-                        @work.entries[..],
-                        members.length,
-                        @mutable work.inventory[..],
-                        |capture|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
-                    );
-                    transition {
-                        sealed.status != |capture|::SNAP_OK || sealed.row_count != members.length +| 1 -> Result::Invalid,
-                        sealed.aggregate_content_bytes != row.byte_count -> Result::Invalid,
-                        _ -> observe(row.package_key, profile, sealed, @mutable work.encoder)
-                    }
+            transition allocate_observation_buffers(members.length) {
+                ObservationBuffersOutcome::Failed -> Result::Unsupported,
+                ObservationBuffersOutcome::Ok { buffers as owned } -> {
+                    mutable buffers: ObservationBuffers = move owned;
+                    let entries_slice: @mutable [|capture|::CapturedMetadataRow] = |db|::as_mut_slice::<|capture|::CapturedMetadataRow>(@mutable buffers.entries);
+                    let inv_slice: @mutable [|capture|::CapturedMetadataRow] = |db|::as_mut_slice::<|capture|::CapturedMetadataRow>(@mutable buffers.inventory);
+                    let result: Result = match members.length <= entries_slice.length {
+                        true -> compute_with_buffers(snapshot, members, row, profile, work, entries_slice, inv_slice),
+                        false -> Result::Unsupported
+                    };
+                    release_observation_buffers(move buffers);
+                    result
                 }
             }
         }

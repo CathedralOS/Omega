@@ -21,6 +21,7 @@ use {pm_bundled_build_store}/catalog.omg;
 use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
 
@@ -33,6 +34,7 @@ public machine answer_in_workspace(
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     index: u64,
     slot: u64,
@@ -50,10 +52,10 @@ public machine answer_in_workspace(
     transition !(paused in |receiver|::Invocation::Query) {
         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
         false ->
-            match |hosted_pages|::installed(library, library_bytes, index, slot) {
+            match |hosted_pages|::installed(library, library_buffers, library_bytes, index, slot) {
                 |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
+                    transition !populate_deps(library, library_buffers, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
                         false ->
                             hosted(
@@ -87,6 +89,7 @@ public machine answer(
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     index: u64,
     slot: u64,
@@ -113,6 +116,7 @@ public machine answer(
                 inputs,
                 input_slabs,
                 library,
+                library_buffers,
                 library_bytes,
                 index,
                 slot,
@@ -138,6 +142,7 @@ machine answer_with_product(
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageSlabs,
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     index: u64,
     slot: u64,
@@ -157,10 +162,10 @@ machine answer_with_product(
             |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
         slots.length == 0 -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
         _ ->
-            match |hosted_pages|::installed(library, library_bytes, index, slot) {
+            match |hosted_pages|::installed(library, library_buffers, library_bytes, index, slot) {
                 |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
+                    transition !populate_deps(library, library_buffers, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
                         false ->
                             hosted(
@@ -191,6 +196,7 @@ machine answer_with_product(
 // accumulated dependency closure across child evaluations.
 machine populate_deps<'bytes, 'members>(
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     host: @|requests|::Host,
     directory: |hosted_pages|::Directory<'bytes, 'members>,
@@ -199,13 +205,15 @@ machine populate_deps<'bytes, 'members>(
     |packages|::reset(@mutable work.dep_packages);
     work.dep_used = 0;
     let dep_count: u64 = host.registrations.count;
+    let audit_records: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
+    let catalog_view: @[|catalog|::Entry] = |db|::as_slice::<|catalog|::Entry>(@library_buffers.catalog);
     transition {
         dep_count == 0 -> true,
         !library.opened || dep_count > host.dependencies.length || host.used > host.text.length -> false,
         _ ->
             match library.library {
                 |snapshot|::Snapshot::Verified { count as entries, used, identity } ->
-                    match entries <= library.audit.records.length && used != 0 && used <= library_bytes.length {
+                    match entries <= audit_records.length && used != 0 && used <= library_bytes.length {
                         false -> false,
                         true -> {
                             let issuer_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: directory.binding.owner.digest };
@@ -218,32 +226,45 @@ machine populate_deps<'bytes, 'members>(
                                 true -> false,
                                 false -> {
                                     mutable catalog_scratch: [|catalog|::Entry; 256];
-                                    let verified: |member|::VerifiedLibrary = match library.verified_ready {
-                                        true -> library.verified,
-                                        false ->
-                                            |member|::verify_library(
+                                    let ok: bool8 = match library.verified_ready {
+                                        true -> {
+                                            let verified: |member|::VerifiedLibrary = library.verified;
+                                            acquire_deps(
+                                                library,
+                                                library_buffers,
+                                                @verified,
+                                                @library_bytes[..used],
+                                                @audit_records[..entries],
+                                                host,
+                                                dep_count,
+                                                issuer_key,
+                                                catalog_view,
+                                                work,
+                                                0
+                                            )
+                                        },
+                                        false -> {
+                                            let verified: |member|::VerifiedLibrary = |member|::verify_library(
                                                 @identity,
                                                 @library_bytes[..used],
-                                                @library.audit.records[..entries],
+                                                @audit_records[..entries],
                                                 @mutable catalog_scratch[..]
+                                            );
+                                            acquire_deps(
+                                                library,
+                                                library_buffers,
+                                                @verified,
+                                                @library_bytes[..used],
+                                                @audit_records[..entries],
+                                                host,
+                                                dep_count,
+                                                issuer_key,
+                                                @catalog_scratch[..],
+                                                work,
+                                                0
                                             )
+                                        }
                                     };
-                                    let catalog_slice: @[|catalog|::Entry] = match library.verified_ready {
-                                        true -> @library.catalog[..],
-                                        false -> @catalog_scratch[..]
-                                    };
-                                    let ok: bool8 = acquire_deps(
-                                        library,
-                                        @verified,
-                                        @library_bytes[..used],
-                                        @library.audit.records[..entries],
-                                        host,
-                                        dep_count,
-                                        issuer_key,
-                                        catalog_slice,
-                                        work,
-                                        0
-                                    );
                                     transition !ok {
                                         true -> {
                                             |packages|::reset(@mutable work.dep_packages);
@@ -375,6 +396,7 @@ machine populate_deps<'bytes, 'members>(
 
     machine acquire_deps(
         library: @|bundle|::Workspace,
+        library_buffers: @|bundle|::WorkspaceBuffers,
         verified: @|member|::VerifiedLibrary,
         payload: @[u8],
         entries: @[|member|::Entry],
@@ -410,7 +432,7 @@ machine populate_deps<'bytes, 'members>(
                                 let name: @[u8] = @host.text[name_span.offset..name_span.offset + name_span.length];
                                 let alias: @[u8] = @host.text[alias_span.offset..alias_span.offset + alias_span.length];
                                 let limits: |member|::Limits = |member|::Limits { entries: 4096u64, bytes: 268435456u64, depth: 64u64 };
-                                let retained: |member|::VerifiedMember = |bundle|::find_retained_member(library, name, 0u64);
+                                let retained: |member|::VerifiedMember = |bundle|::find_retained_member(library, library_buffers, name, 0u64);
                                 let acquired: |member|::Result = match retained {
                                     |member|::VerifiedMember::Found { .. } ->
                                         |member|::collect_retained_member(
@@ -430,6 +452,7 @@ machine populate_deps<'bytes, 'members>(
                                     |member|::Result::Acquired { package_key, count,.. } ->
                                         record_acquired_dep(
                                             library,
+                                            library_buffers,
                                             verified,
                                             payload,
                                             entries,
@@ -457,6 +480,7 @@ machine populate_deps<'bytes, 'members>(
 
     machine record_acquired_dep(
         library: @|bundle|::Workspace,
+        library_buffers: @|bundle|::WorkspaceBuffers,
         verified: @|member|::VerifiedLibrary,
         payload: @[u8],
         entries: @[|member|::Entry],
@@ -492,7 +516,7 @@ machine populate_deps<'bytes, 'members>(
                     true -> false,
                     false -> {
                         work.dep_used = start + count;
-                        acquire_deps(library, verified, payload, entries, host, dep_count, issuer_key, catalog_index, work, slot + 1)
+                        acquire_deps(library, library_buffers, verified, payload, entries, host, dep_count, issuer_key, catalog_index, work, slot + 1)
                     }
                 }
             }
@@ -668,6 +692,7 @@ public data CheckedPages {
 
 public machine check_batch(
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     index: u64,
     target_members: @[|member|::Entry],
@@ -680,13 +705,14 @@ public machine check_batch(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
+    let batch_sources: @[|bundle|::Source] = |db|::as_slice::<|bundle|::Source>(@library_buffers.batch_sources);
     transition {
-        index >= library.batch.sources.length -> CheckedPages::Refused,
+        index >= batch_sources.length -> CheckedPages::Refused,
         _ ->
-            match |hosted_pages|::installed(library, library_bytes, index, library.batch.sources[index].slot) {
+            match |hosted_pages|::installed(library, library_buffers, library_bytes, index, batch_sources[index].slot) {
                 |hosted_pages|::Pinned::Unavailable -> CheckedPages::Refused,
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
+                    transition !populate_deps(library, library_buffers, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> CheckedPages::Refused,
                         false ->
                             match |core|::check_batch(
@@ -784,6 +810,7 @@ machine expand_batch<'bytes, 'members>(
 
 public machine check_entry(
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     index: u64,
     file: |custody|::SourceFile,
@@ -797,13 +824,14 @@ public machine check_entry(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
+    let batch_sources: @[|bundle|::Source] = |db|::as_slice::<|bundle|::Source>(@library_buffers.batch_sources);
     transition {
-        index >= library.batch.sources.length -> CheckedPages::Refused,
+        index >= batch_sources.length -> CheckedPages::Refused,
         _ ->
-            match |hosted_pages|::installed(library, library_bytes, index, library.batch.sources[index].slot) {
+            match |hosted_pages|::installed(library, library_buffers, library_bytes, index, batch_sources[index].slot) {
                 |hosted_pages|::Pinned::Unavailable -> CheckedPages::Refused,
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
+                    transition !populate_deps(library, library_buffers, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> CheckedPages::Refused,
                         false ->
                             match |core|::check_once(

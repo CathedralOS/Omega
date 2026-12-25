@@ -47,6 +47,7 @@ public trait SuccessorPlanTests {
     machine run(
         buffers: @mutable |staged|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -243,7 +244,16 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     // The nested issuer is timing. Its own registration binds clocks
     // to a different package. Restore the parent's workspace before the
     // parent supplies its identically spelled alias.
-    check(|descent|::enter(@buffers.host, "/project/lib", child, "timing", @mutable buffers.work, @mutable buffers.stack, @mutable buffers.packages) in |descent|::Step::Entered);
+    check(|descent|::enter(
+        @buffers.host,
+        "/project/lib",
+        child,
+        "timing",
+        @mutable buffers.work,
+        @mutable buffers.stack,
+        @mutable buffers.scope_buffers,
+        @mutable buffers.packages
+    ) in |descent|::Step::Entered);
     // Reuse both the catalog and identity index before the child returns.
     check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Time"));
     check(|children|::retain_external(
@@ -259,7 +269,14 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
         @mutable buffers.work
     ) in |children|::Result::Retained);
     mutable product_name: [u8; 6];
-    check(|descent|::leave(@mutable buffers.stack, @mutable buffers.packages, @mutable buffers.host, @mutable buffers.work, @mutable product_name[..]) in |descent|::Return::Joined);
+    check(|descent|::leave(
+        @mutable buffers.stack,
+        @buffers.scope_buffers,
+        @mutable buffers.packages,
+        @mutable buffers.host,
+        @mutable buffers.work,
+        @mutable product_name[..]
+    ) in |descent|::Return::Joined);
     check(buffers.packages.length == 1 && buffers.packages.count == 2);
     check(|children|::retain_external(
         @buffers.host,
@@ -334,7 +351,7 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     buffers.packages.requires_admission = true;
     check(|closure|::location(@buffers.packages, nested).text.length == 0);
     check(|views|::view_bytes_equal(@buffers.packages.aliases[..], |views|::FieldSpan { offset: 0, length: 12 }, "clocksclocks"));
-    |descent|::reset(@mutable buffers.stack, @mutable buffers.packages);
+    |descent|::reset(@mutable buffers.stack, @mutable buffers.scope_buffers, @mutable buffers.packages);
     check(buffers.packages.length == 0 && buffers.packages.count == 0 && buffers.packages.used == 0);
     check(buffers.packages.ceilings.count == 0 && buffers.packages.ceilings.used == 0 && buffers.packages.ceilings.bound == 0);
     check(buffers.packages.extent == 0 && |closure|::location(@buffers.packages, parent).text.length == 0);

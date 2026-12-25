@@ -2,10 +2,10 @@
 // One traversal fixes the requester lineage, target and empty child inputs.
 // Only the name of a completed package can be replayed. Every caller still
 // consumes its own acquisition cursor and checks its own registration batch.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use activation/receiver_inputs.omg as receiver;
 use host/dependencies/staged_children.omg as children;
-use {pm_build_source_acquisition}/build_source_acquisition.omg as acquisition;
-use {omega_interpreter}/memory/storage.omg;
 use {source_admission}/custody.omg;
 use {wire}/hashes/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
@@ -26,16 +26,52 @@ public data Declaration [copy] {
 
 public data Table {
     count: u64;
-    rows: [Declaration; |acquisition|::MAX_CLOSURE_PACKAGES];
     used: u64;
-    text: [u8; |storage|::MAX_BYTE_ARENA];
+}
+
+public data Buffers [linear] {
+    rows: |db|::DynamicBuffer<Declaration>;
+    text: |db|::DynamicBuffer<u8>;
+}
+
+public data BuffersOutcome {
+    case Ok(buffers: Buffers);
+    case Failed;
+}
+
+public machine allocate_buffers(
+) -> BuffersOutcome
+    reaches |os_vm|::OsPageMemory {
+    transition |db|::allocate::<Declaration>(0u64) {
+        |db|::CreateOutcome::<Declaration>::Failed -> BuffersOutcome::Failed,
+        |db|::CreateOutcome::<Declaration>::Ok { buffer as rows } ->
+            match |db|::allocate::<u8>(0u64) {
+                |db|::CreateOutcome::<u8>::Failed -> {
+                    |db|::release::<Declaration>(move rows);
+                    BuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::<u8>::Ok { buffer as text } -> BuffersOutcome::Ok { buffers: Buffers { rows: move rows, text: move text } }
+            }
+    }
+}
+
+public machine release_buffers(
+    buffers: Buffers
+)
+    reaches |os_vm|::OsPageMemory {
+    let { rows, text } = move buffers;
+    |db|::release::<u8>(move text);
+    |db|::release::<Declaration>(move rows);
 }
 
 public machine reset(
-    table: @mutable Table
+    table: @mutable Table,
+    buffers: @mutable Buffers
 ) {
     table.count = 0;
     table.used = 0;
+    |db|::clear::<Declaration>(@mutable buffers.rows);
+    |db|::clear::<u8>(@mutable buffers.text);
 }
 
 // Include ordered local import paths and file boundaries. Equal concatenated
@@ -112,15 +148,18 @@ public data Lookup [copy] {
 
 public machine lookup(
     table: @Table,
+    buffers: @Buffers,
     key: Key,
     output: @mutable [u8]
 ) -> Lookup {
+    let rows_slice: @[Declaration] = |db|::as_slice::<Declaration>(@buffers.rows);
+    let text_slice: @[u8] = |db|::as_slice::<u8>(@buffers.text);
     transition key {
         Key::Unavailable -> Lookup::Missing,
         Key::Captured { installed, identity, capture } -> {
             transition {
-                table.used > table.text.length || table.count > table.rows.length -> Lookup::Invalid,
-                _ -> find(table, installed, @identity, @capture, output, 0)
+                table.used > text_slice.length || table.count > rows_slice.length -> Lookup::Invalid,
+                _ -> find(table, rows_slice, text_slice, installed, @identity, @capture, output, 0)
             }
         }
     }
@@ -128,6 +167,8 @@ public machine lookup(
 
 machine find(
     table: @Table,
+    rows_slice: @[Declaration],
+    text_slice: @[u8],
     installed: bool8,
     identity: @[u8; 32],
     capture: @[u8; 32],
@@ -139,19 +180,23 @@ machine find(
     let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 32 };
     transition {
         index == table.count -> Lookup::Missing,
-        index >= table.rows.length -> Lookup::Invalid,
-        table.rows[index].installed != installed || !|views|::view_bytes_equal(@table.rows[index].identity[..], all, @identity[..]) ->
-            find(table, installed, identity, capture, output, index + 1),
-        !|views|::view_bytes_equal(@table.rows[index].capture[..], all, @capture[..]) -> Lookup::Changed,
+        index >= rows_slice.length -> Lookup::Invalid,
         _ -> {
-            let row: Declaration = table.rows[index];
-            let position: u64 = row.name.offset;
-            let size: u64 = row.name.length;
+            let row: Declaration = rows_slice[index];
             transition {
-                size == 0 || size != |children|::package_length(row.result) || table.used > table.text.length || position > table.used || size > table.used - position ->
-                    Lookup::Invalid,
-                !|bytes|::patch_bytes(output, 0, @table.text[position..position + size]) -> Lookup::Invalid,
-                _ -> Lookup::Found { result: row.result }
+                row.installed != installed || !|views|::view_bytes_equal(@row.identity[..], all, @identity[..]) ->
+                    find(table, rows_slice, text_slice, installed, identity, capture, output, index + 1),
+                !|views|::view_bytes_equal(@row.capture[..], all, @capture[..]) -> Lookup::Changed,
+                _ -> {
+                    let position: u64 = row.name.offset;
+                    let size: u64 = row.name.length;
+                    transition {
+                        size == 0 || size != |children|::package_length(row.result) || table.used > text_slice.length || position > table.used || size > table.used - position ->
+                            Lookup::Invalid,
+                        !|bytes|::patch_bytes(output, 0, @text_slice[position..position + size]) -> Lookup::Invalid,
+                        _ -> Lookup::Found { result: row.result }
+                    }
+                }
             }
         }
     }
@@ -161,32 +206,43 @@ machine find(
 // retained the original cursor. Lookups never acquire a library or a grant.
 public machine remember(
     table: @mutable Table,
+    buffers: @mutable Buffers,
     key: Key,
     result: |receiver|::Invocation,
     text: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let size: u64 = |children|::package_length(result);
     let next: u64 = table.count;
     transition key {
         Key::Unavailable -> true,
         Key::Captured { installed, identity, capture } -> {
             transition {
-                size == 0 || size > text.length || next >= table.rows.length -> false,
+                size == 0 || size > text.length -> false,
+                !|db|::ensure_len_zeroed_in_place::<Declaration>(@mutable buffers.rows, next +| 1u64) -> false,
+                !|db|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.text, table.used +| size) -> false,
                 _ -> {
-                    let saved: |bytes|::WriteResult = |bytes|::write_bytes(@mutable table.text[..], table.used, @text[..size]);
-                    transition saved.ok {
-                        false -> false,
-                        true -> {
-                            table.rows[next] = Declaration {
-                                installed: installed,
-                                identity: identity,
-                                capture: capture,
-                                result: result,
-                                name: |views|::FieldSpan { offset: table.used, length: size }
-                            };
-                            table.used = saved.next_pos;
-                            table.count = next + 1;
-                            true
+                    let rows_mut: @mutable [Declaration] = |db|::as_mut_slice::<Declaration>(@mutable buffers.rows);
+                    let text_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffers.text);
+                    transition next >= rows_mut.length {
+                        true -> false,
+                        false -> {
+                            let saved: |bytes|::WriteResult = |bytes|::write_bytes(text_mut, table.used, @text[..size]);
+                            transition saved.ok {
+                                false -> false,
+                                true -> {
+                                    rows_mut[next] = Declaration {
+                                        installed: installed,
+                                        identity: identity,
+                                        capture: capture,
+                                        result: result,
+                                        name: |views|::FieldSpan { offset: table.used, length: size }
+                                    };
+                                    table.used = saved.next_pos;
+                                    table.count = next + 1;
+                                    true
+                                }
+                            }
                         }
                     }
                 }

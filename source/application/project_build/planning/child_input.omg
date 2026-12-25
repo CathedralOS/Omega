@@ -17,13 +17,13 @@ use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_dependency_declarations_edit}/identity.omg;
-use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {wire}/codec_bytes.omg as codec;
 use {wire}/record_views.omg as views;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 
 public data Requester [copy] {
     case Unavailable;
@@ -54,7 +54,8 @@ public data Cursor {
     base: [u8; 4096];
     base_length: u64;
     requester: Requester;
-    spelling: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
+    spelling_offset: u64;
+    spelling_length: u64;
     alias: |views|::FieldSpan;
     locator: |views|::FieldSpan;
     marker: |handles|::MintedMarker;
@@ -186,6 +187,54 @@ machine capture_path(
     }
 }
 
+machine capture_scoped_path(
+    host: @|requests|::Host,
+    requester: Requester,
+    root: @[u8],
+    base_dir: @[u8],
+    scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
+    inventory: @|capture_inputs|::Inventory,
+    cursor: @mutable Cursor,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |hosted_pages|::PageSlabs
+) -> Result
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let depth: u64 = scopes.depth;
+    let frames_slice: @[|scope|::Frame] = |db|::as_slice::<|scope|::Frame>(@scope_buffers.frames);
+    let scope_text: @[u8] = |db|::as_slice::<u8>(@scope_buffers.text);
+    match {
+        depth == 0 -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
+        depth > frames_slice.length -> Result::InvalidRequest,
+        _ -> {
+            let top_frame: |scope|::Frame = frames_slice[depth - 1];
+            match top_frame.bundled {
+                true -> Result::NeedsCatalogRelative,
+                false -> {
+                    let directory: |views|::FieldSpan = top_frame.directory;
+                    let start: u64 = directory.offset;
+                    let size: u64 = directory.length;
+                    match {
+                        scopes.used > scope_text.length || start >= scopes.used || size == 0 || size > scopes.used - start -> Result::InvalidRequest,
+                        _ -> {
+                            let parent: @[u8] = @scope_text[start..start + size];
+                            match requester in Requester::ExternalLocal {
+                                true -> blocks? capture_path(host, requester, parent, base_dir, inventory, cursor, parsed, inputs, slabs),
+                                false -> blocks? capture_path(host, requester, root, parent, inventory, cursor, parsed, inputs, slabs)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Workspace uses the held root and the authoring manifest's relative base_dir.
 // ExternalLocal uses the canonical absolute requester directory as root and
 // an empty base_dir. For that lineage the leading slash in path[..member_end]
@@ -197,17 +246,20 @@ public machine capture(
     root: @[u8],
     base_dir: @[u8],
     scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
     product: @mutable [u8],
     profile: u8,
     expected: @[u8],
     inventory: @|capture_inputs|::Inventory,
     cursor: @mutable Cursor,
     library: @mutable |bundled|::Workspace,
+    library_buffers: @mutable |bundled|::WorkspaceBuffers,
     library_bytes: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |hosted_pages|::PageSlabs,
-    rows: @mutable |children|::Workspace
+    rows: @mutable |children|::Workspace,
+    spellings: @mutable |db|::DynamicBuffer<u8>
 ) -> Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -229,8 +281,10 @@ public machine capture(
                 first > row.locator.offset || row.locator.offset >= end || end > host.used || host.used > host.text.length || first >= end || end > host.text.length ->
                     Result::InvalidRequest,
                 row.locator.offset - first != row.alias.length || end - row.locator.offset != row.locator.length -> Result::InvalidRequest,
-                !|codec|::patch_bytes(@mutable cursor.spelling[..], 0, @host.text[first..end]) -> Result::Capacity,
+                !|db|::extend_from_slice_in_place::<u8>(spellings, @host.text[first..end]) -> Result::Capacity,
                 _ -> {
+                    cursor.spelling_offset = |db|::len::<u8>(@($spellings)) -| (end - first);
+                    cursor.spelling_length = end - first;
                     cursor.slot = slot;
                     cursor.alias = row.alias;
                     cursor.locator = row.locator;
@@ -238,45 +292,24 @@ public machine capture(
                     cursor.owner = host.registrations.owner.activation_id;
                     cursor.count = host.registrations.count;
                     match row.source {
-                        |requests|::Source::Path -> {
-                            // Workspace locators keep their held root. External
-                            // locators always start at the canonical requester.
-                            let depth: u64 = scopes.depth;
-                            match {
-                                depth == 0 -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
-                                depth > scopes.frames.length -> Result::InvalidRequest,
-                                scopes.frames[depth - 1].bundled -> Result::NeedsCatalogRelative,
-                                _ -> {
-                                    let directory: |views|::FieldSpan = scopes.frames[depth - 1].directory;
-                                    let start: u64 = directory.offset;
-                                    let size: u64 = directory.length;
-                                    match {
-                                        scopes.used > scopes.text.length || start >= scopes.used || size == 0 || size > scopes.used - start ->
-                                            Result::InvalidRequest,
-                                        _ -> {
-                                            let parent: @[u8] = @scopes.text[start..start + size];
-                                            let external: bool8 = requester in Requester::ExternalLocal;
-                                            let selected: @[u8] = match external {
-                                                true -> parent,
-                                                false -> root
-                                            };
-                                            let base: @[u8] = match external {
-                                                true -> base_dir,
-                                                false -> parent
-                                            };
-                                            blocks? capture_path(host, requester, selected, base, inventory, cursor, parsed, inputs, slabs)
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                        |requests|::Source::Path ->
+                            blocks? capture_scoped_path(host, requester, root, base_dir, scopes, scope_buffers, inventory, cursor, parsed, inputs, slabs),
                         |requests|::Source::Bundled -> {
-                            let package: |bundled|::Result = blocks? |bundled|::collect_one(host, slot, profile, expected, library, library_bytes);
+                            let package: |bundled|::Result = blocks? |bundled|::collect_one(
+                                host,
+                                slot,
+                                profile,
+                                expected,
+                                library,
+                                library_buffers,
+                                library_bytes
+                            );
+                            let sources_view: @[|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
                             match {
                                 !(package in |bundled|::Result::Captured) -> Result::BundleRefused { reason: package },
-                                library.batch.count != 1 || library.batch.sources[0].slot != slot -> Result::InvalidRequest,
+                                library.batch.count != 1 || sources_view.length == 0 || sources_view[0].slot != slot -> Result::InvalidRequest,
                                 _ -> {
-                                    let source: |bundled|::Source = library.batch.sources[0];
+                                    let source: |bundled|::Source = sources_view[0];
                                     cursor.member = |children|::Member::Installed {
                                         directory: source.directory,
                                         package_key: source.package_key,
@@ -294,7 +327,7 @@ public machine capture(
         }
     };
     let selected: Result = match acquired {
-        Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, inputs, @slabs.product_pool[..], product),
+        Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, scope_buffers, inputs, @slabs.product_pool[..], product),
         // Collect and verify the current bundle on every edge. Nested registrations
         // share a target and empty Build inputs. Their service ceilings stay on the
         // issuing edge. Top-level slots still need fresh successor evidence.
@@ -302,13 +335,19 @@ public machine capture(
             match scopes.depth == 0 {
                 true -> acquired,
                 false -> {
-                    let source: |bundled|::Source = library.batch.sources[0];
-                    let key: |checked|::Key = |checked|::Key::Captured {
-                        installed: true,
-                        identity: source.package_key,
-                        capture: source.content
-                    };
-                    check_declaration(cursor, acquired, scopes, product, key)
+                    let sources_view: @[|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@library_buffers.batch_sources);
+                    match sources_view.length == 0 {
+                        true -> Result::InvalidRequest,
+                        false -> {
+                            let source: |bundled|::Source = sources_view[0];
+                            let key: |checked|::Key = |checked|::Key::Captured {
+                                installed: true,
+                                identity: source.package_key,
+                                capture: source.content
+                            };
+                            check_declaration(cursor, acquired, scopes, scope_buffers, product, key)
+                        }
+                    }
                 }
             }
         },
@@ -369,6 +408,7 @@ machine check_capture(
     cursor: @mutable Cursor,
     acquired: Result,
     scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
     product: @mutable [u8]
@@ -379,7 +419,7 @@ machine check_capture(
     let used: u64 = inputs.captured.used;
     transition {
         slot >= host.dependencies.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
-        |scope|::contains (scopes, @cursor.path[start..end]) -> Result::Cycle,
+        |scope|::contains (scopes, scope_buffers, @cursor.path[start..end]) -> Result::Cycle,
         host.dependencies[slot].service_count != 0 || host.dependencies[slot].deferred_count != 0 || inputs.successors.reservations.requests.local_count != 0 ->
             acquired,
         _ -> {
@@ -391,7 +431,7 @@ machine check_capture(
                 @inputs.captured.executable[..],
                 inputs.requests.local_count
             );
-            check_declaration(cursor, acquired, scopes, product, key)
+            check_declaration(cursor, acquired, scopes, scope_buffers, product, key)
         }
     }
 }
@@ -400,10 +440,11 @@ machine check_declaration(
     cursor: @mutable Cursor,
     acquired: Result,
     scopes: @|scope|::Stack,
+    scope_buffers: @|scope|::Buffers,
     product: @mutable [u8],
     key: |checked|::Key
 ) -> Result {
-    transition |checked|::lookup(@scopes.completed, key, product) {
+    transition |checked|::lookup(@scopes.completed, @scope_buffers.completed, key, product) {
         |checked|::Lookup::Missing -> {
             cursor.key = key;
             acquired
@@ -423,15 +464,17 @@ public machine descend(
     product: @[u8],
     siblings: @mutable |children|::Workspace,
     scopes: @mutable |scope|::Stack,
+    scope_buffers: @mutable |scope|::Buffers,
     packages: @mutable |closure|::Closure
-) -> |scope|::Step {
+) -> |scope|::Step
+    reaches |vm|::OsPageMemory {
     transition cursor.selected {
         |requests|::Source::Path -> {
             let start: u64 = directory_start(cursor);
             let end: u64 = cursor.member_end;
             transition {
                 start >= end || end > cursor.path.length -> |scope|::Step::Invalid,
-                _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes, packages)
+                _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes, scope_buffers, packages)
             }
         },
         |requests|::Source::Bundled ->
@@ -448,7 +491,7 @@ public machine descend(
                     sentinel[6] = prefix[6];
                     sentinel[7] = prefix[7];
                     encode_hex(@package_key, @mutable sentinel[8..], 0);
-                    |scope|::enter_bundled(issuer, @sentinel[..], directory, package_key, result, product, siblings, scopes, packages)
+                    |scope|::enter_bundled(issuer, @sentinel[..], directory, package_key, result, product, siblings, scopes, scope_buffers, packages)
                 },
                 _ -> |scope|::Step::Invalid
             },
@@ -487,6 +530,7 @@ public machine descend(
 machine unchanged(
     host: @|requests|::Host,
     cursor: @Cursor,
+    spellings: @[u8],
     slot: u64
 ) -> bool8 {
     transition {
@@ -499,9 +543,13 @@ machine unchanged(
             let end: u64 = row.locator.offset +| row.locator.length;
             marker.opaque_identity == cursor.marker.opaque_identity && marker.structural_type == cursor.marker.structural_type && first == cursor.alias.offset
                 && row.alias.length == cursor.alias.length && row.locator.offset == cursor.locator.offset && row.locator.length == cursor.locator.length
-                && first < end && end <= host.used && host.used <= host.text.length && end <= host.text.length && |views|::view_bytes_equal(
-                @cursor.spelling[..],
-                |views|::FieldSpan { offset: 0, length: end - first },
+                && first < end && end <= host.used && host.used <= host.text.length && end <= host.text.length && cursor.spelling_length == end - first
+                && |views|::view_bytes_equal(
+                spellings,
+                |views|::FieldSpan {
+                    offset: cursor.spelling_offset,
+                    length: cursor.spelling_length
+                },
                 @host.text[first..end]
             )
         }
@@ -516,6 +564,7 @@ public machine retain(
     dependencies: u64,
     text: @[u8],
     cursor: @mutable Cursor,
+    spellings: @[u8],
     rows: @mutable |children|::Workspace
 ) -> |children|::Result {
     let slot: u64 = cursor.slot;
@@ -525,7 +574,7 @@ public machine retain(
             let member_end: u64 = cursor.member_end;
             let base: u64 = cursor.base_length;
             match {
-                !unchanged(host, cursor, slot) || slot >= host.dependencies.length -> |children|::Result::InvalidRegistration,
+                !unchanged(host, cursor, spellings, slot) || slot >= host.dependencies.length -> |children|::Result::InvalidRegistration,
                 !(host.dependencies[slot].source in |requests|::Source::Path) || base > cursor.base.length || member_start >= member_end || member_end > cursor.path.length ->
                     |children|::Result::InvalidRegistration,
                 cursor.requester in Requester::ExternalLocal && member_start > 0 && member_start == |paths|::root_prefix_length(@cursor.path[..member_end]) ->
@@ -559,7 +608,7 @@ public machine retain(
             }
         },
         |requests|::Source::Bundled -> {
-            match unchanged(host, cursor, slot) && slot < host.dependencies.length && host.dependencies[slot].source in |requests|::Source::Bundled {
+            match unchanged(host, cursor, spellings, slot) && slot < host.dependencies.length && host.dependencies[slot].source in |requests|::Source::Bundled {
                 false -> |children|::Result::InvalidRegistration,
                 true -> |children|::retain_bundled(slot, cursor.marker, cursor.member, child, dependencies, text, rows)
             }

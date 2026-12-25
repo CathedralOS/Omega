@@ -9,6 +9,8 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {omega_source}/source.omg as src;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 data Declaration [copy] {
     symbol: u32;
@@ -19,26 +21,78 @@ data Declaration [copy] {
     live: bool8;
 }
 
-data Usage {
-    rows: [Declaration; |ir|::MAX_LOWERED_MACHINES];
-    queue: [u64; |ir|::MAX_LOWERED_MACHINES];
+data UsageBuffers [linear] {
+    rows: |db|::DynamicBuffer<Declaration>;
+    queue: |db|::DynamicBuffer<u64>;
+}
+
+data UsageBuffersOutcome {
+    case Ok(buffers: UsageBuffers);
+    case Failed;
+}
+
+machine release_usage_buffers(
+    buffers: UsageBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { rows, queue } = move buffers;
+    |db|::release::<u64>(move queue);
+    |db|::release::<Declaration>(move rows);
+}
+
+machine allocate_usage_buffers(
+    limit: u64
+) -> UsageBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<Declaration>(limit) {
+        |db|::CreateOutcome::Failed -> UsageBuffersOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as raw_rows } ->
+            match |db|::resize_zeroed::<Declaration>(move raw_rows, limit) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<Declaration>(move unchanged);
+                    UsageBuffersOutcome::Failed
+                },
+                |db|::GrowOutcome::Ok { buffer as rows } ->
+                    match |db|::allocate::<u64>(limit) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<Declaration>(move rows);
+                            UsageBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as raw_queue } ->
+                            match |db|::resize_zeroed::<u64>(move raw_queue, limit) {
+                                |db|::GrowOutcome::Failed { buffer as unchanged_q } -> {
+                                    |db|::release::<u64>(move unchanged_q);
+                                    |db|::release::<Declaration>(move rows);
+                                    UsageBuffersOutcome::Failed
+                                },
+                                |db|::GrowOutcome::Ok { buffer as queue } ->
+                                    UsageBuffersOutcome::Ok { buffers: UsageBuffers { rows: move rows, queue: move queue } }
+                            }
+                    }
+            }
+    }
+}
+
+data UsageState [copy] {
     count: u64;
     found_entry: bool8;
 }
 
 machine mark(
-    graph: @mutable Usage,
+    rows: @mutable [Declaration],
+    queue: @mutable [u64],
+    state: @mutable UsageState,
     index: u64
 ) -> bool8 {
-    let next: u64 = graph.count;
+    let next: u64 = state.count;
     transition {
-        index >= graph.rows.length -> false,
-        graph.rows[index].live -> true,
-        next >= graph.queue.length -> false,
+        index >= rows.length -> false,
+        rows[index].live -> true,
+        next >= queue.length -> false,
         _ -> {
-            graph.rows[index].live = true;
-            graph.queue[next] = index;
-            graph.count = next + 1;
+            rows[index].live = true;
+            queue[next] = index;
+            state.count = next + 1;
             true
         }
     }
@@ -50,7 +104,9 @@ machine collect(
     checked: @|frontend|::Stage06Workspace,
     source: @[u8],
     selected: u32,
-    graph: @mutable Usage,
+    rows: @mutable [Declaration],
+    queue: @mutable [u64],
+    state: @mutable UsageState,
     index: u64,
     previous: u64,
     limit: u64
@@ -58,8 +114,8 @@ machine collect(
     requires index <= limit
     terminates by limit - index {
     transition {
-        index == limit -> graph.found_entry,
-        index >= graph.rows.length || index >= checked.parsed.roots.items.length -> false,
+        index == limit -> state.found_entry,
+        index >= rows.length || index >= checked.parsed.roots.items.length -> false,
         _ -> {
             let item: |parser|::Root = checked.parsed.roots.items[index];
             match item {
@@ -83,7 +139,7 @@ machine collect(
                                     false,
                                 !|symbols|::name_equals(@checked.resolved.names, checked.resolved.symbol_name[slot], @source[first..last]) -> false,
                                 _ -> {
-                                    graph.rows[index] = Declaration {
+                                    rows[index] = Declaration {
                                         symbol: symbol,
                                         start: start,
                                         end: end,
@@ -91,10 +147,10 @@ machine collect(
                                         last: last,
                                         live: false
                                     };
-                                    graph.found_entry = graph.found_entry || selected == symbol;
+                                    state.found_entry = state.found_entry || selected == symbol;
                                     transition {
-                                        (selected == symbol || declaration.is_public) && !mark(graph, index) -> false,
-                                        _ -> collect(checked, source, selected, graph, index + 1, end, limit)
+                                        (selected == symbol || declaration.is_public) && !mark(rows, queue, state, index) -> false,
+                                        _ -> collect(checked, source, selected, rows, queue, state, index + 1, end, limit)
                                     }
                                 }
                             }
@@ -110,7 +166,9 @@ machine collect(
 machine reference(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
-    graph: @mutable Usage
+    rows: @mutable [Declaration],
+    queue: @mutable [u64],
+    state: @mutable UsageState
 ) -> bool8 {
     let id: u64 = symbol as u64;
     transition {
@@ -119,7 +177,7 @@ machine reference(
         resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> true,
         _ -> {
             let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
-            index < graph.rows.length && graph.rows[index].symbol == symbol && mark(graph, index)
+            index < rows.length && rows[index].symbol == symbol && mark(rows, queue, state, index)
         }
     }
 }
@@ -129,7 +187,9 @@ machine reference(
 machine follow(
     checked: @|frontend|::Stage06Workspace,
     owner: Declaration,
-    graph: @mutable Usage,
+    rows: @mutable [Declaration],
+    queue: @mutable [u64],
+    state: @mutable UsageState,
     index: u64,
     limit: u64
 ) -> bool8
@@ -144,10 +204,10 @@ machine follow(
             let end: u64 = checked.parsed.roots.tables.expressions.spans[index].span.end as u64;
             transition {
                 checked.parsed.roots.tables.expressions.spans[index].source_id != 0 || start > end -> false,
-                start < owner.start || start >= owner.end -> follow(checked, owner, graph, index + 1, limit),
-                end > owner.end || !reference(@checked.resolved, checked.resolved.expr_syms[index], graph) -> false,
-                !reference(@checked.resolved, checked.typed.call_targets[index], graph) -> false,
-                _ -> follow(checked, owner, graph, index + 1, limit)
+                start < owner.start || start >= owner.end -> follow(checked, owner, rows, queue, state, index + 1, limit),
+                end > owner.end || !reference(@checked.resolved, checked.resolved.expr_syms[index], rows, queue, state) -> false,
+                !reference(@checked.resolved, checked.typed.call_targets[index], rows, queue, state) -> false,
+                _ -> follow(checked, owner, rows, queue, state, index + 1, limit)
             }
         }
     }
@@ -155,24 +215,26 @@ machine follow(
 
 machine visit(
     checked: @|frontend|::Stage06Workspace,
-    graph: @mutable Usage,
+    rows: @mutable [Declaration],
+    queue: @mutable [u64],
+    state: @mutable UsageState,
     index: u64,
     limit: u64
 ) -> bool8
     requires index <= limit
     terminates by limit - index {
     transition {
-        index == graph.count -> true,
-        index == limit || index >= graph.queue.length -> false,
+        index == state.count -> true,
+        index == limit || index >= queue.length -> false,
         _ -> {
-            let root: u64 = graph.queue[index];
+            let root: u64 = queue[index];
             transition {
-                root >= limit || root >= graph.rows.length -> false,
+                root >= limit || root >= rows.length -> false,
                 _ -> {
-                    let owner: Declaration = graph.rows[root];
+                    let owner: Declaration = rows[root];
                     transition {
-                        !follow(checked, owner, graph, 0, checked.parsed.roots.tables.expressions.count) -> false,
-                        _ -> visit(checked, graph, index + 1, limit)
+                        !follow(checked, owner, rows, queue, state, 0, checked.parsed.roots.tables.expressions.count) -> false,
+                        _ -> visit(checked, rows, queue, state, index + 1, limit)
                     }
                 }
             }
@@ -213,12 +275,33 @@ machine report(
     }
 }
 
+machine warn_with_buffers(
+    prefix: @[u8],
+    product: @|bound|::Workspace,
+    bound_pool: @[u8],
+    member: @[u8],
+    source: @[u8],
+    selected: u32,
+    limit: u64,
+    rows: @mutable [Declaration],
+    queue: @mutable [u64]
+)
+    reaches |process|::StandardError {
+    mutable state: UsageState;
+    transition {
+        !collect(@product.checked, source, selected, rows, queue, @mutable state, 0, 0, limit) -> {},
+        !visit(@product.checked, rows, queue, @mutable state, 0, limit) -> {},
+        limit > rows.length -> {},
+        _ -> report(prefix, member, source, @rows[..limit], 0)
+    }
+}
+
 public machine warn(
     prefix: @[u8],
     product: @|bound|::Workspace,
     bound_pool: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError + |vm|::OsPageMemory {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
     let path: u64 = captured.path.start;
     let length: u64 = captured.path.len;
@@ -226,20 +309,30 @@ public machine warn(
     let used: u64 = product.files.used;
     let limit: u64 = product.checked.parsed.roots.count;
     let id: u64 = product.machine_id;
-    mutable graph: Usage;
     transition {
         used > bound_pool.length || first >= used || captured.source.len == 0 || captured.source.len > used - first -> {},
         path > first || length == 0 || length > first - path -> {},
         !product.checked.verdict.admitted || !|ir|::is_ok(@product.checked.lowered) || product.checked.parsed.roots.import_count != 0 -> {},
         product.checked.verdict.checked_machine_count != product.checked.lowered.machine_count || limit != product.checked.lowered.machine_count as u64 -> {},
-        id == 0 || id > limit || id > product.checked.lowered.machines.length || limit > graph.rows.length -> {},
+        id == 0 || id > limit || id > product.checked.lowered.machines.length -> {},
         _ -> {
-            let source: @[u8] = @bound_pool[first..first + captured.source.len];
-            let selected: u32 = product.checked.lowered.machines[id - 1].sym_id;
-            transition {
-                !collect(@product.checked, source, selected, @mutable graph, 0, 0, limit) -> {},
-                !visit(@product.checked, @mutable graph, 0, limit) -> {},
-                _ -> report(prefix, @bound_pool[path..path + length], source, @graph.rows[..limit], 0)
+            transition allocate_usage_buffers(limit) {
+                UsageBuffersOutcome::Failed -> {},
+                UsageBuffersOutcome::Ok { buffers as owned } -> {
+                    mutable buffers: UsageBuffers = move owned;
+                    warn_with_buffers(
+                        prefix,
+                        product,
+                        bound_pool,
+                        @bound_pool[path..path + length],
+                        @bound_pool[first..first + captured.source.len],
+                        product.checked.lowered.machines[id - 1].sym_id,
+                        limit,
+                        |db|::as_mut_slice::<Declaration>(@mutable buffers.rows),
+                        |db|::as_mut_slice::<u64>(@mutable buffers.queue)
+                    );
+                    release_usage_buffers(move buffers);
+                }
             }
         }
     }

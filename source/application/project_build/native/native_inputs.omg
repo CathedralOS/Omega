@@ -60,14 +60,102 @@ public data Queue {
     content: [u8; 32];
     unsafe_atoms: |vocabulary|::UnsafeAtomSet;
     count: u64;
-    pages: [Page; |tickets|::MAX_BINDING_PAIRS];
-    by_formation: [u64; |tickets|::MAX_BINDING_PAIRS];
     formations: u64;
-    anchors: [|declarations|::Anchor; |tickets|::MAX_BINDING_PAIRS];
     checked: u64;
     contracts: |contracts|::Storage;
     committed: u64;
     failure_reason: u8;
+}
+
+data QueueSlices<'q> {
+    pages: @'q mutable [Page];
+    by_formation: @'q mutable [u64];
+    anchors: @'q mutable [|declarations|::Anchor];
+}
+
+data QueueBuffers [linear] {
+    pages: |db|::DynamicBuffer<Page>;
+    by_formation: |db|::DynamicBuffer<u64>;
+    anchors: |db|::DynamicBuffer<|declarations|::Anchor>;
+}
+
+data QueueBuffersOutcome {
+    case Ok(buffers: QueueBuffers);
+    case Failed;
+}
+
+machine release_queue_buffers(
+    buffers: QueueBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { pages, by_formation, anchors } = move buffers;
+    |db|::release::<|declarations|::Anchor>(move anchors);
+    |db|::release::<u64>(move by_formation);
+    |db|::release::<Page>(move pages);
+}
+
+machine allocate_queue_buffers(
+    count: u64
+) -> QueueBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<Page>(count) {
+        |db|::CreateOutcome::Failed -> QueueBuffersOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as raw_pages } ->
+            match |db|::resize_zeroed::<Page>(move raw_pages, count) {
+                |db|::GrowOutcome::Failed { buffer as unchanged_p } -> {
+                    |db|::release::<Page>(move unchanged_p);
+                    QueueBuffersOutcome::Failed
+                },
+                |db|::GrowOutcome::Ok { buffer as pages } ->
+                    match |db|::allocate::<u64>(count) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<Page>(move pages);
+                            QueueBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as raw_bf } ->
+                            match |db|::resize_zeroed::<u64>(move raw_bf, count) {
+                                |db|::GrowOutcome::Failed { buffer as unchanged_b } -> {
+                                    |db|::release::<u64>(move unchanged_b);
+                                    |db|::release::<Page>(move pages);
+                                    QueueBuffersOutcome::Failed
+                                },
+                                |db|::GrowOutcome::Ok { buffer as by_formation } -> allocate_queue_anchors(count, move pages, move by_formation)
+                            }
+                    }
+            }
+    }
+}
+
+machine allocate_queue_anchors(
+    count: u64,
+    pages: |db|::DynamicBuffer<Page>,
+    by_formation: |db|::DynamicBuffer<u64>
+) -> QueueBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<|declarations|::Anchor>(count) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u64>(move by_formation);
+            |db|::release::<Page>(move pages);
+            QueueBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as raw_a } ->
+            match |db|::resize_zeroed::<|declarations|::Anchor>(move raw_a, count) {
+                |db|::GrowOutcome::Failed { buffer as unchanged_a } -> {
+                    |db|::release::<|declarations|::Anchor>(move unchanged_a);
+                    |db|::release::<u64>(move by_formation);
+                    |db|::release::<Page>(move pages);
+                    QueueBuffersOutcome::Failed
+                },
+                |db|::GrowOutcome::Ok { buffer as anchors } ->
+                    QueueBuffersOutcome::Ok {
+                        buffers: QueueBuffers {
+                            pages: move pages,
+                            by_formation: move by_formation,
+                            anchors: move anchors
+                        }
+                    }
+            }
+    }
 }
 
 public machine clear(
@@ -87,6 +175,7 @@ public machine capture_in_workspace(
     slot: u64,
     entry: u64,
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @|activation|::InterpreterWorkspace,
@@ -106,17 +195,22 @@ public machine capture_in_workspace(
     crashes? Abort {
     clear(queue);
     let count: u64 = execution.dependencies.native.formation_count;
-    let first: |bundle|::Source = library.batch.sources[0];
+    let sources_view: @[|bundle|::Source] = |db|::as_slice::<|bundle|::Source>(@library_buffers.batch_sources);
+    let members_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.batch_members);
     transition {
-        !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> {
+        !library.opened || library.batch.count != 1 || sources_view.length == 0 -> {
             queue.failure_reason = 1u8;
             false
         },
-        first.count != library.batch.used || first.count > library.batch.members.length -> {
+        sources_view[0].slot != slot || sources_view[0].first != 0 || sources_view[0].count == 0 -> {
+            queue.failure_reason = 1u8;
+            false
+        },
+        sources_view[0].count != library.batch.used || sources_view[0].count > members_view.length -> {
             queue.failure_reason = 2u8;
             false
         },
-        count == 0 || count > queue.by_formation.length || vm.waiting.call.available -> {
+        count == 0 || vm.waiting.call.available -> {
             queue.failure_reason = 3u8;
             false
         },
@@ -125,79 +219,141 @@ public machine capture_in_workspace(
             false
         },
         _ -> {
-            let owner: |tickets|::Owner = execution.dependencies.native.owner;
-            let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
-            let ready: bool8 = match result {
-                |receiver|::Invocation::Completed { destination,.. } ->
-                    match destination {
-                        |returned|::Destination::Named { variant, length } ->
-                            match {
-                                length == 0 || length > execution.product_text.length -> {
-                                    queue.failure_reason = 5u8;
-                                    false
-                                },
-                                scratch_slabs.scratch.length == 0 || !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch[0].parsed, scratch, queue, 0, count) -> {
-                                    queue.failure_reason = 6u8;
-                                    false
-                                },
-                                _ -> {
-                                    let limit: u64 = queue.count;
-                                    let checked_all: bool8 = check_pages_batched(
-                                        slot,
-                                        variant,
-                                        @execution.product_text[..length],
-                                        library,
-                                        library_bytes,
-                                        execution,
-                                        build,
-                                        inputs,
-                                        input_slabs,
-                                        scratch,
-                                        scratch_slabs,
-                                        product,
-                                        queue,
-                                        session_buffers,
-                                        limit
-                                    );
-                                    match checked_all {
-                                        true -> true,
-                                        false -> {
-                                            queue.failure_reason = 8u8;
-                                            false
-                                        }
-                                    }
-                                }
-                            },
-                        _ -> {
-                            queue.failure_reason = 9u8;
+            let first: |bundle|::Source = sources_view[0];
+            transition allocate_queue_buffers(count) {
+                QueueBuffersOutcome::Failed -> {
+                    queue.failure_reason = 3u8;
+                    false
+                },
+                QueueBuffersOutcome::Ok { buffers as owned_qbufs } -> {
+                    mutable qbufs: QueueBuffers = move owned_qbufs;
+                    mutable qslices: QueueSlices = QueueSlices {
+                        pages: |db|::as_mut_slice::<Page>(@mutable qbufs.pages),
+                        by_formation: |db|::as_mut_slice::<u64>(@mutable qbufs.by_formation),
+                        anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors)
+                    };
+                    let ok: bool8 = capture_in_workspace_with_slices(
+                        slot,
+                        first,
+                        count,
+                        library,
+                        library_buffers,
+                        library_bytes,
+                        execution,
+                        result,
+                        build,
+                        inputs,
+                        input_slabs,
+                        scratch,
+                        scratch_slabs,
+                        product,
+                        queue,
+                        @mutable qslices,
+                        session_buffers
+                    );
+                    release_queue_buffers(move qbufs);
+                    ok
+                }
+            }
+        }
+    }
+}
+
+machine capture_in_workspace_with_slices<'q>(
+    slot: u64,
+    first: |bundle|::Source,
+    count: u64,
+    library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
+    library_bytes: @[u8],
+    execution: @|activation|::InterpreterWorkspace,
+    result: |receiver|::Invocation,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace,
+    queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
+    session_buffers: @|installed|::SessionBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let owner: |tickets|::Owner = execution.dependencies.native.owner;
+    let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
+    let ready: bool8 = match result {
+        |receiver|::Invocation::Completed { destination,.. } ->
+            match destination {
+                |returned|::Destination::Named { variant, length } ->
+                    match {
+                        length == 0 || length > execution.product_text.length -> {
+                            queue.failure_reason = 5u8;
                             false
+                        },
+                        scratch_slabs.scratch.length == 0 || !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch[0].parsed, scratch, queue, qslices, 0, count) -> {
+                            queue.failure_reason = 6u8;
+                            false
+                        },
+                        _ -> {
+                            let limit: u64 = queue.count;
+                            let checked_all: bool8 = check_pages_batched(
+                                slot,
+                                variant,
+                                @execution.product_text[..length],
+                                library,
+                                library_buffers,
+                                library_bytes,
+                                execution,
+                                build,
+                                inputs,
+                                input_slabs,
+                                scratch,
+                                scratch_slabs,
+                                product,
+                                queue,
+                                qslices,
+                                session_buffers,
+                                limit
+                            );
+                            match checked_all {
+                                true -> true,
+                                false -> {
+                                    queue.failure_reason = 8u8;
+                                    false
+                                }
+                            }
                         }
                     },
                 _ -> {
-                    queue.failure_reason = 10u8;
+                    queue.failure_reason = 9u8;
                     false
                 }
+            },
+        _ -> {
+            queue.failure_reason = 10u8;
+            false
+        }
+    };
+    transition {
+        !ready || queue.count == 0 || atoms.bits != |vocabulary|::unsafe_atom_set_from_bits(atoms.bits).bits -> {
+            let saved_reason: u8 = match queue.failure_reason != 0u8 {
+                true -> queue.failure_reason,
+                false -> 11u8
             };
-            transition {
-                !ready || queue.count == 0 || atoms.bits != |vocabulary|::unsafe_atom_set_from_bits(atoms.bits).bits -> {
-                    let saved_reason: u8 = match queue.failure_reason != 0u8 {
-                        true -> queue.failure_reason,
-                        false -> 11u8
-                    };
-                    clear(queue);
-                    queue.failure_reason = saved_reason;
-                    false
-                },
-                _ -> {
-                    queue.owner = owner;
-                    queue.slot = slot;
-                    queue.key = first.package_key;
-                    queue.content = first.content;
-                    queue.unsafe_atoms = atoms;
-                    queue.formations = count;
-                    true
-                }
-            }
+            clear(queue);
+            queue.failure_reason = saved_reason;
+            false
+        },
+        _ -> {
+            queue.owner = owner;
+            queue.slot = slot;
+            queue.key = first.package_key;
+            queue.content = first.content;
+            queue.unsafe_atoms = atoms;
+            queue.formations = count;
+            true
         }
     }
 }
@@ -206,6 +362,7 @@ public machine capture(
     slot: u64,
     entry: u64,
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
     execution: @|activation|::InterpreterWorkspace,
@@ -224,17 +381,22 @@ public machine capture(
     crashes? Abort {
     clear(queue);
     let count: u64 = execution.dependencies.native.formation_count;
-    let first: |bundle|::Source = library.batch.sources[0];
+    let sources_view: @[|bundle|::Source] = |db|::as_slice::<|bundle|::Source>(@library_buffers.batch_sources);
+    let members_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.batch_members);
     transition {
-        !library.opened || library.batch.count != 1 || first.slot != slot || first.first != 0 || first.count == 0 -> {
+        !library.opened || library.batch.count != 1 || sources_view.length == 0 -> {
             queue.failure_reason = 1u8;
             false
         },
-        first.count != library.batch.used || first.count > library.batch.members.length -> {
+        sources_view[0].slot != slot || sources_view[0].first != 0 || sources_view[0].count == 0 -> {
+            queue.failure_reason = 1u8;
+            false
+        },
+        sources_view[0].count != library.batch.used || sources_view[0].count > members_view.length -> {
             queue.failure_reason = 2u8;
             false
         },
-        count == 0 || count > queue.by_formation.length || vm.waiting.call.available -> {
+        count == 0 || vm.waiting.call.available -> {
             queue.failure_reason = 3u8;
             false
         },
@@ -243,94 +405,154 @@ public machine capture(
             false
         },
         _ -> {
-            let owner: |tickets|::Owner = execution.dependencies.native.owner;
-            let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
-            let ready: bool8 = match result {
-                |receiver|::Invocation::Completed { destination,.. } ->
-                    match destination {
-                        |returned|::Destination::Named { variant, length } ->
-                            match {
-                                length == 0 || length > execution.product_text.length -> {
-                                    queue.failure_reason = 5u8;
-                                    false
-                                },
-                                scratch_slabs.scratch.length == 0 || !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch[0].parsed, scratch, queue, 0, count) -> {
-                                    queue.failure_reason = 6u8;
-                                    false
-                                },
-                                _ -> {
-                                    let limit: u64 = queue.count;
-                                    match |page_slabs|::allocate_stage03() {
-                                        |page_slabs|::Stage03Allocation::Failed -> {
-                                            queue.failure_reason = 7u8;
-                                            false
-                                        },
-                                        |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
-                                            mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
-                                            let checked_all: bool8 = check_pages_with_product(
-                                                slot,
-                                                variant,
-                                                @execution.product_text[..length],
-                                                library,
-                                                library_bytes,
-                                                execution,
-                                                build,
-                                                inputs,
-                                                input_slabs,
-                                                scratch,
-                                                scratch_slabs,
-                                                |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage),
-                                                queue,
-                                                session_buffers,
-                                                limit
-                                            );
-                                            |page_slabs|::release_stage03(move storage);
-                                            match checked_all {
-                                                true -> true,
-                                                false -> {
-                                                    queue.failure_reason = 8u8;
-                                                    false
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                        _ -> {
-                            queue.failure_reason = 9u8;
-                            false
-                        }
-                    },
-                _ -> {
-                    queue.failure_reason = 10u8;
-                    false
-                }
-            };
-            transition {
-                !ready || queue.count == 0 || atoms.bits != |vocabulary|::unsafe_atom_set_from_bits(atoms.bits).bits -> {
-                    let saved_reason: u8 = match queue.failure_reason != 0u8 {
-                        true -> queue.failure_reason,
-                        false -> 11u8
-                    };
-                    clear(queue);
-                    queue.failure_reason = saved_reason;
+            let first: |bundle|::Source = sources_view[0];
+            transition allocate_queue_buffers(count) {
+                QueueBuffersOutcome::Failed -> {
+                    queue.failure_reason = 3u8;
                     false
                 },
-                _ -> {
-                    queue.owner = owner;
-                    queue.slot = slot;
-                    queue.key = first.package_key;
-                    queue.content = first.content;
-                    queue.unsafe_atoms = atoms;
-                    queue.formations = count;
-                    true
+                QueueBuffersOutcome::Ok { buffers as owned_qbufs } -> {
+                    mutable qbufs: QueueBuffers = move owned_qbufs;
+                    mutable qslices: QueueSlices = QueueSlices {
+                        pages: |db|::as_mut_slice::<Page>(@mutable qbufs.pages),
+                        by_formation: |db|::as_mut_slice::<u64>(@mutable qbufs.by_formation),
+                        anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors)
+                    };
+                    let ok: bool8 = capture_with_slices(
+                        slot,
+                        first,
+                        count,
+                        library,
+                        library_buffers,
+                        library_bytes,
+                        execution,
+                        result,
+                        build,
+                        inputs,
+                        input_slabs,
+                        scratch,
+                        scratch_slabs,
+                        queue,
+                        @mutable qslices,
+                        session_buffers
+                    );
+                    release_queue_buffers(move qbufs);
+                    ok
                 }
             }
         }
     }
 }
 
-machine visit(
+machine capture_with_slices<'q>(
+    slot: u64,
+    first: |bundle|::Source,
+    count: u64,
+    library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
+    library_bytes: @[u8],
+    execution: @|activation|::InterpreterWorkspace,
+    result: |receiver|::Invocation,
+    build: @|frontend|::Stage06Workspace,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|page_slabs|::PageSlabs,
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
+    session_buffers: @|installed|::SessionBuffers
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let owner: |tickets|::Owner = execution.dependencies.native.owner;
+    let atoms: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@execution.dependencies.host.roots, owner);
+    let ready: bool8 = match result {
+        |receiver|::Invocation::Completed { destination,.. } ->
+            match destination {
+                |returned|::Destination::Named { variant, length } ->
+                    match {
+                        length == 0 || length > execution.product_text.length -> {
+                            queue.failure_reason = 5u8;
+                            false
+                        },
+                        scratch_slabs.scratch.length == 0 || !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch[0].parsed, scratch, queue, qslices, 0, count) -> {
+                            queue.failure_reason = 6u8;
+                            false
+                        },
+                        _ -> {
+                            let limit: u64 = queue.count;
+                            match |page_slabs|::allocate_stage03() {
+                                |page_slabs|::Stage03Allocation::Failed -> {
+                                    queue.failure_reason = 7u8;
+                                    false
+                                },
+                                |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
+                                    mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
+                                    let checked_all: bool8 = check_pages_with_product(
+                                        slot,
+                                        variant,
+                                        @execution.product_text[..length],
+                                        library,
+                                        library_buffers,
+                                        library_bytes,
+                                        execution,
+                                        build,
+                                        inputs,
+                                        input_slabs,
+                                        scratch,
+                                        scratch_slabs,
+                                        |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage),
+                                        queue,
+                                        qslices,
+                                        session_buffers,
+                                        limit
+                                    );
+                                    |page_slabs|::release_stage03(move storage);
+                                    match checked_all {
+                                        true -> true,
+                                        false -> {
+                                            queue.failure_reason = 8u8;
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ -> {
+                    queue.failure_reason = 9u8;
+                    false
+                }
+            },
+        _ -> {
+            queue.failure_reason = 10u8;
+            false
+        }
+    };
+    transition {
+        !ready || queue.count == 0 || atoms.bits != |vocabulary|::unsafe_atom_set_from_bits(atoms.bits).bits -> {
+            let saved_reason: u8 = match queue.failure_reason != 0u8 {
+                true -> queue.failure_reason,
+                false -> 11u8
+            };
+            clear(queue);
+            queue.failure_reason = saved_reason;
+            false
+        },
+        _ -> {
+            queue.owner = owner;
+            queue.slot = slot;
+            queue.key = first.package_key;
+            queue.content = first.content;
+            queue.unsafe_atoms = atoms;
+            queue.formations = count;
+            true
+        }
+    }
+}
+
+machine visit<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
@@ -338,16 +560,17 @@ machine visit(
     restored: @mutable |syntax|::ParsedText,
     scratch: @mutable |standalone_query|::Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     cursor: u64,
     count: u64
 ) -> bool8
     requires cursor <= count {
     let typed_pages: @[|typing|::TypedPage] = @input_slabs.typed_pages[..];
     let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
-    visit_loop(execution, build, inputs, @input_slabs.product_pool[..], typed_pages, additional, restored, scratch, queue, cursor, count)
+    visit_loop(execution, build, inputs, @input_slabs.product_pool[..], typed_pages, additional, restored, scratch, queue, qslices, cursor, count)
 }
 
-machine visit_loop(
+machine visit_loop<'q>(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
@@ -357,6 +580,7 @@ machine visit_loop(
     restored: @mutable |syntax|::ParsedText,
     scratch: @mutable |standalone_query|::Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     cursor: u64,
     count: u64
 ) -> bool8
@@ -364,7 +588,7 @@ machine visit_loop(
     terminates by count - cursor {
     transition {
         cursor == count -> true,
-        cursor >= execution.dependencies.native.formations.length || cursor >= queue.by_formation.length -> false,
+        cursor >= execution.dependencies.native.formations.length || cursor >= qslices.by_formation.length -> false,
         _ -> {
             let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
             let id: u64 = row.declaration.selecting_machine.source_id as u64;
@@ -392,13 +616,13 @@ machine visit_loop(
                     );
                     transition selected_page {
                         |imports|::Selection::Local { ordinal } -> {
-                            let page: u64 = lookup(queue, id, generation, ordinal, 0);
+                            let page: u64 = lookup(@qslices.pages[..], queue.count, id, generation, ordinal, 0);
                             transition {
-                                page >= queue.pages.length || page > queue.count -> false,
+                                page >= qslices.pages.length || page > queue.count -> false,
                                 _ -> {
                                     match page == queue.count {
                                         true -> {
-                                            queue.pages[page] = Page {
+                                            qslices.pages[page] = Page {
                                                 source_id: id,
                                                 generation: generation,
                                                 ordinal: ordinal,
@@ -409,8 +633,21 @@ machine visit_loop(
                                         },
                                         false -> {}
                                     };
-                                    queue.by_formation[cursor] = page;
-                                    visit_loop(execution, build, inputs, inputs_pool, typed_pages, additional, restored, scratch, queue, cursor + 1, count)
+                                    qslices.by_formation[cursor] = page;
+                                    visit_loop(
+                                        execution,
+                                        build,
+                                        inputs,
+                                        inputs_pool,
+                                        typed_pages,
+                                        additional,
+                                        restored,
+                                        scratch,
+                                        queue,
+                                        qslices,
+                                        cursor + 1,
+                                        count
+                                    )
                                 }
                             }
                         },
@@ -505,26 +742,28 @@ machine from_page(
 }
 
 machine lookup(
-    queue: @Queue,
+    pages: @[Page],
+    count: u64,
     id: u64,
     generation: u32,
     ordinal: u64,
     index: u64
 ) -> u64
-    requires index <= queue.count
-    terminates by queue.count - index {
+    requires index <= count
+    terminates by count - index {
     transition {
-        index == queue.count || index >= queue.pages.length -> index,
-        queue.pages[index].source_id == id && queue.pages[index].generation == generation && queue.pages[index].ordinal == ordinal -> index,
-        _ -> lookup(queue, id, generation, ordinal, index + 1)
+        index == count || index >= pages.length -> index,
+        pages[index].source_id == id && pages[index].generation == generation && pages[index].ordinal == ordinal -> index,
+        _ -> lookup(pages, count, id, generation, ordinal, index + 1)
     }
 }
 
-machine check_pages_with_product(
+machine check_pages_with_product<'q>(
     slot: u64,
     variant: u8,
     name: @[u8],
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
@@ -534,6 +773,7 @@ machine check_pages_with_product(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     slots: @mutable [|frontend|::Stage03Workspace],
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     session_buffers: @|installed|::SessionBuffers,
     limit: u64
 ) -> bool8
@@ -548,6 +788,7 @@ machine check_pages_with_product(
                 variant,
                 name,
                 library,
+                library_buffers,
                 library_bytes,
                 execution,
                 build,
@@ -557,17 +798,19 @@ machine check_pages_with_product(
                 scratch_slabs,
                 @mutable slots[0],
                 queue,
+                qslices,
                 session_buffers,
                 limit
             )
     }
 }
 
-machine check_pages_batched(
+machine check_pages_batched<'q>(
     slot: u64,
     variant: u8,
     name: @[u8],
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
@@ -577,13 +820,14 @@ machine check_pages_batched(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     session_buffers: @|installed|::SessionBuffers,
     limit: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Abort
     crashes? Trap {
-    transition limit == 0 || limit > queue.pages.length {
+    transition limit == 0 || limit > qslices.pages.length {
         true -> false,
         false ->
             match |db|::allocate::<|member|::Entry>(limit) {
@@ -601,6 +845,7 @@ machine check_pages_batched(
                                 variant,
                                 name,
                                 library,
+                                library_buffers,
                                 library_bytes,
                                 execution,
                                 build,
@@ -610,6 +855,7 @@ machine check_pages_batched(
                                 scratch_slabs,
                                 product,
                                 queue,
+                                qslices,
                                 session_buffers,
                                 limit,
                                 |db|::as_mut_slice::<|member|::Entry>(@mutable unique_targets)
@@ -622,11 +868,12 @@ machine check_pages_batched(
     }
 }
 
-machine check_pages_with_targets(
+machine check_pages_with_targets<'q>(
     slot: u64,
     variant: u8,
     name: @[u8],
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
@@ -636,6 +883,7 @@ machine check_pages_with_targets(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     session_buffers: @|installed|::SessionBuffers,
     limit: u64,
     unique_targets: @mutable [|member|::Entry]
@@ -658,6 +906,7 @@ machine check_pages_with_targets(
                         variant,
                         name,
                         library,
+                        library_buffers,
                         library_bytes,
                         execution,
                         build,
@@ -667,6 +916,7 @@ machine check_pages_with_targets(
                         scratch_slabs,
                         product,
                         queue,
+                        qslices,
                         session_buffers,
                         limit,
                         unique_targets,
@@ -679,11 +929,12 @@ machine check_pages_with_targets(
     }
 }
 
-machine check_pages_with_buffers(
+machine check_pages_with_buffers<'q>(
     slot: u64,
     variant: u8,
     name: @[u8],
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
@@ -693,6 +944,7 @@ machine check_pages_with_buffers(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     session_buffers: @|installed|::SessionBuffers,
     limit: u64,
     unique_targets: @mutable [|member|::Entry],
@@ -716,6 +968,7 @@ machine check_pages_with_buffers(
                         variant,
                         name,
                         library,
+                        library_buffers,
                         library_bytes,
                         execution,
                         build,
@@ -725,6 +978,7 @@ machine check_pages_with_buffers(
                         scratch_slabs,
                         product,
                         queue,
+                        qslices,
                         limit,
                         unique_targets,
                         page_source_ids,
@@ -737,11 +991,12 @@ machine check_pages_with_buffers(
     }
 }
 
-machine run_batched_native_verification(
+machine run_batched_native_verification<'q>(
     slot: u64,
     variant: u8,
     name: @[u8],
     library: @|bundle|::Workspace,
+    library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
@@ -751,6 +1006,7 @@ machine run_batched_native_verification(
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     limit: u64,
     unique_targets: @mutable [|member|::Entry],
     page_source_ids: @mutable [u64],
@@ -759,7 +1015,8 @@ machine run_batched_native_verification(
     reaches |vm|::OsPageMemory
     crashes? Abort
     crashes? Trap {
-    match |pages|::installed(library, library_bytes, 0, slot) {
+    let sources_view: @[|bundle|::Source] = |db|::as_slice::<|bundle|::Source>(@library_buffers.batch_sources);
+    match |pages|::installed(library, library_buffers, library_bytes, 0, slot) {
         |pages|::Pinned::Unavailable -> false,
         |pages|::Pinned::Verified { directory } -> {
             let receiver_ok: bool8 = match directory.binding.receiver {
@@ -767,7 +1024,7 @@ machine run_batched_native_verification(
                     |bundled_identity|::matches(@directory.binding.owner.digest, lib_digest, dir_row, directory.bytes, variant, name) && |provenance|::package_key_is_valid(directory.binding.owner),
                 _ -> false
             };
-            transition !receiver_ok || limit > unique_targets.length || limit > page_source_ids.length || limit > queue.pages.length {
+            transition !receiver_ok || sources_view.length == 0 || limit > unique_targets.length || limit > page_source_ids.length || limit > qslices.pages.length {
                 true -> false,
                 false -> {
                     mutable unique_count: u64 = 0u64;
@@ -781,7 +1038,7 @@ machine run_batched_native_verification(
                         input_slabs,
                         scratch,
                         scratch_slabs,
-                        queue,
+                        qslices,
                         unique_targets,
                         page_source_ids,
                         @mutable unique_count,
@@ -793,6 +1050,7 @@ machine run_batched_native_verification(
                         false ->
                             match |query|::check_batch(
                                     library,
+                                    library_buffers,
                                     library_bytes,
                                     0u64,
                                     @unique_targets[..unique_count],
@@ -806,7 +1064,7 @@ machine run_batched_native_verification(
                                 |query|::CheckedPages::Capacity -> false,
                                 |query|::CheckedPages::Ready ->
                                     verify_all_batched(
-                                        library.batch.sources[0].package_key,
+                                        sources_view[0].package_key,
                                         execution,
                                         build,
                                         inputs,
@@ -815,6 +1073,7 @@ machine run_batched_native_verification(
                                         scratch_slabs,
                                         product,
                                         queue,
+                                        qslices,
                                         @page_source_ids[..limit],
                                         contract_bytes,
                                         0u64,
@@ -831,7 +1090,7 @@ machine run_batched_native_verification(
                                         }
                                     };
                                     let verified: bool8 = verify_all_batched(
-                                        library.batch.sources[0].package_key,
+                                        sources_view[0].package_key,
                                         execution,
                                         build,
                                         inputs,
@@ -840,6 +1099,7 @@ machine run_batched_native_verification(
                                         @mutable scaled,
                                         product,
                                         queue,
+                                        qslices,
                                         @page_source_ids[..limit],
                                         contract_bytes,
                                         0u64,
@@ -871,19 +1131,19 @@ machine find_unique_target(
     }
 }
 
-machine record_batch_target(
+machine record_batch_target<'q>(
     snapshot: @[u8],
     members: @[|member|::Entry],
     issuer_path: @[u8],
     issuer_text: @[u8],
     target_path: @[u8],
-    queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     unique_targets: @mutable [|member|::Entry],
     page_source_ids: @mutable [u64],
     unique_count: @mutable u64,
     index: u64
 ) -> bool8
-    requires index < queue.pages.length && index < page_source_ids.length {
+    requires index < qslices.pages.length && index < page_source_ids.length {
     transition |views|::view_bytes_equal(issuer_path, |views|::FieldSpan { offset: 0, length: issuer_path.length }, target_path) {
         true -> false,
         false ->
@@ -898,8 +1158,8 @@ machine record_batch_target(
                         false ->
                             match |member|::file(snapshot, members, target_path) {
                                 |member|::FileLookup::Found { file as target } -> {
-                                    queue.pages[index].author = issuer;
-                                    queue.pages[index].target = target;
+                                    qslices.pages[index].author = issuer;
+                                    qslices.pages[index].target = target;
                                     let current_unique: u64 = $unique_count;
                                     transition current_unique <= unique_targets.length {
                                         false -> false,
@@ -929,7 +1189,7 @@ machine record_batch_target(
     }
 }
 
-machine collect_batch_targets(
+machine collect_batch_targets<'q>(
     snapshot: @[u8],
     members: @[|member|::Entry],
     owner: |provenance|::PackageKeyIdentity,
@@ -939,25 +1199,25 @@ machine collect_batch_targets(
     input_slabs: @|page_slabs|::PageSlabs,
     scratch: @mutable |standalone_query|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
-    queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     unique_targets: @mutable [|member|::Entry],
     page_source_ids: @mutable [u64],
     unique_count: @mutable u64,
     index: u64,
     limit: u64
 ) -> bool8
-    requires index <= limit && limit <= queue.pages.length && limit <= unique_targets.length && limit <= page_source_ids.length
+    requires index <= limit && limit <= qslices.pages.length && limit <= unique_targets.length && limit <= page_source_ids.length
     terminates by limit - index {
     transition index == limit {
         true -> true,
         false -> {
-            let page: Page = queue.pages[index];
+            let page: Page = qslices.pages[index];
             let id: u64 = page.source_id;
             let cursor: u64 = page.first;
             let used: u64 = inputs.prepared.byte_count;
             transition {
                 id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
-                cursor >= queue.by_formation.length || queue.by_formation[cursor] != index || scratch_slabs.scratch.length == 0 -> false,
+                cursor >= qslices.by_formation.length || qslices.by_formation[cursor] != index || scratch_slabs.scratch.length == 0 -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
                     match select_page(
@@ -993,7 +1253,7 @@ machine collect_batch_targets(
                                 text_len == 0 || text_start > used || text_len > used - text_start -> false,
                                 text_start > pool.length || text_len > pool.length - text_start -> false,
                                 target_span.start > scratch.selected.used || target_span.len > scratch.selected.used - target_span.start -> false,
-                                !record_batch_target(snapshot, members, @pool[path_start..path_start + path_len], @pool[text_start..text_start + text_len], @scratch.selected.paths[target_span.start..target_span.start + target_span.len], queue, unique_targets, page_source_ids, unique_count, index) ->
+                                !record_batch_target(snapshot, members, @pool[path_start..path_start + path_len], @pool[text_start..text_start + text_len], @scratch.selected.paths[target_span.start..target_span.start + target_span.len], qslices, unique_targets, page_source_ids, unique_count, index) ->
                                     false,
                                 _ ->
                                     collect_batch_targets(
@@ -1006,7 +1266,7 @@ machine collect_batch_targets(
                                         input_slabs,
                                         scratch,
                                         scratch_slabs,
-                                        queue,
+                                        qslices,
                                         unique_targets,
                                         page_source_ids,
                                         unique_count,
@@ -1023,7 +1283,7 @@ machine collect_batch_targets(
     }
 }
 
-machine verify_all_batched(
+machine verify_all_batched<'q>(
     package: [u8; 32],
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
@@ -1033,6 +1293,7 @@ machine verify_all_batched(
     active_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     page_source_ids: @[u64],
     contract_bytes: @mutable [u8],
     index: u64,
@@ -1043,16 +1304,16 @@ machine verify_all_batched(
     crashes? Trap {
     transition {
         index == limit -> queue.checked == execution.dependencies.native.formation_count,
-        index >= queue.pages.length -> false,
+        index >= qslices.pages.length -> false,
         _ -> {
-            let page: Page = queue.pages[index];
+            let page: Page = qslices.pages[index];
             let id: u64 = page.source_id;
             let cursor: u64 = page.first;
             let used: u64 = inputs.prepared.byte_count;
             let target_source_id: u64 = page_source_ids[index];
             transition {
                 id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
-                cursor >= queue.by_formation.length || queue.by_formation[cursor] != index || active_slabs.scratch.length == 0 -> false,
+                cursor >= qslices.by_formation.length || qslices.by_formation[cursor] != index || active_slabs.scratch.length == 0 -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
                     match select_page(
@@ -1086,6 +1347,7 @@ machine verify_all_batched(
                                         @mutable active_slabs.scratch[0],
                                         product,
                                         queue,
+                                        qslices,
                                         contract_bytes
                                     );
                                     transition page_ok {
@@ -1101,6 +1363,7 @@ machine verify_all_batched(
                                                 active_slabs,
                                                 product,
                                                 queue,
+                                                qslices,
                                                 page_source_ids,
                                                 contract_bytes,
                                                 index + 1u64,
@@ -1118,7 +1381,7 @@ machine verify_all_batched(
     }
 }
 
-machine verify_batched_page_entry(
+machine verify_batched_page_entry<'q>(
     package: [u8; 32],
     index: u64,
     target_source_id: u64,
@@ -1133,6 +1396,7 @@ machine verify_batched_page_entry(
     scratch_slot: @mutable |slab_views|::Scratch,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     contract_bytes: @mutable [u8]
 ) -> bool8
     crashes? Trap {
@@ -1153,6 +1417,7 @@ machine verify_batched_page_entry(
                         @typed_pages[0],
                         product,
                         queue,
+                        qslices,
                         contract_bytes,
                         0u64,
                         total
@@ -1190,6 +1455,7 @@ machine verify_batched_page_entry(
                                         @scratch_slot.types,
                                         product,
                                         queue,
+                                        qslices,
                                         contract_bytes,
                                         0u64,
                                         total
@@ -1203,7 +1469,7 @@ machine verify_batched_page_entry(
     }
 }
 
-machine verify_group_batched_entry0(
+machine verify_group_batched_entry0<'q>(
     package: [u8; 32],
     index: u64,
     build_file: |custody|::SourceFile,
@@ -1214,6 +1480,7 @@ machine verify_group_batched_entry0(
     typed_page: @|typing|::TypedPage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     contract_bytes: @mutable [u8],
     cursor: u64,
     count: u64
@@ -1223,8 +1490,8 @@ machine verify_group_batched_entry0(
     crashes? Trap {
     transition {
         cursor == count -> true,
-        cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
-        queue.by_formation[cursor] != index ->
+        cursor >= qslices.by_formation.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
+        qslices.by_formation[cursor] != index ->
             verify_group_batched_entry0(
                 package,
                 index,
@@ -1236,6 +1503,7 @@ machine verify_group_batched_entry0(
                 typed_page,
                 product,
                 queue,
+                qslices,
                 contract_bytes,
                 cursor + 1u64,
                 count
@@ -1264,7 +1532,7 @@ machine verify_group_batched_entry0(
                         },
                         false -> {}
                     };
-                    queue.anchors[cursor] = anchor;
+                    qslices.anchors[cursor] = anchor;
                     queue.checked = queue.checked + 1;
                     verify_group_batched_entry0(
                         package,
@@ -1277,6 +1545,7 @@ machine verify_group_batched_entry0(
                         typed_page,
                         product,
                         queue,
+                        qslices,
                         contract_bytes,
                         cursor + 1u64,
                         count
@@ -1287,7 +1556,7 @@ machine verify_group_batched_entry0(
     }
 }
 
-machine verify_group_batched_additional(
+machine verify_group_batched_additional<'q>(
     package: [u8; 32],
     index: u64,
     target_source_id: u64,
@@ -1301,6 +1570,7 @@ machine verify_group_batched_additional(
     typed_page: @|typing|::TypedPage,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    qslices: @mutable QueueSlices<'q>,
     contract_bytes: @mutable [u8],
     cursor: u64,
     count: u64
@@ -1310,8 +1580,8 @@ machine verify_group_batched_additional(
     crashes? Trap {
     transition {
         cursor == count -> true,
-        cursor >= queue.by_formation.length || cursor >= queue.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
-        queue.by_formation[cursor] != index ->
+        cursor >= qslices.by_formation.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
+        qslices.by_formation[cursor] != index ->
             verify_group_batched_additional(
                 package,
                 index,
@@ -1326,6 +1596,7 @@ machine verify_group_batched_additional(
                 typed_page,
                 product,
                 queue,
+                qslices,
                 contract_bytes,
                 cursor + 1u64,
                 count
@@ -1357,7 +1628,7 @@ machine verify_group_batched_additional(
                         },
                         false -> {}
                     };
-                    queue.anchors[cursor] = anchor;
+                    qslices.anchors[cursor] = anchor;
                     queue.checked = queue.checked + 1;
                     verify_group_batched_additional(
                         package,
@@ -1373,6 +1644,7 @@ machine verify_group_batched_additional(
                         typed_page,
                         product,
                         queue,
+                        qslices,
                         contract_bytes,
                         cursor + 1u64,
                         count

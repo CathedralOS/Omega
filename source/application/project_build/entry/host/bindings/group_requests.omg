@@ -469,8 +469,9 @@ machine retain_engine(
     )
 }
 
-// The Build operation also carries stdin and file settings. Refuse those
-// requests until the runner can supply the requested inputs to every engine.
+// Standard stream fixtures (stdin, stdout, stderr) are retained and supplied to
+// both Psi and native runners. File fixtures still fail closed until private
+// filesystem sandboxing lands in both engines.
 machine retain_fixture(
     output: @mutable |streams|::Expectations,
     registration: u64,
@@ -481,9 +482,13 @@ machine retain_fixture(
     let selector: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
     let payload: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
     transition {
-        !|binding|::unsigned(selector) || (selector.lo != |streams|::STDOUT && selector.lo != |streams|::STDERR) -> false,
+        !|binding|::unsigned(selector) || (selector.lo != |streams|::STDIN && selector.lo != |streams|::STDOUT && selector.lo != |streams|::STDERR) -> false,
         !|request_text|::equals(semantic, vm, |storage|::tmp_place_at(vm, 1).binding, "") -> false,
-        payload.len == 0u64 -> |streams|::set(output, registration, selector.lo, ""),
+        payload.len == 0u64 ->
+            match selector.lo == |streams|::STDIN {
+                true -> |streams|::set_stdin(output, registration, ""),
+                false -> |streams|::set(output, registration, selector.lo, "")
+            },
         _ ->
             match |streams|::allocate_snapshot(payload.len) {
                 |streams|::PayloadOutcome::Failed -> false,
@@ -492,7 +497,11 @@ machine retain_fixture(
                     let view: @mutable [u8] = |streams|::mutable_bytes(@mutable snapshot);
                     let ok: bool8 = match |request_text|::snapshot(semantic, vm, payload, view) {
                         false -> false,
-                        true -> |streams|::set(output, registration, selector.lo, @view[..])
+                        true ->
+                            match selector.lo == |streams|::STDIN {
+                                true -> |streams|::set_stdin(output, registration, @view[..]),
+                                false -> |streams|::set(output, registration, selector.lo, @view[..])
+                            }
                     };
                     |streams|::release_payload(move snapshot);
                     ok

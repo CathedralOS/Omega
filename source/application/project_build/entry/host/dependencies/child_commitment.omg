@@ -23,12 +23,12 @@ public data Result [copy] {
     case Committed(package_key: [u8; 32], digest: [u8; 32]);
 }
 
-public data Scratch {
-    files: [|custody|::SourceFile; |selected|::SRC_MAX_FILES];
-    records: [|units|::ConsumedSourceUnitRow; |selected|::SRC_MAX_FILES];
-    segments: [|units|::SegmentSpan; |units|::MAX_SOURCE_SEGMENTS];
-    starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
-    lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+public data Scratch<'buf> {
+    files: @'buf mutable [|custody|::SourceFile];
+    records: @'buf mutable [|units|::ConsumedSourceUnitRow];
+    segments: @'buf mutable [|units|::SegmentSpan];
+    starts: @'buf mutable [u64];
+    lengths: @'buf mutable [u64];
     encoder: |dde|::DomainDigestEncoder;
 }
 

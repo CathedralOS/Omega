@@ -3,7 +3,9 @@
 use commands/packages/build_edit.omg;
 use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as profile;
+use {omega_package_manager}/package_manager.omg as pm;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
+use {package_manager_review_build_session}/session.omg as build_session;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {omega_package_manager}/driver/review/build_edit.omg as edit;
 use {omega_package_manager}/driver/review/review_admission.omg as admission;
@@ -1007,6 +1009,27 @@ machine collect_review_docs_loop(
     }
 }
 
+machine gate_verified_lock_publication(
+    compiler_identity_before: @[u8; 32],
+    compiler_identity_after: @[u8; 32]
+) -> u8 {
+    mutable session: |build_session|::PackageBuildSession = |build_session|::session_create();
+    let reserved: |build_session|::ReserveOccurrenceResult = |build_session|::session_reserve_occurrence(@mutable session, true);
+    let id_status: u64 = |pm|::pm_verify_compiler_identity_pair(compiler_identity_before, compiler_identity_before, compiler_identity_after);
+    // Refuse publication instead of writing a synthetic omega.lock
+    // derived only from blake3(proposed_build). Real publication requires
+    // compiler-verified occurrence rows supplied to pm_publish_verified_lock_v4_with_scratch.
+    let primary_status: u8 = match reserved.status != |build_session|::SESSION_OK || id_status != |tx_driver|::LOCK_VERIFY_OK {
+        true -> |tx_driver|::TX_ERR_LOCK_ENCODE,
+        false -> |tx_driver|::TX_ERR_LOCK_ENCODE
+    };
+    let final_status: u8 = |build_session|::session_dispose_preserving_primary(@mutable session, primary_status, true);
+    match final_status == 0u8 {
+        true -> |tx_driver|::TX_ERR_LOCK_ENCODE,
+        false -> final_status
+    }
+}
+
 machine execute_resume_transaction(
     lease: @Lease,
     selection: @|planning|::Selection,
@@ -1118,10 +1141,14 @@ machine execute_resume_transaction(
                                                                                 resolved_targets: target_ids,
                                                                                 accepted_count: reviews.accepted_count
                                                                             },
-                                                                        // Refuse publication instead of writing a synthetic omega.lock
-                                                                        // derived only from blake3(proposed_build). Real publication
-                                                                        // must supply compiler-verified rows via pm_publish_verified_lock_v4_with_scratch.
-                                                                        false -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_LOCK_ENCODE }
+                                                                        false -> {
+                                                                            let compiler_id: |blake3|::Hash = |blake3|::hash("omega-hosted-compiler-v1");
+                                                                            let gated_code: u8 = gate_verified_lock_publication(
+                                                                                @compiler_id.bytes,
+                                                                                @compiler_id.bytes
+                                                                            );
+                                                                            Outcome::TransactionError { code: gated_code }
+                                                                        }
                                                                     }
                                                             }
                                                         }

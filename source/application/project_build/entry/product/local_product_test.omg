@@ -27,6 +27,7 @@ use activation/receiver_inputs_test.omg as buffers;
 use activation/returned_providers.omg as providers;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {build_host_requests}/registrations.omg;
+use host/dependencies/dependency_scope.omg as scope;
 use host/dependencies/staged_children_test.omg as staged;
 use host/dependencies/staged_children.omg as children;
 use host/dependencies/package_closure.omg as packages;
@@ -815,28 +816,40 @@ public machine test_plan_requires_the_executed_build_operand()
                             |tickets|::release_activation_buffers(move ab);
                             crash Trap;
                         },
-                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } -> {
-                            mutable test: ApplicationPlan = ApplicationPlan {
-                                children: |staged|::Buffers {
-                                    activation_buffers: move ab,
-                                    manifest_buffers: move mb,
-                                    plan_buffers: move pb,
-                                    ..
+                        |planner|::DynamicPlanBuffersOutcome::Ok { buffers as pb } ->
+                            match |scope|::allocate_buffers() {
+                                |scope|::BuffersOutcome::Failed -> {
+                                    |planner|::release_dynamic_plan_buffers(move pb);
+                                    |planner|::release_dynamic_manifest_buffers(move mb);
+                                    |tickets|::release_activation_buffers(move ab);
+                                    crash Trap;
                                 },
-                                ..
-                            };
-                            run_plan_requires_the_executed_build_operand(@mutable test);
-                            let { children as ch, .. } = move test;
-                            let {
-                                activation_buffers as release_ab,
-                                manifest_buffers as release_mb,
-                                plan_buffers as release_pb,
-                                ..
-                            } = move ch;
-                            |planner|::release_dynamic_plan_buffers(move release_pb);
-                            |planner|::release_dynamic_manifest_buffers(move release_mb);
-                            |tickets|::release_activation_buffers(move release_ab);
-                        }
+                                |scope|::BuffersOutcome::Ok { buffers as sb } -> {
+                                    mutable test: ApplicationPlan = ApplicationPlan {
+                                        children: |staged|::Buffers {
+                                            scope_buffers: move sb,
+                                            activation_buffers: move ab,
+                                            manifest_buffers: move mb,
+                                            plan_buffers: move pb,
+                                            ..
+                                        },
+                                        ..
+                                    };
+                                    run_plan_requires_the_executed_build_operand(@mutable test);
+                                    let { children as ch, .. } = move test;
+                                    let {
+                                        scope_buffers as release_sb,
+                                        activation_buffers as release_ab,
+                                        manifest_buffers as release_mb,
+                                        plan_buffers as release_pb,
+                                        ..
+                                    } = move ch;
+                                    |scope|::release_buffers(move release_sb);
+                                    |planner|::release_dynamic_plan_buffers(move release_pb);
+                                    |planner|::release_dynamic_manifest_buffers(move release_mb);
+                                    |tickets|::release_activation_buffers(move release_ab);
+                                }
+                            }
                     }
             }
     }

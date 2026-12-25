@@ -15,6 +15,7 @@ use {wire}/record_views.omg as views;
 use {pm_bundled_build_store}/member.omg;
 use commands/packages/toolchain_snapshot.omg as snapshot;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 
 data Location [copy] {
     case Missing;
@@ -355,7 +356,8 @@ machine verify_captured(
     expected: @[u8],
     allowed_top_names: @[u8],
     payload: @mutable [u8],
-    scratch: @mutable |capture|::PackageAuditScratch
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
@@ -369,14 +371,15 @@ machine verify_captured(
             };
             let normalized: @[u8] = @root[prefix..root.length];
             let result: |capture|::FrozenLibrary = match expected.length == 0 && allowed_top_names.length > 0 {
-                true -> blocks? |capture|::capture_library_filtered(normalized, allowed_top_names, payload, scratch),
-                false -> blocks? |capture|::capture_library(normalized, payload, scratch)
+                true -> blocks? |capture|::capture_library_filtered(normalized, allowed_top_names, payload, scratch, audit_buffers),
+                false -> blocks? |capture|::capture_library(normalized, payload, scratch, audit_buffers)
             };
             transition result {
                 |capture|::FrozenLibrary::Captured { count, used, identity } -> {
+                    let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@audit_buffers.records);
                     transition {
-                        used > payload.length || count > scratch.records.length -> |snapshot|::Snapshot::Unavailable,
-                        !has_core(@payload[..used], @scratch.records[..count], 0) -> |snapshot|::Snapshot::MissingCore,
+                        used > payload.length || count > records_view.length -> |snapshot|::Snapshot::Unavailable,
+                        !has_core(@payload[..used], @records_view[..count], 0) -> |snapshot|::Snapshot::MissingCore,
                         expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
                             |snapshot|::Snapshot::InvalidDigest,
                         _ -> |snapshot|::Snapshot::Verified { count: count, used: used, identity: identity }
@@ -393,7 +396,8 @@ machine verify_captured(
 public machine capture_linux(
     expected: @[u8],
     payload: @mutable [u8],
-    scratch: @mutable |capture|::PackageAuditScratch
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
@@ -413,7 +417,7 @@ public machine capture_linux(
                 Location::Root { length } -> {
                     transition length >= path.length {
                         true -> |snapshot|::Snapshot::Unavailable,
-                        false -> blocks? verify_captured(@path[..length], false, expected, "", payload, scratch)
+                        false -> blocks? verify_captured(@path[..length], false, expected, "", payload, scratch, audit_buffers)
                     }
                 },
                 _ -> |snapshot|::Snapshot::Unavailable
@@ -427,7 +431,8 @@ machine capture_environment(
     expected: @[u8],
     allowed_top_names: @[u8],
     payload: @mutable [u8],
-    scratch: @mutable |capture|::PackageAuditScratch
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
@@ -459,7 +464,7 @@ machine capture_environment(
                 Location::Root { length } -> {
                     transition length >= path.length {
                         true -> |snapshot|::Snapshot::Unavailable,
-                        false -> blocks? verify_captured(@path[..length], windows, expected, allowed_top_names, payload, scratch)
+                        false -> blocks? verify_captured(@path[..length], windows, expected, allowed_top_names, payload, scratch, audit_buffers)
                     }
                 },
                 _ -> |snapshot|::Snapshot::Unavailable
@@ -471,30 +476,33 @@ machine capture_environment(
 public machine capture_windows(
     expected: @[u8],
     payload: @mutable [u8],
-    scratch: @mutable |capture|::PackageAuditScratch
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? capture_environment(true, expected, "", payload, scratch)
+    blocks? capture_environment(true, expected, "", payload, scratch, audit_buffers)
 }
 
 public machine capture_darwin(
     expected: @[u8],
     payload: @mutable [u8],
-    scratch: @mutable |capture|::PackageAuditScratch
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
-    blocks? capture_environment(false, expected, "", payload, scratch)
+    blocks? capture_environment(false, expected, "", payload, scratch, audit_buffers)
 }
 
 public machine capture_host_filtered(
     profile: u8,
     allowed_top_names: @[u8],
     payload: @mutable [u8],
-    scratch: @mutable |capture|::PackageAuditScratch
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
@@ -510,16 +518,16 @@ public machine capture_host_filtered(
             transition selected {
                 Location::Root { length } ->
                     match length < path.length {
-                        true -> blocks? verify_captured(@path[..length], false, "", allowed_top_names, payload, scratch),
+                        true -> blocks? verify_captured(@path[..length], false, "", allowed_top_names, payload, scratch, audit_buffers),
                         false -> |snapshot|::Snapshot::Unavailable
                     },
                 _ -> |snapshot|::Snapshot::Unavailable
             }
         },
         profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 ->
-            blocks? capture_environment(true, "", allowed_top_names, payload, scratch),
+            blocks? capture_environment(true, "", allowed_top_names, payload, scratch, audit_buffers),
         profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 ->
-            blocks? capture_environment(false, "", allowed_top_names, payload, scratch),
+            blocks? capture_environment(false, "", allowed_top_names, payload, scratch, audit_buffers),
         _ -> |snapshot|::Snapshot::Unavailable
     }
 }
@@ -528,15 +536,18 @@ public machine capture_host(
     profile: u8,
     expected: @[u8],
     payload: @mutable [u8],
-    scratch: @mutable |capture|::PackageAuditScratch
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition {
-        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> blocks? capture_linux(expected, payload, scratch),
-        profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> blocks? capture_windows(expected, payload, scratch),
-        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 -> blocks? capture_darwin(expected, payload, scratch),
+        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> blocks? capture_linux(expected, payload, scratch, audit_buffers),
+        profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 ->
+            blocks? capture_windows(expected, payload, scratch, audit_buffers),
+        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 ->
+            blocks? capture_darwin(expected, payload, scratch, audit_buffers),
         _ -> |snapshot|::Snapshot::Unavailable
     }
 }

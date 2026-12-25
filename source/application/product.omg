@@ -101,6 +101,12 @@ machine build(
         @interpreter_reach[..]
     );
     let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/review/build_session" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/lockfile" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition/git/request-and-command-policy" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/build-source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/declarations-edit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/dependencies/declarations-projection" }));

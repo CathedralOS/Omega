@@ -612,7 +612,6 @@ machine build_and_analyze_inner(
         ) {
         false -> fail_analysis(),
         true -> {
-            |bundled|::reset(@mutable ws.children);
             transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
                 |db|::CreateOutcome::Failed -> fail_analysis(),
                 |db|::CreateOutcome::Ok { buffer } -> {
@@ -674,6 +673,7 @@ machine analyze_build_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> fail_analysis(),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            |bundled|::reset(@mutable ws.children, @mutable build_buffers.bundled_buffers);
             let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,

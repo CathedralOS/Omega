@@ -11,6 +11,7 @@ use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
 use {pm_bundled_build_store}/member.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Record [copy] {
     case Invalid;
@@ -44,7 +45,8 @@ public machine capture(
     execution: @|activation|::InterpreterWorkspace,
     vm: @|storage|::InterpreterState,
     work: @mutable Workspace
-) -> Record {
+) -> Record
+    reaches |vm|::OsPageMemory {
     let budget: u64 = execution.dependencies.work_budget;
     let used: u64 = vm.work.usage.total_units;
     let program: |loading|::TerminalPsiIdentity = execution.dependencies.program;
