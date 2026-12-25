@@ -10,6 +10,38 @@ use crate::boundary::values::TerminalStructuralValue;
 const INLINE_RESERVED_WORDS: usize = 8;
 const INLINE_RESERVED_LIMIT: u64 = (INLINE_RESERVED_WORDS as u64) * 64;
 
+pub(crate) struct ReservedStructuralIdentities {
+    low_reserved: [u64; INLINE_RESERVED_WORDS],
+    high_reserved: SortedIdSet<u64>,
+}
+
+impl ReservedStructuralIdentities {
+    pub(crate) fn from_places<'a>(
+        structural_places: impl IntoIterator<Item = &'a StructuralPlaceDeclaration>,
+    ) -> Self {
+        let mut low_reserved = [0u64; INLINE_RESERVED_WORDS];
+        let mut high_values = Vec::new();
+        for place in structural_places {
+            let identity = place.id.get();
+            if identity < INLINE_RESERVED_LIMIT {
+                let word_index = (identity >> 6) as usize;
+                low_reserved[word_index] |= 1u64 << (identity & 63);
+            } else {
+                high_values.push(identity);
+            }
+        }
+        let high_reserved = if high_values.is_empty() {
+            SortedIdSet::new()
+        } else {
+            high_values.into_iter().collect()
+        };
+        Self {
+            low_reserved,
+            high_reserved,
+        }
+    }
+}
+
 pub(crate) struct LocalStructuralIdentities {
     low_reserved: [u64; INLINE_RESERVED_WORDS], // Inline bitset for static place IDs and host identities in `0..512`.
     high_reserved: SortedIdSet<u64>,            // Overflow reserved identities `>= 512`.
@@ -18,6 +50,28 @@ pub(crate) struct LocalStructuralIdentities {
 }
 
 impl LocalStructuralIdentities {
+    pub(crate) fn from_reserved(
+        reserved: &ReservedStructuralIdentities,
+        supplied_identities: impl IntoIterator<Item = u64>,
+    ) -> Self {
+        let mut low_reserved = reserved.low_reserved;
+        let mut high_reserved = reserved.high_reserved.clone();
+        for identity in supplied_identities {
+            if identity < INLINE_RESERVED_LIMIT {
+                let word_index = (identity >> 6) as usize;
+                low_reserved[word_index] |= 1u64 << (identity & 63);
+            } else {
+                high_reserved.insert(identity);
+            }
+        }
+        Self {
+            low_reserved,
+            high_reserved,
+            next: Some(0),
+            exposure_namespace: new_exposure_namespace(),
+        }
+    }
+
     pub(crate) fn new<'a>(
         structural_places: impl IntoIterator<Item = &'a StructuralPlaceDeclaration>,
         supplied_identities: impl IntoIterator<Item = u64>,

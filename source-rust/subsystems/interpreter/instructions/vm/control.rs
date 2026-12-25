@@ -263,12 +263,32 @@ fn operation(
             destination,
             source,
             ..
+        }
+        | F::FastStorePlainInline {
+            destination,
+            source,
+            ..
         } => {
             matches!(
                 &op.kind,
                 K::StoreStructuralField { destination: dst, value, .. }
                     if dst == destination && value.place == *source
             ) && matches!(op.result, OperationResult::Unit)
+        }
+        F::FastEstablishScalarCase {
+            place,
+            structural_type,
+            result_case,
+            ..
+        } => {
+            matches!(
+                &op.kind,
+                K::EstablishScalarCase { result_case: case, .. } if case == result_case
+            ) && matches!(
+                &op.result,
+                OperationResult::Structural(res)
+                    if res.place == *place && res.structural_type == *structural_type
+            )
         }
         F::FastByteSequenceSubslice {
             source,
@@ -513,6 +533,8 @@ impl crate::embedding::program::TerminalProgram<'_> {
                         | F::FastSharedDescriptorCopy { .. }
                         | F::FastCopyScalarRecord { .. }
                         | F::FastStoreScalarRecord { .. }
+                        | F::FastStorePlainInline { .. }
+                        | F::FastEstablishScalarCase { .. }
                         | F::FastByteSequenceSubslice { .. }
                         | F::FastEstablishStructuralLocal { .. }
                         | F::FastReleaseDescriptor { .. }

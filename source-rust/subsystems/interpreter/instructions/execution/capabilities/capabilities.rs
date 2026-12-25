@@ -525,16 +525,7 @@ fn check_reach(
         Ok::<_, TerminalInterpretError>(callee)
     };
     let mut scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId> = Vec::new();
-    let track_storage_extents = program.is_fixture()
-        || program.structural_types().values().any(|declaration| {
-            matches!(
-                declaration.shape,
-                terminal_psi::StructuralTypeShape::FixedArray {
-                    length: terminal_psi::ArrayExtent::Application(_),
-                    ..
-                }
-            )
-        });
+    let track_storage_extents = program.has_application_array_extents();
     let mut declarations = None;
     let build_declarations = || {
         program
@@ -544,14 +535,14 @@ fn check_reach(
             .collect::<FlatIdMap<_, _>>()
     };
     let mut storage_roots: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
+    if let CheckAnalyses::Borrowed(Err(error)) = analyses {
+        return Err(error.clone());
+    }
     // Refuse in the order a fresh projection fails: the module
     // projection, this installation's providers, then their application
-    // to the projection. Closed programs with no callable contracts or
-    // descriptors defer projection until a reachable `CallMachine` demands it.
-    let eager_callable_values = !matches!(analyses, CheckAnalyses::Program)
-        || program.is_fixture()
-        || !program.catalogs.execution.callables.contracts.is_empty()
-        || !program.catalogs.execution.callables.descriptors.is_empty();
+    // to the projection. Sealed programs with no bound provider overlays
+    // defer whole-module callable projection until a reachable `CallMachine`
+    // actually demands it.
     let prepare_bound_callables = |implementations: &[terminal_semantics::callable_values::CallableBoundaryImplementation]|
      -> Result<BoundCallableValues<'_>, TerminalInterpretError> {
         let values = match analyses {
@@ -573,6 +564,7 @@ fn check_reach(
     if prepared.is_some_and(|prepared| prepared.as_ref() != Some(&implementations)) {
         return Err(malformed());
     }
+    let eager_callable_values = program.is_fixture();
     let mut bound_callables = if eager_callable_values {
         Some(prepare_bound_callables(&implementations)?)
     } else {

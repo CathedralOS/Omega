@@ -41,21 +41,25 @@ impl PreparedNativeExecution {
         let artifact = checked.authorization().artifact();
         if let Some(evidence) = artifact.encoded_evidence() {
             // Validate even dormant seals before any lowering filters the module.
-            if evidence.evidence().module != artifact.view().identity() {
-                return Err(vec![
-                    Diagnostic::error("operation evidence belongs to another canonical artifact")
-                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-                ]);
-            }
             evidence
-                .validator(artifact.semantic_module())
-                .validate_all()
+                .validate_all(artifact.semantic_module(), artifact.view().identity())
                 .map_err(|error| {
+                    let message = match error {
+                        terminal_codec::EvidenceSealValidationError::ModuleIdentityMismatch => {
+                            "operation evidence belongs to another canonical artifact".to_owned()
+                        }
+                        other @ terminal_codec::EvidenceSealValidationError::Codec(_)
+                        | other @ terminal_codec::EvidenceSealValidationError::UnknownSelectedMachine(_)
+                        | other @ terminal_codec::EvidenceSealValidationError::DuplicateSeal { .. }
+                        | other @ terminal_codec::EvidenceSealValidationError::UnownedSeal { .. }
+                        | other @ terminal_codec::EvidenceSealValidationError::SealMismatch { .. } => {
+                            format!("canonical operation evidence: {other}")
+                        }
+                    };
                     vec![
-                        Diagnostic::error(format!("canonical operation evidence: {error}"))
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
-                            ),
+                        Diagnostic::error(message).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                        ),
                     ]
                 })?;
         }

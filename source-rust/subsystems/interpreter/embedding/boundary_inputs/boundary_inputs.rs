@@ -68,6 +68,8 @@ pub struct TerminalStructuralInputs<'input> {
     pub zero_initialized_arguments: &'input [u32], // Argument indices materialized as zeroed storage before overrides run.
     /// Complete immutable sequences replacing empty top-level view fields.
     pub zero_initialized_sequence_overrides: &'input [contents::TerminalStructuralContents],
+    /// Sparse canonical scalar/case leaf overrides applied on top of zero-initialized arguments.
+    pub zero_initialized_leaf_overrides: &'input [contents::TerminalStructuralContents],
     pub zero_initialized_scalar_overrides: &'input [TerminalStructuralScalarFieldValue],
     pub established_erased_fields: &'input [TerminalEstablishedErasedField],
     pub scalar_fields: &'input [TerminalStructuralScalarFieldValue],
@@ -134,6 +136,10 @@ impl TerminalExecution<'_> {
         self.bind_zeroed_sequences(
             inputs.zero_initialized_arguments,
             inputs.zero_initialized_sequence_overrides,
+        )?;
+        self.bind_zeroed_leaf_overrides(
+            inputs.zero_initialized_arguments,
+            inputs.zero_initialized_leaf_overrides,
         )?;
         self.bind_structural_contents(inputs.contents)?;
         let mut initialized_arguments =

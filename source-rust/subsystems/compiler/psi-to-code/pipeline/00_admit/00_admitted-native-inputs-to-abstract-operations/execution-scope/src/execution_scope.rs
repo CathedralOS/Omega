@@ -277,9 +277,17 @@ impl TargetReach {
         let mut assembly_returns = Vec::new();
         let mut assembly_hardware_entries = Vec::new();
         while let Some((machine, is_direct)) = pending.pop() {
-            let position = function_positions
-                .binary_search_by_key(&machine, |(identity, _)| *identity)
-                .map_err(|_| NativeExecutionScopeError::MissingMachine(machine))?;
+            let position = if let Ok(dense_pos) = usize::try_from(machine.get() - 1)
+                && function_positions
+                    .get(dense_pos)
+                    .is_some_and(|&(identity, _)| identity == machine)
+            {
+                dense_pos
+            } else {
+                function_positions
+                    .binary_search_by_key(&machine, |(identity, _)| *identity)
+                    .map_err(|_| NativeExecutionScopeError::MissingMachine(machine))?
+            };
             let function_position = function_positions[position].1;
             if !is_direct {
                 machine_flags[function_position] &= !FLAG_DIRECT_ONLY;
@@ -635,10 +643,18 @@ impl ScopeBoundaryIndex<'_> {
         boundary: BoundaryMachineId,
         pending: &mut Vec<(MachineId, bool)>,
     ) -> Result<(), NativeExecutionScopeError> {
-        let index = self
-            .boundaries
-            .binary_search_by_key(&boundary, |row| row.0)
-            .map_err(|_| NativeExecutionScopeError::MissingBoundary(boundary))?;
+        let index = if let Ok(dense_index) = usize::try_from(boundary.get() - 1)
+            && self
+                .boundaries
+                .get(dense_index)
+                .is_some_and(|row| row.0 == boundary)
+        {
+            dense_index
+        } else {
+            self.boundaries
+                .binary_search_by_key(&boundary, |row| row.0)
+                .map_err(|_| NativeExecutionScopeError::MissingBoundary(boundary))?
+        };
         if std::mem::replace(&mut self.reached[index], true) {
             return Ok(());
         }

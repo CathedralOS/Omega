@@ -33,6 +33,14 @@ impl SelectedCompilerBuiltin {
     ) -> Result<Vec<Self>, Vec<Diagnostic>> {
         let module = artifact.module();
         let plans = selected.plans();
+        let mut direct_by_name: Vec<(&str, usize)> = direct_leaves
+            .iter()
+            .enumerate()
+            .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
+            .collect();
+        if direct_by_name.len() > 1 && !direct_by_name.is_sorted_by_key(|&(name, _)| name) {
+            direct_by_name.sort_unstable_by_key(|&(name, _)| name);
+        }
         let mut builtins = Vec::new();
         provider_correspondence::intrinsic_selection::visit_selected_intrinsics(
             selected,
@@ -44,7 +52,12 @@ impl SelectedCompilerBuiltin {
                 // implementation. Validate that evidence here instead of asking an
                 // external provider to supply it again.
                 let plan = &plans[selected_row.plan_index];
-                let mut direct = direct_leaves.iter().filter(|leaf| &leaf.plan == plan);
+                let start = direct_by_name.partition_point(|&(name, _)| name < plan.name.as_str());
+                let mut direct = direct_by_name[start..]
+                    .iter()
+                    .take_while(|&&(name, _)| name == plan.name.as_str())
+                    .map(|&(_, position)| &direct_leaves[position])
+                    .filter(|leaf| &leaf.plan == plan);
                 let direct = match (direct.next(), direct.next()) {
                     (leaf, None) => leaf,
                     _ => {

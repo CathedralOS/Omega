@@ -98,25 +98,28 @@ impl TerminalExecution<'_> {
         let machine = self.program.verified_machine(self.current_machine)?;
         let module = &self.program.catalogs;
         let preserves = |root, whole: &[_], projected: &[_]| {
-            terminal_semantics::scalar_field_store_preserves_domain_content(
-                self.structural_types(),
-                module.types.structural_domains.iter(),
-                &module.identities,
-                root,
-                whole,
-                projected,
-                path,
-                field,
-            ) && terminal_semantics::scalar_field_store_preserves_content(
-                self.structural_types(),
-                module.types.structural_domains.iter(),
-                &module.identities,
-                root,
-                destination,
-                machine.content_entry_claims.iter(),
-                path,
-                field,
-            )
+            (whole.is_empty() && projected.is_empty()
+                || terminal_semantics::scalar_field_store_preserves_domain_content(
+                    self.structural_types(),
+                    module.types.structural_domains.iter(),
+                    &module.identities,
+                    root,
+                    whole,
+                    projected,
+                    path,
+                    field,
+                ))
+                && (machine.content_entry_claims.is_empty()
+                    || terminal_semantics::scalar_field_store_preserves_content(
+                        self.structural_types(),
+                        module.types.structural_domains.iter(),
+                        &module.identities,
+                        root,
+                        destination,
+                        machine.content_entry_claims.iter(),
+                        path,
+                        field,
+                    ))
         };
         let access = machine
             .structural_parameter(destination)
@@ -142,11 +145,7 @@ impl TerminalExecution<'_> {
                 else {
                     return None;
                 };
-                let result = machine
-                    .operations()
-                    .find(|operation| operation.id == producer)?
-                    .result
-                    .structural()?;
+                let result = machine.operation(producer)?.result.structural()?;
                 (result.place == destination
                     && result.structural_type == structural_type
                     && self
@@ -324,7 +323,6 @@ impl TerminalExecution<'_> {
             || identity_has_cells(&self.provider_storage.descriptors, identity)
             || identity_has_cells(&self.activation_storage.claim_descriptors, identity)
             || identity_has_cells(&self.reference_referents, identity)
-            || identity_has_cells(&self.array_initialization.rows, identity)
             || identity_has_cells(&self.structural_host_atoms, identity)
             || identity_has_cells(&self.component_lent_host_atoms, identity)
         {
@@ -1575,11 +1573,8 @@ impl TerminalExecution<'_> {
                     parameter.projected_qualifications.as_slice(),
                 )
             } else {
-                let result = machine
-                    .operations()
-                    .filter_map(|operation| operation.result.structural())
-                    .find(|result| result.place == root)
-                    .ok_or(malformed())?;
+                let (producer, _) = machine.producing_operation(root).ok_or(malformed())?;
+                let result = producer.result.structural().ok_or(malformed())?;
                 (
                     result.structural_type,
                     result.qualifications.as_slice(),
