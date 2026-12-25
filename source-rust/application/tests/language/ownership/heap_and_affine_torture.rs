@@ -728,7 +728,6 @@ public machine main()
 #[test]
 fn os_page_memory_allocate_grow_shrink_reuse_and_oom_refusal_parity() {
     let main_source = r#"
-use {omega}/language/core/numeric/numeric_policy.omg;
 use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
