@@ -12,6 +12,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use boundaries.omg as bounds;
 use engine.omg as eng;
+use engine/private_fs_boundary.omg as pfs_ops;
 use engine_test.omg as fixtures;
 use memory/storage.omg as st;
 
@@ -228,7 +229,7 @@ machine register_machine_row(
     bufs.tables.machines[0u64].contract.structural_parameter_count = 0u64;
 }
 
-machine step_loop(
+machine step_loop_no_fs(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
@@ -246,9 +247,43 @@ machine step_loop(
                 active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, vm),
                 _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
             };
-            transition outcome.kind == 2u8 {
+            transition outcome.kind >= 2u8 {
                 true -> outcome.event,
-                false -> step_loop(semantic, summary, tables, vm)
+                false -> step_loop_no_fs(semantic, summary, tables, vm)
+            }
+        }
+    }
+}
+
+machine step_loop(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem
+) -> |eng|::RunEvent
+    terminates? {
+    let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    transition vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
+        true -> |eng|::RunEvent::CompleteUnit,
+        false -> {
+            let fidx: u64 = vm.frame_depth - 1u64;
+            let active_frame: |st|::CallFrame = frames[fidx];
+            let outcome: |eng|::OpOutcome = match {
+                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
+                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, vm),
+                _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
+            };
+            transition {
+                outcome.kind == |eng|::OP_OUTCOME_PRIVATE_FS_BOUNDARY -> {
+                    let fs_outcome: |eng|::OpOutcome = |pfs_ops|::exec_pending_private_fs_boundary(semantic, vm, filesystem);
+                    transition fs_outcome.kind >= 2u8 {
+                        true -> fs_outcome.event,
+                        false -> step_loop(semantic, summary, tables, vm, filesystem)
+                    }
+                },
+                outcome.kind == 2u8 -> outcome.event,
+                _ -> step_loop(semantic, summary, tables, vm, filesystem)
             }
         }
     }
@@ -289,7 +324,7 @@ machine make_writable_bytes_place(
     }
 }
 
-machine run_openat_call(
+machine run_openat_call_no_fs(
     bufs: @mutable |fixtures|::EngineTestBufs,
     path: @[u8],
     flags: i64,
@@ -333,13 +368,64 @@ machine run_openat_call(
             expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let p_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, path_off, path.length);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p_place));
-            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop_no_fs(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm)
+        }
+    }
+}
+
+machine run_openat_call(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
+    path: @[u8],
+    flags: i64,
+    mode: i64
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let path_off: u64 = writer.offset;
+    _ = |wire|::write_bytes(@mutable writer, @mutable bufs.semantic[..], path);
+    let blocks_off: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_block_header_plain(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 1u64, 10u64, i32_type(), |pfs|::LINUX_AT_FDCWD as i64);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 2u64, 11u64, i64_type(), flags);
+    write_int_const(@mutable writer, @mutable bufs.semantic[..], 3u64, 12u64, i64_type(), mode);
+    write_op_scalar(@mutable writer, @mutable bufs.semantic[..], 4u64, 13u64, i64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 35u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 900u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3u32);
+    write_scalar_arg(@mutable writer, @mutable bufs.semantic[..], 10u64);
+    write_scalar_arg(@mutable writer, @mutable bufs.semantic[..], 11u64);
+    write_scalar_arg(@mutable writer, @mutable bufs.semantic[..], 12u64);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    write_whole_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit(@mutable writer, @mutable bufs.semantic[..], 99u64);
+    register_machine_row(bufs, 900u64, 10u64, empty_off, blocks_off, writer.offset);
+
+    let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
+    let byte_length: u64 = writer.offset;
+    transition byte_length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            let p_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, path_off, path.length);
+            expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p_place));
+            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
         }
     }
 }
 
 machine run_read_call(
     bufs: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     fd: i64,
     capacity: u64
 ) -> |eng|::RunEvent
@@ -375,13 +461,14 @@ machine run_read_call(
             expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let out_place: |st|::PlaceBinding = make_writable_bytes_place(@mutable bufs.vm, capacity);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, out_place));
-            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
         }
     }
 }
 
 machine run_write_call(
     bufs: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     fd: i64,
     data: @[u8]
 ) -> |eng|::RunEvent
@@ -419,13 +506,14 @@ machine run_write_call(
             expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let d_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, data_off, data.length);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, d_place));
-            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
         }
     }
 }
 
 machine run_close_call(
     bufs: @mutable |fixtures|::EngineTestBufs,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     fd: i64
 ) -> |eng|::RunEvent
     terminates?
@@ -457,7 +545,7 @@ machine run_close_call(
         },
         true -> {
             expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
         }
     }
 }
@@ -480,9 +568,9 @@ public machine test_pfs_engine_refuses_when_disabled(
     terminates?
     crashes? Trap {
     install_fs_adapters(@mutable bufs.vm);
-    |st|::disable_private_fs(@mutable bufs.vm);
+    |st|::set_private_fs_active(@mutable bufs.vm, false);
     bufs.vm.contained = true;
-    expect_true(run_openat_call(bufs, "/inputs/greeting.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::SynchronizationRefused);
+    expect_true(run_openat_call_no_fs(bufs, "/inputs/greeting.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::SynchronizationRefused);
     bufs.vm.contained = false;
 }
 
@@ -493,12 +581,21 @@ public machine test_pfs_step_seed_and_open(
     terminates?
     crashes? Trap {
     install_fs_adapters(@mutable bufs.vm);
-    expect_true(|st|::enable_private_fs(@mutable bufs.vm, |pfs|::ABI_LINUX_X64));
-    expect_true(|st|::seed_private_fs_file(@mutable bufs.vm, "/inputs/greeting.txt", "bad") == 0i64 - |pfs|::EINVAL);
-    expect_true(|st|::seed_private_fs_file(@mutable bufs.vm, "inputs/greeting.txt", "hello psi") == 0i64);
-    expect_true(run_openat_call(bufs, "/inputs/greeting.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 3u64);
-    |st|::disable_private_fs(@mutable bufs.vm);
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
+        |pfs|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pfs|::CreateOutcome::Ok { filesystem as initial_fs } -> {
+            mutable filesystem: |pfs|::PrivateFilesystem = move initial_fs;
+            |st|::set_private_fs_active(@mutable bufs.vm, true);
+            expect_true(|pfs|::seed_initial_file(@mutable filesystem, "/inputs/greeting.txt", "bad") == 0i64 - |pfs|::EINVAL);
+            expect_true(|pfs|::seed_initial_file(@mutable filesystem, "inputs/greeting.txt", "hello psi") == 0i64);
+            expect_true(run_openat_call(bufs, @mutable filesystem, "/inputs/greeting.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 3u64);
+            |st|::set_private_fs_active(@mutable bufs.vm, false);
+            |pfs|::release(move filesystem);
+        }
+    };
 }
 
 public machine test_pfs_step_read_and_close(
@@ -508,15 +605,24 @@ public machine test_pfs_step_read_and_close(
     terminates?
     crashes? Trap {
     install_fs_adapters(@mutable bufs.vm);
-    expect_true(|st|::enable_private_fs(@mutable bufs.vm, |pfs|::ABI_LINUX_X64));
-    expect_true(|st|::seed_private_fs_file(@mutable bufs.vm, "inputs/greeting.txt", "hello psi") == 0i64);
-    expect_true(run_openat_call(bufs, "/inputs/greeting.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(run_read_call(bufs, 3i64, 32u64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 9u64);
-    expect_true(|fixtures|::vm_byte(@bufs.vm, 0u64) == 104u8 && |fixtures|::vm_byte(@bufs.vm, 8u64) == 105u8);
-    expect_true(run_close_call(bufs, 3i64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 0u64);
-    |st|::disable_private_fs(@mutable bufs.vm);
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
+        |pfs|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pfs|::CreateOutcome::Ok { filesystem as initial_fs } -> {
+            mutable filesystem: |pfs|::PrivateFilesystem = move initial_fs;
+            |st|::set_private_fs_active(@mutable bufs.vm, true);
+            expect_true(|pfs|::seed_initial_file(@mutable filesystem, "inputs/greeting.txt", "hello psi") == 0i64);
+            expect_true(run_openat_call(bufs, @mutable filesystem, "/inputs/greeting.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
+            expect_true(run_read_call(bufs, @mutable filesystem, 3i64, 32u64) in |eng|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 9u64);
+            expect_true(|fixtures|::vm_byte(@bufs.vm, 0u64) == 104u8 && |fixtures|::vm_byte(@bufs.vm, 8u64) == 105u8);
+            expect_true(run_close_call(bufs, @mutable filesystem, 3i64) in |eng|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 0u64);
+            |st|::set_private_fs_active(@mutable bufs.vm, false);
+            |pfs|::release(move filesystem);
+        }
+    };
 }
 
 public machine test_pfs_step_write_and_capture(
@@ -526,18 +632,27 @@ public machine test_pfs_step_write_and_capture(
     terminates?
     crashes? Trap {
     install_fs_adapters(@mutable bufs.vm);
-    expect_true(|st|::enable_private_fs(@mutable bufs.vm, |pfs|::ABI_LINUX_X64));
-    expect_true(run_openat_call(bufs, "/echo.txt", |pfs|::O_WRONLY | |pfs|::O_CREAT | |pfs|::O_TRUNC, 420i64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 3u64);
-    expect_true(run_write_call(bufs, 3i64, "hello psi") in |eng|::RunEvent::CompleteUnit);
-    expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 9u64);
-    expect_true(run_close_call(bufs, 3i64) in |eng|::RunEvent::CompleteUnit);
-    mutable captured: [u8; 32];
-    let present: |pfs|::FixtureReadOutcome = |st|::read_private_fs_file(@bufs.vm, "/echo.txt", 32u64, @mutable captured[..]);
-    expect_true(present.status == |pfs|::FIXTURE_READ_PRESENT && present.length == 9u64 && bytes_equal(@captured[..9u64], "hello psi"));
-    let absent: |pfs|::FixtureReadOutcome = |st|::read_private_fs_file(@bufs.vm, "/missing.txt", 32u64, @mutable captured[..]);
-    expect_true(absent.status == |pfs|::FIXTURE_READ_ABSENT);
-    |st|::disable_private_fs(@mutable bufs.vm);
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
+        |pfs|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pfs|::CreateOutcome::Ok { filesystem as initial_fs } -> {
+            mutable filesystem: |pfs|::PrivateFilesystem = move initial_fs;
+            |st|::set_private_fs_active(@mutable bufs.vm, true);
+            expect_true(run_openat_call(bufs, @mutable filesystem, "/echo.txt", |pfs|::O_WRONLY | |pfs|::O_CREAT | |pfs|::O_TRUNC, 420i64) in |eng|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 3u64);
+            expect_true(run_write_call(bufs, @mutable filesystem, 3i64, "hello psi") in |eng|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 1u64).lo == 9u64);
+            expect_true(run_close_call(bufs, @mutable filesystem, 3i64) in |eng|::RunEvent::CompleteUnit);
+            mutable captured: [u8; 32];
+            let present: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@filesystem, "/echo.txt", 32u64, @mutable captured[..]);
+            expect_true(present.status == |pfs|::FIXTURE_READ_PRESENT && present.length == 9u64 && bytes_equal(@captured[..9u64], "hello psi"));
+            let absent: |pfs|::FixtureReadOutcome = |pfs|::read_declared_file(@filesystem, "/missing.txt", 32u64, @mutable captured[..]);
+            expect_true(absent.status == |pfs|::FIXTURE_READ_ABSENT);
+            |st|::set_private_fs_active(@mutable bufs.vm, false);
+            |pfs|::release(move filesystem);
+        }
+    };
 }
 
 public machine test_pfs_engine_negative_errnos(
@@ -547,14 +662,23 @@ public machine test_pfs_engine_negative_errnos(
     terminates?
     crashes? Trap {
     install_fs_adapters(@mutable bufs.vm);
-    expect_true(|st|::enable_private_fs(@mutable bufs.vm, |pfs|::ABI_LINUX_X64));
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
+        |pfs|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |pfs|::CreateOutcome::Ok { filesystem as initial_fs } -> {
+            mutable filesystem: |pfs|::PrivateFilesystem = move initial_fs;
+            |st|::set_private_fs_active(@mutable bufs.vm, true);
 
-    expect_true(run_openat_call(bufs, "/does-not-exist.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 0xfffffffffffffffeu64); // -ENOENT (-2)
+            expect_true(run_openat_call(bufs, @mutable filesystem, "/does-not-exist.txt", |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 0xfffffffffffffffeu64); // -ENOENT (-2)
 
-    let bad_path: [u8; 5] = [47u8, 97u8, 0u8, 98u8, 99u8];
-    expect_true(run_openat_call(bufs, @bad_path[..], |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
-    expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 0xffffffffffffffeau64); // -EINVAL (-22)
+            let bad_path: [u8; 5] = [47u8, 97u8, 0u8, 98u8, 99u8];
+            expect_true(run_openat_call(bufs, @mutable filesystem, @bad_path[..], |pfs|::O_RDONLY, 0i64) in |eng|::RunEvent::CompleteUnit);
+            expect_true(|fixtures|::vm_scalar(@bufs.vm, 3u64).lo == 0xffffffffffffffeau64); // -EINVAL (-22)
 
-    |st|::disable_private_fs(@mutable bufs.vm);
+            |st|::set_private_fs_active(@mutable bufs.vm, false);
+            |pfs|::release(move filesystem);
+        }
+    };
 }

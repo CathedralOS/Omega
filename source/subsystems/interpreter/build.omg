@@ -31,7 +31,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/byte-sequences" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "memory/storage-access" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/numerics" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "host/host-imports" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "numeric-imports" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/execution/atomics-and-call-args" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "instructions/structural/element-views" }));
