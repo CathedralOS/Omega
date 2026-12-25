@@ -299,9 +299,13 @@ public machine validate_frame_layout_with_scratch(
                         match is_duplicate {
                             true -> LocalWalkRes { status: FRAME_ERR_DUPLICATE_LOCAL, local_end: 0u64 },
                             false -> {
-                                let effective_alignment: u64 = match local_slot.alignment_bytes < spec.abi_stack_alignment_bytes {
-                                    true -> local_slot.alignment_bytes as u64,
-                                    false -> spec.abi_stack_alignment_bytes as u64
+                                let effective_alignment: u64 = match local_slot.size_bytes >= 16u32 {
+                                    true -> spec.abi_stack_alignment_bytes as u64,
+                                    false ->
+                                        match local_slot.alignment_bytes < spec.abi_stack_alignment_bytes {
+                                            true -> local_slot.alignment_bytes as u64,
+                                            false -> spec.abi_stack_alignment_bytes as u64
+                                        }
                                 };
                                 let reserved_size: u64 = reserved_size_bytes(local_slot.size_bytes, local_slot.alignment_bytes, spec.abi_stack_alignment_bytes);
                                 let pad_check: PaddingUseResult = check_padding_use(

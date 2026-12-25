@@ -352,9 +352,14 @@ fn function_layout(
     )?;
     let used_area_bytes = storage.used_bytes;
     let locals_need_aligned_activation = local_storage.iter().any(|slot| {
+        let required_alignment = u64::from(slot.alignment).max(local_slot_placement_alignment(
+            slot.byte_size,
+            slot.alignment,
+            call_site.stack_alignment_bytes,
+        ));
         !call_site
             .entry_residue_bytes
-            .is_multiple_of(u64::from(slot.alignment))
+            .is_multiple_of(required_alignment)
     });
     let stack_pointer = environment
         .physical()
@@ -574,7 +579,7 @@ fn place_local_slots(
                 let extent = area.bytes;
                 let offset = area.reserve(
                     placed.reserved_size_bytes(stack_alignment),
-                    u64::from(slot.alignment.min(stack_alignment)),
+                    local_slot_placement_alignment(slot.byte_size, slot.alignment, stack_alignment),
                 )?;
                 padding.record(extent, offset);
                 placed.frame_offset_bytes = offset;

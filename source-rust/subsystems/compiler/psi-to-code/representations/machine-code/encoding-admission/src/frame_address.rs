@@ -202,7 +202,11 @@ fn validate_function_frame_root(
             .zip(source.local_storage_slots)
             .enumerate()
         {
-            let eff_align = u64::from(local.alignment.min(row.abi_stack_alignment_bytes));
+            let eff_align = frame_admission::frame_layout::local_slot_placement_alignment(
+                local.byte_size,
+                local.alignment,
+                row.abi_stack_alignment_bytes,
+            );
             if placed.id != local.id
                 || placed.size_bytes != local.byte_size
                 || placed.alignment_bytes != local.alignment

@@ -47,6 +47,32 @@ use target::{Architecture, NativeTarget, ObjectFormat};
 
 pub const MAX_FRAME_BYTES: u64 = i32::MAX as u64; // Largest byte extent addressable by a non-negative signed 32-bit displacement.
 
+/// Local stack slots at least this many bytes wide are placed on an
+/// ABI-stack-aligned boundary (`stack_alignment`, 16 bytes on x86-64/AArch64)
+/// so wide vector loads/stores into stack buffers avoid 8-byte-misaligned
+/// cacheline-split penalties without changing ABI struct/array field layouts.
+pub const WIDE_LOCAL_SLOT_ALIGNMENT_THRESHOLD_BYTES: u32 = 16;
+
+/// Effective stack-frame placement alignment for a local storage slot.
+///
+/// Never exceeds `stack_alignment` (over-aligned slots with `alignment > stack_alignment`
+/// still reserve `alignment - stack_alignment` extra bytes and round upward at runtime)
+/// and never mutates the slot's recorded ABI `alignment_bytes`.
+#[inline]
+pub const fn local_slot_placement_alignment(
+    byte_size: u32,
+    alignment: u16,
+    stack_alignment: u16,
+) -> u64 {
+    if byte_size >= WIDE_LOCAL_SLOT_ALIGNMENT_THRESHOLD_BYTES {
+        stack_alignment as u64
+    } else if alignment < stack_alignment {
+        alignment as u64
+    } else {
+        stack_alignment as u64
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetFrameLayoutError {
     RootMismatch,
@@ -1249,7 +1275,11 @@ fn validate_frame_layout_plan(
             if !minimal_aligned_extent(
                 local_extent,
                 placed.frame_offset_bytes,
-                u64::from(local.alignment.min(call_site.stack_alignment_bytes)),
+                local_slot_placement_alignment(
+                    local.byte_size,
+                    local.alignment,
+                    call_site.stack_alignment_bytes,
+                ),
                 0,
             ) {
                 return Err(Error::NonCanonicalLayout);
@@ -1401,9 +1431,15 @@ fn validate_frame_layout_plan(
             } => {
                 let locals_need_aligned_activation =
                     source.local_storage_slots.iter().any(|slot| {
+                        let required_alignment =
+                            u64::from(slot.alignment).max(local_slot_placement_alignment(
+                                slot.byte_size,
+                                slot.alignment,
+                                call_site.stack_alignment_bytes,
+                            ));
                         !call_site
                             .entry_residue_bytes
-                            .is_multiple_of(u64::from(slot.alignment))
+                            .is_multiple_of(required_alignment)
                     });
                 let (alignment, residue) = if calls
                     || locals_need_aligned_activation
@@ -1530,7 +1566,8 @@ impl LocalFramePadding {
         let offset = self
             .end
             .checked_sub(slot.reserved_size_bytes(stack_alignment))?;
-        let alignment = u64::from(slot.alignment_bytes.min(stack_alignment));
+        let alignment =
+            local_slot_placement_alignment(slot.size_bytes, slot.alignment_bytes, stack_alignment);
         if offset < self.start || !offset.is_multiple_of(alignment) {
             return None;
         }
@@ -1963,5 +2000,43 @@ mod tests {
 
         assert_eq!(super::committed_extent(&make_row(16, 24)), Some(0));
         assert_eq!(super::committed_extent(&make_row(32, 56)), None);
+    }
+
+    #[test]
+    fn wide_local_slots_promote_placement_alignment_to_stack_alignment() {
+        use machine_code::LocalStorageFrameSlot;
+        use selected_instructions::{LocalStorageSlotId, VirtualRegisterId};
+
+        // Narrow slots (< 16 bytes) retain their ABI alignment, capped at stack alignment.
+        assert_eq!(super::local_slot_placement_alignment(1, 1, 16), 1);
+        assert_eq!(super::local_slot_placement_alignment(8, 4, 16), 4);
+        assert_eq!(super::local_slot_placement_alignment(8, 8, 16), 8);
+        assert_eq!(super::local_slot_placement_alignment(15, 1, 16), 1);
+        assert_eq!(super::local_slot_placement_alignment(8, 32, 16), 16);
+
+        // Wide slots (>= 16 bytes) promote placement alignment to ABI stack alignment
+        // (16 bytes) without exceeding stack alignment for over-aligned slots.
+        assert_eq!(super::local_slot_placement_alignment(16, 1, 16), 16);
+        assert_eq!(super::local_slot_placement_alignment(24, 4, 16), 16);
+        assert_eq!(super::local_slot_placement_alignment(65_600, 4, 16), 16);
+        assert_eq!(super::local_slot_placement_alignment(64, 64, 16), 16);
+        assert_eq!(super::local_slot_placement_alignment(64, 4, 8), 8);
+
+        // Padding reuse honors promoted 16-byte placement alignment for >= 16-byte slots.
+        let mut padding = super::LocalFramePadding::default();
+        padding.record(8, 24);
+        let wide_byte_array = LocalStorageFrameSlot {
+            id: LocalStorageSlotId::Spill {
+                register: VirtualRegisterId(0),
+            },
+            frame_offset_bytes: 0,
+            size_bytes: 16,
+            alignment_bytes: 1,
+        };
+        assert_eq!(padding.take(&wide_byte_array, 16), None);
+
+        let mut aligned_padding = super::LocalFramePadding::default();
+        aligned_padding.record(16, 32);
+        assert_eq!(aligned_padding.take(&wide_byte_array, 16), Some(16));
     }
 }
