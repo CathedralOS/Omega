@@ -486,50 +486,55 @@ machine collect_anonymous_package_in(
     requires current.file_count <= catalog_files.length && current.member_count <= builds.members.length
     ensures result.cursor <= limit && result.file_count <= catalog_files.length && result.member_count <= builds.members.length
     reaches none {
-    mutable snapshot_count: u64 = 0u64;
-    mutable initial: SnapshotCollectResult = current;
-    initial.cursor = header.snapshots_start;
-    initial.previous = |standalone|::SnapshotRow { .. };
-    initial.entry = |member|::EntryPath::Missing;
-    let collected: SnapshotCollectResult = collect_package_snapshots(
-        bytes,
-        package_index,
-        true,
-        header.build_kind == |standalone|::BUILD_LOCAL,
-        limit,
-        header.snapshot_count as u64,
-        catalog_files,
-        @mutable builds.members[..],
-        current.cursor,
-        header.role_offset,
-        snapshot_rows,
-        @mutable snapshot_count,
-        initial
-    );
-    let slot: u64 = package_index as u64;
-    transition {
-        collected.status != EXTRACT_OK -> collected,
-        (collected.entry in |member|::EntryPath::Build) != (header.build_kind == |standalone|::BUILD_LOCAL) ->
-            snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, header.build_offset),
-        slot >= builds.owners.length || slot >= graph.length || slot >= keys.length ->
-            snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
-        _ -> {
-            builds.owners[slot] = BuildRange {
-                product: graph[slot].product,
-                build: graph[slot].build,
-                origin: header.origin,
-                resolution: header.resolution,
-                key: keys[slot],
-                first: current.member_count,
-                end: collected.member_count,
-                entry: collected.entry
-            };
+    transition header.snapshots_start > limit {
+        true -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, current.cursor),
+        false -> {
+            mutable snapshot_count: u64 = 0u64;
+            mutable initial: SnapshotCollectResult = current;
+            initial.cursor = header.snapshots_start;
+            initial.previous = |standalone|::SnapshotRow { .. };
+            initial.entry = |member|::EntryPath::Missing;
+            let collected: SnapshotCollectResult = collect_package_snapshots(
+                bytes,
+                package_index,
+                true,
+                header.build_kind == |standalone|::BUILD_LOCAL,
+                limit,
+                header.snapshot_count as u64,
+                catalog_files,
+                @mutable builds.members[..],
+                current.cursor,
+                header.role_offset,
+                snapshot_rows,
+                @mutable snapshot_count,
+                initial
+            );
+            let slot: u64 = package_index as u64;
             transition {
-                collected.cursor != limit -> collected,
-                snapshot_count > snapshot_rows.length -> snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, current.cursor),
-                !|ownership|::bind_rows(bytes, current.cursor, header.role_offset, @snapshot_rows[..snapshot_count], builds, keys, slot) ->
-                    snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, current.cursor),
-                _ -> collected
+                collected.status != EXTRACT_OK -> collected,
+                (collected.entry in |member|::EntryPath::Build) != (header.build_kind == |standalone|::BUILD_LOCAL) ->
+                    snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, header.build_offset),
+                slot >= builds.owners.length || slot >= graph.length || slot >= keys.length ->
+                    snapshot_failure(collected, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
+                _ -> {
+                    builds.owners[slot] = BuildRange {
+                        product: graph[slot].product,
+                        build: graph[slot].build,
+                        origin: header.origin,
+                        resolution: header.resolution,
+                        key: keys[slot],
+                        first: current.member_count,
+                        end: collected.member_count,
+                        entry: collected.entry
+                    };
+                    transition {
+                        collected.cursor != limit -> collected,
+                        snapshot_count > snapshot_rows.length -> snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, current.cursor),
+                        !|ownership|::bind_rows(bytes, current.cursor, header.role_offset, @snapshot_rows[..snapshot_count], builds, keys, slot) ->
+                            snapshot_failure(collected, EXTRACT_REJECT_SUBJECT, current.cursor),
+                        _ -> collected
+                    }
+                }
             }
         }
     }

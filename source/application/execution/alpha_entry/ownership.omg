@@ -169,7 +169,8 @@ machine seal_in(
         snapshot_start >= snapshot_end || snapshot_end > bytes.length -> false,
         split > count || count > rows.length || count - split != build.length -> false,
         !resolve_edges(bytes, owners, product, |owner|::DEP_PURPOSE_PRODUCT, @mutable rows[..split], 0) -> false,
-        !resolve_edges(bytes, owners, build, |owner|::DEP_PURPOSE_BUILD, @mutable rows[split..count], 0) -> false,
+        split > count || count > rows.length || !resolve_edges(bytes, owners, build, |owner|::DEP_PURPOSE_BUILD, @mutable rows[split..count], 0) -> false,
+        count > rows.length -> false,
         _ -> {
             mutable encoder: |digest|::DomainDigestEncoder;
             let named: [[u8; 32]; 0] = [];
