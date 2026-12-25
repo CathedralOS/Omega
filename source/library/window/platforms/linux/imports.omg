@@ -321,7 +321,7 @@ public machine unload(
 
 // Resolve the Xlib/XCB bridge only for a settings read. XCB cookies
 // contain just the unsigned request sequence on both Linux LP64 ABIs.
-data PropertyCalls {
+public data PropertyCalls {
     xcb_connection: Symbol in Entry::Loaded;
     selection_owner: Symbol in Entry::Loaded;
     get_property: Symbol in Entry::Loaded;
