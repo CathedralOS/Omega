@@ -269,6 +269,22 @@ public machine lookup_forwardable_local_value(
     }
 }
 
+// Mirrors the store/load eligibility predicate in `forward_local_slot_loads_with_cfg_scratch`
+// (`8096446e` / `#28530`): excludes edge-only block parameters and any register transported
+// across a CFG edge so local forwarding cannot substitute edge-owned registers.
+public machine is_forwardable_local_value_source(
+    is_ssa_value: bool8,
+    is_entry_fixed: bool8,
+    has_tied_use: bool8,
+    has_fixed_operand: bool8,
+    edge_transported: @[bool8],
+    register_id: u32
+) -> bool8 {
+    let reg_idx: u64 = register_id as u64;
+    let not_edge_transported: bool8 = reg_idx < edge_transported.length && !edge_transported[reg_idx];
+    is_ssa_value && !is_entry_fixed && !has_tied_use && !has_fixed_operand && not_edge_transported
+}
+
 // Mirrors `is_range_covered`: fast single-write cover + O(N) clipped interval collection +
 // O(N) already-sorted fast path / O(N log N) in-place max-heapsort + O(N) sweep over
 // caller-owned `clipped_scratch` (failing closed to `false` if scratch overflows).

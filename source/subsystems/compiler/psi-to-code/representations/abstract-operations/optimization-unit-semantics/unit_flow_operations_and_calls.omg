@@ -416,7 +416,7 @@ public data UnitNodeInputRow [copy] {
     callable_invalidates_contents: bool8;
     call_argument_offset: u64;
     call_argument_count: u64;
-    call_arguments_all_exact: bool8;
+    call_arguments_all_have_contents: bool8;
     has_claim_transfers: bool8;
     has_scalar_call_result: bool8;
     scalar_call_result_value_id: u64;
@@ -1762,7 +1762,9 @@ public machine adapt_module_call_flow(
                                     match insert_status != ADAPT_STATUS_OK {
                                         true -> insert_status,
                                         false ->
-                                            match !node.call_arguments_all_exact {
+                                            // Apply callee summary whenever every argument has a contents query,
+                                            // including runtime-indexed borrows (`bac3f6a7` / `#28528`).
+                                            match !node.call_arguments_all_have_contents {
                                                 true -> {
                                                     step_state.may_escape = true;
                                                     record_escaped_invocation(

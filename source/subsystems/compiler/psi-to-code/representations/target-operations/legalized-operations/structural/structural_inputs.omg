@@ -317,6 +317,21 @@ public machine primitive_store_destination_admissible(
     }
 }
 
+// Mirrors the field-compatibility and byte-width checks in
+// `primitive_geometry.rs::contiguous_primitive_store_geometry` (`22a496bc` / `#28477`).
+public machine contiguous_primitive_store_field_admissible(
+    is_fragmented: bool8,
+    has_field_scalar: bool8,
+    field_scalar_matches_target: bool8,
+    has_stored_scalar: bool8,
+    stored_scalar_matches_target: bool8,
+    expected_bytes: u32,
+    actual_bytes: u32
+) -> bool8 {
+    !is_fragmented && has_field_scalar && field_scalar_matches_target && (!has_stored_scalar || stored_scalar_matches_target) && expected_bytes > 0u32
+        && actual_bytes == expected_bytes
+}
+
 // Mirrors `primitive_array_shape` fixed-array unwrapping in `primitive_geometry.rs`.
 // Walks at most `decls.length` steps so cyclic declarations terminate and return false.
 public machine is_primitive_array_shape(
