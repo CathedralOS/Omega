@@ -87,17 +87,17 @@ From the repository root on macOS arm64, Linux x86-64, or Windows x64 with Git B
 sh tests/bootstrap/interpreted/omega-executable/run.sh
 ```
 
-The gate needs the Omega-built `omega_executable` gate binary, the checked-in Alpha seed, and standard shell tools
-(plus `codesign` on macOS). It stamps the trusted
-[Beta tape](../../../../bootstrap/beta/AUDIT.md) into the Alpha container,
+The gate needs the Omega-built `omega_executable` gate binary, the checked-in
+Alpha seed and standard shell tools. It streams the trusted
+[Beta tape](../../../../bootstrap/beta/AUDIT.md) to the Alpha VM,
 rebuilds Beta from source, uses the rebuilt Beta to build the Gamma evaluator
 from source, and checks both tapes byte for byte against their pinned hashes.
 It then runs those binaries to rebuild the Epsilon execution output through
 the Gamma-written Delta compiler, verifies the Epsilon-written bootstrap
 compiler and its request entry, packs the Omega source into the request, and
-stamps and runs the output only if compilation succeeds. No Rust compiler or
+runs the output only if compilation succeeds. No Rust compiler or
 host parser, typechecker, or code generator runs here. Shell and Omega helpers
-only pack, stamp, run, compare, and save bytes. The separate
+only pack, run, compare, and save bytes. The separate
 [Alpha-to-Beta gate](../alpha-beta-edge.sh) checks how the native seed binary
 was built; this gate does not rebuild the seed.
 
@@ -288,7 +288,7 @@ unsigned values.
 
 Each batch uses a fresh evaluator process to cap memory use. The first receives
 the full decoder source; each refusal batch reuses one compiler instance and
-ends with a valid build. The harness stamps and runs every emitted tape,
+ends with a valid build. The harness runs every emitted tape,
 distinguishing Linux SIGILL from normal exits.
 
 `omega run tests/bootstrap/independent/cases/directory_names/build.omg -- CONSTRUCTOR --case predicate-effects-ordered`

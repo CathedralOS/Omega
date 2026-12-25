@@ -1926,7 +1926,7 @@ machine run_portable_gate(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as greq_buffer } -> {
-                                let ok: bool8 = blocks? execute_and_stamp_omega(repo_root, work_dir, @greq_buffer, timeout_seconds);
+                                let ok: bool8 = blocks? execute_omega(repo_root, work_dir, @greq_buffer, timeout_seconds);
                                 |byte_buffer|::buffer_close(move greq_buffer);
                                 ok
                             }
@@ -1935,7 +1935,7 @@ machine run_portable_gate(
         }
     }
 
-    machine execute_and_stamp_omega(
+    machine execute_omega(
         repo_root: @[u8],
         work_dir: @[u8],
         greq_buffer: @|byte_buffer|::ByteBuffer,
@@ -1987,10 +1987,10 @@ machine run_portable_gate(
                                                 false
                                             },
                                             true -> {
-                                                let ran: bool8 = blocks? stamp_omega_result(
+                                                let ran: bool8 = blocks? |ocreq|::run_alpha_tape(
                                                     repo_root,
-                                                    work_dir,
                                                     @out_raw[5..out_res.stdout_buffer.length],
+                                                    42i32,
                                                     timeout_seconds
                                                 );
                                                 |byte_buffer|::buffer_close(move out_res.stdout_buffer);
@@ -2002,49 +2002,6 @@ machine run_portable_gate(
                         }
                     }
                 }
-        }
-    }
-
-    machine stamp_omega_result(
-        repo_root: @[u8],
-        work_dir: @[u8],
-        tape_bytes: @[u8],
-        timeout_seconds: u64
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
-        transition |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } -> {
-                let join_res: |byte_buffer|::BufferGrowOutcome = match is_windows {
-                    true -> |source_lib|::join_path(work_dir, "omega-program.exe", move exe_init),
-                    false -> |source_lib|::join_path(work_dir, "omega-program", move exe_init)
-                };
-                match join_res {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                        |byte_buffer|::buffer_close(move kept_buffer);
-                        false
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                        let executable_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
-                        match exe_path.length <= executable_raw.length {
-                            false -> {
-                                |byte_buffer|::buffer_close(move exe_path);
-                                false
-                            },
-                            true -> {
-                                let ok: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, 42i32, timeout_seconds);
-                                |byte_buffer|::buffer_close(move exe_path);
-                                ok
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

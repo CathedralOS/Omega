@@ -1,4 +1,3 @@
-use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {gate_lib}/frames.omg as wire_frames;
@@ -1179,87 +1178,14 @@ machine run_compiler_mode(
                         false
                     },
                     true -> {
-                        let stamped: bool8 = blocks? stamp_positive_tape(repo_root, evaluator_path, @raw[6..outcome.stdout_buffer.length], timeout_seconds);
+                        let executed: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, @raw[6..outcome.stdout_buffer.length], 42i32, timeout_seconds);
                         |byte_buffer|::buffer_close(move outcome.stdout_buffer);
-                        match stamped {
+                        match executed {
                             true -> |stdout_svc|::Console::write_line("streaming_parse --compiler-positive PASSED"),
                             false -> {}
                         };
-                        stamped
+                        executed
                     }
-                }
-        }
-    }
-
-    machine stamp_positive_tape(
-        repo_root: @[u8],
-        evaluator_path: @[u8],
-        tape_bytes: @[u8],
-        timeout_seconds: u64
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
-        transition |byte_buffer|::buffer_open(evaluator_path.length +| 64u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
-                match blocks? get_work_dir_for_parent(evaluator_path, "streaming-parse-work", move work_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                        |byte_buffer|::buffer_close(move kept_buffer);
-                        false
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as work_dir } ->
-                        match |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
-                            |byte_buffer|::BufferOpenOutcome::Failed -> {
-                                let clean_raw: @[u8] = |pages|::as_slice::<u8>(@work_dir.run);
-                                match work_dir.length <= clean_raw.length {
-                                    true -> {
-                                        _ = blocks? |proc_lib|::host_remove_dir_all(@clean_raw[0..work_dir.length]);
-                                    },
-                                    false -> {}
-                                };
-                                |byte_buffer|::buffer_close(move work_dir);
-                                false
-                            },
-                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } -> {
-                                let work_raw: @[u8] = |pages|::as_slice::<u8>(@work_dir.run);
-                                match work_dir.length <= work_raw.length {
-                                    false -> {
-                                        |byte_buffer|::buffer_close(move exe_init);
-                                        |byte_buffer|::buffer_close(move work_dir);
-                                        false
-                                    },
-                                    true -> {
-                                        let work_slice: @[u8] = @work_raw[0..work_dir.length];
-                                        let joined: |byte_buffer|::BufferGrowOutcome = match is_windows {
-                                            true -> |source_lib|::join_path(work_slice, "per_file_effects.exe", move exe_init),
-                                            false -> |source_lib|::join_path(work_slice, "per_file_effects", move exe_init)
-                                        };
-                                        let ran: bool8 = match joined {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                                |byte_buffer|::buffer_close(move kept_buffer);
-                                                false
-                                            },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                                let exe_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
-                                                let ok: bool8 = match exe_path.length <= exe_raw.length {
-                                                    false -> false,
-                                                    true -> blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, 42i32, timeout_seconds)
-                                                };
-                                                |byte_buffer|::buffer_close(move exe_path);
-                                                ok
-                                            }
-                                        };
-                                        _ = blocks? |proc_lib|::host_remove_dir_all(work_slice);
-                                        |byte_buffer|::buffer_close(move work_dir);
-                                        ran
-                                    }
-                                }
-                            }
-                        }
                 }
         }
     }
@@ -1515,83 +1441,15 @@ machine run_omega_customer_case(
                                     },
                                     true -> {
                                         |byte_buffer|::buffer_close(move outcome.stdout_buffer);
-                                        blocks? stamp_customer_tape(repo_root, evaluator_path, expected_ctrl_tape, timeout_seconds)
+                                        blocks? |ocreq|::run_alpha_tape(repo_root, expected_ctrl_tape, 42i32, timeout_seconds)
                                     }
                                 },
                             false -> {
-                                let stamped: bool8 = blocks? stamp_customer_tape(
-                                    repo_root,
-                                    evaluator_path,
-                                    @raw[5..outcome.stdout_buffer.length],
-                                    timeout_seconds
-                                );
+                                let executed: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, @raw[5..outcome.stdout_buffer.length], 42i32, timeout_seconds);
                                 |byte_buffer|::buffer_close(move outcome.stdout_buffer);
-                                stamped
+                                executed
                             }
                         }
-                }
-        }
-    }
-
-    machine stamp_customer_tape(
-        repo_root: @[u8],
-        evaluator_path: @[u8],
-        tape_bytes: @[u8],
-        timeout_seconds: u64
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
-        transition |byte_buffer|::buffer_open(evaluator_path.length +| 64u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
-                match blocks? get_work_dir_for_parent(evaluator_path, "streaming-customer-work", move work_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                        |byte_buffer|::buffer_close(move kept_buffer);
-                        false
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as work_dir } -> {
-                        let work_raw: @[u8] = |pages|::as_slice::<u8>(@work_dir.run);
-                        match work_dir.length <= work_raw.length {
-                            false -> {
-                                |byte_buffer|::buffer_close(move work_dir);
-                                false
-                            },
-                            true -> {
-                                let work_slice: @[u8] = @work_raw[0..work_dir.length];
-                                let ok: bool8 = match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
-                                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } -> {
-                                        let join_res: |byte_buffer|::BufferGrowOutcome = match is_windows {
-                                            true -> |source_lib|::join_path(work_slice, "omega-program.exe", move exe_init),
-                                            false -> |source_lib|::join_path(work_slice, "omega-program", move exe_init)
-                                        };
-                                        match join_res {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                                |byte_buffer|::buffer_close(move kept_buffer);
-                                                false
-                                            },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                                let exe_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
-                                                let ran: bool8 = match exe_path.length <= exe_raw.length {
-                                                    false -> false,
-                                                    true -> blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, 42i32, timeout_seconds)
-                                                };
-                                                |byte_buffer|::buffer_close(move exe_path);
-                                                ran
-                                            }
-                                        }
-                                    }
-                                };
-                                _ = blocks? |proc_lib|::host_remove_dir_all(work_slice);
-                                |byte_buffer|::buffer_close(move work_dir);
-                                ok
-                            }
-                        }
-                    }
                 }
         }
     }

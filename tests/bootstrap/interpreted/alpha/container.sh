@@ -17,9 +17,7 @@ LIN_SEED="$OMEGA_PATH_ALPHA/alpha_x64_linux"
 CONTAINER_BIN=$(ensure_bootstrap_tool container "$TEST_DIR/container") || exit $?
 INVENTORY="bootstrap/alpha/README.md"
 
-# The Linux seed's bound identity is parsed from the retention inventory;
-# seed_env.sh now carries the third container's constants for host selection,
-# so the hole offset cross-checks them rather than restating a literal.
+# Cross-check the Linux identity against the retention inventory.
 LIN_ROW=$(grep -F '`alpha_x64_linux`' "$OMEGA_REPO_ROOT/$INVENTORY") ||
   fail "retention inventory lacks an alpha_x64_linux row"
 LIN_SIZE=$(printf '%s\n' "$LIN_ROW" | sed -n 's/.*| *\([0-9,][0-9,]*\) *|.*/\1/p' | tr -d ',')

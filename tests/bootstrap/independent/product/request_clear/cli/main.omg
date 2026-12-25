@@ -11,7 +11,6 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/console/console.omg as stdout_svc;
 use {system}/console/stderr.omg as stderr_svc;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -809,8 +808,7 @@ machine run_case(
                     true ->
                         match |byte_buffer|::bytes_equal(@observation[0..5], "\x00\x00\x00\x00\x00") {
                             false -> blocks? fail_expected_blocking(),
-                            true ->
-                                blocks? stamp_and_execute(repo_root, work_dir, case_name, @observation[5..observation.length], expected_exit, timeout_seconds)
+                            true -> blocks? |ocreq|::run_alpha_tape(repo_root, @observation[5..observation.length], expected_exit, timeout_seconds)
                         }
                 }
         }
@@ -858,74 +856,6 @@ machine run_case(
                         eq
                     }
                 }
-        }
-    }
-
-    machine stamp_and_execute(
-        repo_root: @[u8],
-        work_dir: @[u8],
-        case_name: @[u8],
-        tape_bytes: @[u8],
-        expected_exit: i32,
-        timeout_seconds: u64
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
-        transition |byte_buffer|::buffer_open(work_dir.length +| case_name.length +| 16u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_stamp_exec_blocking(),
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-                match |source_lib|::join_path(work_dir, case_name, move path_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                        |byte_buffer|::buffer_close(move kept_buffer);
-                        blocks? fail_stamp_exec_blocking()
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as base_path } -> {
-                        let path_res: |byte_buffer|::BufferGrowOutcome = match is_windows {
-                            true -> |byte_buffer|::buffer_push_slice(move base_path, ".exe"),
-                            false -> keep_base_path_ok(move base_path)
-                        };
-                        match path_res {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                |byte_buffer|::buffer_close(move kept_buffer);
-                                blocks? fail_stamp_exec_blocking()
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buffer } -> {
-                                let raw: @[u8] = |pages|::as_slice::<u8>(@exe_buffer.run);
-                                let ok: bool8 = match exe_buffer.length <= raw.length {
-                                    false -> blocks? fail_stamp_exec_blocking(),
-                                    true -> blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, expected_exit, timeout_seconds)
-                                };
-                                |byte_buffer|::buffer_close(move exe_buffer);
-                                match ok {
-                                    false -> false,
-                                    true -> {
-                                        |stdout_svc|::Console::write(case_name);
-                                        |stdout_svc|::Console::write_line(": passed");
-                                        true
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-        }
-
-        machine fail_stamp_exec_blocking(
-        ) -> bool8
-            blocks?
-            reaches none {
-            false
-        }
-
-        machine keep_base_path_ok(
-            buffer: |byte_buffer|::ByteBuffer
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches none {
-            |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer }
         }
     }
 }

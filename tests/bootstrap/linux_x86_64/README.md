@@ -80,40 +80,31 @@ the same Delta source tree and request:
 tests/bootstrap/linux_x86_64/bootstrap --alpha --delta . /tmp/omega-epsilon-alpha /path/to/epsilon-request.bin
 ```
 
-This selects `gamma/compiler/alpha/alpha_backend.gamma` and stamps every
-generated tape into the Linux Alpha seed. The evaluator produces `gamma0.tape`,
-and two self-rebuilds produce `gamma1.tape` and `gamma2.tape`. The driver verifies
-that all three stamped executables match byte for byte. The final `gamma-compiler`
-reads Gamma source on stdin and writes an Alpha tape. With optional inputs, the
-driver also writes `program.tape` and `successor.tape`, along with runnable
-`program` and `successor` executables (the Delta compiler and Epsilon evaluator
-above). Run `successor` with the same sealed Epsilon request used on the native
-route. Each tape must fit inside the seed's 16 MiB slot, including its four-byte
-length. [Compiled VM](../../../wiki/development/bootstrap/compiled-alpha.md)
+The driver selects `gamma/compiler/alpha/alpha_backend.gamma`. It compares
+three raw compiler generations byte for byte and publishes
+`gamma-compiler.tape`. Optional inputs produce `program.tape` and
+`successor.tape`. To run the latter with a sealed Epsilon request, use
+the [Alpha shell helper](../../../bootstrap/alpha/README.md) and pass
+`/tmp/omega-epsilon-alpha/successor.tape` to `run_alpha`.
 
 ## Follow the construction
 
-1. The driver embeds the audited Linux Alpha executable and the trusted
-   1,773-byte Beta tape. Its assembly source includes both halves of the
-   original ELF around the 16 MiB zero-filled tape section. The driver
-   recreates that section as a sparse file, stamps the tape, and runs
-   `beta-seed` on `beta_compiler.beta`. Every output byte must match the
-   trusted tape before the rebuilt Beta is allowed to run.
-2. The rebuilt Beta compiles `gamma_evaluator.beta` to `gamma.tape`. The
-   driver stamps that tape into the same Alpha executable to build
-   `gamma-evaluator`.
+1. The driver embeds the complete Linux Alpha executable and trusted Beta
+   tape. It writes the executable once as `alpha` and supplies the tape
+   and `beta_compiler.beta` on stdin. The result must match the trusted
+   tape byte for byte.
+2. The rebuilt Beta compiles `gamma_evaluator.beta` to `gamma.tape`.
+   The same Alpha VM loads that tape followed by the evaluator request.
 3. The driver joins `gamma/compiler/compiler.gamma`, `gamma/compiler/frontend.gamma`,
    and the chosen backend with single newlines. Linux uses
    `gamma/compiler/linux_x86_64/native.gamma` and the selected pair policy.
    Alpha uses `gamma/compiler/alpha/alpha_backend.gamma`.
    It writes the four-byte little-endian source length, that joined source, and
    a second copy as input. The evaluator runs this request to emit `gamma0`
-   (stamping its tape on the Alpha route).
-4. `gamma0` compiles the joined Gamma source to `gamma1`, which compiles the
-   same source again to produce the final executable. The driver checks that
-   both rebuilds match byte for byte before publishing `gamma-compiler`. All
-   intermediate tapes, requests, and executables stay in the output directory
-   for inspection.
+   (raw tape in `gamma0` on the Alpha route).
+4. Two successive compiler rebuilds must match before the driver publishes
+   `gamma-compiler` or `gamma-compiler.tape`. On Alpha, each child reads
+   the length, program and input from a single temporary stream.
 
 Each stage writes to a blocking pipe. The driver checks disk writes and waits
 for each child process to finish before renaming its output. If a run fails,

@@ -2,14 +2,9 @@
 # SEED PARITY — the committed Linux x86-64 container (alpha_x64_linux)
 # agrees with the independent Omega reference VM (alpha_ref).
 #
-# diamond-py.sh asserts host-seed <-> reference agreement, but only on hosts
-# seed_env.sh admits (macOS arm64, Windows x64). The third audited container
-# executes on Linux x86-64 — container.sh already binds its identity and hole
-# contract host-free, and bounds runs it natively — yet no gate asserted
-# its parity with the reference. This gate is that assertion: every tape in
-# the corpus runs through BOTH the Linux container and alpha_ref,
-# and any exit-code or stdout disagreement fails.
-#
+# Run the same tapes on the Linux seed and the reference interpreter.
+# Any exit-code or stdout disagreement fails.
+
 # The corpus joins the conformance battery's per-opcode cases with the
 # diamond edge cases (signedness, traps, EOF, calls, the V5 memory extent,
 # and the host-I/O register fixture) — the surfaces where independent

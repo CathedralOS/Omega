@@ -37,7 +37,7 @@ _main:
     add  x19, x19, vregs@PAGEOFF
     // x20 = mmap(0, MEMSIZE, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0).
     // No image section can express the 128 GiB extent (the V4 image already sat
-    // at PE32+'s 2 GiB bound on Windows), so AlphaBootstrapV5 obtains M at
+    // at PE32+'s 2 GiB bound on Windows), so AlphaBootstrapV6 obtains M at
     // startup instead.  Anonymous pages arrive zeroed: the flat zeroed array
     // is unchanged.  A refusal (carry set, errno in x0) is a startup trap
     // before any tape byte is copied.

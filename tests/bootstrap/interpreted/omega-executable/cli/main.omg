@@ -4894,7 +4894,7 @@ machine run_gate(
         crashes? Trap
         crashes? Abort {
         let host_seed_name: @[u8] = blocks? expected_host_seed_name();
-        let host_seed_sha: @[u8] = blocks? expected_host_seed_sha256();
+        let host_seed_sha: @[u8] = |alpha_seed|::seed_expected_sha256_hex(blocks? |alpha_seed|::detect_host_kind());
         let seed_raw: @[u8] = |pages|::as_slice::<u8>(@config.alpha_seed_name.run);
         let ssha_raw: @[u8] = |pages|::as_slice::<u8>(@config.alpha_seed_sha256.run);
         let seed_match_ok: bool8 = (config.alpha_seed_name.length == 0u64 || (config.alpha_seed_name.length <= seed_raw.length && |byte_buffer|::bytes_equal(
@@ -4920,53 +4920,21 @@ machine run_gate(
                             },
                             |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
                                 let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
-                                let is_win: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
-                                let prog_suffix: @[u8] = match is_win {
-                                    true -> "program.exe",
-                                    false -> "program.run"
-                                };
                                 let ok: bool8 = match root_buffer.length <= root_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move root_buffer);
                                         blocks? fail_bool_alpha()
                                     },
-                                    true ->
-                                        match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
-                                            |byte_buffer|::BufferOpenOutcome::Failed -> {
-                                                |byte_buffer|::buffer_close(move root_buffer);
-                                                blocks? fail_bool_alpha()
-                                            },
-                                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
-                                                match |source_lib|::join_path(work_dir, prog_suffix, move exe_init) {
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                                        |byte_buffer|::buffer_close(move kept_buffer);
-                                                        |byte_buffer|::buffer_close(move root_buffer);
-                                                        blocks? fail_bool_alpha()
-                                                    },
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                                        let exe_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
-                                                        let ran: bool8 = match exe_path.length <= exe_raw.length {
-                                                            false -> {
-                                                                |byte_buffer|::buffer_close(move exe_path);
-                                                                |byte_buffer|::buffer_close(move root_buffer);
-                                                                blocks? fail_bool_alpha()
-                                                            },
-                                                            true -> {
-                                                                let ran_inner: bool8 = blocks? |ocreq|::run_alpha_tape(
-                                                                    @root_raw[0..root_buffer.length],
-                                                                    tape_bytes,
-                                                                    expected_exit,
-                                                                    30u64
-                                                                );
-                                                                |byte_buffer|::buffer_close(move exe_path);
-                                                                |byte_buffer|::buffer_close(move root_buffer);
-                                                                ran_inner
-                                                            }
-                                                        };
-                                                        ran
-                                                    }
-                                                }
-                                        }
+                                    true -> {
+                                        let ran_inner: bool8 = blocks? |ocreq|::run_alpha_tape(
+                                            @root_raw[0..root_buffer.length],
+                                            tape_bytes,
+                                            expected_exit,
+                                            30u64
+                                        );
+                                        |byte_buffer|::buffer_close(move root_buffer);
+                                        ran_inner
+                                    }
                                 };
                                 match ok {
                                     false -> 1i32,
@@ -4991,21 +4959,6 @@ machine run_gate(
                     match host_kind == |alpha_seed|::HOST_DARWIN_ARM64 {
                         true -> "alpha_arm64_macos",
                         false -> "alpha_x64_linux"
-                    }
-            }
-        }
-
-        machine expected_host_seed_sha256(
-        ) -> @[u8]
-            blocks?
-            reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery {
-            let host_kind: u8 = blocks? |alpha_seed|::detect_host_kind();
-            transition host_kind == |alpha_seed|::HOST_WINDOWS_X64 {
-                true -> "4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60",
-                false ->
-                    match host_kind == |alpha_seed|::HOST_DARWIN_ARM64 {
-                        true -> "a8a198082d00458c2645ca388e07dc814166f4380f2a42104724e6185763624b",
-                        false -> "39ccffa0303d07c0c1fee7dc40ded00e0e667b311836cdbced2768f868b775b1"
                     }
             }
         }

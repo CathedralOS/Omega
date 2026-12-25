@@ -1,4 +1,4 @@
-// Run a stamped Alpha seed and print the POSIX-observable exit surface.
+// Run an Alpha seed and print the POSIX-observable exit surface.
 //
 // Usage: native_exit EXE STDIN_BIN STDOUT_BIN
 
@@ -15,7 +15,7 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg as pages;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const INITIAL_BUF_CAP: u64 = 65536;
@@ -68,8 +68,7 @@ machine allocate_page_buffer(
         true -> BufferAllocResult::Failed,
         false -> {
             transition |pages|::allocate_zeroed::<u8>(rounded) {
-                |pages|::ZeroedAllocation::Ready { storage } ->
-                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
+                |pages|::ZeroedAllocation::Ready { storage } -> BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
                 |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }

@@ -174,101 +174,20 @@ machine check_tape_and_report(
                                     |byte_buffer|::buffer_close(move tape_name_buffer);
                                     match wrote {
                                         false -> false,
-                                        true -> blocks? build_exe_path_and_run(repo_root, work_dir, tape_bytes, timeout_seconds, case_name, expected_exit)
+                                        true -> {
+                                            let ran: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, expected_exit, timeout_seconds);
+                                            match ran {
+                                                false -> {},
+                                                true -> print_tape_summary(case_name, tape_bytes, expected_exit)
+                                            };
+                                            ran
+                                        }
                                     }
                                 }
                             }
                         }
                     }
             }
-    }
-
-    machine build_exe_path_and_run(
-        repo_root: @[u8],
-        work_dir: @[u8],
-        tape_bytes: @[u8],
-        timeout_seconds: u64,
-        case_name: @[u8],
-        expected_exit: i32
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
-        transition |byte_buffer|::buffer_open(work_dir.length +| case_name.length +| 32u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
-                match |source_lib|::join_path(work_dir, case_name, move exe_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                        |byte_buffer|::buffer_close(move kept_buffer);
-                        false
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as base_path } ->
-                        match is_windows {
-                            true ->
-                                blocks? run_stamped_path(
-                                    repo_root,
-                                    tape_bytes,
-                                    timeout_seconds,
-                                    case_name,
-                                    expected_exit,
-                                    |byte_buffer|::buffer_push_slice(move base_path, ".exe")
-                                ),
-                            false ->
-                                blocks? run_stamped_path(
-                                    repo_root,
-                                    tape_bytes,
-                                    timeout_seconds,
-                                    case_name,
-                                    expected_exit,
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer: move base_path }
-                                )
-                        }
-                }
-        }
-    }
-
-    machine run_stamped_path(
-        repo_root: @[u8],
-        tape_bytes: @[u8],
-        timeout_seconds: u64,
-        case_name: @[u8],
-        expected_exit: i32,
-        path_outcome: |byte_buffer|::BufferGrowOutcome
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition path_outcome {
-            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                |byte_buffer|::buffer_close(move kept_buffer);
-                false
-            },
-            |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path_buffer } -> {
-                let raw: @[u8] = |pages|::as_slice::<u8>(@exe_path_buffer.run);
-                match exe_path_buffer.length <= raw.length {
-                    false -> {
-                        |byte_buffer|::buffer_close(move exe_path_buffer);
-                        false
-                    },
-                    true -> {
-                        let ran: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, expected_exit, timeout_seconds);
-                        |byte_buffer|::buffer_close(move exe_path_buffer);
-                        match ran {
-                            false -> false,
-                            true -> {
-                                print_tape_summary(case_name, tape_bytes, expected_exit);
-                                true
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     machine print_tape_summary(

@@ -56,7 +56,7 @@ machine seed_expected_size(
     }
 }
 
-machine seed_expected_sha256_hex(
+public machine seed_expected_sha256_hex(
     host_kind: u8
 ) -> @[u8]
     reaches none {

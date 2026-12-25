@@ -61,7 +61,7 @@ public machine compile_error_message(
         16u8 -> "invalid or shadowed let binder",
         17u8 -> "invalid function arity or marker call",
         18u8 -> "unknown operator or wrong arity",
-        19u8 -> "compiled tape exceeds the Alpha seed hole",
+        19u8 -> "compiled tape exceeds tape capacity",
         20u8 -> "compiler allocation failed",
         _ -> "Gamma compilation failed"
     }

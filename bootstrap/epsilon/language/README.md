@@ -82,7 +82,7 @@ The canonical evaluator owns its spec-derived positive and negative test suite.
   Omega-written compiler; today's scalar subset is not yet enough.
 - Every fixed limit is either a source-visible bound, an explicit profile limit,
   or a private budget whose exhaustion returns `Incomplete` and emits no tape.
-- Shell and Python scripts may run tests or stamp tapes; they may not parse,
+- Shell and Python scripts may run tests or stream tapes; they may not parse,
   lower, synthesize semantic data, or act as compiler stages.
 - The Rust compiler is a comparator only, never a build step in the bootstrap
   chain.

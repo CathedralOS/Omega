@@ -50,6 +50,29 @@ tc() {
   else FAIL=$((FAIL+1)); echo "  FAIL $name : exit=$got_exit (want $exp_exit) out='$out' (want '$exp_out')"; fi
 }
 
+# An incomplete length or payload must trap before even a valid prefix
+# can run. No byte of guest output may escape.
+loader_trap() {
+  name=$1
+  shift
+  decode_hex_to_file "$TMP/bad-frame" "$@" || exit 1
+  if [ "$ALPHA_SEED_EXIT_COLLAPSED" = 1 ]; then
+    got_exit=$("$NATIVE_EXIT_BIN" "$SEED" "$TMP/bad-frame" "$TMP/case-stdout")
+  else
+    "$SEED" < "$TMP/bad-frame" > "$TMP/case-stdout" 2>/dev/null
+    got_exit=$?
+  fi
+  if [ "$got_exit" = 132 ] && [ ! -s "$TMP/case-stdout" ]; then
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL $name : exit=$got_exit, expected trap without output"
+    FAIL=$((FAIL + 1))
+  fi
+}
+loader_trap short_length 00000000000000
+loader_trap short_payload 0500000000000000 12000000
+loader_trap high_length 0100000020000000 ff
+
 # --- per-opcode + edges ---
 # 01 imm, 00 halt : exit = low byte of vregs[rD]
 tc imm_halt        42  "" "" 01 00 2a00000000000000  00 00

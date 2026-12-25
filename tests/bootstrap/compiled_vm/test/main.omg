@@ -970,13 +970,13 @@ machine run_tape_capacity_control(
             let call_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move emitter, |tape_lib|::OP_CALL, last_label);
             let halt_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move call_emitter, |tape_lib|::OP_HALT, 255u8);
             let used_bytes: u64 = halt_emitter.code_bytes.length +% 13u64;
-            transition halt_emitter.ok && used_bytes <= 16777212u64 {
+            transition halt_emitter.ok && used_bytes <= limits.tape_capacity {
                 false -> {
                     |tape_lib|::tape_close(move halt_emitter);
                     false
                 },
                 true -> {
-                    let pad_bytes: u64 = 16777212u64 - used_bytes;
+                    let pad_bytes: u64 = limits.tape_capacity - used_bytes;
                     let padded: |tape_lib|::TapeEmitter = |tape_lib|::tape_pad_zeros(move halt_emitter, pad_bytes);
                     let marked: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move padded, last_label);
                     let loaded_imm: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move marked, |tape_lib|::OP_IMM, 0u8, 65u64);
@@ -1034,7 +1034,7 @@ machine run_tape_capacity_control(
                         |buffer_lib|::buffer_close(move tape_bytes);
                         match capacity_ok {
                             true -> {
-                                |console|::Console::write_line("controls: full seed hole executed through final ret and refused one extra byte");
+                                |console|::Console::write_line("controls: full emitter buffer executed through final ret and refused one extra byte");
                             },
                             false -> {}
                         };
@@ -1059,13 +1059,13 @@ machine run_tape_capacity_control(
                 let call_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_i(move emitter, |tape_lib|::OP_CALL, last_label);
                 let halt_emitter: |tape_lib|::TapeEmitter = |tape_lib|::emit_r(move call_emitter, |tape_lib|::OP_HALT, 255u8);
                 let used_bytes: u64 = halt_emitter.code_bytes.length +% 13u64;
-                transition halt_emitter.ok && used_bytes <= 16777212u64 {
+                transition halt_emitter.ok && used_bytes <= tape_capacity {
                     false -> {
                         |tape_lib|::tape_close(move halt_emitter);
                         false
                     },
                     true -> {
-                        let pad_bytes: u64 = 16777212u64 - used_bytes;
+                        let pad_bytes: u64 = tape_capacity - used_bytes;
                         let padded: |tape_lib|::TapeEmitter = |tape_lib|::tape_pad_zeros(move halt_emitter, pad_bytes);
                         let marked: |tape_lib|::TapeEmitter = |tape_lib|::tape_mark(move padded, last_label);
                         let loaded_imm: |tape_lib|::TapeEmitter = |tape_lib|::emit_ri(move marked, |tape_lib|::OP_IMM, 0u8, 65u64);
@@ -1073,11 +1073,11 @@ machine run_tape_capacity_control(
                         let ret_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_bare(move wrote_byte, |tape_lib|::OP_RET);
                         let extra: |tape_lib|::TapeEmitter = |tape_lib|::emit_bare(move ret_one, |tape_lib|::OP_RET);
                         let message: @[u8] = |tape_lib|::error_message(extra.error_code);
-                        let has_seed_hole: bool8 = match |buffer_lib|::bytes_find_from(message, "seed hole", 0u64) {
+                        let at_capacity: bool8 = match |buffer_lib|::bytes_find_from(message, "tape capacity", 0u64) {
                             |buffer_lib|::FindOutcome::Found { .. } -> true,
                             |buffer_lib|::FindOutcome::Missing -> false
                         };
-                        let rejected: bool8 = !extra.ok && has_seed_hole;
+                        let rejected: bool8 = !extra.ok && at_capacity;
                         |tape_lib|::tape_close(move extra);
                         rejected
                     }
@@ -1119,41 +1119,18 @@ machine run_tape_capacity_control(
                         transition !wrote_tape {
                             true -> false,
                             false -> {
-                                let exec_path_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
-                                transition |case_lib|::build_work_file_path(work_directory, "capacity", "", move exec_path_init) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                        |buffer_lib|::buffer_close(move kept);
-                                        false
-                                    },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path } -> {
-                                        let exec_path_storage: @[u8] = |pages|::as_slice::<u8>(@exec_path.run);
-                                        transition exec_path.length <= exec_path_storage.length {
-                                            false -> {
-                                                |buffer_lib|::buffer_close(move exec_path);
-                                                false
-                                            },
-                                            true -> {
-                                                let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                                    repository_root,
-                                                    target_kind,
-                                                    tape_slice,
-                                                    "",
-                                                    timeout_seconds
-                                                );
-                                                let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
-                                                let matched: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == 0u32 && outcome.stdout_buffer.length == 1u64
-                                                    && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
-                                                    @output_storage[0..1u64],
-                                                    "A"
-                                                );
-                                                |request_lib|::alpha_vm_outcome_close(move outcome);
-                                                let executed: bool8 = matched;
-                                                |buffer_lib|::buffer_close(move exec_path);
-                                                executed
-                                            }
-                                        }
-                                    }
-                                }
+                                let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+                                    repository_root,
+                                    target_kind,
+                                    tape_slice,
+                                    "",
+                                    timeout_seconds
+                                );
+                                let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
+                                let matched: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == 0u32 && outcome.stdout_buffer.length == 1u64
+                                    && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(@output_storage[0..1u64], "A");
+                                |request_lib|::alpha_vm_outcome_close(move outcome);
+                                matched
                             }
                         }
                     }
