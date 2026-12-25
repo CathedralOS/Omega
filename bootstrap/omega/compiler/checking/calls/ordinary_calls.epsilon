@@ -18,74 +18,10 @@ machine OmegaScalarCompiler::check_ordinary_call(
     }
     machine arity_error() { self.record_reject(-1, 4, coordinate); return 0; }
     machine arguments() {
-        transition (terminal == 1) && (omega_slice_element(self.state_types[target]) == 0) {
-            true -> terminal_arguments()
-            _ -> ordinary_arguments()
-        }
-    }
-    machine terminal_arguments() {
-        transition self.check_transfer_arguments(source, self.state_owners[caller], caller, before,
-            first, count, OmegaArgumentProfile::State(target, element), 1) {
-            1 -> edge()
-            _ -> 0
-        }
-    }
-    machine ordinary_arguments() {
         transition self.check_argument_list(source, self.state_owners[caller], caller, before,
             first, count, OmegaArgumentProfile::State(target, element), 1) {
-            1 -> edge()
+            1 -> self.check_invocation_target(caller, target, coordinate, selected)
             _ -> 0
-        }
-    }
-    machine edge() {
-        transition self.retain_state_invocation(caller, target, coordinate, acknowledgements, selected) {
-            1 -> recorded()
-            _ -> 0
-        }
-    }
-    machine recorded() {
-        let edge: i32 = self.state_invocation_count - 1;
-        self.state_invocations[edge].ordinary_call = 1;
-        return 1;
-    }
-}
-
-machine OmegaScalarCompiler::call_borrows_local(@mutable self, first: i32, count: i32) -> i32 {
-    transition true { true -> next(0) }
-    machine next(index: i32) {
-        transition index < count { true -> check(index, self.parser.call_arguments[first + index]) _ -> 0 }
-    }
-    machine check(index: i32, expr: i32) {
-        transition self.value_kinds[expr] {
-            OmegaCheckedValueKind::Borrow -> place(index, self.value_payloads[expr])
-            OmegaCheckedValueKind::SliceRange -> slice_range(index, expr)
-            OmegaCheckedValueKind::SliceSubrange -> subrange(index, self.slice_subranges[expr].backing)
-            _ -> next(index + 1)
-        }
-    }
-    machine slice_range(index: i32, expr: i32) {
-        transition self.slice_ranges[expr].constant_image >= 0 {
-            true -> next(index + 1)
-            _ -> place(index, self.slice_ranges[expr].collection)
-        }
-    }
-    machine subrange(index: i32, backing: OmegaSliceBacking) {
-        transition backing {
-            OmegaSliceBacking::Array{place_expr, extent} -> place(index, place_expr)
-            OmegaSliceBacking::Descriptor{slot} -> root(index, slot)
-            OmegaSliceBacking::Constant{image, extent} -> next(index + 1)
-        }
-    }
-    machine place(index: i32, expr: i32) {
-        transition self.place_indirect[expr] == 0 {
-            true -> root(index, self.place_roots[expr])
-            _ -> next(index + 1)
-        }
-    }
-    machine root(index: i32, slot: i32) {
-        transition (slot >= 262144) && (slot < 278528) {
-            true -> 1
-            _ -> next(index + 1)
         }
     }
 }

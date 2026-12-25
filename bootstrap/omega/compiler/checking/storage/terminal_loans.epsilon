@@ -103,11 +103,3 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
         transition true { true -> edge(index + 1) }
     }
 }
-
-// Stage-0 check-light: skip static subrange-loan staging checks.
-machine OmegaScalarCompiler::check_transfer_arguments(
-    @mutable self, source: @[u8], owner: i32, state: i32, before: i32,
-    first: i32, count: i32, profile: OmegaArgumentProfile, returning: i32
-) -> i32 {
-    return self.check_argument_list(source, owner, state, before, first, count, profile, returning);
-}

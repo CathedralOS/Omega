@@ -1,41 +1,13 @@
 // Stage-0 check-light control-flow checking helpers.
-// Branch-fact proof tracking is omitted in Stage 0; Stage 1 (omega0) enforces
-// full branch-sensitive contracts, bounds, and arithmetic safety.
+// Only the active case-membership value_guard is retained in Stage 0;
+// Stage 1 (omega0) enforces full branch-sensitive contracts, bounds, and arithmetic safety.
 data OmegaBranchFact {
     condition: i32;
     truth: i32;
 }
 
-machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, expression: i32) -> i32 {
-    return 1;
-}
-
-machine OmegaScalarCompiler::record_local_guard(@mutable self, slot: i32) {}
-
-machine OmegaScalarCompiler::restore_branch_scope(@mutable self, guard: OmegaBranchFact, first: i32, count: i32) {
+machine OmegaScalarCompiler::restore_branch_scope(@mutable self, guard: OmegaBranchFact) {
     self.value_guard = guard;
-    self.first_operand_fact = first;
-    self.operand_fact_count = count;
-}
-
-machine OmegaScalarCompiler::expire_volatile_facts(@mutable self, state: i32) {}
-
-machine OmegaScalarCompiler::expire_volatile_facts_at(
-    @mutable self, source: @[u8], state: i32, before: i32, effect_expr: i32
-) -> i32 {
-    return 1;
-}
-
-machine OmegaScalarCompiler::syntax_call_args_no_mut(
-    @mutable self, source: @[u8], state: i32, before: i32, first: i32, count: i32
-) -> i32 {
-    return 1;
-}
-
-machine OmegaScalarCompiler::syntax_top_expr_no_mut(
-    @mutable self, source: @[u8], state: i32, before: i32, expr: i32
-) -> i32 {
-    return 1;
 }
 
 machine OmegaScalarCompiler::enter_branch_outcome(
@@ -45,43 +17,33 @@ machine OmegaScalarCompiler::enter_branch_outcome(
     self.value_guard.truth = truth;
 }
 
-machine OmegaScalarCompiler::active_branch_facts_stable(@mutable self, state: i32) -> i32 {
-    return 1;
-}
-
-machine OmegaScalarCompiler::record_positive_imm_facts(
-    @mutable self, state: i32, expr: i32, truth: i32, depth: i32
-) {}
-
 machine OmegaScalarCompiler::check_match_value(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     value: i32, expected: i32, condition: i32, truth: i32, parent_expr: i32
 ) -> i32 {
     let outer: OmegaBranchFact = self.value_guard;
-    let first: i32 = self.first_operand_fact;
-    let count: i32 = self.operand_fact_count;
     let prev_tail: i32 = self.value_tail_expr;
     self.enter_branch_outcome(state_index, condition, truth, 1);
     transition prev_tail == parent_expr {
-        true -> tail_arm(outer, first, count, prev_tail)
-        _ -> plain_arm(outer, first, count)
+        true -> tail_arm(outer, prev_tail)
+        _ -> plain_arm(outer)
     }
-    machine tail_arm(outer: OmegaBranchFact, first: i32, count: i32, prev_tail: i32) {
+    machine tail_arm(outer: OmegaBranchFact, prev_tail: i32) {
         self.value_tail_expr = value;
         let checked: i32 = self.check_owned_value(source, owner, state_index, before, value, expected, 1);
         self.value_tail_expr = prev_tail;
-        self.restore_branch_scope(outer, first, count);
+        self.restore_branch_scope(outer);
         return checked;
     }
-    machine plain_arm(outer: OmegaBranchFact, first: i32, count: i32) {
+    machine plain_arm(outer: OmegaBranchFact) {
         let checked: i32 = self.check_owned_value(source, owner, state_index, before, value, expected, 0);
-        self.restore_branch_scope(outer, first, count);
+        self.restore_branch_scope(outer);
         return checked;
     }
 }
 
 machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], owner: i32, state: i32,
-    first: i32, last: i32, stable_start: i32) -> i32 {
+    first: i32, last: i32) -> i32 {
     transition true { true -> arm(first, 0) }
     machine arm(offset: i32, covered: i32) {
         transition offset < last {
@@ -105,7 +67,7 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
         }
     }
     machine target(offset: i32, covered: i32, index: i32) {
-        let checked: i32 = self.check_guarded_transition(source, owner, state, first, index, -1, stable_start);
+        let checked: i32 = self.check_guarded_transition(source, owner, state, first, index, -1);
         transition checked {
             1 -> arm(self.next_transition_offset(state, offset), covered)
             _ -> -1
@@ -115,7 +77,7 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
 }
 
 machine OmegaScalarCompiler::check_guarded_transition(
-    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, index: i32, default_truth: i32, stable_start: i32
+    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, index: i32, default_truth: i32
 ) -> i32 {
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[index];
     transition row.guard.kind {
@@ -132,11 +94,9 @@ machine OmegaScalarCompiler::check_guarded_transition(
     }
     machine scoped(condition: i32, truth: i32) {
         let outer: OmegaBranchFact = self.value_guard;
-        let first: i32 = self.first_operand_fact;
-        let count: i32 = self.operand_fact_count;
         self.enter_branch_outcome(state_index, condition, truth, 1);
         let checked: i32 = self.check_transition_target(source, owner, state_index, before, index);
-        self.restore_branch_scope(outer, first, count);
+        self.restore_branch_scope(outer);
         return checked;
     }
 }
@@ -144,11 +104,9 @@ machine OmegaScalarCompiler::check_guarded_transition(
 machine OmegaScalarCompiler::check_short_circuit_operand(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, row: OmegaBinaryExpressionSyntax, truth: i32) -> i32 {
     let outer: OmegaBranchFact = self.value_guard;
-    let first: i32 = self.first_operand_fact;
-    let count: i32 = self.operand_fact_count;
     self.enter_branch_outcome(state, row.left, truth, 1);
     let checked: i32 = self.check_value(source, owner, state, before, row.right, 1);
-    self.restore_branch_scope(outer, first, count);
+    self.restore_branch_scope(outer);
     return checked;
 }
 
