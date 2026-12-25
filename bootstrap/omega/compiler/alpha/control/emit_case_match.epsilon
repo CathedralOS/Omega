@@ -76,7 +76,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         transition (self.emit_value(item.pattern.expression) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
             (self.emit_value_load(294912 + subject) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            (self.tape.emit_rr(4, 0, 2) == 1) && (self.tape.emit_rx_label(14, 0, next) == 1) {
             true -> compare_second(index, fallback, subject, second, done, item, next)
             _ -> 0
         }
@@ -84,8 +84,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
     machine emit_first_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
         transition (self.emit_value_load(294912 + subject) == 1) &&
             (self.tape.emit_rr(10, 0, 0) == 1) &&
-            (self.tape.emit_imm(2, self.match_arm_cases[index], 0) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            (self.emit_tag_mismatch_branch(self.match_arm_cases[index], next) == 1) {
             true -> compare_second(index, fallback, subject, second, done, item, next)
             _ -> 0
         }
@@ -106,7 +105,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         transition (self.emit_value(item.second_pattern.expression) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
             (self.emit_value_load(294912 + second) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            (self.tape.emit_rr(4, 0, 2) == 1) && (self.tape.emit_rx_label(14, 0, next) == 1) {
             true -> compare_guard(fallback, subject, second, done, item, next)
             _ -> 0
         }
@@ -114,8 +113,7 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
     machine emit_second_check(index: i32, fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
         transition (self.emit_value_load(294912 + second) == 1) &&
             (self.tape.emit_rr(10, 0, 0) == 1) &&
-            (self.tape.emit_imm(2, self.match_arm_second_cases[index], 0) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
+            (self.emit_tag_mismatch_branch(self.match_arm_second_cases[index], next) == 1) {
             true -> compare_guard(fallback, subject, second, done, item, next)
             _ -> 0
         }
@@ -127,8 +125,8 @@ machine OmegaScalarCompiler::emit_case_match(@mutable self, expression: i32) -> 
         }
     }
     machine emit_guard_check(fallback: i32, subject: i32, second: i32, done: i32, item: OmegaValueMatchArm, next: i32) {
-        transition (self.emit_value(item.guard) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
-            true -> emit_arm_body(fallback, subject, second, done, item, next)
+        transition self.emit_condition(item.guard, 0, next) {
+            1 -> emit_arm_body(fallback, subject, second, done, item, next)
             _ -> 0
         }
     }

@@ -133,6 +133,16 @@ machine OmegaScalarCompiler::emit_boolean_binary(
         transition row.operator {
             OmegaBinaryOperatorKind::Equal -> comparison()
             OmegaBinaryOperatorKind::NotEqual -> comparison()
+            _ -> unsigned_width_check()
+        }
+    }
+    // Unsigned values narrower than 64 bits never set bit 63, so signed Alpha
+    // ordering already matches unsigned ordering without flipping the sign bit.
+    machine unsigned_width_check() {
+        let left_width: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.cell_types[294912 + row.left]));
+        let right_width: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.cell_types[294912 + row.right]));
+        transition (left_width > 0) && (left_width < 64) && (right_width > 0) && (right_width < 64) {
+            true -> comparison()
             _ -> unsigned_bias()
         }
     }

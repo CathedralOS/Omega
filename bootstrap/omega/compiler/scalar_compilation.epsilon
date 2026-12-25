@@ -4305,8 +4305,19 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         }
     }
     machine member_value(field: i32) {
-        transition (self.emit_value(self.parser.expressions[expression].payload0) == 1) &&
-            (self.tape.emit_imm(1, self.field_offsets[field], 0) == 1) &&
+        transition self.emit_value(self.parser.expressions[expression].payload0) {
+            1 -> member_offset(field, self.field_offsets[field])
+            _ -> 0
+        }
+    }
+    machine member_offset(field: i32, bytes: i32) {
+        transition bytes {
+            0 -> self.emit_address_value(self.field_types[field], self.field_extents[field])
+            _ -> member_add_offset(field, bytes)
+        }
+    }
+    machine member_add_offset(field: i32, bytes: i32) {
+        transition (self.tape.emit_imm(1, bytes, 0) == 1) &&
             (self.tape.emit_rr(3, 0, 1) == 1) {
             true -> self.emit_address_value(self.field_types[field], self.field_extents[field])
             _ -> 0
@@ -4396,16 +4407,97 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
     }
 }
 
+// Branch to `next` when r0 != ordinal (zero ordinal needs only JNZ).
+machine OmegaScalarCompiler::emit_tag_mismatch_branch(@mutable self, ordinal: i32, next: i32) -> i32 {
+    transition ordinal {
+        0 -> self.tape.emit_rx_label(14, 0, next)
+        _ -> nonzero()
+    }
+    machine nonzero() {
+        return (self.tape.emit_imm(2, ordinal, 0) == 1) &&
+            (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_rx_label(14, 0, next) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::unwrap_rep_cast(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::RepresentationCast -> self.unwrap_rep_cast(self.value_payloads[expression])
+        _ -> expression
+    }
+}
+
+// A simple place has no indexed base anywhere in its projection chain, so
+// emitting its scalar value uses only r0/r1/r199 and never clobbers r2.
+machine OmegaScalarCompiler::place_is_simple(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Indexed -> 0
+        OmegaExpressionKind::Projection -> self.place_is_simple(row.payload0)
+        _ -> 1
+    }
+}
+
+// A direct place lives at a compile-time constant offset in the current frame
+// (no indexing and no reference dereference).
+machine OmegaScalarCompiler::place_is_direct(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Indexed -> 0
+        OmegaExpressionKind::Projection -> self.place_is_direct(row.payload0)
+        _ -> self.place_indirect[expression] == 0
+    }
+}
+
+machine OmegaScalarCompiler::direct_place_offset(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Projection ->
+            self.direct_place_offset(row.payload0) + self.field_offsets[self.place_fields[expression]]
+        _ -> self.cell_address(self.place_roots[expression]) + self.place_offsets[expression]
+    }
+}
+
 // Evaluation order is shared by exact arithmetic, policy arithmetic and
-// comparisons. A nested call on the right cannot overwrite the left value.
+// comparisons. A nested call on the right cannot overwrite the left value,
+// while pure literal and simple-place right operands avoid frame spill/reload.
 machine OmegaScalarCompiler::emit_word_operands(
     @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
-    return (self.emit_value(row.left) == 1) &&
-        (self.emit_value_store(294912 + expression) == 1) &&
-        (self.emit_value(row.right) == 1) &&
-        (self.tape.emit_rr(2, 2, 0) == 1) &&
-        (self.emit_value_load(294912 + expression) == 1);
+    let right_leaf: i32 = self.unwrap_rep_cast(row.right);
+    transition self.value_kinds[right_leaf] {
+        OmegaCheckedValueKind::Literal -> literal_rhs(right_leaf, 0)
+        OmegaCheckedValueKind::WideLiteral -> literal_rhs(right_leaf, self.wide_literal_highs[right_leaf])
+        OmegaCheckedValueKind::NegativeI32Literal -> literal_rhs(right_leaf, -1)
+        OmegaCheckedValueKind::ForwardedReference -> simple_rhs(right_leaf)
+        OmegaCheckedValueKind::Place -> place_rhs(right_leaf)
+        _ -> spilled()
+    }
+    machine literal_rhs(leaf: i32, high: i32) {
+        return (self.emit_value(row.left) == 1) &&
+            (self.tape.emit_imm(2, self.value_payloads[leaf], high) == 1);
+    }
+    machine place_rhs(leaf: i32) {
+        transition self.place_is_simple(leaf) {
+            1 -> simple_rhs(leaf)
+            _ -> spilled()
+        }
+    }
+    machine simple_rhs(leaf: i32) {
+        return (self.emit_value(row.left) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value(leaf) == 1) &&
+            (self.tape.emit_rr(2, 1, 0) == 1) &&
+            (self.tape.emit_rr(2, 0, 2) == 1) &&
+            (self.tape.emit_rr(2, 2, 1) == 1);
+    }
+    machine spilled() {
+        return (self.emit_value(row.left) == 1) &&
+            (self.emit_value_store(294912 + expression) == 1) &&
+            (self.emit_value(row.right) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(294912 + expression) == 1);
+    }
 }
 
 // Sum operands produce addresses, unlike scalar operands. Observe each tag
@@ -4820,9 +4912,22 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         }
     }
     machine integer_guard(cursor: i32, subject: i32, row_index: i32, next: i32, value: OmegaIntegerGuard) {
+        transition (value.low == 0) && (value.high == 0) {
+            true -> integer_zero(cursor, subject, row_index, next)
+            _ -> integer_nonzero(cursor, subject, row_index, next, value)
+        }
+    }
+    machine integer_zero(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        transition self.tape.emit_rx_label(14, 0, next) {
+            1 -> guard_cond(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine integer_nonzero(cursor: i32, subject: i32, row_index: i32, next: i32, value: OmegaIntegerGuard) {
         transition (self.tape.emit_imm(2, value.low, value.high) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) {
-            true -> branch(cursor, subject, row_index, next, 1)
+            (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_rx_label(14, 0, next) == 1) {
+            true -> guard_cond(cursor, subject, row_index, next)
             _ -> 0
         }
     }
@@ -4830,9 +4935,8 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         // The subject has already been copied once. Read its captured case,
         // not the original place, and compare against the checked owner ordinal.
         transition (self.tape.emit_rr(10, 0, 0) == 1) &&
-            (self.tape.emit_imm(2, self.case_guard_ordinals[row_index], 0) == 1) &&
-            (self.emit_comparison_result(16, 0, 2, 1) == 1) {
-            true -> branch(cursor, subject, row_index, next, 1)
+            (self.emit_tag_mismatch_branch(self.case_guard_ordinals[row_index], next) == 1) {
+            true -> guard_cond(cursor, subject, row_index, next)
             _ -> 0
         }
     }
@@ -4851,8 +4955,8 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
     }
     machine guard_cond_emit(cursor: i32, subject: i32, row_index: i32, next: i32, gcond: i32) {
         self.emission_resource = 12;
-        transition (self.emit_value(gcond) == 1) && (self.tape.emit_rx_label(13, 0, next) == 1) {
-            true -> target(cursor, subject, row_index, next)
+        transition self.emit_condition(gcond, 0, next) {
+            1 -> target(cursor, subject, row_index, next)
             _ -> 0
         }
     }
@@ -11138,10 +11242,16 @@ machine OmegaScalarCompiler::emit_zero_cell(@mutable self, cell: i32) -> i32 {
 }
 
 machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) -> i32 {
-    transition self.parser.expressions[expression].kind {
-        OmegaExpressionKind::Indexed -> self.emit_index_address(expression)
-        OmegaExpressionKind::Projection -> self.emit_projection_address(expression)
-        _ -> address()
+    transition self.place_is_direct(expression) {
+        1 -> self.emit_cell_address(0, self.direct_place_offset(expression))
+        _ -> indirect_or_indexed()
+    }
+    machine indirect_or_indexed() {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Indexed -> self.emit_index_address(expression)
+            OmegaExpressionKind::Projection -> self.emit_projection_address(expression, 0)
+            _ -> address()
+        }
     }
     machine address() {
         transition self.emit_cell_address(0, self.cell_address(self.place_roots[expression])) {
@@ -11176,12 +11286,38 @@ machine OmegaScalarCompiler::emit_place_address(@mutable self, expression: i32) 
     }
 }
 
-machine OmegaScalarCompiler::emit_projection_address(@mutable self, expression: i32) -> i32 {
+machine OmegaScalarCompiler::emit_projection_address(@mutable self, expression: i32, accumulated: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    let delta: i32 = self.field_offsets[self.place_fields[expression]];
-    transition self.emit_place_address(row.payload0) {
-        1 -> offset(delta)
-        _ -> 0
+    let total: i32 = accumulated + self.field_offsets[self.place_fields[expression]];
+    let base: OmegaExpressionSyntax = self.parser.expressions[row.payload0];
+    transition base.kind {
+        OmegaExpressionKind::Projection -> self.emit_projection_address(row.payload0, total)
+        OmegaExpressionKind::Indexed -> indexed_base(row.payload0, total)
+        _ -> leaf_base(row.payload0, total)
+    }
+    machine indexed_base(base_expr: i32, bytes: i32) {
+        transition self.emit_index_address(base_expr) {
+            1 -> offset(bytes)
+            _ -> 0
+        }
+    }
+    machine leaf_base(base_expr: i32, bytes: i32) {
+        transition self.emit_cell_address(0, self.cell_address(self.place_roots[base_expr])) {
+            1 -> leaf_deref(base_expr, bytes + self.place_offsets[base_expr])
+            _ -> 0
+        }
+    }
+    machine leaf_deref(base_expr: i32, bytes: i32) {
+        transition self.place_indirect[base_expr] {
+            1 -> indirect_load(bytes)
+            _ -> offset(bytes)
+        }
+    }
+    machine indirect_load(bytes: i32) {
+        transition self.tape.emit_rr(10, 0, 0) {
+            1 -> offset(bytes)
+            _ -> 0
+        }
     }
     machine offset(bytes: i32) {
         transition bytes {
@@ -11785,8 +11921,14 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
 
 // Register 0 holds the checked collection address and register 2 its in-range selector.
 machine OmegaScalarCompiler::emit_element_address(@mutable self, stride: i32) -> i32 {
-    return (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, 2, 1) == 1) &&
-        (self.tape.emit_rr(3, 0, 2) == 1);
+    transition stride {
+        1 -> self.tape.emit_rr(3, 0, 2)
+        _ -> scaled()
+    }
+    machine scaled() {
+        return (self.tape.emit_imm(1, stride, 0) == 1) && (self.tape.emit_rr(5, 2, 1) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1);
+    }
 }
 
 // Forward the incoming address and keep its referent lent while later arguments evaluate.
