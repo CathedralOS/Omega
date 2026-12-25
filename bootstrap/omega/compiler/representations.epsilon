@@ -869,12 +869,10 @@ data OmegaStatementKind {
     case UnitExpression;
     // Only an explicit "_ =" can discard a copyable call result.
     case Discard;
-    case Assembly;
 }
 
 // Call, Assignment, Transition, and LocalData select their dedicated row with
 // item_index. Expression, UnitExpression and Discard select the expression arena.
-// Assembly selects an AssemblyInstruction in the expression arena.
 // A payload-free CrashTrap records the crash keyword coordinate there.
 data OmegaStatementSyntax {
     kind: OmegaStatementKind;
@@ -1087,9 +1085,6 @@ data OmegaExpressionKind {
     case ValueCall(callee: i32);
     case ArrayLiteral;
     case TypeExpression;
-    // An Assembly statement selects this row. Its mnemonic span and ordered
-    // operands survive parsing. The selected contract determines access.
-    case AssemblyInstruction;
     case Match;
     case CaseMatch;
     // The statement marker, exclusive body end, tail value (-1 for Unit/transfer),
@@ -1447,8 +1442,6 @@ data OmegaParseDiagnosticCode {
     case ExpectedStructLiteralFieldEnd;
     case ExpectedStateName;
     case ExpectedStateBody;
-    case ExpectedAssemblyInstruction;
-    case ExpectedAssemblyOperand;
     case ExpectedTransitionSubject;
     case ExpectedTransitionArm;
     case ExpectedTransitionArrow;
@@ -1943,11 +1936,6 @@ data OmegaParser {
     machine_first_clause: i32;
     machine_clause_end: i32;
     state_first_header_clause: i32;
-    assembly_machine: i32;
-    assembly_name: OmegaRelativeSpan;
-    assembly_first_operand: i32;
-    assembly_first_member: i32;
-    assembly_first_unary: i32;
     state_first_static_parameter: i32;
     active_static_first: i32;
     property_owner: OmegaPropertyOwner;

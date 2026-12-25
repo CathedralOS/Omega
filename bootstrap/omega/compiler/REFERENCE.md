@@ -2707,20 +2707,9 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
-A top-level `asm machine` in the bootstrap subset has a straight-line body
-ending in `ret;`. Callers pass inputs and mutable destinations as ordinary
-arguments. The parser retains each mnemonic and its operands in source order.
-The checker selects the instruction contract before assigning a destination.
-An unknown mnemonic reports incomplete coverage. A modeled instruction with
-the wrong arity, lane shape or destination reports a source error. An anonymous
-assembly statement or a missing return is a syntax error.
-
-The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
-to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as
-sixteen wrapping byte additions. Alpha computes the result into temporary
-storage so either input can alias the output. All three use the same
-destination checks as source assignment. The [packed-byte test suite](../../../tests/fixtures/bootstrap/compiler_cases/packed_bytes)
-executes the emitted tapes and checks operand refusals.
+`asm machine` declarations are outside the Stage-0 bootstrap subset and report
+`Incomplete`. Native SIMD providers stay isolated outside the Alpha bootstrap
+closure and are compiled by Stage 1 (`omega0`) and the product compiler.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 
