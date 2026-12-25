@@ -663,6 +663,54 @@ machine forwarded_boundary_params_loop(
     }
 }
 
+machine apply_forwarded_boundary_axis(
+    row: ForwardedBoundaryCallRow,
+    boundary_bindings: @[ForwardedBindingRow],
+    boundary_deps: @[ContractDepSlice],
+    boundary_dep_params: @[u64],
+    caller_binders: @[BinderRow],
+    axis: u64,
+    fallback_flag: bool8,
+    dependency: @mutable AxisDependency,
+    output: @mutable [u64]
+) -> u64 {
+    match true {
+        _ if row.dep_base > boundary_deps.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+        _ if axis >= boundary_deps.length - row.dep_base -> STATUS_ERR_MISSING_FORWARDED_APP,
+        _ if row.binding_start > boundary_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+        _ -> {
+            let dep: ContractDepSlice = boundary_deps[row.dep_base + axis];
+            let remaining_bindings: @[ForwardedBindingRow] = @boundary_bindings[row.binding_start..];
+            match true {
+                _ if dep.concrete -> {
+                    dependency.concrete = true;
+                    STATUS_OK
+                },
+                _ if row.binding_len > remaining_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+                _ if dep.start > boundary_dep_params.length -> STATUS_ERR_MISSING_FORWARDED_APP,
+                _ -> {
+                    let remaining_params: @[u64] = @boundary_dep_params[dep.start..];
+                    match dep.len > remaining_params.length {
+                        true -> STATUS_ERR_MISSING_FORWARDED_APP,
+                        false ->
+                            forwarded_boundary_params_loop(
+                                @remaining_params[..dep.len],
+                                @remaining_bindings[..row.binding_len],
+                                caller_binders,
+                                axis,
+                                fallback_flag,
+                                0u64,
+                                dep.len,
+                                dependency,
+                                output
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine boundary_calls_axis_loop(
     boundaries: @[BoundaryCallRow],
     forwarded_boundaries: @[ForwardedBoundaryCallRow],
@@ -692,43 +740,18 @@ machine boundary_calls_axis_loop(
                             dependency.concrete = dependency.concrete || fallback_flag;
                             STATUS_OK
                         },
-                        true -> {
-                            let row: ForwardedBoundaryCallRow = forwarded_boundaries[forwarded.value];
-                            match {
-                                row.dep_base > boundary_deps.length || axis >= boundary_deps.length - row.dep_base -> STATUS_ERR_MISSING_FORWARDED_APP,
-                                row.binding_start > boundary_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
-                                _ -> {
-                                    let dep: ContractDepSlice = boundary_deps[row.dep_base + axis];
-                                    let remaining_bindings: @[ForwardedBindingRow] = @boundary_bindings[row.binding_start..];
-                                    match {
-                                        dep.concrete -> {
-                                            dependency.concrete = true;
-                                            STATUS_OK
-                                        },
-                                        row.binding_len > remaining_bindings.length -> STATUS_ERR_MISSING_FORWARDED_APP,
-                                        dep.start > boundary_dep_params.length -> STATUS_ERR_MISSING_FORWARDED_APP,
-                                        _ -> {
-                                            let remaining_params: @[u64] = @boundary_dep_params[dep.start..];
-                                            match dep.len > remaining_params.length {
-                                                true -> STATUS_ERR_MISSING_FORWARDED_APP,
-                                                false ->
-                                                    forwarded_boundary_params_loop(
-                                                        @remaining_params[..dep.len],
-                                                        @remaining_bindings[..row.binding_len],
-                                                        caller_binders,
-                                                        axis,
-                                                        fallback_flag,
-                                                        0u64,
-                                                        dep.len,
-                                                        dependency,
-                                                        output
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        true ->
+                            apply_forwarded_boundary_axis(
+                                forwarded_boundaries[forwarded.value],
+                                boundary_bindings,
+                                boundary_deps,
+                                boundary_dep_params,
+                                caller_binders,
+                                axis,
+                                fallback_flag,
+                                dependency,
+                                output
+                            )
                     };
                     transition status == STATUS_OK {
                         false -> status,
@@ -1048,6 +1071,48 @@ machine push_array_elements_loop(
     }
 }
 
+machine check_single_record_field(
+    types: @[AggregateTypeRow],
+    field: AggregateFieldRow,
+    supplied_field: ProofFieldTerm,
+    terms: @[ProofTermNode],
+    stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
+    stack_len: @mutable [u64]
+) -> bool8
+    requires stack.length <= finish_flags.length {
+    match true {
+        _ if field.field_quals != 0u64 || field.identity != supplied_field.field_identity -> false,
+        _ if field.field_kind == FIELD_SCALAR ->
+            match supplied_field.term_index < terms.length {
+                false -> false,
+                true -> {
+                    let term_node: ProofTermNode = terms[supplied_field.term_index];
+                    term_node.kind == TERM_SCALAR_LITERAL && term_node.scalar_type == field.type_or_scalar && term_node.scalar_valid
+                }
+            },
+        _ if field.field_kind != FIELD_STRUCTURAL -> false,
+        _ -> {
+            let child: LookupU64 = find_type_by_id_loop(types, field.type_or_scalar, 0u64);
+            match true {
+                _ if !child.found -> false,
+                _ if stack_len.length == 0u64 -> false,
+                _ if stack_len[0u64] >= stack.length -> false,
+                _ -> {
+                    let stack_pointer: u64 = stack_len[0u64];
+                    stack[stack_pointer] = AggregateWorkItem {
+                        type_index: child.value,
+                        term_index: supplied_field.term_index
+                    };
+                    finish_flags[stack_pointer] = 0u8;
+                    stack_len[0u64] = stack_pointer + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine check_record_fields_loop(
     types: @[AggregateTypeRow],
     fields: @[AggregateFieldRow],
@@ -1064,77 +1129,40 @@ machine check_record_fields_loop(
     requires offset <= field_len
     requires stack.length <= finish_flags.length
     terminates by field_len - offset {
-    match offset >= field_len {
-        true -> true,
-        false ->
-            match field_start <= fields.length && offset < fields.length - field_start && supplied_start <= supplied_fields.length && offset < supplied_fields.length - supplied_start {
+    match true {
+        _ if offset >= field_len -> true,
+        _ if field_start > fields.length -> false,
+        _ if offset >= fields.length - field_start -> false,
+        _ if supplied_start > supplied_fields.length -> false,
+        _ if offset >= supplied_fields.length - supplied_start -> false,
+        _ -> {
+            let field_ok: bool8 = check_single_record_field(
+                types,
+                fields[field_start + offset],
+                supplied_fields[supplied_start + offset],
+                terms,
+                stack,
+                finish_flags,
+                stack_len
+            );
+            match field_ok {
                 false -> false,
-                true -> {
-                    let field_cursor: u64 = field_start + offset;
-                    let supplied_cursor: u64 = supplied_start + offset;
-                    let field: AggregateFieldRow = fields[field_cursor];
-                    let sup: ProofFieldTerm = supplied_fields[supplied_cursor];
-                    match field.field_quals != 0u64 || field.identity != sup.field_identity {
-                        true -> false,
-                        false ->
-                            match field.field_kind == FIELD_SCALAR {
-                                true ->
-                                    match sup.term_index < terms.length {
-                                        false -> false,
-                                        true -> {
-                                            let term_node: ProofTermNode = terms[sup.term_index];
-                                            match term_node.kind == TERM_SCALAR_LITERAL && term_node.scalar_type == field.type_or_scalar && term_node.scalar_valid {
-                                                false -> false,
-                                                true ->
-                                                    check_record_fields_loop(
-                                                        types,
-                                                        fields,
-                                                        field_start,
-                                                        field_len,
-                                                        supplied_fields,
-                                                        supplied_start,
-                                                        terms,
-                                                        offset + 1u64,
-                                                        stack,
-                                                        finish_flags,
-                                                        stack_len
-                                                    )
-                                            }
-                                        }
-                                    },
-                                false ->
-                                    match field.field_kind == FIELD_STRUCTURAL {
-                                        false -> false,
-                                        true -> {
-                                            let child: LookupU64 = find_type_by_id_loop(types, field.type_or_scalar, 0u64);
-                                            match child.found && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
-                                                false -> false,
-                                                true -> {
-                                                    let stack_pointer: u64 = stack_len[0u64];
-                                                    stack[stack_pointer] = AggregateWorkItem { type_index: child.value, term_index: sup.term_index };
-                                                    finish_flags[stack_pointer] = 0u8;
-                                                    stack_len[0u64] = stack_pointer + 1u64;
-                                                    check_record_fields_loop(
-                                                        types,
-                                                        fields,
-                                                        field_start,
-                                                        field_len,
-                                                        supplied_fields,
-                                                        supplied_start,
-                                                        terms,
-                                                        offset + 1u64,
-                                                        stack,
-                                                        finish_flags,
-                                                        stack_len
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-                }
+                true ->
+                    check_record_fields_loop(
+                        types,
+                        fields,
+                        field_start,
+                        field_len,
+                        supplied_fields,
+                        supplied_start,
+                        terms,
+                        offset + 1u64,
+                        stack,
+                        finish_flags,
+                        stack_len
+                    )
             }
+        }
     }
 }
 
@@ -1154,6 +1182,267 @@ machine work_pair_contains_loop(
                 true -> true,
                 false -> work_pair_contains_loop(items, item_count, target_item, item_cursor + 1u64)
             }
+    }
+}
+
+data AggregateDfsStep [copy] {
+    ok: bool8;
+    next_queue: u64;
+    next_active_len: u64;
+    next_done_len: u64;
+    next_remaining_pairs: u64;
+}
+
+machine aggregate_dfs_fail(
+) -> AggregateDfsStep
+    ensures result.next_queue == 0u64
+    ensures result.next_active_len == 0u64
+    ensures result.next_done_len == 0u64
+    ensures result.next_remaining_pairs == 0u64 {
+    AggregateDfsStep {
+        ok: false,
+        next_queue: 0u64,
+        next_active_len: 0u64,
+        next_done_len: 0u64,
+        next_remaining_pairs: 0u64
+    }
+}
+
+machine aggregate_dfs_continue(
+    next_queue: u64,
+    next_active_len: u64,
+    next_done_len: u64,
+    next_remaining_pairs: u64
+) -> AggregateDfsStep
+    ensures result.next_queue == next_queue
+    ensures result.next_active_len == next_active_len
+    ensures result.next_done_len == next_done_len
+    ensures result.next_remaining_pairs == next_remaining_pairs {
+    AggregateDfsStep {
+        ok: true,
+        next_queue: next_queue,
+        next_active_len: next_active_len,
+        next_done_len: next_done_len,
+        next_remaining_pairs: next_remaining_pairs
+    }
+}
+
+machine step_aggregate_array(
+    types: @[AggregateTypeRow],
+    array_elem_terms: @[u64],
+    item: AggregateWorkItem,
+    type_row: AggregateTypeRow,
+    term: ProofTermNode,
+    stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
+    stack_len: @mutable [u64],
+    top_slot: u64,
+    queue_length: u64,
+    active_pairs: @mutable [AggregateWorkItem],
+    active_len: u64,
+    done_len: u64,
+    remaining_pairs: u64
+) -> AggregateDfsStep
+    requires stack.length <= MAX_UNBOUNDED_AGGREGATE_STACK
+    requires stack.length <= finish_flags.length
+    requires stack_len.length > 0u64
+    requires queue_length > 0u64 && queue_length <= stack.length
+    requires top_slot == queue_length - 1u64
+    requires active_len <= active_pairs.length
+    requires remaining_pairs <= MAX_UNBOUNDED_AGGREGATE_PAIRS
+    ensures result.next_queue <= stack.length
+    ensures result.next_active_len <= active_pairs.length
+    ensures result.next_done_len <= done_len
+    ensures result.next_remaining_pairs <= remaining_pairs {
+    match true {
+        _ if !type_row.has_literal_length || term.type_identity != type_row.identity || type_row.array_length != term.child_len -> aggregate_dfs_fail(),
+        _ if remaining_pairs == 0u64 || active_len >= active_pairs.length -> aggregate_dfs_fail(),
+        _ -> {
+            let child: LookupU64 = find_type_by_id_loop(types, type_row.element_type, 0u64);
+            match child.found {
+                false -> aggregate_dfs_fail(),
+                true -> {
+                    active_pairs[active_len] = item;
+                    stack[top_slot] = item;
+                    finish_flags[top_slot] = 1u8;
+                    stack_len[0u64] = top_slot + 1u64;
+                    let pushed_ok: bool8 = push_array_elements_loop(
+                        array_elem_terms,
+                        term.child_start,
+                        term.child_len,
+                        child.value,
+                        0u64,
+                        stack,
+                        finish_flags,
+                        stack_len
+                    );
+                    let next_queue: u64 = stack_len[0u64];
+                    match true {
+                        _ if !pushed_ok -> aggregate_dfs_fail(),
+                        _ if next_queue > stack.length -> aggregate_dfs_fail(),
+                        _ -> aggregate_dfs_continue(next_queue, active_len + 1u64, done_len, remaining_pairs - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_aggregate_record(
+    types: @[AggregateTypeRow],
+    fields: @[AggregateFieldRow],
+    terms: @[ProofTermNode],
+    record_field_terms: @[ProofFieldTerm],
+    item: AggregateWorkItem,
+    type_row: AggregateTypeRow,
+    term: ProofTermNode,
+    stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
+    stack_len: @mutable [u64],
+    top_slot: u64,
+    queue_length: u64,
+    active_pairs: @mutable [AggregateWorkItem],
+    active_len: u64,
+    done_len: u64,
+    remaining_pairs: u64
+) -> AggregateDfsStep
+    requires stack.length <= MAX_UNBOUNDED_AGGREGATE_STACK
+    requires stack.length <= finish_flags.length
+    requires stack_len.length > 0u64
+    requires queue_length > 0u64 && queue_length <= stack.length
+    requires top_slot == queue_length - 1u64
+    requires active_len <= active_pairs.length
+    requires remaining_pairs <= MAX_UNBOUNDED_AGGREGATE_PAIRS
+    ensures result.next_queue <= stack.length
+    ensures result.next_active_len <= active_pairs.length
+    ensures result.next_done_len <= done_len
+    ensures result.next_remaining_pairs <= remaining_pairs {
+    match true {
+        _ if term.type_identity != type_row.identity || type_row.field_len != term.child_len -> aggregate_dfs_fail(),
+        _ if remaining_pairs == 0u64 || active_len >= active_pairs.length -> aggregate_dfs_fail(),
+        _ -> {
+            active_pairs[active_len] = item;
+            stack[top_slot] = item;
+            finish_flags[top_slot] = 1u8;
+            stack_len[0u64] = top_slot + 1u64;
+            let pushed_ok: bool8 = check_record_fields_loop(
+                types,
+                fields,
+                type_row.field_start,
+                type_row.field_len,
+                record_field_terms,
+                term.child_start,
+                terms,
+                0u64,
+                stack,
+                finish_flags,
+                stack_len
+            );
+            let next_queue: u64 = stack_len[0u64];
+            match true {
+                _ if !pushed_ok -> aggregate_dfs_fail(),
+                _ if next_queue > stack.length -> aggregate_dfs_fail(),
+                _ -> aggregate_dfs_continue(next_queue, active_len + 1u64, done_len, remaining_pairs - 1u64)
+            }
+        }
+    }
+}
+
+machine step_aggregate_item(
+    types: @[AggregateTypeRow],
+    fields: @[AggregateFieldRow],
+    caller_formals: @[ProofFormalRow],
+    terms: @[ProofTermNode],
+    array_elem_terms: @[u64],
+    record_field_terms: @[ProofFieldTerm],
+    item: AggregateWorkItem,
+    stack: @mutable [AggregateWorkItem],
+    finish_flags: @mutable [u8],
+    stack_len: @mutable [u64],
+    top_slot: u64,
+    queue_length: u64,
+    active_pairs: @mutable [AggregateWorkItem],
+    active_len: u64,
+    done_pairs: @mutable [AggregateWorkItem],
+    done_len: u64,
+    remaining_pairs: u64
+) -> AggregateDfsStep
+    requires stack.length <= MAX_UNBOUNDED_AGGREGATE_STACK
+    requires stack.length <= finish_flags.length
+    requires stack_len.length > 0u64
+    requires queue_length > 0u64 && queue_length <= stack.length
+    requires top_slot == queue_length - 1u64
+    requires active_len <= active_pairs.length
+    requires done_len <= done_pairs.length
+    requires remaining_pairs <= MAX_UNBOUNDED_AGGREGATE_PAIRS
+    ensures result.next_queue <= stack.length
+    ensures result.next_active_len <= active_pairs.length
+    ensures result.next_done_len <= done_pairs.length
+    ensures result.next_remaining_pairs <= remaining_pairs {
+    match true {
+        _ if item.type_index >= types.length || item.term_index >= terms.length -> aggregate_dfs_fail(),
+        _ if work_pair_contains_loop(@active_pairs[..], active_len, item, 0u64) -> aggregate_dfs_fail(),
+        _ if work_pair_contains_loop(@done_pairs[..], done_len, item, 0u64) -> aggregate_dfs_continue(top_slot, active_len, done_len, remaining_pairs),
+        _ -> {
+            let type_row: AggregateTypeRow = types[item.type_index];
+            let term: ProofTermNode = terms[item.term_index];
+            let ineligible: bool8 = type_row.has_requires || type_row.has_scalar_restriction || type_row.owns_linear_claim || type_row.has_nominal_cleanup
+                || type_row.has_quotient_carrier || type_row.primitive_quals != 0u64;
+            match true {
+                _ if term.kind == TERM_INVOCATION_FORMAL -> {
+                    match term.formal_position < caller_formals.length {
+                        false -> aggregate_dfs_fail(),
+                        true -> {
+                            let formal: ProofFormalRow = caller_formals[term.formal_position];
+                            match formal.is_value_parameter && formal.type_identity == type_row.identity {
+                                false -> aggregate_dfs_fail(),
+                                true -> aggregate_dfs_continue(top_slot, active_len, done_len, remaining_pairs)
+                            }
+                        }
+                    }
+                },
+                _ if ineligible -> aggregate_dfs_fail(),
+                _ if type_row.shape == SHAPE_FIXED_ARRAY && term.kind == TERM_ARRAY ->
+                    step_aggregate_array(
+                        types,
+                        array_elem_terms,
+                        item,
+                        type_row,
+                        term,
+                        stack,
+                        finish_flags,
+                        stack_len,
+                        top_slot,
+                        queue_length,
+                        active_pairs,
+                        active_len,
+                        done_len,
+                        remaining_pairs
+                    ),
+                _ if type_row.shape == SHAPE_RECORD && term.kind == TERM_CONSTRUCTION && !term.has_case_identity ->
+                    step_aggregate_record(
+                        types,
+                        fields,
+                        terms,
+                        record_field_terms,
+                        item,
+                        type_row,
+                        term,
+                        stack,
+                        finish_flags,
+                        stack_len,
+                        top_slot,
+                        queue_length,
+                        active_pairs,
+                        active_len,
+                        done_len,
+                        remaining_pairs
+                    ),
+                _ if type_row.shape == SHAPE_PRIMITIVE_SCALAR && term.kind == TERM_SCALAR_LITERAL && term.scalar_type == type_row.scalar_type && term.scalar_valid ->
+                    aggregate_dfs_continue(top_slot, active_len, done_len, remaining_pairs),
+                _ -> aggregate_dfs_fail()
+            }
+        }
     }
 }
 
@@ -1185,269 +1474,72 @@ machine aggregate_proof_dfs(
     requires done_len <= done_pairs.length
     requires remaining_pairs <= MAX_UNBOUNDED_AGGREGATE_PAIRS
     terminates by stack_stride * remaining_pairs + queue_length {
-    match stack_len.length == 0u64 {
-        true -> false,
-        false ->
-            match queue_length == 0u64 {
-                true -> true,
-                false ->
-                    match steps >= max_steps {
-                        true -> false,
-                        false -> {
-                            let top_slot: u64 = queue_length - 1u64;
-                            stack_len[0u64] = top_slot;
-                            let item: AggregateWorkItem = stack[top_slot];
-                            let is_finish: bool8 = finish_flags[top_slot] != 0u8;
-                            finish_flags[top_slot] = 0u8;
-                            match is_finish {
-                                true ->
-                                    match active_len > 0u64 && done_len < done_pairs.length {
-                                        false -> false,
-                                        true -> {
-                                            done_pairs[done_len] = item;
-                                            aggregate_proof_dfs(
-                                                types,
-                                                fields,
-                                                caller_formals,
-                                                terms,
-                                                array_elem_terms,
-                                                record_field_terms,
-                                                stack,
-                                                finish_flags,
-                                                stack_stride,
-                                                stack_len,
-                                                top_slot,
-                                                active_pairs,
-                                                active_len - 1u64,
-                                                done_pairs,
-                                                done_len + 1u64,
-                                                remaining_pairs,
-                                                steps + 1u64,
-                                                max_steps
-                                            )
-                                        }
-                                    },
-                                false ->
-                                    match item.type_index < types.length && item.term_index < terms.length {
-                                        false -> false,
-                                        true ->
-                                            match work_pair_contains_loop(@active_pairs[..], active_len, item, 0u64) {
-                                                true -> false,
-                                                false ->
-                                                    match work_pair_contains_loop(@done_pairs[..], done_len, item, 0u64) {
-                                                        true ->
-                                                            aggregate_proof_dfs(
-                                                                types,
-                                                                fields,
-                                                                caller_formals,
-                                                                terms,
-                                                                array_elem_terms,
-                                                                record_field_terms,
-                                                                stack,
-                                                                finish_flags,
-                                                                stack_stride,
-                                                                stack_len,
-                                                                top_slot,
-                                                                active_pairs,
-                                                                active_len,
-                                                                done_pairs,
-                                                                done_len,
-                                                                remaining_pairs,
-                                                                steps + 1u64,
-                                                                max_steps
-                                                            ),
-                                                        false -> {
-                                                            let ty: AggregateTypeRow = types[item.type_index];
-                                                            let term: ProofTermNode = terms[item.term_index];
-                                                            match term.kind == TERM_INVOCATION_FORMAL {
-                                                                true ->
-                                                                    match term.formal_position < caller_formals.length {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            let src: ProofFormalRow = caller_formals[term.formal_position];
-                                                                            match src.is_value_parameter && src.type_identity == ty.identity {
-                                                                                false -> false,
-                                                                                true ->
-                                                                                    aggregate_proof_dfs(
-                                                                                        types,
-                                                                                        fields,
-                                                                                        caller_formals,
-                                                                                        terms,
-                                                                                        array_elem_terms,
-                                                                                        record_field_terms,
-                                                                                        stack,
-                                                                                        finish_flags,
-                                                                                        stack_stride,
-                                                                                        stack_len,
-                                                                                        top_slot,
-                                                                                        active_pairs,
-                                                                                        active_len,
-                                                                                        done_pairs,
-                                                                                        done_len,
-                                                                                        remaining_pairs,
-                                                                                        steps + 1u64,
-                                                                                        max_steps
-                                                                                    )
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                false -> {
-                                                                    let ineligible: bool8 = ty.has_requires || ty.has_scalar_restriction || ty.owns_linear_claim
-                                                                        || ty.has_nominal_cleanup || ty.has_quotient_carrier || ty.primitive_quals != 0u64;
-                                                                    match ineligible {
-                                                                        true -> false,
-                                                                        false ->
-                                                                            match ty.shape == SHAPE_FIXED_ARRAY && term.kind == TERM_ARRAY {
-                                                                                true ->
-                                                                                    match ty.has_literal_length && term.type_identity == ty.identity
-                                                                                            && ty.array_length == term.child_len && remaining_pairs > 0u64
-                                                                                            && active_len < active_pairs.length {
-                                                                                        false -> false,
-                                                                                        true -> {
-                                                                                            let child: LookupU64 = find_type_by_id_loop(
-                                                                                                types,
-                                                                                                ty.element_type,
-                                                                                                0u64
-                                                                                            );
-                                                                                            match child.found {
-                                                                                                false -> false,
-                                                                                                true -> {
-                                                                                                    active_pairs[active_len] = item;
-                                                                                                    stack[top_slot] = item;
-                                                                                                    finish_flags[top_slot] = 1u8;
-                                                                                                    stack_len[0u64] = top_slot + 1u64;
-                                                                                                    let pushed_ok: bool8 = push_array_elements_loop(
-                                                                                                        array_elem_terms,
-                                                                                                        term.child_start,
-                                                                                                        term.child_len,
-                                                                                                        child.value,
-                                                                                                        0u64,
-                                                                                                        stack,
-                                                                                                        finish_flags,
-                                                                                                        stack_len
-                                                                                                    );
-                                                                                                    let next_queue: u64 = stack_len[0u64];
-                                                                                                    match pushed_ok && next_queue <= stack.length
-                                                                                                            && stack_stride * (remaining_pairs - 1u64) + next_queue < stack_stride * remaining_pairs + queue_length {
-                                                                                                        false -> false,
-                                                                                                        true ->
-                                                                                                            aggregate_proof_dfs(
-                                                                                                                types,
-                                                                                                                fields,
-                                                                                                                caller_formals,
-                                                                                                                terms,
-                                                                                                                array_elem_terms,
-                                                                                                                record_field_terms,
-                                                                                                                stack,
-                                                                                                                finish_flags,
-                                                                                                                stack_stride,
-                                                                                                                stack_len,
-                                                                                                                next_queue,
-                                                                                                                active_pairs,
-                                                                                                                active_len + 1u64,
-                                                                                                                done_pairs,
-                                                                                                                done_len,
-                                                                                                                remaining_pairs - 1u64,
-                                                                                                                steps + 1u64,
-                                                                                                                max_steps
-                                                                                                            )
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    },
-                                                                                false ->
-                                                                                    match ty.shape == SHAPE_RECORD && term.kind == TERM_CONSTRUCTION
-                                                                                            && !term.has_case_identity {
-                                                                                        true ->
-                                                                                            match term.type_identity == ty.identity && ty.field_len == term.child_len
-                                                                                                    && remaining_pairs > 0u64 && active_len < active_pairs.length {
-                                                                                                false -> false,
-                                                                                                true -> {
-                                                                                                    active_pairs[active_len] = item;
-                                                                                                    stack[top_slot] = item;
-                                                                                                    finish_flags[top_slot] = 1u8;
-                                                                                                    stack_len[0u64] = top_slot + 1u64;
-                                                                                                    let pushed_ok: bool8 = check_record_fields_loop(
-                                                                                                        types,
-                                                                                                        fields,
-                                                                                                        ty.field_start,
-                                                                                                        ty.field_len,
-                                                                                                        record_field_terms,
-                                                                                                        term.child_start,
-                                                                                                        terms,
-                                                                                                        0u64,
-                                                                                                        stack,
-                                                                                                        finish_flags,
-                                                                                                        stack_len
-                                                                                                    );
-                                                                                                    let next_queue: u64 = stack_len[0u64];
-                                                                                                    match pushed_ok && next_queue <= stack.length
-                                                                                                            && stack_stride * (remaining_pairs - 1u64) + next_queue < stack_stride * remaining_pairs + queue_length {
-                                                                                                        false -> false,
-                                                                                                        true ->
-                                                                                                            aggregate_proof_dfs(
-                                                                                                                types,
-                                                                                                                fields,
-                                                                                                                caller_formals,
-                                                                                                                terms,
-                                                                                                                array_elem_terms,
-                                                                                                                record_field_terms,
-                                                                                                                stack,
-                                                                                                                finish_flags,
-                                                                                                                stack_stride,
-                                                                                                                stack_len,
-                                                                                                                next_queue,
-                                                                                                                active_pairs,
-                                                                                                                active_len + 1u64,
-                                                                                                                done_pairs,
-                                                                                                                done_len,
-                                                                                                                remaining_pairs - 1u64,
-                                                                                                                steps + 1u64,
-                                                                                                                max_steps
-                                                                                                            )
-                                                                                                    }
-                                                                                                }
-                                                                                            },
-                                                                                        false ->
-                                                                                            match ty.shape == SHAPE_PRIMITIVE_SCALAR && term.kind == TERM_SCALAR_LITERAL
-                                                                                                    && term.scalar_type == ty.scalar_type && term.scalar_valid {
-                                                                                                false -> false,
-                                                                                                true ->
-                                                                                                    aggregate_proof_dfs(
-                                                                                                        types,
-                                                                                                        fields,
-                                                                                                        caller_formals,
-                                                                                                        terms,
-                                                                                                        array_elem_terms,
-                                                                                                        record_field_terms,
-                                                                                                        stack,
-                                                                                                        finish_flags,
-                                                                                                        stack_stride,
-                                                                                                        stack_len,
-                                                                                                        top_slot,
-                                                                                                        active_pairs,
-                                                                                                        active_len,
-                                                                                                        done_pairs,
-                                                                                                        done_len,
-                                                                                                        remaining_pairs,
-                                                                                                        steps + 1u64,
-                                                                                                        max_steps
-                                                                                                    )
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
+    match true {
+        _ if stack_len.length == 0u64 -> false,
+        _ if queue_length == 0u64 -> true,
+        _ if steps >= max_steps -> false,
+        _ -> {
+            let top_slot: u64 = queue_length - 1u64;
+            stack_len[0u64] = top_slot;
+            let item: AggregateWorkItem = stack[top_slot];
+            let is_finish: bool8 = finish_flags[top_slot] != 0u8;
+            finish_flags[top_slot] = 0u8;
+            let step: AggregateDfsStep = match is_finish {
+                true ->
+                    match active_len > 0u64 && done_len < done_pairs.length {
+                        false -> aggregate_dfs_fail(),
+                        true -> {
+                            done_pairs[done_len] = item;
+                            aggregate_dfs_continue(top_slot, active_len - 1u64, done_len + 1u64, remaining_pairs)
                         }
-                    }
+                    },
+                false ->
+                    step_aggregate_item(
+                        types,
+                        fields,
+                        caller_formals,
+                        terms,
+                        array_elem_terms,
+                        record_field_terms,
+                        item,
+                        stack,
+                        finish_flags,
+                        stack_len,
+                        top_slot,
+                        queue_length,
+                        active_pairs,
+                        active_len,
+                        done_pairs,
+                        done_len,
+                        remaining_pairs
+                    )
+            };
+            match true {
+                _ if !step.ok -> false,
+                _ if stack_stride * step.next_remaining_pairs + step.next_queue >= stack_stride * remaining_pairs + queue_length -> false,
+                _ ->
+                    aggregate_proof_dfs(
+                        types,
+                        fields,
+                        caller_formals,
+                        terms,
+                        array_elem_terms,
+                        record_field_terms,
+                        stack,
+                        finish_flags,
+                        stack_stride,
+                        stack_len,
+                        step.next_queue,
+                        active_pairs,
+                        step.next_active_len,
+                        done_pairs,
+                        step.next_done_len,
+                        step.next_remaining_pairs,
+                        steps + 1u64,
+                        max_steps
+                    )
             }
+        }
     }
 }
 
