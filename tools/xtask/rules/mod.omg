@@ -1220,10 +1220,10 @@ machine load_task_boards(
         false -> LoadBoardsOutcome::Ok { list: move list },
         true ->
             match blocks? read_repo_file_text(repo_root, board_name(entry_slot_index)) {
-        GitTextOutcome::Failed { error_message } -> {
-            |byte_helpers|::buffer_release(move error_message);
-            blocks? load_task_boards(repo_root, entry_slot_index + 1, move list)
-        },
+                GitTextOutcome::Failed { error_message } -> {
+                    |byte_helpers|::buffer_release(move error_message);
+                    blocks? load_task_boards(repo_root, entry_slot_index + 1, move list)
+                },
                 GitTextOutcome::Ok { buffer as text } -> {
                     let next_list: |dyn|::StringList = match |dyn|::string_list_push_buffer(move list, @text) {
                         |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
@@ -1476,6 +1476,7 @@ machine get_counts_ref<'a>(
         15 -> @all.patterns.data_layout.hash_and_btree_sets,
         16 -> @all.patterns.data_layout.lock_and_atomic_ledgers,
         17 -> @all.patterns.data_layout.hot_dyn_dispatch,
+        18 -> @all.fixed_capacity_arrays,
         _ -> @all.nesting_indents
     }
 }
@@ -2049,15 +2050,7 @@ machine check_tasks_and_pr_metadata(
             match blocks? show_git_file(repo_root, "HEAD", |board|::tasks_board()) {
                 GitTextOutcome::Failed { error_message as fallback_error } -> {
                     |byte_helpers|::buffer_release(move fallback_error);
-                    blocks? finish_pr_metadata(
-                        repo_root,
-                        arguments,
-                        has_title,
-                        title_index,
-                        has_body_file,
-                        body_file_index,
-                        move violations
-                    )
+                    blocks? finish_pr_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move violations)
                 },
                 GitTextOutcome::Ok { buffer as head_tasks } ->
                     blocks? finish_tasks_and_metadata(

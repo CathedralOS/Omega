@@ -9,6 +9,7 @@ use commit_metadata.omg as meta;
 use data_layout_ratchets.omg as layout;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg as dyn;
+use fixed_capacity_arrays.omg as fixed_arrays;
 use nesting_indent.omg as nesting;
 use ratchets.omg as ratchet;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -245,6 +246,15 @@ public machine test_data_layout_ratchets_positive_and_negative_cases()
     require_true(!|layout|::in_compiler_or_interp_scope("source-rust/subsystems/package-manager/mod.rs"));
     require_true(|layout|::in_hot_dyn_scope("source-rust/subsystems/compiler/psi/mod.rs"));
     require_true(!|layout|::in_hot_dyn_scope("source-rust/subsystems/compiler/build/mod.rs"));
+}
+
+public machine test_fixed_capacity_arrays_ratchet_positive_and_negative_cases()
+    satisfies PureSuite::run
+    terminates?
+    crashes? Trap {
+    let sample: @[u8] = "public data Table [copy] requires count == 0 {\n    items: [u64; MAX_ITEMS];\n    rows: [[u8; 32]; MAX_ROWS];\n    qualified: [|mod|::Entry; |caps|::MAX_ENTRIES];\n    digest: [u8; 32];\n    // ignored: [u8; MAX_COMMENT];\n    /* ignored: [u8; MAX_BLOCK]; */\n}\npublic data Variant {\n    case Large(buf: [u8; MAX_VARIANT]);\n}\npublic data Alias = [u8; MAX_ALIAS];\npublic machine helper(queue: @mutable [u32; MAX_PARAM]) -> u64 {\n    mutable local_buf: [u8; MAX_LOCAL];\n    let data: u64 = 0;\n    let text: @[u8] = \"data Fake { x: [u8; MAX_STR]; }\";\n    let raw: @[u8] = r#\"data RawFake { x: [u8; MAX_RAW]; }\"#;\n    data\n}\n";
+    require_eq_u64(|fixed_arrays|::count_fixed_capacity_array_fields(sample), 5);
+    require_eq_u64(|ratchet|::find_ratchet_flag_index("update-fixed-capacity-arrays"), 18);
 }
 
 public machine test_dense_id_maps_catches_backend_selected_ids()
@@ -1299,6 +1309,7 @@ machine counts_for_ratchet<'a>(
         15 -> @all.patterns.data_layout.hash_and_btree_sets,
         16 -> @all.patterns.data_layout.lock_and_atomic_ledgers,
         17 -> @all.patterns.data_layout.hot_dyn_dispatch,
+        18 -> @all.fixed_capacity_arrays,
         _ -> @all.nesting_indents
     }
 }
