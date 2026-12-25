@@ -61,7 +61,7 @@ machine locate(
 ) -> Request {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
-    locate_in_slabs(call, publication, roots, inputs, additional, typed_pages, restored, output)
+    locate_in_slabs(call, publication, roots, inputs, @slabs.product_pool[..], additional, typed_pages, restored, output)
 }
 
 machine locate_in_slabs(
@@ -69,6 +69,7 @@ machine locate_in_slabs(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     additional: @[|batch|::ParsedSource],
     typed_pages: @[|typing|::TypedPage],
     restored: @mutable |syntax|::ParsedText,
@@ -85,8 +86,7 @@ machine locate_in_slabs(
                 id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
                 owner.source_id != id -> Request::Refused,
                 owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
-                id == 0 ->
-                    from_page(call, serial, id, publication, roots, @inputs.files[id], @inputs.pool[..], inputs.prepared.byte_count, owner.generation, output),
+                id == 0 -> from_page(call, serial, id, publication, roots, @inputs.files[id], inputs_pool, inputs.prepared.byte_count, owner.generation, output),
                 !|packed|::read(additional, id - 1, restored) -> Request::Refused,
                 _ ->
                     from_page(
@@ -96,7 +96,7 @@ machine locate_in_slabs(
                         publication,
                         @restored.roots,
                         @inputs.files[id],
-                        @inputs.pool[..],
+                        inputs_pool,
                         inputs.prepared.byte_count,
                         owner.generation,
                         output

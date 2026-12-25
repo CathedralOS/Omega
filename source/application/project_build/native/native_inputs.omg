@@ -219,13 +219,14 @@ machine visit(
     requires cursor <= count {
     let typed_pages: @[|typing|::TypedPage] = @input_slabs.typed_pages[..];
     let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
-    visit_loop(execution, build, inputs, typed_pages, additional, restored, scratch, queue, cursor, count)
+    visit_loop(execution, build, inputs, @input_slabs.product_pool[..], typed_pages, additional, restored, scratch, queue, cursor, count)
 }
 
 machine visit_loop(
     execution: @|activation|::InterpreterWorkspace,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     typed_pages: @[|typing|::TypedPage],
     additional: @[|batch|::ParsedSource],
     restored: @mutable |syntax|::ParsedText,
@@ -249,13 +250,14 @@ machine visit_loop(
                     false,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != live || !inputs.selection.flags[id] -> false,
                 owner.source_id != id || owner.module_scope == |symbols|::SYMBOL_NONE -> false,
-                inputs.prepared.byte_count > inputs.pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
+                inputs.prepared.byte_count > inputs_pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
                 _ -> {
                     let generation: u32 = owner.generation;
                     let selected_page: |imports|::Selection = select_page(
                         build,
                         execution,
                         inputs,
+                        inputs_pool,
                         additional,
                         restored,
                         row,
@@ -283,7 +285,7 @@ machine visit_loop(
                                         false -> {}
                                     };
                                     queue.by_formation[cursor] = page;
-                                    visit_loop(execution, build, inputs, typed_pages, additional, restored, scratch, queue, cursor + 1, count)
+                                    visit_loop(execution, build, inputs, inputs_pool, typed_pages, additional, restored, scratch, queue, cursor + 1, count)
                                 }
                             }
                         },
@@ -299,6 +301,7 @@ machine select_page(
     build: @|frontend|::Stage06Workspace,
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     additional: @[|batch|::ParsedSource],
     restored: @mutable |syntax|::ParsedText,
     row: |sites|::Selection,
@@ -307,9 +310,9 @@ machine select_page(
     output: @mutable |authored|::EntryImports
 ) -> |imports|::Selection {
     match {
-        id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output),
+        id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output),
         !|packed|::read(additional, id - 1, restored) -> |imports|::Selection::Refused,
-        _ -> from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
+        _ -> from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output)
     }
 }
 
@@ -343,6 +346,7 @@ machine from_page(
     row: |sites|::Selection,
     names: @|symbols|::NamePool,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     id: u64,
     generation: u32,
     output: @mutable |authored|::EntryImports
@@ -357,11 +361,11 @@ machine from_page(
             let start: u64 = inputs.files[id].source.start;
             let size: u64 = inputs.files[id].source.len;
             transition {
-                used > inputs.pool.length || start > used || size > used - start || size != roots.tables.text.sources[0].text_len as u64 ->
+                used > inputs_pool.length || start > used || size > used - start || size != roots.tables.text.sources[0].text_len as u64 ->
                     |imports|::Selection::Refused,
                 _ ->
                     |imports|::select_requirement(
-                        @inputs.pool[start..start + size],
+                        @inputs_pool[start..start + size],
                         id,
                         generation,
                         @roots.imports[..count],
@@ -419,7 +423,7 @@ machine pin(
         @scratch.selected,
         file,
         pool,
-        @mutable scratch.inputs.pool[..],
+        @mutable scratch_slabs.product_pool[..],
         @mutable scratch.captured
     );
     let first: u64 = file.path.start;
@@ -546,7 +550,7 @@ machine check_pages(
             let cursor: u64 = page.first;
             let used: u64 = inputs.prepared.byte_count;
             transition {
-                id >= inputs.files.length || used > inputs.pool.length || cursor >= execution.dependencies.native.formations.length -> false,
+                id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
                 cursor >= queue.by_formation.length || queue.by_formation[cursor] != index -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
@@ -557,17 +561,18 @@ machine check_pages(
                                     build,
                                     execution,
                                     inputs,
+                                    @input_slabs.product_pool[..],
                                     @input_slabs.additional[..],
                                     @mutable scratch_slabs.scratch[0].parsed,
                                     row,
                                     id,
-                                    page.generation,
+                                    page.generation as u32,
                                     @mutable scratch.selected
                                 ) {
                                 |imports|::Selection::Local { ordinal } -> {
                                     transition {
                                         ordinal != page.ordinal -> false,
-                                        !pin(slot, variant, name, library, library_bytes, inputs.files[id], @inputs.pool[..used], index, execution, scratch, scratch_slabs, product, queue) ->
+                                        !pin(slot, variant, name, library, library_bytes, inputs.files[id], @input_slabs.product_pool[..used], index, execution, scratch, scratch_slabs, product, queue) ->
                                             false,
                                         _ ->
                                             check_pages(
@@ -667,7 +672,7 @@ machine verify_checked_entry(
         |query|::CheckedPages::Capacity -> false,
         |query|::CheckedPages::Ready ->
             verify_group(library.batch.sources[0].package_key, next, execution, scratch, scratch_slabs, product, queue, contract_bytes, 0, total)
-                && absorb(scratch),
+                && absorb(scratch, @scratch_slabs.product_pool[..]),
         |query|::CheckedPages::Expanded { storage as owned } -> {
             mutable storage: |page_slabs|::PageStorage = move owned;
             mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
@@ -691,7 +696,7 @@ machine verify_checked_entry(
                 total
             );
             |page_slabs|::release(move storage);
-            verified && absorb(scratch)
+            verified && absorb(scratch, @scratch_slabs.product_pool[..])
         }
     }
 }
@@ -749,14 +754,15 @@ machine verify_group(
 // Absorb the checked prefix before reusing any of its buffers.
 // An unsupported Build closure cannot supply a package commitment.
 machine absorb(
-    scratch: @mutable |standalone_query|::Workspace
+    scratch: @mutable |standalone_query|::Workspace,
+    scratch_pool: @[u8]
 ) -> bool8 {
     let count: u64 = scratch.inputs.prepared.file_count;
     let used: u64 = scratch.inputs.prepared.byte_count;
     transition {
         scratch.capture in |consumed|::Start::Pending -> true,
         !(scratch.capture in |consumed|::Start::Open) -> false,
-        count == 0 || count > scratch.inputs.files.length || used == 0 || used > scratch.inputs.pool.length -> false,
-        _ -> |consumed|::absorb(@scratch.inputs.files[..count], @scratch.inputs.pool[..used], @mutable scratch.consumption)
+        count == 0 || count > scratch.inputs.files.length || used == 0 || used > scratch_pool.length -> false,
+        _ -> |consumed|::absorb(@scratch.inputs.files[..count], @scratch_pool[..used], @mutable scratch.consumption)
     }
 }

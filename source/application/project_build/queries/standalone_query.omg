@@ -127,7 +127,7 @@ public machine drive<'bytes, 'members>(
                 Selection::Selected { query } -> {
                     let name: |custody|::TextSpan = query.name;
                     transition {
-                        name.len == 0 || name.start > inputs.pool.length || name.len > inputs.pool.length - name.start ->
+                        name.len == 0 || name.start > input_slabs.product_pool.length || name.len > input_slabs.product_pool.length - name.start ->
                             Progress::Finished {
                                 result: stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
                             },
@@ -136,7 +136,7 @@ public machine drive<'bytes, 'members>(
                                     directory,
                                     query.member,
                                     query.used,
-                                    @inputs.pool[name.start..name.start + name.len],
+                                    @input_slabs.product_pool[name.start..name.start + name.len],
                                     work,
                                     work_slabs,
                                     product
@@ -224,8 +224,8 @@ machine select_query<'bytes, 'members>(
                                 @execution.dependencies.query_name[..length],
                                 @work.selected,
                                 inputs.files[id],
-                                @inputs.pool[..],
-                                @mutable work.inputs.pool[..],
+                                @input_slabs.product_pool[..],
+                                @mutable work_slabs.product_pool[..],
                                 @mutable work.captured
                             );
                             match joined {
@@ -321,6 +321,7 @@ machine reply_from_additional(
                 execution,
                 vm,
                 work,
+                @work_slabs.product_pool[..],
                 @work_slabs.typed_pages[..],
                 product
             )
@@ -345,10 +346,10 @@ machine retain_pages(
         !|tracked|::checked_pages(@product.parsed, @work.inputs, work_slabs) -> {
             work.trace.invalid = true;
         },
-        count == 0 || count > work.inputs.files.length || extent == 0 || extent > work.inputs.pool.length -> {
+        count == 0 || count > work.inputs.files.length || extent == 0 || extent > work_slabs.product_pool.length -> {
             work.capture = |consumed|::Start::Invalid;
         },
-        !|consumed|::absorb(@work.inputs.files[..count], @work.inputs.pool[..extent], @mutable work.consumption) -> {
+        !|consumed|::absorb(@work.inputs.files[..count], @work_slabs.product_pool[..extent], @mutable work.consumption) -> {
             work.capture = |consumed|::Start::Invalid;
         },
         work.consumption.build_files != 0 || work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
@@ -385,7 +386,7 @@ public machine check_once<'bytes, 'members>(
     // Standalone Alpha callers never populate `dep_packages`, so this stays 0.
     let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages);
     transition {
-        start != 0 || used > work.inputs.pool.length || size > used -> Attempt::Refused,
+        start != 0 || used > work_slabs.product_pool.length || size > used -> Attempt::Refused,
         path.start > used || path.len > used - path.start -> Attempt::Refused,
         _ -> {
             work.inputs.source_length = size;
@@ -395,14 +396,14 @@ public machine check_once<'bytes, 'members>(
             work.inputs.requests = |authored|::EntryImports { .. };
             work.inputs.prepared = |prelude|::PreparedSources { .. };
             transition {
-                !|local_sources|::begin(@work.inputs.pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> Attempt::Refused,
-                !(|syntax|::parse_page(@work.inputs.pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
+                !|local_sources|::begin(@work_slabs.product_pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> Attempt::Refused,
+                !(|syntax|::parse_page(@work_slabs.product_pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
                     Attempt::Refused,
                 _ -> {
                     let entry_imports_ok: bool8 = match use_deps {
                         true ->
                             scan_query_imports(
-                                @work.inputs.pool[start..start + size],
+                                @work_slabs.product_pool[start..start + size],
                                 @product.parsed,
                                 0,
                                 1,
@@ -413,7 +414,7 @@ public machine check_once<'bytes, 'members>(
                             ),
                         false ->
                             |sources|::page_imports(
-                                @work.inputs.pool[start..start + size],
+                                @work_slabs.product_pool[start..start + size],
                                 @product.parsed,
                                 0,
                                 1,
@@ -499,7 +500,7 @@ machine resolve_member(
     transition {
         !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
-        length > used || used > inputs.pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
+        length > used || used > slabs.product_pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
         edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         inputs.prepared.units.count != 0 || inputs.prepared.units.has_alias || inputs.prepared.roots.namespace_count != 0 || inputs.prepared.roots.shared_count != 0 ->
@@ -509,10 +510,10 @@ machine resolve_member(
         slabs.scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
         _ ->
             |resolver|::resolve_imports(
-                @inputs.pool[..length],
+                @slabs.product_pool[..length],
                 inputs.files[0],
                 @product.parsed.roots,
-                @inputs.pool[..used],
+                @slabs.product_pool[..used],
                 |packed|::prefix(additional, count),
                 inputs.prepared.roots,
                 @inputs.prepared.imports[..edges],
@@ -608,7 +609,7 @@ machine discover(
                         @inputs.requests,
                         @mutable inputs.files[..],
                         index,
-                        @mutable inputs.pool[..],
+                        @mutable slabs.product_pool[..],
                         inputs.captured.used,
                         @mutable inputs.prepared
                     ),
@@ -618,7 +619,7 @@ machine discover(
                         @inputs.requests,
                         @mutable inputs.files[..],
                         index,
-                        @mutable inputs.pool[..],
+                        @mutable slabs.product_pool[..],
                         inputs.captured.used,
                         @mutable inputs.prepared
                     )
@@ -664,7 +665,7 @@ machine discover(
                         |members|::FileLookup::Found { file } -> {
                             transition {
                                 file.body > file.limit || file.limit > bytes.length -> |batch|::BatchResult::InvalidSource,
-                                !(|local|::store(name, @bytes[file.body..file.limit], @mutable inputs.pool[..], @mutable inputs.captured, cursor) in |local|::Stored::Present) ->
+                                !(|local|::store(name, @bytes[file.body..file.limit], @mutable slabs.product_pool[..], @mutable inputs.captured, cursor) in |local|::Stored::Present) ->
                                     |batch|::BatchResult::InvalidSource,
                                 // The Product installer assigns each page its final source ID
                                 // after checking the captured origin and scope.
@@ -709,10 +710,10 @@ machine discover(
                         let start: u64 = body.start;
                         transition {
                             slabs.scratch.length == 0 || !|packed|::read(@slabs.additional[..], index - 1, @mutable slabs.scratch[0].parsed) -> false,
-                            start > inputs.pool.length || body.len > inputs.pool.length - start -> false,
+                            start > slabs.product_pool.length || body.len > slabs.product_pool.length - start -> false,
                             _ ->
                                 scan_query_imports(
-                                    @inputs.pool[start..start + body.len],
+                                    @slabs.product_pool[start..start + body.len],
                                     @slabs.scratch[0].parsed,
                                     index,
                                     (index + 1) as u32,
@@ -744,7 +745,7 @@ machine reply(
 ) -> |receiver|::Invocation
     terminates? {
     let typed_pages: @[|typing|::TypedPage] = @work_slabs.typed_pages[..];
-    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, vm, work, typed_pages, product)
+    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, vm, work, @work_slabs.product_pool[..], typed_pages, product)
 }
 
 machine reply_with_typed_pages(
@@ -758,11 +759,12 @@ machine reply_with_typed_pages(
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     work: @mutable Workspace,
+    work_pool: @[u8],
     typed_pages: @[|typing|::TypedPage],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     terminates? {
-    transition used <= work.inputs.pool.length && typed_pages.length > 0 {
+    transition used <= work_pool.length && typed_pages.length > 0 {
         false -> stop(execution, vm, |receiver|::Invocation::Capacity),
         true -> {
             mutable source: |named|::NamedSource;
@@ -781,7 +783,7 @@ machine reply_with_typed_pages(
                 @build,
                 author,
                 @member,
-                @work.inputs.pool[..used],
+                @work_pool[..used],
                 @work.inputs.entry_binding,
                 @typed_pages[0],
                 product,

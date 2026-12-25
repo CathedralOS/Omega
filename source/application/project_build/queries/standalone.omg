@@ -112,12 +112,18 @@ machine with_publication(
     // The live checker and retained owner selections share the next frame.
     mutable execution: |activation|::InterpreterWorkspace;
     mutable scratch: [|page_slabs|::Scratch; 1];
+    mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
+    mutable successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
+    mutable original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
     mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
         additional: additional,
         additional_bindings: additional_bindings,
         typed_pages: @mutable typed_pages[..],
         prepared_pages: @mutable prepared_pages[..],
-        scratch: @mutable scratch[..]
+        scratch: @mutable scratch[..],
+        product_pool: @mutable product_pool[..],
+        successor_pool: @mutable successor_pool[..],
+        original_pool: @mutable original_pool[..]
     };
     evaluate(bytes, subject, sources, order, @mutable inputs, @mutable slabs, @mutable publication, @mutable execution, output, application)
 }
@@ -499,6 +505,7 @@ machine evaluate_owner(
                             target,
                             issuer_depth(bytes, range),
                             inputs,
+                            @slabs.product_pool[..],
                             @checked.parsed,
                             @execution.product_text[..],
                             @execution.dependencies.host,
@@ -574,12 +581,18 @@ machine resume_supplier(
                     // A declaration query stops at typed headers in Stage 03.
                     mutable prepared: [|preparation|::PreparedPage; 0];
                     mutable scratch: [|page_slabs|::Scratch; 1];
+                    mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
+                    mutable successor_pool: [u8; 0];
+                    mutable original_pool: [u8; 0];
                     mutable pages: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
                         additional: @mutable additional[..],
                         additional_bindings: @mutable bindings[..],
                         typed_pages: @mutable typed[..],
                         prepared_pages: @mutable prepared[..],
-                        scratch: @mutable scratch[..]
+                        scratch: @mutable scratch[..],
+                        product_pool: @mutable product_pool[..],
+                        successor_pool: @mutable successor_pool[..],
+                        original_pool: @mutable original_pool[..]
                     };
                     |queries|::answer_captured(
                         paused,
@@ -637,7 +650,7 @@ machine retain_supplier(
                     |packages|::retain_child_requests(graph, @execution.dependencies.host, bundled);
                     transition {
                         graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
-                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && (slabs.scratch.length == 0 || !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections)) ->
+                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && (slabs.scratch.length == 0 || !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @slabs.product_pool[..], @slabs.additional[..], @mutable slabs.scratch[0].parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections)) ->
                             false,
                         execution.dependencies.host.registrations.count == 0 -> |staged|::record(invocation, ordinal, member, returns),
                         !(|children|::check(@execution.dependencies.host, candidates) in |children|::Result::Checked) -> false,
@@ -654,6 +667,7 @@ machine retain_supplier(
                                     );
                                     graph.status in |packages|::Status::Pending && |build_sources|::capture_services(
                                         inputs,
+                                        @slabs.product_pool[..],
                                         @checked.parsed.roots,
                                         graph,
                                         first
@@ -701,14 +715,14 @@ machine plan(
         execution.dependencies.native.count != 0 -> Selection::Incomplete,
         admitted in |product|::Admission::MissingBinding && |build_publication|::all_roots_returned(publication, execution.dependencies.host.roots.root_count) && |leaf|::closed(@execution.dependencies) ->
             Selection::MissingEntry,
-        !(admitted in |product|::Admission::Accepted) || inputs.source_length > inputs.pool.length -> Selection::Incomplete,
+        !(admitted in |product|::Admission::Accepted) || inputs.source_length > slabs.product_pool.length -> Selection::Incomplete,
         _ -> {
             let entries: |planner|::EntryDeclarations = |project|::entered_declarations(
-                @inputs.pool[..inputs.source_length],
+                @slabs.product_pool[..inputs.source_length],
                 @checked.parsed,
                 inputs.entered_machine
             );
-            let author: @[u8] = |bound|::author(inputs, "build.omg");
+            let author: @[u8] = |bound|::author(inputs, @slabs.product_pool[..], @slabs.successor_pool[..], "build.omg");
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
             request.base_directory_depth = issuer_depth(bytes, owner);
@@ -761,27 +775,49 @@ machine plan(
                 no_entry && pages.packages.count == 0 -> Selection::MissingEntry,
                 !(ready in |product|::PlanResult::Planned) && !(ready in |product|::PlanResult::NeedsProviders) -> Selection::Incomplete,
                 !registered && (application.planning.validated.service_count != 0 || pages.packages.count != 0) -> Selection::Incomplete,
-                registered && !|build_sources|::capture_services(inputs, @checked.parsed.roots, @mutable pages.packages, first) -> Selection::Incomplete,
+                registered && !|build_sources|::capture_services(inputs, @slabs.product_pool[..], @checked.parsed.roots, @mutable pages.packages, first) ->
+                    Selection::Incomplete,
                 owner.first >= owner.end || owner.end > inventory.length -> Selection::Incomplete,
                 _ -> {
                     let root: @[|member|::Entry] = @inventory[owner.first..owner.end];
-                    match |bound|::capture_snapshot(inputs, @checked.parsed.roots, bytes, root, application) {
-                        |bound|::Member::Captured ->
+                    match |bound|::capture_snapshot(inputs, @slabs.product_pool[..], @slabs.successor_pool[..], @checked.parsed.roots, bytes, root, application) {
+                        |bound|::Member::Captured -> {
+                            mutable product_additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
+                            mutable product_bindings: [|resolver|::ResolvedPage; FILES];
+                            mutable product_typed: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
+                            mutable product_prepared: [|preparation|::PreparedPage; SIDE_TABLE_BLOCKS];
+                            mutable product_scratch: [|page_slabs|::Scratch; 1];
+                            mutable product_pool: [u8; |page_slabs|::PRODUCT_POOL_BYTES];
+                            mutable product_successor_pool: [u8; |page_slabs|::SUCCESSOR_POOL_BYTES];
+                            mutable product_original_pool: [u8; |page_slabs|::ORIGINAL_POOL_BYTES];
+                            mutable product_slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+                                additional: @mutable product_additional[..],
+                                additional_bindings: @mutable product_bindings[..],
+                                typed_pages: @mutable product_typed[..],
+                                prepared_pages: @mutable product_prepared[..],
+                                scratch: @mutable product_scratch[..],
+                                product_pool: @mutable product_pool[..],
+                                successor_pool: @mutable product_successor_pool[..],
+                                original_pool: @mutable product_original_pool[..]
+                            };
                             match |project|::check_snapshot(
                                     inputs,
+                                    @slabs.product_pool[..],
+                                    @slabs.successor_pool[..],
                                     @checked.parsed.roots,
                                     bytes,
                                     root,
                                     inventory,
                                     target,
-                                    slabs,
+                                    @mutable product_slabs,
                                     pages,
                                     selections,
                                     application
                                 ) {
                                 |bound|::Preparation::Ready -> Selection::Checked,
                                 _ -> Selection::Incomplete
-                            },
+                            }
+                        },
                         _ -> Selection::Incomplete
                     }
                 }

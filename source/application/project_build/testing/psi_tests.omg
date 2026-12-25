@@ -26,6 +26,7 @@ public machine execute<'a>(
     roster: @|roster|::Plan,
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
+    pages_pool: @[u8],
     product: @|bound|::Workspace,
     parsed_scratch: @mutable [|syntax|::ParsedText],
     target: u8,
@@ -50,6 +51,7 @@ public machine execute<'a>(
                 roster,
                 input,
                 pages,
+                pages_pool,
                 product,
                 parsed_scratch,
                 target,
@@ -71,6 +73,7 @@ machine execute_with_streams<'a>(
     roster: @|roster|::Plan,
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
+    pages_pool: @[u8],
     product: @|bound|::Workspace,
     parsed_scratch: @mutable [|syntax|::ParsedText],
     target: u8,
@@ -85,7 +88,7 @@ machine execute_with_streams<'a>(
     let start: u64 = pages.files[0].source.start;
     let len: u64 = pages.files[0].source.len;
     transition {
-        slots.length == 0 || start > pages.pool.length || len > pages.pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        slots.length == 0 || start > pages_pool.length || len > pages_pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
         _ -> {
             transition |storage|::create_interpreter_state() {
                 |storage|::CreateStateOutcome::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
@@ -96,7 +99,7 @@ machine execute_with_streams<'a>(
                         @execution.dependencies,
                         roster,
                         input,
-                        @pages.pool[start..start + len],
+                        @pages_pool[start..start + len],
                         @product.checked,
                         parsed_scratch,
                         @pages.entry_binding,

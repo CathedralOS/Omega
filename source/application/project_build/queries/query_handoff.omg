@@ -123,7 +123,7 @@ public machine checked_pages(
     let count: u64 = inputs.requests.local_count;
     let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
     transition {
-        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > inputs.pool.length || typed_pages.length == 0 ->
+        count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > slabs.product_pool.length || typed_pages.length == 0 ->
             false,
         // Only the entry can own the queried member. Imported
         // pages contribute declarations, never a substitute owner.

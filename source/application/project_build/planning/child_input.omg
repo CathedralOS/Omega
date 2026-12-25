@@ -294,7 +294,7 @@ public machine capture(
         }
     };
     let selected: Result = match acquired {
-        Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, inputs, product),
+        Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, inputs, @slabs.product_pool[..], product),
         // Collect and verify the current bundle on every edge. Nested registrations
         // share a target and empty Build inputs. Their service ceilings stay on the
         // issuing edge. Top-level slots still need fresh successor evidence.
@@ -370,6 +370,7 @@ machine check_capture(
     acquired: Result,
     scopes: @|scope|::Stack,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     product: @mutable [u8]
 ) -> Result {
     let start: u64 = directory_start(cursor);
@@ -377,14 +378,14 @@ machine check_capture(
     let slot: u64 = cursor.slot;
     let used: u64 = inputs.captured.used;
     transition {
-        slot >= host.dependencies.length || start >= end || end > cursor.path.length || used > inputs.pool.length -> Result::InvalidRequest,
+        slot >= host.dependencies.length || start >= end || end > cursor.path.length || used > inputs_pool.length -> Result::InvalidRequest,
         |scope|::contains (scopes, @cursor.path[start..end]) -> Result::Cycle,
         host.dependencies[slot].service_count != 0 || host.dependencies[slot].deferred_count != 0 || inputs.successors.reservations.requests.local_count != 0 ->
             acquired,
         _ -> {
             let key: |checked|::Key = |checked|::identify(
                 @cursor.path[start..end],
-                @inputs.pool[..used],
+                @inputs_pool[..used],
                 inputs.source_length,
                 @inputs.captured.files[..],
                 @inputs.captured.executable[..],

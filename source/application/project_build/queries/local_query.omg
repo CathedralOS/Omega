@@ -177,6 +177,7 @@ machine answer(
         author,
         joined,
         scratch,
+        @scratch_slabs.product_pool[..],
         typed_pages,
         work,
         product,
@@ -196,6 +197,7 @@ machine answer_with_typed_pages(
     author: @|parser|::ParsedRootItems,
     joined: |pages|::Pages,
     scratch: @|sources|::Workspace,
+    scratch_pool: @[u8],
     typed_pages: @[|typing|::TypedPage],
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
@@ -208,7 +210,7 @@ machine answer_with_typed_pages(
         |pages|::Pages::Refused -> refuse(execution, vm),
         |pages|::Pages::Joined { build, member, used } -> {
             transition {
-                used > scratch.pool.length || scratch.prepared.file_count == 0 || typed_pages.length == 0 -> refuse(execution, vm),
+                used > scratch_pool.length || scratch.prepared.file_count == 0 || typed_pages.length == 0 -> refuse(execution, vm),
                 length == 0 || length > execution.product_text.length || length > work.source.name.length -> refuse(execution, vm),
                 _ -> {
                     match work.source.activation == 0 {
@@ -230,7 +232,7 @@ machine answer_with_typed_pages(
                         build,
                         author,
                         member,
-                        @scratch.pool[..used],
+                        @scratch_pool[..used],
                         @scratch.entry_binding,
                         @typed_pages[0],
                         work,
@@ -360,6 +362,7 @@ machine drive_step(
                 publication,
                 roots,
                 build,
+                @build_slabs.product_pool[..],
                 @build_slabs.additional[..],
                 subject,
                 subject_bytes,
@@ -389,6 +392,7 @@ machine drive_step_with_additional(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
+    build_pool: @[u8],
     build_additional: @[|batch|::ParsedSource],
     subject: @mutable |subject|::Subject,
     subject_bytes: @mutable [u8],
@@ -411,7 +415,7 @@ machine drive_step_with_additional(
                 issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
                     refuse(execution, vm),
                 written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length -> refuse(execution, vm),
-                scratch_slabs.scratch.length == 0 || file >= build.files.length || build.prepared.byte_count > build.pool.length -> refuse(execution, vm),
+                scratch_slabs.scratch.length == 0 || file >= build.files.length || build.prepared.byte_count > build_pool.length -> refuse(execution, vm),
                 _ -> {
                     match subject.path_len == 0 {
                         true -> blocks? |subject|::retain(inventory, prefix, subject, subject_bytes),
@@ -426,9 +430,9 @@ machine drive_step_with_additional(
                                 @execution.product_text[..length],
                                 @work.imports,
                                 build.files[file],
-                                @build.pool[..build.prepared.byte_count],
+                                @build_pool[..build.prepared.byte_count],
                                 scratch.files[0],
-                                @mutable scratch.pool[..],
+                                @mutable scratch_slabs.product_pool[..],
                                 scratch.prepared.byte_count
                             );
                             match file == 0 {
@@ -469,6 +473,7 @@ machine drive_step_with_additional(
                                                 @scratch_slabs.scratch[0].parsed.roots,
                                                 joined,
                                                 scratch,
+                                                @scratch_slabs.product_pool[..],
                                                 @scratch_slabs.typed_pages[..],
                                                 work,
                                                 product,

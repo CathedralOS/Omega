@@ -5992,13 +5992,14 @@ data SourceAnalyzeWorkspace {
 // Product assembly retains exactly the selected pages in the prepared
 // prefix. The surrounding workspace can also hold an earlier Build.
 machine product_lines(
-    pages: @|build_sources|::Workspace
+    pages: @|build_sources|::Workspace,
+    pages_pool: @[u8]
 ) -> |source_lines|::Count {
     let count: u64 = pages.prepared.file_count;
     let used: u64 = pages.prepared.byte_count;
     transition {
-        count == 0 || count > pages.files.length || used > pages.pool.length -> |source_lines|::Count { .. },
-        _ -> |source_lines|::product(@pages.files[..count], @pages.pool[..used])
+        count == 0 || count > pages.files.length || used > pages_pool.length -> |source_lines|::Count { .. },
+        _ -> |source_lines|::product(@pages.files[..count], @pages_pool[..used])
     }
 }
 
@@ -6007,6 +6008,7 @@ machine publish_and_analyze_checked(
     workspace: @|frontend|::Stage06Workspace,
     publication_request: |publication_api|::InspectionRequest,
     pages: @|build_sources|::Workspace,
+    pages_pool: @[u8],
     req: |args|::AnalyzeRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     analysis: @mutable AnalyzeWorkspace,
@@ -6047,7 +6049,7 @@ machine publish_and_analyze_checked(
             1i32
         },
         true -> {
-            let count: |source_lines|::Count = product_lines(pages);
+            let count: |source_lines|::Count = product_lines(pages, pages_pool);
             blocks? inspect_and_analyze(
                 trace,
                 req,
@@ -6153,16 +6155,16 @@ machine compile_and_analyze_source(
                                 @mutable slabs,
                                 frontend_workspace
                             );
-                            |page_slabs|::release(move owned_pages);
-                            transition |project|::accepted(check) {
+                            let exit_code: i32 = match |project|::accepted(check) {
                                 false -> {
                                     |project|::report_check_refusal(check, display_path, frontend_workspace, req.verbose);
                                     1i32
                                 },
                                 true -> {
-                                    transition blocks? |source_owner|::direct(
+                                    match blocks? |source_owner|::direct(
                                             executable,
                                             @ws.build_inputs,
+                                            @slabs.product_pool[..],
                                             @mutable ws.children,
                                             @mutable ws.owner,
                                             req.verbose
@@ -6174,6 +6176,7 @@ machine compile_and_analyze_source(
                                                 frontend_workspace,
                                                 |publication_api|::InspectionRequest { target: target_profile, package_key: key },
                                                 @ws.build_inputs,
+                                                @slabs.product_pool[..],
                                                 req,
                                                 @mutable ws.publication_workspace,
                                                 @mutable ws.analysis,
@@ -6181,7 +6184,9 @@ machine compile_and_analyze_source(
                                             )
                                     }
                                 }
-                            }
+                            };
+                            |page_slabs|::release(move owned_pages);
+                            exit_code
                         }
                     }
                 }
@@ -6329,6 +6334,7 @@ machine analyze_build_with_library_bytes(
                 @ws.bound.checked,
                 |publication_api|::bound_request(@ws.bound.checked, target_profile),
                 @ws.child.query.inputs,
+                @slabs.query.product_pool[..],
                 req,
                 @mutable ws.publication_workspace,
                 @mutable ws.analysis,

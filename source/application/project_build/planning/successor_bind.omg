@@ -108,7 +108,7 @@ machine project(
     mutable deferred: [bool8; |authored|::PACKAGE_IMPORT_CAPACITY];
     let package_count: u64 = inputs.requests.package_count;
     transition {
-        length > inputs.pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
+        length > slabs.product_pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
         package_count > deferred.length || package_count > inputs.requests.packages.length -> |pages|::Result::Capacity,
         slots > roots.length -> |pages|::Result::Capacity,
         !checkout_roots(children, catalog, inventory, bytes.length, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
@@ -128,7 +128,7 @@ machine project(
                 @mutable inputs.files[..],
                 @generations[..files],
                 @inputs.selection,
-                @mutable inputs.pool[..],
+                @mutable slabs.product_pool[..],
                 @inputs.prepared,
                 @deferred[..package_count],
                 @mutable next
