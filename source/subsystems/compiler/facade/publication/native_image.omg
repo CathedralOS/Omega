@@ -1,5 +1,6 @@
-// Native image compilation starts from saved Psi or a verified program.
-// Keep allocation inspection tied to the workspace that emitted the image.
+// Native and WebAssembly emission take the same decoded program and rows.
+use {backend_target}/target_profile.omg as targets;
+use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admission;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
@@ -81,214 +82,36 @@ public machine no_imports(
     |bridge|::no_imports()
 }
 
-public data BoundaryImportLookup [copy] {
-    found: bool8;
-    index: u64;
+public data Inspection [copy] {
+    ok: bool8;
+    error_code: u32;
+    error_site: u64;
 }
 
-public machine find_boundary_import(
-    imports: @ExternalImports,
-    boundary_id: u64
-) -> BoundaryImportLookup {
-    let hit: |bridge|::BoundaryImportLookup = |bridge|::find_boundary_import(imports, boundary_id);
-    BoundaryImportLookup { found: hit.found, index: hit.index }
-}
-
-public machine compile_saved_psi_to_native_with_optimizations_and_buffers(
+public machine inspect_published_program(
     artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    optimizations: OptimizationSelections,
-    imports: ExternalImports,
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    workspace: @mutable Workspace,
-    output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
-    emission(|driver|::compile_saved_psi_to_native_with_optimizations_and_buffers(
-        artifact_bytes,
-        limits,
-        profile,
-        optimizations,
-        imports,
-        parameters,
-        operations,
-        arguments,
-        workspace,
-        output,
-        identities,
-        scratch
-    ))
-}
-
-public machine compile_saved_psi_to_native_with_buffers(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    imports: ExternalImports,
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    workspace: @mutable Workspace,
-    output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
-    emission(|driver|::compile_saved_psi_to_native_with_buffers(
-        artifact_bytes,
-        limits,
-        profile,
-        imports,
-        parameters,
-        operations,
-        arguments,
-        workspace,
-        output,
-        identities,
-        scratch
-    ))
-}
-
-public machine compile_saved_psi_to_wasm_with_optimizations_and_buffers(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    optimizations: OptimizationSelections,
-    imports: ExternalImports,
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    workspace: @mutable Workspace,
-    wasm_workspace: @mutable WasmWorkspace,
-    output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
-    emission(|driver|::compile_saved_psi_to_wasm_with_optimizations_and_buffers(
-        artifact_bytes,
-        limits,
-        profile,
-        optimizations,
-        imports,
-        parameters,
-        operations,
-        arguments,
-        workspace,
-        wasm_workspace,
-        output,
-        identities,
-        scratch
-    ))
-}
-
-public machine compile_saved_psi_to_wasm_with_buffers(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    imports: ExternalImports,
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    workspace: @mutable Workspace,
-    wasm_workspace: @mutable WasmWorkspace,
-    output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
-    emission(|driver|::compile_saved_psi_to_wasm_with_buffers(
-        artifact_bytes,
-        limits,
-        profile,
-        imports,
-        parameters,
-        operations,
-        arguments,
-        workspace,
-        wasm_workspace,
-        output,
-        identities,
-        scratch
-    ))
-}
-
-public machine compile_saved_psi_to_native_with_optimizations(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    optimizations: OptimizationSelections,
-    imports: ExternalImports,
-    workspace: @mutable Workspace,
-    output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
-    emission(|driver|::compile_saved_psi_to_native_with_optimizations(
-        artifact_bytes,
-        limits,
-        profile,
-        optimizations,
-        imports,
-        workspace,
-        output,
-        identities,
-        scratch
-    ))
-}
-
-public machine compile_saved_psi_to_wasm_with_optimizations(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    optimizations: OptimizationSelections,
-    imports: ExternalImports,
-    workspace: @mutable Workspace,
-    wasm_workspace: @mutable WasmWorkspace,
-    output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
-    emission(|driver|::compile_saved_psi_to_wasm_with_optimizations(
-        artifact_bytes,
-        limits,
-        profile,
-        optimizations,
-        imports,
-        workspace,
-        wasm_workspace,
-        output,
-        identities,
-        scratch
-    ))
-}
-
-public machine compile_verified_psi_program_with_imports_and_optimizations(
-    profile: u8,
-    optimizations: OptimizationSelections,
-    imports: ExternalImports,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    machines: @[|scalar_inspection|::MachineSummary],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    external_imports: @ExternalImports,
+    machines: @mutable [|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable Workspace,
-    output: @mutable [u8]
-) -> Emission
-    reaches |vm|::OsPageMemory {
-    emission(|driver|::compile_verified_psi_program_with_imports_and_optimizations(
-        profile,
-        optimizations,
-        imports,
-        program,
+    rr_rows: @mutable [|inputs|::RecordResult],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> Inspection {
+    let status: |admission|::BlockTranslationStatus = |admission|::inspect_saved_program(
+        artifact_bytes,
+        load_limits,
+        selected_profile,
+        @external_imports.table,
         machines,
         parameters,
         operations,
@@ -300,14 +123,20 @@ public machine compile_verified_psi_program_with_imports_and_optimizations(
         proof_rows,
         rt_rows,
         rr_rows,
-        workspace,
-        output
-    ))
+        ids,
+        scratch
+    );
+    Inspection {
+        ok: status.ok,
+        error_code: status.error_code,
+        error_site: status.error_site
+    }
 }
 
-public machine compile_verified_psi_wasm_with_imports(
-    profile: u8,
+public machine compile_program(
     imports: ExternalImports,
+    target: u8,
+    optimizations: OptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
     machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -322,137 +151,56 @@ public machine compile_verified_psi_wasm_with_imports(
     rr_rows: @[|inputs|::RecordResult],
     workspace: @mutable Workspace,
     wasm_workspace: @mutable WasmWorkspace,
-    output: @mutable [u8]
+    image: @mutable [u8]
 ) -> Emission
     reaches |vm|::OsPageMemory {
-    emission(|driver|::compile_verified_psi_wasm_with_imports(
-        profile,
-        imports,
-        program,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        workspace,
-        wasm_workspace,
-        output
-    ))
+    emission(
+        match |targets|::profile_is_wasm(target) {
+            true ->
+                |driver|::compile_verified_psi_wasm_with_imports(
+                    target,
+                    imports,
+                    program,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_params,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    workspace,
+                    wasm_workspace,
+                    image
+                ),
+            false ->
+                |driver|::compile_verified_psi_program_into_mapped_slice(
+                    target,
+                    optimizations,
+                    imports,
+                    program,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_params,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    workspace,
+                    image
+                )
+        }
+    )
 }
 
-// Compiles a verified in-memory `ScalarProgram` directly into a caller-mapped
-// executable slice with zero intermediate full-image copy; fails closed on an
-// empty slice.
-public machine compile_verified_psi_program_into_mapped_slice(
-    profile: u8,
-    optimizations: OptimizationSelections,
-    imports: ExternalImports,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    machines: @[|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable Workspace,
-    mapped_output: @mutable [u8]
-) -> Emission
-    reaches |vm|::OsPageMemory {
-    emission(|driver|::compile_verified_psi_program_into_mapped_slice(
-        profile,
-        optimizations,
-        imports,
-        program,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        workspace,
-        mapped_output
-    ))
-}
-
-public machine compile_saved_psi_into_mapped_slice(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    optimizations: OptimizationSelections,
-    imports: ExternalImports,
-    workspace: @mutable Workspace,
-    mapped_output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission
-    reaches |vm|::OsPageMemory {
-    emission(|driver|::compile_saved_psi_into_mapped_slice(
-        artifact_bytes,
-        limits,
-        profile,
-        optimizations,
-        imports,
-        workspace,
-        mapped_output,
-        identities,
-        scratch
-    ))
-}
-
-public machine compile_verified_psi_program_with_optimizations(
-    profile: u8,
-    optimizations: OptimizationSelections,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    machines: @[|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable Workspace,
-    output: @mutable [u8]
-) -> Emission {
-    emission(|driver|::compile_verified_psi_program_with_optimizations(
-        profile,
-        optimizations,
-        program,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        workspace,
-        output
-    ))
-}
-
+// Scalar compiler tests can also publish a module without an application entry.
 public machine compile_saved_psi_to_native(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
@@ -464,56 +212,6 @@ public machine compile_saved_psi_to_native(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> Emission {
     emission(|driver|::compile_saved_psi_to_native(artifact_bytes, limits, profile, imports, workspace, output, identities, scratch))
-}
-
-public machine compile_saved_psi_to_wasm(
-    artifact_bytes: @[u8],
-    limits: |closed_module|::PsiLoadLimits,
-    profile: u8,
-    imports: ExternalImports,
-    workspace: @mutable Workspace,
-    wasm_workspace: @mutable WasmWorkspace,
-    output: @mutable [u8],
-    identities: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> Emission {
-    emission(|driver|::compile_saved_psi_to_wasm(artifact_bytes, limits, profile, imports, workspace, wasm_workspace, output, identities, scratch))
-}
-
-public machine compile_verified_psi_program(
-    profile: u8,
-    program: @mutable |scalar_inspection|::ScalarProgram,
-    machines: @[|scalar_inspection|::MachineSummary],
-    parameters: @mutable [|scalar_body|::ScalarValue],
-    operations: @mutable [|scalar_body|::ScalarOperation],
-    arguments: @mutable [u64],
-    block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
-    block_literals: @[u8],
-    record_rows: @[|inputs|::Input],
-    proof_rows: @[[u64; 4]],
-    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    workspace: @mutable Workspace,
-    output: @mutable [u8]
-) -> Emission {
-    emission(|driver|::compile_verified_psi_program(
-        profile,
-        program,
-        machines,
-        parameters,
-        operations,
-        arguments,
-        block_rows,
-        block_params,
-        block_literals,
-        record_rows,
-        proof_rows,
-        rt_rows,
-        rr_rows,
-        workspace,
-        output
-    ))
 }
 
 public const STAGE_NONE: u8 = |pipeline|::STAGE_NONE;

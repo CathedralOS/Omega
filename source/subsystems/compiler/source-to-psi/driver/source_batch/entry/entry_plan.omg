@@ -74,29 +74,17 @@ machine clamp_u64(
     }
 }
 
-machine bound_provider_extents(
+// Resolution and typing share the same syntax handles. Grow both sets of
+// columns before visiting a provider or any of its imported declarations.
+machine begin_entry_page(
     roots: @|parser|::ParsedRootItems,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
-) {
-    let exprs: u64 = clamp_u64(roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES);
-    let syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(roots);
-    match table.expression_extent {
-        |symbols|::ExpressionExtent::Unknown -> {
-            table.expression_extent = |symbols|::ExpressionExtent::Rows { count: clamp_u64(exprs, |symbols|::MAX_EXPR_SYMS) };
-        },
-        |symbols|::ExpressionExtent::Rows { .. } -> {}
-    };
-    match table.syntax_extent {
-        |symbols|::SyntaxExtent::Unknown -> {
-            table.syntax_extent = syn;
-        },
-        |symbols|::SyntaxExtent::Rows { .. } -> {}
-    };
-    match typed.expression_extent {
-        |symbols|::ExpressionExtent::Unknown -> |typed|::begin_page(typed, exprs, syn),
-        |symbols|::ExpressionExtent::Rows { .. } -> {}
-    };
+)
+    reaches |vm|::OsPageMemory {
+    let extent: |symbols|::SyntaxExtent = |bindings|::syntax_extent(roots);
+    |symbols|::begin_page(table, roots.tables.expressions.count, extent);
+    |typed|::begin_page(typed, roots.tables.expressions.count, extent);
 }
 
 machine save_binding_prefix(
@@ -134,6 +122,7 @@ machine restore_binding_prefix(
     let fc: u64 = clamp_u64(rows.facts, |machines|::CONTRACT_ROW_CAPACITY);
     |symbols|::clear_syntax(table);
     |symbols|::clear_expressions(table);
+    |symbols|::begin_page(table, ec, |symbols|::SyntaxExtent::Rows { rows: rows });
     table.active_module = src.module_scope;
     _ = |slice|::copy_range::<u32>(@src.static_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.static_syms), 0, 0, sc);
     _ = |slice|::copy_range::<u32>(@src.type_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.type_syms), 0, 0, tc);
@@ -143,8 +132,6 @@ machine restore_binding_prefix(
     _ = |slice|::copy_range::<|symbols|::CallRoute>(@src.call_routes[..], |dyn|::as_mut_slice::<|symbols|::CallRoute>(@mutable table.call_routes), 0, 0, ec);
     _ = |slice|::copy_range::<u32>(@src.scalar_guarantee_owner[..], |dyn|::as_mut_slice::<u32>(@mutable table.scalar_guarantee_owner), 0, 0, fc);
     _ = |slice|::copy_range::<u32>(@src.fact_syms[..], |dyn|::as_mut_slice::<u32>(@mutable table.fact_syms), 0, 0, fc);
-    table.expression_extent = |symbols|::ExpressionExtent::Rows { count: ec };
-    table.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: rows };
 }
 
 machine clear_u8_prefix(
@@ -484,7 +471,7 @@ machine type_fields_in(
     scratch: @mutable EntryPlanScratch
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    bound_provider_extents(provider_roots, table, typed);
+    begin_entry_page(provider_roots, table, typed);
     let prov_exprs: u64 = clamp_u64(provider_roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES);
     let prov_rows: |symbols|::SyntaxRows = match |bindings|::syntax_extent(provider_roots) {
         |symbols|::SyntaxExtent::Rows { rows } -> rows,
@@ -497,9 +484,7 @@ machine type_fields_in(
     scratch.imported_binding.syntax_extent = |symbols|::SyntaxExtent::Rows { rows: |symbols|::SyntaxRows { .. } };
     |pages|::load_binding(@scratch.imported_binding, table);
     clear_typed_prefix(typed, prov_exprs, prov_rows);
-    let vocab_syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(roots);
-    table.syntax_extent = vocab_syn;
-    |typed|::begin_page(typed, clamp_u64(roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES), vocab_syn);
+    begin_entry_page(roots, table, typed);
     mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
     let ready: bool8 = type_field_decls(source, roots, scope, table, typed, 0) && predicates(
         source,
@@ -1185,7 +1170,7 @@ machine type_shapes_in(
     scratch: @mutable EntryPlanScratch
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    bound_provider_extents(provider_roots, table, typed);
+    begin_entry_page(provider_roots, table, typed);
     let prov_exprs: u64 = clamp_u64(provider_roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES);
     let prov_rows: |symbols|::SyntaxRows = match |bindings|::syntax_extent(provider_roots) {
         |symbols|::SyntaxExtent::Rows { rows } -> rows,
@@ -1216,9 +1201,7 @@ machine type_shapes_in(
             };
             |pages|::load_binding(@binding_slice[0u64], table);
             |pages|::load_page(@types_slice[0u64], typed);
-            let shape_syn: |symbols|::SyntaxExtent = |bindings|::syntax_extent(@page.parsed.roots);
-            table.syntax_extent = shape_syn;
-            |typed|::begin_page(typed, clamp_u64(page.parsed.roots.tables.expressions.count, |typed|::MAX_EXPR_TYPES), shape_syn);
+            begin_entry_page(@page.parsed.roots, table, typed);
             let count: u64 = page.parsed.roots.count;
             let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
                 source,

@@ -177,8 +177,13 @@ to the interpreter, host requests and the returned Product.
 [Source publication](project_build/source_to_native/application_image.omg)
 checks the selected slot. The [installed publication facade](../subsystems/compiler/facade/publication/installed_publication.omg)
 registers native imports from the published names and parameter kinds.
-Follow `emit_default_application` to see where
-portable verification and native emission diverge. The same checked Psi can
+Both default and Build-selected entries go through `finish_staged_application`.
+It publishes the installed policy with the program. Saving retains that
+exact byte prefix and its manifest. For image output, `decode_and_emit`
+uses the checked producer identity or verifies the host-authorized
+digest on load. Both paths decode into the same `ScalarProgram` and pass
+its rows to [`compile_program`](../subsystems/compiler/facade/publication/native_image.omg).
+The same checked Psi can
 supply the [Alpha tape backend](../subsystems/compiler/psi-to-code/targets/isa-alpha/README.md)
 for supported scalar programs.
 

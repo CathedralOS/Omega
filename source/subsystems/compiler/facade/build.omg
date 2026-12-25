@@ -21,6 +21,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code/targets/target" }));
     let psi_to_code_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../psi-to-code" });
     _ = |dependency|::add(builder, psi_to_code_dep, @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code/driver/psiart_to_admitted_input" }), @vm_reach[..]);
     let canonical_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../psi-to-code/driver/canonical_native_pipeline" });
     _ = |dependency|::add(builder, canonical_dep, @vm_reach[..]);
     _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();

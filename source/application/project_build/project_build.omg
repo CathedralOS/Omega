@@ -8736,7 +8736,7 @@ machine emit_source_with_policy(
                 directory,
                 slot,
                 bound_pool,
-                65536
+                |executable|::INITIAL_IMAGE_BYTES
             )
     }
 }
@@ -8790,7 +8790,7 @@ public machine compile_saved(
     transition {
         !|facade|::admit_saved_psi_target(directory.target, true) -> failure("omega: target entry mismatch"),
         artifact.length == 0 -> failure("error: missing trusted Psi artifact"),
-        _ -> blocks? emit_native_saved(project, emission, directory, artifact, ids, batch, 65536)
+        _ -> blocks? emit_native_saved(project, emission, directory, artifact, ids, batch, |executable|::INITIAL_IMAGE_BYTES)
     }
 }
 
@@ -8884,6 +8884,7 @@ machine emit_saved_attempt(
     ids: @mutable [|semantic|::IdentitySlot],
     image: @mutable [u8]
 ) -> |executable|::Outcome
+    reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition artifact.length > 0 {
