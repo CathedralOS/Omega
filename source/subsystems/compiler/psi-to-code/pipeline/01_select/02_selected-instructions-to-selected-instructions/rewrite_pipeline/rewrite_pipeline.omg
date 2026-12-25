@@ -3355,22 +3355,26 @@ machine rewrite_function_local(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let count: u64 = block_end - block_start;
     let rules: |ctrack|::RewriteRules = constants.rules;
-    transition count == 0 {
+    transition block_start >= block_end {
         true -> true,
         false -> {
-            let entry: u64 = |branch_cfg|::find_block_slot_by_id(
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                block_start,
-                block_end,
-                entry_block_id
-            );
+            let entry: u64 = match count == 1u64 && si_blocks[block_start].block_id == entry_block_id {
+                true -> block_start,
+                false ->
+                    |branch_cfg|::find_block_slot_by_id(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        block_start,
+                        block_end,
+                        entry_block_id
+                    )
+            };
             let arch: u8 = |ctrack|::to_addr_arch(program.target_arch);
             let has_flags: bool8 = !program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_FLAGS) != 0u8;
             let reaching: bool8 = count > 1 && has_flags && (rules.fold_booleans || rules.fold_branches);
@@ -3404,6 +3408,588 @@ machine rewrite_function_local(
                     ) == |selected_ir|::REWRITE_OK
             }
         }
+    }
+}
+
+machine cleanup_single_return_block(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    fn_index: u64,
+    block_start: u64,
+    block_end: u64,
+    parameters: u64,
+    compare: bool8,
+    has_flags: bool8,
+    rules: |ctrack|::RewriteRules,
+    work: @mutable FunctionWorkspace,
+    incoming: @mutable [|available|::ConstantFlags],
+    u_used: @mutable [bool8],
+    u_head: @mutable [u16],
+    u_defs: @mutable [|operands|::Definition],
+    u_pend: @mutable [u16],
+    f_blocks: @mutable [|flags|::Block],
+    f_prev: @mutable [u64],
+    f_queue: @mutable [u32],
+    a_defs: @mutable [|available|::Definition],
+    a_reached: @mutable [bool8],
+    a_input: @mutable [|available|::Condition],
+    a_queue: @mutable [u32],
+    dso_last: @mutable [u32],
+    dso_dirty: @mutable [u16],
+    dso_is_dirty: @mutable [bool8],
+    succ_spans: @mutable [|reachability|::BlockSuccessorSpan],
+    succ_targets: @mutable [u32],
+    fw_threaded: @mutable [bool8]
+) -> bool8
+    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
+        && f_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && f_prev.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && f_queue.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_threaded.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && incoming.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fn_index < |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+        && block_start < block_end
+        && block_end - block_start == 1u64
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let need_flag_cfg: bool8 = compare && has_flags && (rules.repeated_compares || rules.dead_compares);
+    let query: |available|::Query = match rules.equivalent_compares {
+        true -> |available|::Query::Equivalent,
+        false -> |available|::Query::Redundant
+    };
+    transition {
+        need_flag_cfg && !|branch_cfg|::collect_successors(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, succ_spans, succ_targets, block_start, block_end, block_start) ->
+            false,
+        compare && has_flags && rules.repeated_compares && !|available|::analyze(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, 0u64, parameters, @succ_spans[..1u64], @succ_targets[..2u64], query, @mutable incoming[0..0], @mutable work.comparisons, a_defs, a_reached, a_input, a_queue) ->
+            false,
+        compare && has_flags && rules.dead_compares && !|flags|::remove_dead(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, @succ_spans[..1u64], @succ_targets[..2u64], @mutable work.flags, f_blocks, f_prev, f_queue) ->
+            false,
+        !rules.scalar -> {
+            fw_threaded[fn_index] = false;
+            let unknown: [bool8; 0] = [];
+            |branch_cfg|::compact_range(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_start,
+                block_end,
+                @unknown[..]
+            );
+            true
+        },
+        true -> {
+            match compare {
+                true -> {
+                    |dso|::eliminate_in_range(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        block_start,
+                        block_end,
+                        @mutable work.dead_stores,
+                        dso_last,
+                        dso_dirty,
+                        dso_is_dirty
+                    );
+                },
+                false -> {}
+            };
+            |branch_cfg|::eliminate_in_range(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_start,
+                block_end,
+                @mutable work.uses,
+                u_used,
+                u_head,
+                u_defs,
+                u_pend
+            );
+            fw_threaded[fn_index] = false;
+            true
+        }
+    }
+}
+
+machine cleanup_recompute_reachability(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    block_start: u64,
+    block_end: u64,
+    entry: u64,
+    succ_spans: @mutable [|reachability|::BlockSuccessorSpan],
+    succ_targets: @mutable [u32],
+    fw_reach: @mutable [bool8],
+    fw_work: @mutable [u32]
+) -> bool8
+    requires succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_reach.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_work.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && block_start <= entry
+        && entry < block_end
+        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let count: u64 = block_end - block_start;
+    let ok_succ: bool8 = |branch_cfg|::collect_successors(
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        succ_spans,
+        succ_targets,
+        block_start,
+        block_end,
+        block_start
+    );
+    transition !ok_succ {
+        true -> false,
+        false -> {
+            let post_live: u64 = |reachability|::mark_reachable_blocks(
+                @succ_spans[..count],
+                @succ_targets[..count * 2],
+                entry - block_start,
+                @mutable fw_reach[..count],
+                @mutable fw_work[..count]
+            );
+            transition post_live > 0 && post_live <= count {
+                false -> false,
+                true -> {
+                    clear_unreachable_loop(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        block_start,
+                        block_end,
+                        block_start,
+                        @fw_reach[..]
+                    );
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine cleanup_multi_block_scalar(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    fn_index: u64,
+    block_start: u64,
+    block_end: u64,
+    entry_block_id: u64,
+    entry: u64,
+    work: @mutable FunctionWorkspace,
+    u_used: @mutable [bool8],
+    u_head: @mutable [u16],
+    u_defs: @mutable [|operands|::Definition],
+    u_pend: @mutable [u16],
+    dso_last: @mutable [u32],
+    dso_dirty: @mutable [u16],
+    dso_is_dirty: @mutable [bool8],
+    succ_spans: @mutable [|reachability|::BlockSuccessorSpan],
+    succ_targets: @mutable [u32],
+    uc_inst: @mutable [u8],
+    uc_term: @mutable [u8],
+    uc_dirty: @mutable [u16],
+    uc_mark: @mutable [bool8],
+    fw_reach: @mutable [bool8],
+    fw_work: @mutable [u32],
+    fw_routes: @mutable [|jumps|::Route],
+    fw_threaded: @mutable [bool8]
+) -> bool8
+    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && uc_inst.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_term.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_mark.length == |ctrack|::MAX_REWRITE_VREGS
+        && fw_reach.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_work.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_routes.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_threaded.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && fn_index < |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && block_start <= entry
+        && entry < block_end
+        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let count: u64 = block_end - block_start;
+    let live: u64 = |reachability|::mark_reachable_blocks(
+        @succ_spans[..count],
+        @succ_targets[..count * 2],
+        entry - block_start,
+        @mutable fw_reach[..count],
+        @mutable fw_work[..count]
+    );
+    transition live > 0 && live <= count {
+        false -> false,
+        true -> {
+            clear_unreachable_loop(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_start,
+                block_end,
+                block_start,
+                @fw_reach[..]
+            );
+            match program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+                true -> {
+                    |dso|::eliminate_in_range(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        block_start,
+                        block_end,
+                        @mutable work.dead_stores,
+                        dso_last,
+                        dso_dirty,
+                        dso_is_dirty
+                    );
+                },
+                false -> {}
+            };
+            |branch_cfg|::eliminate_in_range(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_start,
+                block_end,
+                @mutable work.uses,
+                u_used,
+                u_head,
+                u_defs,
+                u_pend
+            );
+            |branch_cfg|::clear_use_counts(@mutable work.use_counts, uc_inst, uc_term, uc_dirty, uc_mark);
+            |branch_cfg|::fuse_trailing_and_branches_in_range(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_start,
+                block_start,
+                block_end,
+                @mutable work.use_counts,
+                uc_inst,
+                uc_term,
+                uc_dirty,
+                uc_mark
+            );
+            let resolved: bool8 = |jumps|::resolve(
+                @si_blocks[block_start..block_end],
+                @si_terminators[block_start..block_end],
+                entry_block_id,
+                @succ_targets[..count * 2],
+                @mutable fw_routes[..count],
+                @mutable fw_work[..count]
+            );
+            transition resolved {
+                false -> false,
+                true -> {
+                    let before_t_folds: u64 = program.immediate_folds;
+                    let before_t_copies: u64 = program.redundant_copies_removed;
+                    let ok_t: bool8 = |branch_cfg|::thread_edges(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        block_start,
+                        block_end,
+                        @succ_targets[..count * 2],
+                        @fw_routes[..count],
+                        block_start
+                    );
+                    let threaded: bool8 = program.immediate_folds != before_t_folds || program.redundant_copies_removed != before_t_copies || before_t_folds == 18446744073709551615u64
+                        || before_t_copies == 18446744073709551615u64;
+                    fw_threaded[fn_index] = false;
+                    match ok_t && threaded {
+                        false -> ok_t,
+                        true ->
+                            cleanup_recompute_reachability(
+                                program,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits,
+                                block_start,
+                                block_end,
+                                entry,
+                                succ_spans,
+                                succ_targets,
+                                fw_reach,
+                                fw_work
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cleanup_multi_block_function(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    fn_index: u64,
+    block_start: u64,
+    block_end: u64,
+    entry_block_id: u64,
+    parameters: u64,
+    compare: bool8,
+    has_flags: bool8,
+    rules: |ctrack|::RewriteRules,
+    work: @mutable FunctionWorkspace,
+    incoming: @mutable [|available|::ConstantFlags],
+    u_used: @mutable [bool8],
+    u_head: @mutable [u16],
+    u_defs: @mutable [|operands|::Definition],
+    u_pend: @mutable [u16],
+    f_blocks: @mutable [|flags|::Block],
+    f_prev: @mutable [u64],
+    f_queue: @mutable [u32],
+    a_defs: @mutable [|available|::Definition],
+    a_reached: @mutable [bool8],
+    a_input: @mutable [|available|::Condition],
+    a_queue: @mutable [u32],
+    dso_last: @mutable [u32],
+    dso_dirty: @mutable [u16],
+    dso_is_dirty: @mutable [bool8],
+    succ_spans: @mutable [|reachability|::BlockSuccessorSpan],
+    succ_targets: @mutable [u32],
+    uc_inst: @mutable [u8],
+    uc_term: @mutable [u8],
+    uc_dirty: @mutable [u16],
+    uc_mark: @mutable [bool8],
+    fw_reach: @mutable [bool8],
+    fw_work: @mutable [u32],
+    fw_routes: @mutable [|jumps|::Route],
+    fw_threaded: @mutable [bool8]
+) -> bool8
+    requires u_used.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_head.length == |ctrack|::MAX_REWRITE_VREGS
+        && u_defs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && u_pend.length == |ctrack|::MAX_REWRITE_VREGS
+        && f_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && f_prev.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && f_queue.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && a_defs.length == |ctrack|::MAX_REWRITE_VREGS
+        && a_reached.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && a_input.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && a_queue.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && dso_last.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && dso_is_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && succ_spans.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && succ_targets.length == 2 * |selected_ir|::MAX_SELECTED_BLOCKS
+        && uc_inst.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_term.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_dirty.length == |ctrack|::MAX_REWRITE_VREGS
+        && uc_mark.length == |ctrack|::MAX_REWRITE_VREGS
+        && fw_reach.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_work.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_routes.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fw_threaded.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && incoming.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && fn_index < |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && block_start < block_end
+        && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let count: u64 = block_end - block_start;
+    let entry: u64 = |branch_cfg|::find_block_slot_by_id(
+        program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        block_start,
+        block_end,
+        entry_block_id
+    );
+    let query: |available|::Query = match rules.equivalent_compares {
+        true -> |available|::Query::Equivalent,
+        false -> |available|::Query::Redundant
+    };
+    transition {
+        entry < block_start || entry >= block_end -> false,
+        !|branch_cfg|::collect_successors(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, succ_spans, succ_targets, block_start, block_end, block_start) ->
+            false,
+        compare && has_flags && rules.repeated_compares && !|available|::analyze(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, entry - block_start, parameters, @succ_spans[..count], @succ_targets[..count * 2], query, @mutable incoming[0..0], @mutable work.comparisons, a_defs, a_reached, a_input, a_queue) ->
+            false,
+        compare && has_flags && rules.dead_compares && !|flags|::remove_dead(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, @succ_spans[..count], @succ_targets[..count * 2], @mutable work.flags, f_blocks, f_prev, f_queue) ->
+            false,
+        !rules.scalar -> {
+            fw_threaded[fn_index] = false;
+            let unknown: [bool8; 0] = [];
+            |branch_cfg|::compact_range(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_start,
+                block_end,
+                @unknown[..]
+            );
+            true
+        },
+        _ ->
+            cleanup_multi_block_scalar(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                fn_index,
+                block_start,
+                block_end,
+                entry_block_id,
+                entry,
+                work,
+                u_used,
+                u_head,
+                u_defs,
+                u_pend,
+                dso_last,
+                dso_dirty,
+                dso_is_dirty,
+                succ_spans,
+                succ_targets,
+                uc_inst,
+                uc_term,
+                uc_dirty,
+                uc_mark,
+                fw_reach,
+                fw_work,
+                fw_routes,
+                fw_threaded
+            )
     }
 }
 
@@ -3485,40 +4071,17 @@ machine rewrite_function_cleanup(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let count: u64 = block_end - block_start;
-    transition count == 0 {
+    transition block_start >= block_end {
         true -> true,
         false -> {
-            let entry: u64 = |branch_cfg|::find_block_slot_by_id(
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                block_start,
-                block_end,
-                entry_block_id
-            );
+            let single_term_kind: u8 = si_terminators[block_start].terminator_kind;
+            let single_simple_return: bool8 = count == 1u64 && si_blocks[block_start].block_id == entry_block_id && (single_term_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+                || single_term_kind == |selected_ir|::SEL_TERM_RETURN_UNIT || single_term_kind == |selected_ir|::SEL_TERM_CRASH);
             let compare: bool8 = program.target_arch != |selected_ir|::SEL_ARCH_ALPHA;
             let has_flags: bool8 = !program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_FLAGS) != 0u8;
-            let query: |available|::Query = match rules.equivalent_compares {
-                true -> |available|::Query::Equivalent,
-                false -> |available|::Query::Redundant
-            };
-            transition {
-                entry < block_start || entry >= block_end -> false,
-                !|branch_cfg|::collect_successors(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, succ_spans, succ_targets, block_start, block_end, block_start) ->
-                    false,
-                compare && has_flags && rules.repeated_compares && !|available|::analyze(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, entry - block_start, parameters, @succ_spans[..count], @succ_targets[..count * 2], query, @mutable incoming[0..0], @mutable work.comparisons, a_defs, a_reached, a_input, a_queue) ->
-                    false,
-                compare && has_flags && rules.dead_compares && !|flags|::remove_dead(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, @succ_spans[..count], @succ_targets[..count * 2], @mutable work.flags, f_blocks, f_prev, f_queue) ->
-                    false,
-                !rules.scalar -> {
-                    fw_threaded[fn_index] = false;
-                    let unknown: [bool8; 0] = [];
-                    |branch_cfg|::compact_range(
+            transition single_simple_return {
+                true ->
+                    cleanup_single_return_block(
                         program,
                         si_functions,
                         si_blocks,
@@ -3527,180 +4090,78 @@ machine rewrite_function_cleanup(
                         si_trapping,
                         si_arg_vregs,
                         si_arg_param_bits,
+                        fn_index,
                         block_start,
                         block_end,
-                        @unknown[..]
-                    );
-                    true
-                },
-                _ -> {
-                    let live: u64 = |reachability|::mark_reachable_blocks(
-                        @succ_spans[..count],
-                        @succ_targets[..count * 2],
-                        entry - block_start,
-                        @mutable fw_reach[..count],
-                        @mutable fw_work[..count]
-                    );
-                    transition live > 0 && live <= count {
-                        false -> false,
-                        true -> {
-                            clear_unreachable_loop(
-                                program,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
-                                si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
-                                block_start,
-                                block_end,
-                                block_start,
-                                @fw_reach[..]
-                            );
-                            match program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
-                                true -> {
-                                    |dso|::eliminate_in_range(
-                                        program,
-                                        si_functions,
-                                        si_blocks,
-                                        si_instructions,
-                                        si_terminators,
-                                        si_trapping,
-                                        si_arg_vregs,
-                                        si_arg_param_bits,
-                                        block_start,
-                                        block_end,
-                                        @mutable work.dead_stores,
-                                        dso_last,
-                                        dso_dirty,
-                                        dso_is_dirty
-                                    );
-                                },
-                                false -> {}
-                            };
-                            |branch_cfg|::eliminate_in_range(
-                                program,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
-                                si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
-                                block_start,
-                                block_end,
-                                @mutable work.uses,
-                                u_used,
-                                u_head,
-                                u_defs,
-                                u_pend
-                            );
-                            |branch_cfg|::clear_use_counts(@mutable work.use_counts, uc_inst, uc_term, uc_dirty, uc_mark);
-                            |branch_cfg|::fuse_trailing_and_branches_in_range(
-                                program,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
-                                si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
-                                block_start,
-                                block_start,
-                                block_end,
-                                @mutable work.use_counts,
-                                uc_inst,
-                                uc_term,
-                                uc_dirty,
-                                uc_mark
-                            );
-                            transition |jumps|::resolve(
-                                    @si_blocks[block_start..block_end],
-                                    @si_terminators[block_start..block_end],
-                                    entry_block_id,
-                                    @succ_targets[..count * 2],
-                                    @mutable fw_routes[..count],
-                                    @mutable fw_work[..count]
-                                ) {
-                                false -> false,
-                                true -> {
-                                    let before_t_folds: u64 = program.immediate_folds;
-                                    let before_t_copies: u64 = program.redundant_copies_removed;
-                                    let ok_t: bool8 = |branch_cfg|::thread_edges(
-                                        program,
-                                        si_functions,
-                                        si_blocks,
-                                        si_instructions,
-                                        si_terminators,
-                                        si_trapping,
-                                        si_arg_vregs,
-                                        si_arg_param_bits,
-                                        block_start,
-                                        block_end,
-                                        @succ_targets[..count * 2],
-                                        @fw_routes[..count],
-                                        block_start
-                                    );
-                                    let threaded: bool8 = program.immediate_folds != before_t_folds || program.redundant_copies_removed != before_t_copies
-                                        || before_t_folds == 18446744073709551615u64 || before_t_copies == 18446744073709551615u64;
-                                    fw_threaded[fn_index] = false;
-                                    transition ok_t && threaded {
-                                        false -> ok_t,
-                                        true -> {
-                                            transition !|branch_cfg|::collect_successors(
-                                                    program,
-                                                    si_functions,
-                                                    si_blocks,
-                                                    si_instructions,
-                                                    si_terminators,
-                                                    si_trapping,
-                                                    si_arg_vregs,
-                                                    si_arg_param_bits,
-                                                    succ_spans,
-                                                    succ_targets,
-                                                    block_start,
-                                                    block_end,
-                                                    block_start
-                                                ) {
-                                                true -> false,
-                                                false -> {
-                                                    let post_live: u64 = |reachability|::mark_reachable_blocks(
-                                                        @succ_spans[..count],
-                                                        @succ_targets[..count * 2],
-                                                        entry - block_start,
-                                                        @mutable fw_reach[..count],
-                                                        @mutable fw_work[..count]
-                                                    );
-                                                    transition post_live > 0 && post_live <= count {
-                                                        false -> false,
-                                                        true -> {
-                                                            clear_unreachable_loop(
-                                                                program,
-                                                                si_functions,
-                                                                si_blocks,
-                                                                si_instructions,
-                                                                si_terminators,
-                                                                si_trapping,
-                                                                si_arg_vregs,
-                                                                si_arg_param_bits,
-                                                                block_start,
-                                                                block_end,
-                                                                block_start,
-                                                                @fw_reach[..]
-                                                            );
-                                                            true
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                        parameters,
+                        compare,
+                        has_flags,
+                        rules,
+                        work,
+                        incoming,
+                        u_used,
+                        u_head,
+                        u_defs,
+                        u_pend,
+                        f_blocks,
+                        f_prev,
+                        f_queue,
+                        a_defs,
+                        a_reached,
+                        a_input,
+                        a_queue,
+                        dso_last,
+                        dso_dirty,
+                        dso_is_dirty,
+                        succ_spans,
+                        succ_targets,
+                        fw_threaded
+                    ),
+                false ->
+                    cleanup_multi_block_function(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        fn_index,
+                        block_start,
+                        block_end,
+                        entry_block_id,
+                        parameters,
+                        compare,
+                        has_flags,
+                        rules,
+                        work,
+                        incoming,
+                        u_used,
+                        u_head,
+                        u_defs,
+                        u_pend,
+                        f_blocks,
+                        f_prev,
+                        f_queue,
+                        a_defs,
+                        a_reached,
+                        a_input,
+                        a_queue,
+                        dso_last,
+                        dso_dirty,
+                        dso_is_dirty,
+                        succ_spans,
+                        succ_targets,
+                        uc_inst,
+                        uc_term,
+                        uc_dirty,
+                        uc_mark,
+                        fw_reach,
+                        fw_work,
+                        fw_routes,
+                        fw_threaded
+                    )
             }
         }
     }
@@ -5050,7 +5511,11 @@ machine finish_rewrite_packed(
                 count
             ),
         _ -> {
-            let flags: u64 = count_writers(@si_instructions[..count], 0, 0);
+            let no_flags: bool8 = program.block_count <= 1u64 && program.op_flags_valid && (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_FLAGS) == 0u8;
+            let flags: u64 = match no_flags {
+                true -> 0u64,
+                false -> count_writers(@si_instructions[..count], 0, 0)
+            };
             program.published_flag_units = flags;
             |selected_ir|::REWRITE_OK
         }
@@ -5402,8 +5867,15 @@ machine run_rewrite_bound_borrowed(
             clear_threaded_flags(fw_threaded, 0u64, functions);
             match local && blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
                 true -> {
-                    |ctrack|::init_constant_track(@mutable bufs.constants, tracks);
-                    |branch_cfg|::clear_incoming_flags(@mutable incoming[..blocks], 0);
+                    let track_needed: u64 = match program.vreg_count > 0u64 && program.vreg_count < |ctrack|::MAX_REWRITE_VREGS {
+                        true -> program.vreg_count + 1u64,
+                        false -> |ctrack|::MAX_REWRITE_VREGS
+                    };
+                    |ctrack|::init_constant_track(@mutable bufs.constants, tracks, track_needed);
+                    match blocks > 1u64 {
+                        true -> |branch_cfg|::clear_incoming_flags(@mutable incoming[..blocks], 0),
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
@@ -5442,7 +5914,7 @@ machine run_rewrite_bound_borrowed(
                     ),
                 pack_instructions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits) != |selected_ir|::REWRITE_OK ->
                     program.refusal_code,
-                rules.scalar -> {
+                rules.scalar && blocks > 1u64 -> {
                     let before_rb: u64 = program.redundant_copies_removed;
                     match rewrite_functions_return_branches(
                             program,
