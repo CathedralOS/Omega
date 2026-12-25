@@ -818,66 +818,21 @@ machine symmetrize_conflicts(
     }
 }
 
+const DE_BRUIJN_TZ64: [u8; 64] = [
+    0u8, 1u8, 48u8, 2u8, 57u8, 49u8, 28u8, 3u8, 61u8, 58u8, 50u8, 42u8, 38u8, 29u8, 17u8, 4u8, 62u8, 55u8, 59u8, 36u8, 53u8, 51u8, 43u8, 22u8, 45u8, 39u8, 33u8,
+    30u8, 24u8, 18u8, 12u8, 5u8, 63u8, 47u8, 56u8, 27u8, 60u8, 41u8, 37u8, 16u8, 54u8, 35u8, 52u8, 21u8, 44u8, 32u8, 23u8, 11u8, 46u8, 26u8, 40u8, 15u8, 34u8,
+    20u8, 31u8, 10u8, 25u8, 14u8, 19u8, 9u8, 13u8, 8u8, 7u8, 6u8
+];
+
 machine trailing_zeros_u64(
     word: u64
 ) -> u64 {
     transition word == 0u64 {
         true -> 64u64,
         false -> {
-            let low32_zero: bool8 = (word & 4294967295u64) == 0u64;
-            let value1: u64 = match low32_zero {
-                true -> word >> 32u64,
-                false -> word
-            };
-            let count1: u64 = match low32_zero {
-                true -> 32u64,
-                false -> 0u64
-            };
-
-            let low16_zero: bool8 = (value1 & 65535u64) == 0u64;
-            let value2: u64 = match low16_zero {
-                true -> value1 >> 16u64,
-                false -> value1
-            };
-            let count2: u64 = match low16_zero {
-                true -> count1 + 16u64,
-                false -> count1
-            };
-
-            let low8_zero: bool8 = (value2 & 255u64) == 0u64;
-            let value3: u64 = match low8_zero {
-                true -> value2 >> 8u64,
-                false -> value2
-            };
-            let count3: u64 = match low8_zero {
-                true -> count2 + 8u64,
-                false -> count2
-            };
-
-            let low4_zero: bool8 = (value3 & 15u64) == 0u64;
-            let value4: u64 = match low4_zero {
-                true -> value3 >> 4u64,
-                false -> value3
-            };
-            let count4: u64 = match low4_zero {
-                true -> count3 + 4u64,
-                false -> count3
-            };
-
-            let low2_zero: bool8 = (value4 & 3u64) == 0u64;
-            let value5: u64 = match low2_zero {
-                true -> value4 >> 2u64,
-                false -> value4
-            };
-            let count5: u64 = match low2_zero {
-                true -> count4 + 2u64,
-                false -> count4
-            };
-
-            match (value5 & 1u64) == 0u64 {
-                true -> count5 + 1u64,
-                false -> count5
-            }
+            let lowest_bit: u64 = word & (0u64 -% word);
+            let table_index: u64 = ((lowest_bit *% 0x03f79d71b4cb0a89u64) >> 58u64) & 63u64;
+            DE_BRUIJN_TZ64[table_index] as u64
         }
     }
 }
@@ -2643,6 +2598,442 @@ machine scan_blocks(
     }
 }
 
+// Single-block acyclic functions have no CFG successors (`exits == 0` for every word), so a
+// single reverse pass maintaining all `active` live words computes the exact same conflicts,
+// call crossings, fixed-register exclusions, copy edges, and entry-live check as running
+// `solve_word` once per 64-domain word (`2 * active - 1` passes -> `1` pass).
+machine solve_single_block_all_words(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    si_blocks: @[|selected_ir|::SelectedBlockEntry],
+    si_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_ir|::TrappingInteger],
+    si_arg_vregs: @[u64],
+    state: @mutable VregAllocationState,
+    b_domain_of: @[u64],
+    b_domain_masks: @mutable [u64],
+    b_copy_peer: @mutable [u64],
+    b_copies: @mutable [|exact|::SolverEdge],
+    b_conflicts: @mutable [u64],
+    b_crossing: @mutable [u64],
+    b_parameters: @[u64],
+    block_start: u64,
+    active: u64
+) -> bool8
+    requires b_domain_of.length >= MAX_TRACKED_VREGS
+        && b_domain_masks.length >= MAX_DOMAINS
+        && b_copy_peer.length >= MAX_DOMAINS
+        && b_copies.length >= MAX_SOLVER_COPIES
+        && b_conflicts.length >= CONFLICT_MATRIX_WORDS
+        && b_crossing.length >= DOMAIN_WORDS
+        && b_parameters.length >= DOMAIN_WORDS
+        && block_start < |selected_ir|::MAX_SELECTED_BLOCKS
+        && active <= DOMAIN_WORDS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let row: @|selected_ir|::SelectedBlockEntry = @si_blocks[block_start];
+    let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[block_start];
+    let first: u64 = row.instructions_start;
+    let length: u64 = row.instructions_len;
+    transition first <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - first {
+        false -> false,
+        true -> {
+            mutable live_words: [u64; DOMAIN_WORDS];
+            match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
+                true -> {},
+                false -> {
+                    mark_vreg_live(b_domain_of, @mutable live_words[..], term.condition_vreg);
+                    mark_vreg_live(b_domain_of, @mutable live_words[..], term.high_result_vreg);
+                }
+            };
+            scan_single_reverse(
+                program,
+                si_instructions,
+                si_trapping,
+                si_arg_vregs,
+                state,
+                b_domain_of,
+                b_domain_masks,
+                b_copy_peer,
+                b_copies,
+                b_conflicts,
+                b_crossing,
+                @mutable live_words[..],
+                active,
+                first,
+                length
+            );
+            entry_live_allowed(@live_words[..], b_parameters, 0u64, active)
+        }
+    }
+
+    machine mark_vreg_live(
+        domain_of: @[u64],
+        live_words: @mutable [u64],
+        vreg: u64
+    )
+        requires domain_of.length >= MAX_TRACKED_VREGS && live_words.length >= DOMAIN_WORDS {
+        match vreg > 0u64 && vreg < MAX_TRACKED_VREGS {
+            false -> {},
+            true -> {
+                let dom: u64 = domain_of[vreg];
+                match dom < MAX_DOMAINS {
+                    false -> {},
+                    true -> {
+                        let word_idx: u64 = dom >> 6u64;
+                        live_words[word_idx] = live_words[word_idx] | (1u64 << (dom & 63u64));
+                    }
+                };
+            }
+        };
+    }
+
+    machine clear_domain_live(
+        live_words: @mutable [u64],
+        domain: u64
+    )
+        requires live_words.length >= DOMAIN_WORDS {
+        match domain < MAX_DOMAINS {
+            false -> {},
+            true -> {
+                let word_idx: u64 = domain >> 6u64;
+                live_words[word_idx] = live_words[word_idx] & (~(1u64 << (domain & 63u64)));
+            }
+        };
+    }
+
+    machine mark_call_args_live(
+        domain_of: @[u64],
+        live_words: @mutable [u64],
+        args: @[u64],
+        arg_index: u64
+    )
+        requires domain_of.length >= MAX_TRACKED_VREGS && live_words.length >= DOMAIN_WORDS && arg_index <= args.length
+        terminates by args.length - arg_index {
+        transition arg_index < args.length {
+            false -> {},
+            true -> {
+                mark_vreg_live(domain_of, live_words, args[arg_index]);
+                mark_call_args_live(domain_of, live_words, args, arg_index + 1u64)
+            }
+        }
+    }
+
+    machine or_live_into_row(
+        conflicts_buffer: @mutable [u64],
+        live_words: @[u64],
+        row_base: u64,
+        word_index: u64,
+        active_limit: u64
+    )
+        requires conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
+            && live_words.length >= DOMAIN_WORDS
+            && active_limit <= DOMAIN_WORDS
+            && word_index <= active_limit
+            && row_base <= CONFLICT_MATRIX_WORDS - DOMAIN_WORDS
+        terminates by active_limit - word_index {
+        transition word_index < active_limit {
+            false -> {},
+            true -> {
+                let live_bits: u64 = live_words[word_index];
+                match live_bits != 0u64 {
+                    true -> {
+                        let slot_index: u64 = row_base + word_index;
+                        conflicts_buffer[slot_index] = conflicts_buffer[slot_index] | live_bits;
+                    },
+                    false -> {}
+                };
+                or_live_into_row(conflicts_buffer, live_words, row_base, word_index + 1u64, active_limit)
+            }
+        }
+    }
+
+    machine or_live_into_crossing(
+        crossing_buffer: @mutable [u64],
+        live_words: @[u64],
+        word_index: u64,
+        active_limit: u64
+    )
+        requires crossing_buffer.length >= DOMAIN_WORDS && live_words.length >= DOMAIN_WORDS && active_limit <= DOMAIN_WORDS && word_index <= active_limit
+        terminates by active_limit - word_index {
+        transition word_index < active_limit {
+            false -> {},
+            true -> {
+                let live_bits: u64 = live_words[word_index];
+                match live_bits != 0u64 {
+                    true -> {
+                        crossing_buffer[word_index] = crossing_buffer[word_index] | live_bits;
+                    },
+                    false -> {}
+                };
+                or_live_into_crossing(crossing_buffer, live_words, word_index + 1u64, active_limit)
+            }
+        }
+    }
+
+    machine exclude_all_live_words(
+        domain_masks: @mutable [u64],
+        live_words: @[u64],
+        mask: u64,
+        word_index: u64,
+        active_limit: u64
+    )
+        requires domain_masks.length >= MAX_DOMAINS && live_words.length >= DOMAIN_WORDS && active_limit <= DOMAIN_WORDS && word_index <= active_limit
+        terminates by active_limit - word_index {
+        transition word_index < active_limit {
+            false -> {},
+            true -> {
+                let live_bits: u64 = live_words[word_index];
+                match live_bits != 0u64 {
+                    true -> exclude_views(domain_masks, word_index << 6u64, live_bits, mask),
+                    false -> {}
+                };
+                exclude_all_live_words(domain_masks, live_words, mask, word_index + 1u64, active_limit)
+            }
+        }
+    }
+
+    machine exclude_single_domain(
+        domain_masks: @mutable [u64],
+        domain: u64,
+        mask: u64
+    )
+        requires domain_masks.length >= MAX_DOMAINS {
+        match domain < MAX_DOMAINS {
+            true -> {
+                domain_masks[domain] = domain_masks[domain] & (~mask);
+            },
+            false -> {}
+        };
+    }
+
+    machine set_conflict_bit(
+        conflicts_buffer: @mutable [u64],
+        row_base: u64,
+        peer_domain: u64
+    )
+        requires conflicts_buffer.length >= CONFLICT_MATRIX_WORDS && row_base <= CONFLICT_MATRIX_WORDS - DOMAIN_WORDS {
+        match peer_domain < MAX_DOMAINS {
+            true -> {
+                let slot_index: u64 = row_base + (peer_domain >> 6u64);
+                conflicts_buffer[slot_index] = conflicts_buffer[slot_index] | (1u64 << (peer_domain & 63u64));
+            },
+            false -> {}
+        };
+    }
+
+    machine entry_live_allowed(
+        live_words: @[u64],
+        parameters_buffer: @[u64],
+        word_index: u64,
+        active_limit: u64
+    ) -> bool8
+        requires live_words.length >= DOMAIN_WORDS && parameters_buffer.length >= DOMAIN_WORDS && active_limit <= DOMAIN_WORDS && word_index <= active_limit
+        terminates by active_limit - word_index {
+        transition word_index < active_limit {
+            false -> true,
+            true -> {
+                transition (live_words[word_index] & (~parameters_buffer[word_index])) != 0u64 {
+                    true -> false,
+                    false -> entry_live_allowed(live_words, parameters_buffer, word_index + 1u64, active_limit)
+                }
+            }
+        }
+    }
+
+    machine scan_single_reverse(
+        prog: @|selected_ir|::SelectedInstructionProgram,
+        instructions: @[|selected_ir|::SelectedInstructionEntry],
+        trapping: @[|selected_ir|::TrappingInteger],
+        arg_vregs: @[u64],
+        alloc_state: @mutable VregAllocationState,
+        domain_of: @[u64],
+        domain_masks: @mutable [u64],
+        copy_peer: @mutable [u64],
+        copies: @mutable [|exact|::SolverEdge],
+        conflicts_buffer: @mutable [u64],
+        crossing_buffer: @mutable [u64],
+        live_words: @mutable [u64],
+        active_limit: u64,
+        inst_start: u64,
+        remaining: u64
+    )
+        requires domain_of.length >= MAX_TRACKED_VREGS
+            && domain_masks.length >= MAX_DOMAINS
+            && copy_peer.length >= MAX_DOMAINS
+            && copies.length >= MAX_SOLVER_COPIES
+            && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
+            && crossing_buffer.length >= DOMAIN_WORDS
+            && live_words.length >= DOMAIN_WORDS
+            && active_limit <= DOMAIN_WORDS
+            && inst_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && remaining <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start
+        requires instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+        requires arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let index: u64 = inst_start + (remaining - 1u64);
+                transition index < instructions.length {
+                    false -> {},
+                    true -> {
+                        let operation: u8 = instructions[index].opcode;
+                        let destination: u64 = instructions[index].destination_vreg as u64;
+                        let high: u64 = instructions[index].high_result_vreg as u64;
+                        let low_dom: u64 = match destination > 0u64 && destination < MAX_TRACKED_VREGS {
+                            true -> domain_of[destination],
+                            false -> MAX_DOMAINS
+                        };
+                        let high_dom: u64 = match high > 0u64 && high < MAX_TRACKED_VREGS {
+                            true -> domain_of[high],
+                            false -> MAX_DOMAINS
+                        };
+                        clear_domain_live(live_words, low_dom);
+                        clear_domain_live(live_words, high_dom);
+                        let is_call: bool8 = operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                        let has_extra_args: bool8 = is_call || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL;
+                        let left_v: u64 = instructions[index].source_left_vreg as u64;
+                        let right_v: u64 = instructions[index].source_right_vreg as u64;
+                        match operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER || (prog.target_arch == |selected_ir|::SEL_ARCH_X86_64
+                                && |machine_forms|::word_division(operation)) {
+                            true -> {
+                                let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(
+                                    prog.target_arch,
+                                    operation,
+                                    |selected_ir|::trapping_of(prog, trapping, @instructions[index]).form,
+                                    instructions[index].saturating
+                                );
+                                let lhs_mask: u64 = pinned_mask(alloc_state, layout.left, 0u64);
+                                let fixed_mask: u64 = match right_v == 0u64 {
+                                    true ->
+                                        match prog.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                            true -> lhs_mask,
+                                            false -> lhs_mask | pinned_mask(alloc_state, layout.scratch, 0u64)
+                                        },
+                                    false -> lhs_mask | pinned_mask(alloc_state, layout.right, 0u64) | pinned_mask(alloc_state, layout.scratch, 0u64)
+                                };
+                                let second_vreg: u64 = match layout.fixed_pair {
+                                    true -> left_v,
+                                    false -> right_v
+                                };
+                                let second_dom: u64 = match second_vreg > 0u64 && second_vreg < MAX_TRACKED_VREGS {
+                                    true -> domain_of[second_vreg],
+                                    false -> MAX_DOMAINS
+                                };
+                                let first_mask: u64 = match layout.fixed_pair {
+                                    true -> pinned_mask(alloc_state, layout.right, 0u64),
+                                    false -> lhs_mask
+                                };
+                                alloc_state.has_fixed_registers = true;
+                                exclude_all_live_words(domain_masks, @live_words[..], fixed_mask, 0u64, active_limit);
+                                match !layout.fixed_pair {
+                                    true -> {
+                                        exclude_single_domain(domain_masks, low_dom, fixed_mask);
+                                        exclude_single_domain(domain_masks, high_dom, fixed_mask);
+                                    },
+                                    false -> {}
+                                };
+                                exclude_single_domain(domain_masks, second_dom, first_mask);
+                            },
+                            false -> {}
+                        };
+                        match is_call {
+                            true -> or_live_into_crossing(crossing_buffer, @live_words[..], 0u64, active_limit),
+                            false -> {}
+                        };
+                        let is_simple_copy: bool8 = operation == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64;
+                        match is_simple_copy && low_dom < MAX_DOMAINS {
+                            true -> {
+                                match left_v > 0u64 && left_v < MAX_TRACKED_VREGS {
+                                    true -> {
+                                        let peer: u64 = domain_of[left_v];
+                                        let vote: u64 = alloc_state.problem.copies_len;
+                                        match peer < MAX_DOMAINS && peer != low_dom && vote < 1024u64 {
+                                            true -> record_copy_edge(alloc_state, copies, copy_peer, vote, peer, low_dom),
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                let dom_row: u64 = low_dom * DOMAIN_WORDS;
+                                or_live_into_row(conflicts_buffer, @live_words[..], dom_row, 0u64, active_limit);
+                                set_conflict_bit(conflicts_buffer, dom_row, high_dom);
+                            },
+                            false -> {}
+                        };
+                        // Add instruction reads to live_words (now live_words == through | reads).
+                        match has_extra_args {
+                            false -> {},
+                            true -> {
+                                let span: |selected_ir|::CallArgumentSpan = instructions[index].arguments;
+                                let arg_first: u64 = span.start as u64;
+                                let arg_count: u64 = span.count as u64;
+                                match arg_first <= arg_vregs.length && arg_count <= arg_vregs.length - arg_first {
+                                    true -> mark_call_args_live(domain_of, live_words, @arg_vregs[arg_first..arg_first + arg_count], 0u64),
+                                    false -> {}
+                                };
+                            }
+                        };
+                        mark_vreg_live(domain_of, live_words, left_v);
+                        mark_vreg_live(domain_of, live_words, right_v);
+                        match prog.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |machine_forms|::packed_memory(
+                                operation,
+                                instructions[index].memory_width_bytes
+                            ) {
+                            true -> {
+                                let scratch_mask: u64 = pinned_mask(alloc_state, alloc_state.spills.right, 0u64);
+                                alloc_state.has_fixed_registers = true;
+                                exclude_all_live_words(domain_masks, @live_words[..], scratch_mask, 0u64, active_limit);
+                                exclude_single_domain(domain_masks, low_dom, scratch_mask);
+                                exclude_single_domain(domain_masks, high_dom, scratch_mask);
+                            },
+                            false -> {}
+                        };
+                        match high_dom < MAX_DOMAINS {
+                            true -> {
+                                let other_row: u64 = high_dom * DOMAIN_WORDS;
+                                or_live_into_row(conflicts_buffer, @live_words[..], other_row, 0u64, active_limit);
+                                set_conflict_bit(conflicts_buffer, other_row, low_dom);
+                            },
+                            false -> {}
+                        };
+                        match !is_simple_copy && low_dom < MAX_DOMAINS {
+                            true -> {
+                                let dom_row: u64 = low_dom * DOMAIN_WORDS;
+                                or_live_into_row(conflicts_buffer, @live_words[..], dom_row, 0u64, active_limit);
+                                set_conflict_bit(conflicts_buffer, dom_row, high_dom);
+                            },
+                            false -> {}
+                        };
+                        scan_single_reverse(
+                            prog,
+                            instructions,
+                            trapping,
+                            arg_vregs,
+                            alloc_state,
+                            domain_of,
+                            domain_masks,
+                            copy_peer,
+                            copies,
+                            conflicts_buffer,
+                            crossing_buffer,
+                            live_words,
+                            active_limit,
+                            inst_start,
+                            remaining - 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine solve_words(
     program: @|selected_ir|::SelectedInstructionProgram,
     si_functions: @[|selected_ir|::SelectedFunctionEntry],
@@ -2717,53 +3108,78 @@ machine solve_words(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by DOMAIN_WORDS - word {
-    // Even a function with no definitions needs its CFG validated once.
-    transition {
-        word == DOMAIN_WORDS || (word != 0 && word * 64 >= state.problem.domain_count) -> true,
-        !solve_word(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, start, count, word) ->
-            false,
-        _ ->
-            solve_words(
+    // Fast-path multi-word single-block acyclic functions in one reverse pass.
+    transition word == 0u64 && count == 1u64 && state.graph.edge_count == 0u64 && state.graph.entry == 0u64 && state.problem.domain_count > 64u64
+            && state.problem.domain_count <= MAX_DOMAINS && start < |selected_ir|::MAX_SELECTED_BLOCKS {
+        true ->
+            solve_single_block_all_words(
                 program,
-                si_functions,
                 si_blocks,
                 si_instructions,
                 si_terminators,
                 si_trapping,
                 si_arg_vregs,
-                si_arg_param_bits,
                 state,
-                b_domain_of,
-                b_vregs,
-                b_homes,
-                b_defined,
-                b_assigned_preg,
-                b_assigned_spill,
+                @b_domain_of[..],
                 b_domain_masks,
                 b_copy_peer,
                 b_copies,
-                b_edges,
-                b_occupants,
-                b_blocked,
-                b_offsets,
-                b_targets,
-                b_sub_offsets,
-                b_uses,
-                b_kills,
-                b_entries,
-                b_exits,
                 b_conflicts,
                 b_crossing,
-                b_parameters,
-                b_predecessors,
-                b_cursors,
-                b_sources,
-                b_pending,
-                b_stack,
+                @b_parameters[..],
                 start,
-                count,
-                word + 1
-            )
+                active_words(state.problem.domain_count)
+            ),
+        false -> {
+            // Even a function with no definitions needs its CFG validated once.
+            transition {
+                word == DOMAIN_WORDS || (word != 0 && word * 64 >= state.problem.domain_count) -> true,
+                !solve_word(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, start, count, word) ->
+                    false,
+                _ ->
+                    solve_words(
+                        program,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        state,
+                        b_domain_of,
+                        b_vregs,
+                        b_homes,
+                        b_defined,
+                        b_assigned_preg,
+                        b_assigned_spill,
+                        b_domain_masks,
+                        b_copy_peer,
+                        b_copies,
+                        b_edges,
+                        b_occupants,
+                        b_blocked,
+                        b_offsets,
+                        b_targets,
+                        b_sub_offsets,
+                        b_uses,
+                        b_kills,
+                        b_entries,
+                        b_exits,
+                        b_conflicts,
+                        b_crossing,
+                        b_parameters,
+                        b_predecessors,
+                        b_cursors,
+                        b_sources,
+                        b_pending,
+                        b_stack,
+                        start,
+                        count,
+                        word + 1
+                    )
+            }
+        }
     }
 }
 
@@ -3597,10 +4013,8 @@ machine allocate_destination_vreg(
                             state.planned && domain < MAX_DOMAINS {
                                 true -> b_homes[domain], false -> find_free_pool_slot(
                                     state,
-                                    @b_vregs[..],
-                                    @b_assigned_preg[..],
+                                    @b_blocked[..],
                                     @b_domain_masks[..],
-                                    @b_conflicts[..],
                                     @b_crossing[..],
                                     0u64,
                                     limit,
@@ -3615,6 +4029,20 @@ machine allocate_destination_vreg(
                                     b_defined[vreg_id] = true;
                                     b_assigned_preg[vreg_id] = chosen_preg;
                                     b_assigned_spill[vreg_id] = |bound_ir|::SPILL_SLOT_NONE;
+                                    match !state.planned && domain < MAX_DOMAINS {
+                                        true -> {
+                                            let active_limit: u64 = active_words(state.problem.domain_count);
+                                            let slot_row: u64 = free_slot * DOMAIN_WORDS;
+                                            let conflict_row: u64 = domain * DOMAIN_WORDS;
+                                            block_conflicts(
+                                                @mutable b_blocked[slot_row..slot_row + DOMAIN_WORDS],
+                                                @b_conflicts[conflict_row..conflict_row + DOMAIN_WORDS],
+                                                0u64,
+                                                active_limit
+                                            );
+                                        },
+                                        false -> {}
+                                    };
                                     match state.allocated_vregs < 18446744073709551615u64 {
                                         true -> {
                                             state.allocated_vregs = state.allocated_vregs + 1u64;
@@ -3664,120 +4092,136 @@ machine allocate_destination_vreg(
         }
     }
 
-    // Checks that no conflicting prior domain (< `domain`) already holds `preg`
-    // by skipping zero words in the symmetrized `b_conflicts` row in O(W + deg(domain)).
-    machine slot_available(
-        vregs_buffer: @[u64],
-        assigned_preg_buffer: @[u8],
-        conflicts_buffer: @[u64],
-        domain: u64,
-        preg: u8,
-        word_index: u64,
-        word_limit: u64
-    ) -> bool8
-        requires vregs_buffer.length >= MAX_DOMAINS
-            && assigned_preg_buffer.length >= MAX_TRACKED_VREGS
-            && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
-            && domain < MAX_DOMAINS
-            && word_limit <= DOMAIN_WORDS
-            && word_index <= word_limit
-        terminates by word_limit - word_index {
-        transition word_index < word_limit {
-            false -> true,
-            true -> {
-                let raw_bits: u64 = conflicts_buffer[domain * DOMAIN_WORDS + word_index];
-                let masked_bits: u64 = match word_index + 1u64 == word_limit && (domain & 63u64) != 0u64 {
-                    true -> raw_bits & ((1u64 << (domain & 63u64)) - 1u64),
-                    false -> raw_bits
-                };
-                transition word_conflicts_clear(vregs_buffer, assigned_preg_buffer, preg, word_index << 6u64, masked_bits) {
-                    false -> false,
-                    true -> slot_available(vregs_buffer, assigned_preg_buffer, conflicts_buffer, domain, preg, word_index + 1u64, word_limit)
-                }
-            }
-        }
-
-        machine word_conflicts_clear(
-            vregs_slice: @[u64],
-            assigned_slice: @[u8],
-            target_preg: u8,
-            base_peer: u64,
-            remaining_bits: u64
-        ) -> bool8
-            requires vregs_slice.length >= MAX_DOMAINS && assigned_slice.length >= MAX_TRACKED_VREGS
-            terminates by remaining_bits {
-            transition remaining_bits == 0u64 {
-                true -> true,
-                false -> {
-                    let bit_index: u64 = trailing_zeros_u64(remaining_bits);
-                    let peer: u64 = base_peer +% bit_index;
-                    transition peer < MAX_DOMAINS {
-                        false -> false,
-                        true -> {
-                            let other: u64 = vregs_slice[peer];
-                            transition other < MAX_TRACKED_VREGS && assigned_slice[other] != target_preg {
-                                false -> false,
-                                true -> word_conflicts_clear(vregs_slice, assigned_slice, target_preg, base_peer, remaining_bits & (remaining_bits - 1u64))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     machine available_for_spills(
         state: @VregAllocationState,
-        b_vregs: @[u64],
-        b_assigned_preg: @[u8],
+        b_blocked: @[u64],
         b_domain_masks: @[u64],
-        b_conflicts: @[u64],
         b_crossing: @[u64],
         domain: u64,
         slot: u64
     ) -> bool8
-        requires b_vregs.length >= MAX_DOMAINS
-            && b_assigned_preg.length >= MAX_TRACKED_VREGS
-            && b_domain_masks.length >= MAX_DOMAINS
-            && b_conflicts.length >= CONFLICT_MATRIX_WORDS
-            && b_crossing.length >= DOMAIN_WORDS {
+        requires b_blocked.length >= SLOT_MATRIX_WORDS && b_domain_masks.length >= MAX_DOMAINS && b_crossing.length >= DOMAIN_WORDS {
         transition slot < MAX_PHYS_POOL && domain < MAX_DOMAINS && domain < state.problem.domain_count {
             false -> false,
             true -> {
                 let register: u8 = state.pool_reg_codes[slot];
+                let word_index: u64 = domain >> 6u64;
+                let domain_bit_mask: u64 = 1u64 << (domain & 63u64);
                 register != state.spills.left && register != state.spills.right && (!state.has_fixed_registers || register != state.spills.result)
-                    && (b_domain_masks[domain] & (1u64 << slot)) != 0 && (!needs_saved_home(b_crossing, domain) || state.pool_is_callee_saved[slot])
-                    && slot_available(b_vregs, b_assigned_preg, b_conflicts, domain, register, 0u64, active_words(domain))
+                    && (b_domain_masks[domain] & (1u64 << slot)) != 0u64 && (!needs_saved_home(b_crossing, domain) || state.pool_is_callee_saved[slot])
+                    && (b_blocked[slot * DOMAIN_WORDS + word_index] & domain_bit_mask) == 0u64
             }
         }
     }
 
     machine find_free_pool_slot(
         target: @VregAllocationState,
-        b_vregs: @[u64],
-        b_assigned_preg: @[u8],
+        b_blocked: @[u64],
         b_domain_masks: @[u64],
-        b_conflicts: @[u64],
         b_crossing: @[u64],
         slot_index: u64,
         limit: u64,
         domain: u64
     ) -> u64
-        requires b_vregs.length >= MAX_DOMAINS
-            && b_assigned_preg.length >= MAX_TRACKED_VREGS
+        requires b_blocked.length >= SLOT_MATRIX_WORDS
             && b_domain_masks.length >= MAX_DOMAINS
-            && b_conflicts.length >= CONFLICT_MATRIX_WORDS
             && b_crossing.length >= DOMAIN_WORDS
             && slot_index <= limit
             && limit <= MAX_PHYS_POOL
         terminates by limit - slot_index {
         transition slot_index < limit {
             true ->
-                match available_for_spills(target, b_vregs, b_assigned_preg, b_domain_masks, b_conflicts, b_crossing, domain, slot_index) {
+                match available_for_spills(target, b_blocked, b_domain_masks, b_crossing, domain, slot_index) {
                     true -> slot_index,
-                    false -> find_free_pool_slot(target, b_vregs, b_assigned_preg, b_domain_masks, b_conflicts, b_crossing, slot_index + 1u64, limit, domain)
+                    false -> find_free_pool_slot(target, b_blocked, b_domain_masks, b_crossing, slot_index + 1u64, limit, domain)
                 },
             false -> limit
+        }
+    }
+}
+
+// Seeds `b_blocked` with the conflict rows of any already-prebound parameter domains before
+// entering the spill-fallback `bind_domains` pass so `available_for_spills` checks conflicts in O(1).
+machine seed_fallback_blocked(
+    state: @VregAllocationState,
+    vregs_buffer: @[u64],
+    defined_buffer: @[bool8],
+    assigned_preg_buffer: @[u8],
+    conflicts_buffer: @[u64],
+    blocked_buffer: @mutable [u64],
+    active_limit: u64,
+    domain_limit: u64,
+    domain_index: u64
+)
+    requires vregs_buffer.length >= MAX_DOMAINS
+        && defined_buffer.length >= MAX_TRACKED_VREGS
+        && assigned_preg_buffer.length >= MAX_TRACKED_VREGS
+        && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
+        && blocked_buffer.length >= SLOT_MATRIX_WORDS
+        && active_limit <= DOMAIN_WORDS
+        && domain_limit <= MAX_DOMAINS
+        && domain_index <= domain_limit
+    terminates by domain_limit - domain_index {
+    transition domain_index < domain_limit {
+        false -> {},
+        true -> {
+            let vreg: u64 = vregs_buffer[domain_index];
+            match vreg < MAX_TRACKED_VREGS && defined_buffer[vreg] {
+                true -> {
+                    let assigned_reg: u8 = assigned_preg_buffer[vreg];
+                    match assigned_reg != |bound_ir|::PHYS_REG_NONE {
+                        true -> block_pool_slot(state, conflicts_buffer, blocked_buffer, active_limit, domain_index, assigned_reg, 0u64),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            seed_fallback_blocked(
+                state,
+                vregs_buffer,
+                defined_buffer,
+                assigned_preg_buffer,
+                conflicts_buffer,
+                blocked_buffer,
+                active_limit,
+                domain_limit,
+                domain_index + 1u64
+            )
+        }
+    }
+
+    machine block_pool_slot(
+        alloc_state: @VregAllocationState,
+        conflicts_slice: @[u64],
+        blocked_slice: @mutable [u64],
+        active_words_limit: u64,
+        domain: u64,
+        target_reg: u8,
+        slot_index: u64
+    )
+        requires conflicts_slice.length >= CONFLICT_MATRIX_WORDS
+            && blocked_slice.length >= SLOT_MATRIX_WORDS
+            && active_words_limit <= DOMAIN_WORDS
+            && domain < MAX_DOMAINS
+            && slot_index <= MAX_PHYS_POOL
+        terminates by MAX_PHYS_POOL - slot_index {
+        transition slot_index < alloc_state.pool_len && slot_index < MAX_PHYS_POOL {
+            false -> {},
+            true -> {
+                transition alloc_state.pool_reg_codes[slot_index] == target_reg {
+                    true -> {
+                        let slot_row: u64 = slot_index * DOMAIN_WORDS;
+                        let conflict_row: u64 = domain * DOMAIN_WORDS;
+                        block_conflicts(
+                            @mutable blocked_slice[slot_row..slot_row + DOMAIN_WORDS],
+                            @conflicts_slice[conflict_row..conflict_row + DOMAIN_WORDS],
+                            0u64,
+                            active_words_limit
+                        );
+                    },
+                    false -> block_pool_slot(alloc_state, conflicts_slice, blocked_slice, active_words_limit, domain, target_reg, slot_index + 1u64)
+                }
+            }
         }
     }
 }
@@ -6934,6 +7378,23 @@ public machine allocate_with_scratch(
                                                     @b_conflicts[..],
                                                     @b_crossing[..],
                                                     @b_parameters[..]
+                                                );
+                                            },
+                                            false -> {}
+                                        };
+                                        match valid && !planned && domains <= MAX_DOMAINS && state.pool_len <= MAX_PHYS_POOL {
+                                            true -> {
+                                                clear_slots(b_occupants, b_blocked, 0u64, state.pool_len, active);
+                                                seed_fallback_blocked(
+                                                    state,
+                                                    @b_vregs[..],
+                                                    @b_defined[..],
+                                                    @b_assigned_preg[..],
+                                                    @b_conflicts[..],
+                                                    b_blocked,
+                                                    active,
+                                                    domains,
+                                                    0u64
                                                 );
                                             },
                                             false -> {}
