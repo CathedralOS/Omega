@@ -16,15 +16,29 @@ machine bool_to_u8_lane(
     }
 }
 
-machine bit_to_u8_lane(
-    bits: u64,
-    shift: u64
-) -> u8
-    requires shift < 64u64 {
-    transition ((bits >> shift) & 1u64) != 0u64 {
-        true -> (255u8),
-        false -> (0u8)
-    }
+asm machine vpcmpeqb_array(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpcmpeqb $destination, left, right;
+    ret;
+}
+
+asm machine vcast_u64x2_array_to_u8x16(
+    destination: @write [u8; 16],
+    source: @[u64; 2]
+) {
+    vcast_u64x2_to_u8x16 $destination, source;
+    ret;
+}
+
+asm machine vpmovmskb_array(
+    destination: @write [u32; 1],
+    source: @[u8; 16]
+) {
+    vpmovmskb $destination, source;
+    ret;
 }
 
 public machine splat_u8x16(
@@ -183,26 +197,19 @@ asm machine vpmovmskb(
 public machine from_bitmask_u8x16(
     bits: u64
 ) -> Mask<u8, 16> {
-    Mask {
-        lanes: [
-            bit_to_u8_lane(bits, 0u64),
-            bit_to_u8_lane(bits, 1u64),
-            bit_to_u8_lane(bits, 2u64),
-            bit_to_u8_lane(bits, 3u64),
-            bit_to_u8_lane(bits, 4u64),
-            bit_to_u8_lane(bits, 5u64),
-            bit_to_u8_lane(bits, 6u64),
-            bit_to_u8_lane(bits, 7u64),
-            bit_to_u8_lane(bits, 8u64),
-            bit_to_u8_lane(bits, 9u64),
-            bit_to_u8_lane(bits, 10u64),
-            bit_to_u8_lane(bits, 11u64),
-            bit_to_u8_lane(bits, 12u64),
-            bit_to_u8_lane(bits, 13u64),
-            bit_to_u8_lane(bits, 14u64),
-            bit_to_u8_lane(bits, 15u64)
-        ]
-    }
+    let lo_byte: u64 = bits & 255u64;
+    let hi_byte: u64 = (bits >> 8u64) & 255u64;
+    let pair: [u64; 2] = [lo_byte * 72340172838076673u64, hi_byte * 72340172838076673u64];
+    let bit_masks: [u8; 16] = [
+        1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8, 1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8
+    ];
+    mutable replicated: [u8; 16];
+    mutable masked: [u8; 16];
+    mutable out: [u8; 16];
+    vcast_u64x2_array_to_u8x16(@write replicated, @pair);
+    mask_u64x2_vpand_u8x16(@write masked, @replicated, @bit_masks);
+    vpcmpeqb_array(@write out, @masked, @bit_masks);
+    Mask { lanes: out }
 }
 
 public machine any_u8x16(
@@ -277,26 +284,46 @@ machine bool_to_u16_lane(
     }
 }
 
-machine bit_to_u16_lane(
-    bits: u64,
-    shift: u64
-) -> u16
-    requires shift < 64u64 {
-    transition ((bits >> shift) & 1u64) != 0u64 {
-        true -> (65535u16),
-        false -> (0u16)
-    }
+asm machine vstore_le_u16x8_mask(
+    destination: @write [u8; 16],
+    source: @Mask<u16, 8>
+) {
+    vstore_le_u16x8 $destination, source.lanes;
+    ret;
 }
 
-machine u16_lane_bit(
-    lane: u16,
-    shift: u64
-) -> u64
-    requires shift < 64u64 {
-    transition (lane & 32768u16) != 0u16 {
-        true -> (1u64 << shift),
-        false -> (0u64)
-    }
+asm machine vpand_u16x8_array(
+    destination: @write [u16; 8],
+    left: @[u16; 8],
+    right: @[u16; 8]
+) {
+    vpand_u16x8 $destination, left, right;
+    ret;
+}
+
+asm machine vcast_u16x8_array_to_i16x8(
+    destination: @write [i16; 8],
+    source: @[u16; 8]
+) {
+    vcast_u16x8_to_i16x8 $destination, source;
+    ret;
+}
+
+asm machine vpcmpeqw_array(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+) {
+    vpcmpeqw $destination, left, right;
+    ret;
+}
+
+asm machine vcast_i16x8_array_to_u16x8(
+    destination: @write [u16; 8],
+    source: @[i16; 8]
+) {
+    vcast_i16x8_to_u16x8 $destination, source;
+    ret;
 }
 
 public machine splat_u16x8(
@@ -400,27 +427,32 @@ asm machine not_u16x8_vpxor_u16x8(
 public machine to_bitmask_u16x8(
     mask: @Mask<u16, 8>
 ) -> u64 {
-    u16_lane_bit(mask.lanes[0], 0u64) | u16_lane_bit(mask.lanes[1], 1u64) | u16_lane_bit(mask.lanes[2], 2u64) | u16_lane_bit(mask.lanes[3], 3u64) | u16_lane_bit(
-        mask.lanes[4],
-        4u64
-    ) | u16_lane_bit(mask.lanes[5], 5u64) | u16_lane_bit(mask.lanes[6], 6u64) | u16_lane_bit(mask.lanes[7], 7u64)
+    mutable bytes: [u8; 16];
+    mutable raw: [u32; 1];
+    vstore_le_u16x8_mask(@write bytes, mask);
+    vpmovmskb_array(@write raw, @bytes);
+    let x0: u32 = (raw[0] >> 1u32) & 0x5555u32;
+    let x1: u32 = (x0 | (x0 >> 1u32)) & 0x3333u32;
+    let x2: u32 = (x1 | (x1 >> 2u32)) & 0x0F0Fu32;
+    ((x2 | (x2 >> 4u32)) & 0x00FFu32) as u64
 }
 
 public machine from_bitmask_u16x8(
     bits: u64
 ) -> Mask<u16, 8> {
-    Mask {
-        lanes: [
-            bit_to_u16_lane(bits, 0u64),
-            bit_to_u16_lane(bits, 1u64),
-            bit_to_u16_lane(bits, 2u64),
-            bit_to_u16_lane(bits, 3u64),
-            bit_to_u16_lane(bits, 4u64),
-            bit_to_u16_lane(bits, 5u64),
-            bit_to_u16_lane(bits, 6u64),
-            bit_to_u16_lane(bits, 7u64)
-        ]
-    }
+    let byte: u16 = (bits & 255u64) as u16;
+    let splatted: [u16; 8] = [byte, byte, byte, byte, byte, byte, byte, byte];
+    let bit_masks: [u16; 8] = [1u16, 2u16, 4u16, 8u16, 16u16, 32u16, 64u16, 128u16];
+    let bit_masks_i16: [i16; 8] = [1i16, 2i16, 4i16, 8i16, 16i16, 32i16, 64i16, 128i16];
+    mutable masked: [u16; 8];
+    mutable masked_i16: [i16; 8];
+    mutable eq_i16: [i16; 8];
+    mutable out: [u16; 8];
+    vpand_u16x8_array(@write masked, @splatted, @bit_masks);
+    vcast_u16x8_array_to_i16x8(@write masked_i16, @masked);
+    vpcmpeqw_array(@write eq_i16, @masked_i16, @bit_masks_i16);
+    vcast_i16x8_array_to_u16x8(@write out, @eq_i16);
+    Mask { lanes: out }
 }
 
 public machine any_u16x8(
@@ -570,15 +602,30 @@ machine bool_to_u32_lane(
     }
 }
 
-machine bit_to_u32_lane(
-    bits: u64,
-    shift: u64
-) -> u32
-    requires shift < 64u64 {
-    transition ((bits >> shift) & 1u64) != 0u64 {
-        true -> (4294967295u32),
-        false -> (0u32)
-    }
+asm machine vstore_le_u32x4_array(
+    destination: @write [u8; 16],
+    source: @[u32; 4]
+) {
+    vstore_le_u32x4 $destination, source;
+    ret;
+}
+
+asm machine vpand_u32x4_array(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+) {
+    vpand_u32x4 $destination, left, right;
+    ret;
+}
+
+asm machine vpcmpeqd_array(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+) {
+    vpcmpeqd $destination, left, right;
+    ret;
 }
 
 public machine splat_u32x4(
@@ -692,14 +739,14 @@ asm machine vmovmskps(
 public machine from_bitmask_u32x4(
     bits: u64
 ) -> Mask<u32, 4> {
-    Mask {
-        lanes: [
-            bit_to_u32_lane(bits, 0u64),
-            bit_to_u32_lane(bits, 1u64),
-            bit_to_u32_lane(bits, 2u64),
-            bit_to_u32_lane(bits, 3u64)
-        ]
-    }
+    let nibble: u32 = (bits & 15u64) as u32;
+    let splatted: [u32; 4] = [nibble, nibble, nibble, nibble];
+    let bit_masks: [u32; 4] = [1u32, 2u32, 4u32, 8u32];
+    mutable masked: [u32; 4];
+    mutable out: [u32; 4];
+    vpand_u32x4_array(@write masked, @splatted, @bit_masks);
+    vpcmpeqd_array(@write out, @masked, @bit_masks);
+    Mask { lanes: out }
 }
 
 public machine any_u32x4(
@@ -840,17 +887,6 @@ machine bool_to_u64_lane(
     flag: bool8
 ) -> u64 {
     transition flag {
-        true -> (18446744073709551615u64),
-        false -> (0u64)
-    }
-}
-
-machine bit_to_u64_lane(
-    bits: u64,
-    shift: u64
-) -> u64
-    requires shift < 64u64 {
-    transition ((bits >> shift) & 1u64) != 0u64 {
         true -> (18446744073709551615u64),
         false -> (0u64)
     }
@@ -1026,9 +1062,18 @@ asm machine vmovmskpd(
 public machine from_bitmask_u64x2(
     bits: u64
 ) -> Mask<u64, 2> {
-    Mask {
-        lanes: [bit_to_u64_lane(bits, 0u64), bit_to_u64_lane(bits, 1u64)]
-    }
+    let crumb: u32 = (bits & 3u64) as u32;
+    let splatted: [u32; 4] = [crumb, crumb, crumb, crumb];
+    let bit_masks: [u32; 4] = [1u32, 1u32, 2u32, 2u32];
+    mutable masked: [u32; 4];
+    mutable eq32: [u32; 4];
+    mutable bytes: [u8; 16];
+    mutable out: [u64; 2];
+    vpand_u32x4_array(@write masked, @splatted, @bit_masks);
+    vpcmpeqd_array(@write eq32, @masked, @bit_masks);
+    vstore_le_u32x4_array(@write bytes, @eq32);
+    vcast_u8x16_to_u64x2_array(@write out, @bytes);
+    Mask { lanes: out }
 }
 
 public machine any_u64x2(
@@ -1114,93 +1159,27 @@ public machine select_f64x2(
 machine lo_u8x32(
     mask: @Mask<u8, 32>
 ) -> Mask<u8, 16> {
-    Mask {
-        lanes: [
-            mask.lanes[0],
-            mask.lanes[1],
-            mask.lanes[2],
-            mask.lanes[3],
-            mask.lanes[4],
-            mask.lanes[5],
-            mask.lanes[6],
-            mask.lanes[7],
-            mask.lanes[8],
-            mask.lanes[9],
-            mask.lanes[10],
-            mask.lanes[11],
-            mask.lanes[12],
-            mask.lanes[13],
-            mask.lanes[14],
-            mask.lanes[15]
-        ]
-    }
+    let raw: @[u8; 16] = @mask.lanes[0u64..16u64] as @[u8; 16];
+    Mask { lanes: $raw }
 }
 
 machine hi_u8x32(
     mask: @Mask<u8, 32>
 ) -> Mask<u8, 16> {
-    Mask {
-        lanes: [
-            mask.lanes[16],
-            mask.lanes[17],
-            mask.lanes[18],
-            mask.lanes[19],
-            mask.lanes[20],
-            mask.lanes[21],
-            mask.lanes[22],
-            mask.lanes[23],
-            mask.lanes[24],
-            mask.lanes[25],
-            mask.lanes[26],
-            mask.lanes[27],
-            mask.lanes[28],
-            mask.lanes[29],
-            mask.lanes[30],
-            mask.lanes[31]
-        ]
-    }
+    let raw: @[u8; 16] = @mask.lanes[16u64..32u64] as @[u8; 16];
+    Mask { lanes: $raw }
 }
 
 public machine join_u8x32(
     lo: @Mask<u8, 16>,
     hi: @Mask<u8, 16>
 ) -> Mask<u8, 32> {
-    Mask {
-        lanes: [
-            lo.lanes[0],
-            lo.lanes[1],
-            lo.lanes[2],
-            lo.lanes[3],
-            lo.lanes[4],
-            lo.lanes[5],
-            lo.lanes[6],
-            lo.lanes[7],
-            lo.lanes[8],
-            lo.lanes[9],
-            lo.lanes[10],
-            lo.lanes[11],
-            lo.lanes[12],
-            lo.lanes[13],
-            lo.lanes[14],
-            lo.lanes[15],
-            hi.lanes[0],
-            hi.lanes[1],
-            hi.lanes[2],
-            hi.lanes[3],
-            hi.lanes[4],
-            hi.lanes[5],
-            hi.lanes[6],
-            hi.lanes[7],
-            hi.lanes[8],
-            hi.lanes[9],
-            hi.lanes[10],
-            hi.lanes[11],
-            hi.lanes[12],
-            hi.lanes[13],
-            hi.lanes[14],
-            hi.lanes[15]
-        ]
-    }
+    mutable out: [u8; 32];
+    let lo_dst: @mutable [u8; 16] = @mutable out[0u64..16u64] as @mutable [u8; 16];
+    let hi_dst: @mutable [u8; 16] = @mutable out[16u64..32u64] as @mutable [u8; 16];
+    $lo_dst = lo.lanes;
+    $hi_dst = hi.lanes;
+    Mask { lanes: out }
 }
 
 public machine splat_u8x32(
@@ -1925,35 +1904,27 @@ public machine select_u8x64(
 machine lo_u32x8(
     mask: @Mask<u32, 8>
 ) -> Mask<u32, 4> {
-    Mask {
-        lanes: [mask.lanes[0], mask.lanes[1], mask.lanes[2], mask.lanes[3]]
-    }
+    let raw: @[u32; 4] = @mask.lanes[0u64..4u64] as @[u32; 4];
+    Mask { lanes: $raw }
 }
 
 machine hi_u32x8(
     mask: @Mask<u32, 8>
 ) -> Mask<u32, 4> {
-    Mask {
-        lanes: [mask.lanes[4], mask.lanes[5], mask.lanes[6], mask.lanes[7]]
-    }
+    let raw: @[u32; 4] = @mask.lanes[4u64..8u64] as @[u32; 4];
+    Mask { lanes: $raw }
 }
 
 public machine join_u32x8(
     lo: @Mask<u32, 4>,
     hi: @Mask<u32, 4>
 ) -> Mask<u32, 8> {
-    Mask {
-        lanes: [
-            lo.lanes[0],
-            lo.lanes[1],
-            lo.lanes[2],
-            lo.lanes[3],
-            hi.lanes[0],
-            hi.lanes[1],
-            hi.lanes[2],
-            hi.lanes[3]
-        ]
-    }
+    mutable out: [u32; 8];
+    let lo_dst: @mutable [u32; 4] = @mutable out[0u64..4u64] as @mutable [u32; 4];
+    let hi_dst: @mutable [u32; 4] = @mutable out[4u64..8u64] as @mutable [u32; 4];
+    $lo_dst = lo.lanes;
+    $hi_dst = hi.lanes;
+    Mask { lanes: out }
 }
 
 public machine splat_u32x8(
@@ -2473,20 +2444,27 @@ public machine select_f32x16(
 machine lo_u64x4(
     mask: @Mask<u64, 4>
 ) -> Mask<u64, 2> {
-    Mask { lanes: [mask.lanes[0], mask.lanes[1]] }
+    let raw: @[u64; 2] = @mask.lanes[0u64..2u64] as @[u64; 2];
+    Mask { lanes: $raw }
 }
 
 machine hi_u64x4(
     mask: @Mask<u64, 4>
 ) -> Mask<u64, 2> {
-    Mask { lanes: [mask.lanes[2], mask.lanes[3]] }
+    let raw: @[u64; 2] = @mask.lanes[2u64..4u64] as @[u64; 2];
+    Mask { lanes: $raw }
 }
 
 public machine join_u64x4(
     lo: @Mask<u64, 2>,
     hi: @Mask<u64, 2>
 ) -> Mask<u64, 4> {
-    Mask { lanes: [lo.lanes[0], lo.lanes[1], hi.lanes[0], hi.lanes[1]] }
+    mutable out: [u64; 4];
+    let lo_dst: @mutable [u64; 2] = @mutable out[0u64..2u64] as @mutable [u64; 2];
+    let hi_dst: @mutable [u64; 2] = @mutable out[2u64..4u64] as @mutable [u64; 2];
+    $lo_dst = lo.lanes;
+    $hi_dst = hi.lanes;
+    Mask { lanes: out }
 }
 
 public machine splat_u64x4(
