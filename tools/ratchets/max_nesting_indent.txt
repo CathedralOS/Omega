@@ -1066,7 +1066,6 @@
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/places/places.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/places/view_reads.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/structure/blocks.omg
-68 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/structure/instructions.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/structure/machines.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/storage_types.omg
 76 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/stored_views.omg

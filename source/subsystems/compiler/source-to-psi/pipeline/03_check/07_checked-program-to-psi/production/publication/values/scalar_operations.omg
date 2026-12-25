@@ -126,6 +126,17 @@ machine emit_integer_site(
         },
         false -> {}
     };
+    let wrapping_or_saturating_div_rem: bool8 = safety == |structural|::OP_WRAPPING_INTEGER_DIVIDE || safety == |structural|::OP_WRAPPING_INTEGER_REMAINDER
+        || safety == |structural|::OP_SATURATING_INTEGER_DIVIDE || safety == |structural|::OP_SATURATING_INTEGER_REMAINDER;
+    let divisor_known_zero: bool8 = (rhs_fact.is_const || rhs_fact.has_bounds) && rhs_fact.lo_neg == 0u8 && rhs_fact.lo_mag == 0u64 && rhs_fact.hi_neg == 0u8
+        && rhs_fact.hi_mag == 0u64;
+    match wrapping_or_saturating_div_rem && verdict.admitted && verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
+            && !rhs_fact.is_const && !divisor_known_zero {
+        true -> {
+            rhs_fact.nonzero = true;
+        },
+        false -> {}
+    };
     transition {
         target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),

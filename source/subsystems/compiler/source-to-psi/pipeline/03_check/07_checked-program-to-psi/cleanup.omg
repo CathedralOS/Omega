@@ -36,6 +36,36 @@ public data BlockRoots [copy] {
     consumed: u64;
 }
 
+// Clear only the block slots this machine will visit (`0..count`).
+// Each `InheritedLocals` only reads `places[0..count]`, so zeroing `count`
+// resets the entire row without touching 17 MiB of unused array tail.
+public machine reset(
+    flow: @mutable ParameterFlow,
+    count: u64
+)
+    requires count <= |scalar|::MAX_BLOCKS {
+    clear_range(flow, 0u64, count)
+
+    machine clear_range(
+        flow: @mutable ParameterFlow,
+        block_index: u64,
+        count: u64
+    )
+        requires block_index <= count && count <= |scalar|::MAX_BLOCKS
+        terminates by count - block_index {
+        transition block_index < count {
+            true -> {
+                flow.inherited[block_index].count = 0u64;
+                flow.emitted[block_index] = false;
+                flow.seen[block_index] = false;
+                flow.consumed[block_index] = 0u64;
+                clear_range(flow, block_index + 1u64, count)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine enter(
     flow: @mutable ParameterFlow,
     index: u64,
