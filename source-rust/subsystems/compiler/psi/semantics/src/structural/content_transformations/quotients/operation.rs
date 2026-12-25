@@ -124,12 +124,12 @@ pub(crate) fn validate_operation(
             .declaration
             .as_ref()
             .and_then(|row| module.identities.text(row.result_type))
-            != Some(public_type.as_str())
+            != Some(public_type.as_ref())
             || representative
                 .declaration
                 .as_ref()
                 .and_then(|row| module.identities.text(row.result_type))
-                != Some(representative_type.as_str()))
+                != Some(representative_type.as_ref()))
     {
         return Err("quotient result type identity drifted");
     }
