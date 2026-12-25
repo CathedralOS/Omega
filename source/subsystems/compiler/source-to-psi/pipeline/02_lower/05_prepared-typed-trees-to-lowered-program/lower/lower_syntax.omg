@@ -108,8 +108,10 @@ machine nested_suspend(
 ) -> bool8 {
     match node {
         |exprs|::ExpressionNode::Call { slot as call_slot } ->
-            kind != WORK_SUSPENSION_ROOT && (call_slot as u64) < expressions.call_expressions.length && |exprs|::expr_call_expressions_get(expressions, call_slot as u64).operational_acknowledgement.origin == |semantics|::ACK_ORIGIN_SOURCE
-                && |exprs|::expr_call_expressions_get(expressions, call_slot as u64).operational_acknowledgement.suspend_modality != |semantics|::MODALITY_NEVER,
+            kind != WORK_SUSPENSION_ROOT && (call_slot as u64) < expressions.call_expressions.length && |exprs|::expr_call_expressions_get(
+                expressions,
+                call_slot as u64
+            ).operational_acknowledgement.origin == |semantics|::ACK_ORIGIN_SOURCE && |exprs|::expr_call_expressions_get(expressions, call_slot as u64).operational_acknowledgement.suspend_modality != |semantics|::MODALITY_NEVER,
         _ -> false
     }
 }
@@ -647,7 +649,8 @@ machine operation_record(
     owner: u32
 ) -> bool8 {
     let id: u64 = owner as u64;
-    id > 0 && owner <= resolved.symbol_count && id <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_TRAIT && !|rside|::symbol_is_boundary_trait_get(resolved, id - 1)
+    id > 0 && owner <= resolved.symbol_count && id <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_TRAIT
+        && !|rside|::symbol_is_boundary_trait_get(resolved, id - 1)
 }
 
 machine record_member(
@@ -655,8 +658,10 @@ machine record_member(
     owner: u32,
     slot: u64
 ) -> bool8 {
-    slot < resolved.symbol_count as u64 && slot < resolved.symbol_kind.length && |rside|::symbol_parent_get(resolved, slot) == owner && (|rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD
-        || (|rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_STATE && operation_record(resolved, owner)))
+    slot < resolved.symbol_count as u64 && slot < resolved.symbol_kind.length && |rside|::symbol_parent_get(resolved, slot) == owner && (|rside|::symbol_kind_get(
+        resolved,
+        slot
+    ) == |rside|::KIND_FIELD || (|rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_STATE && operation_record(resolved, owner)))
 }
 
 // Preparation assigns ordinary data offsets. Operation records also
@@ -827,7 +832,8 @@ machine current_work(
         _ -> {
             let slot: u64 = index - 1;
             let handle: |rel|::PageHandle = match {
-                cursor.kind == SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length -> |exprs|::expr_expression_handles_get(@tables.expressions, slot),
+                cursor.kind == SPAN_EXPRESSIONS && slot < tables.expressions.expression_handles.length ->
+                    |exprs|::expr_expression_handles_get(@tables.expressions, slot),
                 cursor.kind == SPAN_FIELDS && slot < tables.expressions.fields.length -> |exprs|::expr_fields_get(@tables.expressions, slot).value,
                 cursor.kind == SPAN_STATEMENTS && slot < tables.statements.handles.length -> |flow|::stmt_handles_get(@tables.statements, slot),
                 cursor.kind == SPAN_BLOCK && slot < tables.statements.block_statements.length -> |flow|::stmt_block_statements_get(@tables.statements, slot),
@@ -1232,7 +1238,19 @@ machine append_value_arguments(
                 call.value_count != |pside|::value_formals(prepared, callee) -> false,
                 count == 0 -> true,
                 base > page.static_arguments.length || count > page.static_arguments.length - base || base + count >(page.static_count as u64) -> false,
-                _ -> emit(resolved, typed, prepared, callee, @|exprs|::expr_static_arguments_slice(page)[base..base + count], base, block, local_start, program, 0)
+                _ ->
+                    emit(
+                        resolved,
+                        typed,
+                        prepared,
+                        callee,
+                        @|exprs|::expr_static_arguments_slice(page)[base..base + count],
+                        base,
+                        block,
+                        local_start,
+                        program,
+                        0
+                    )
             }
         }
     }
@@ -1616,8 +1634,8 @@ machine emit_literal(
             _ -> {
                 let origin: u32 = |tside|::member_fields_get(typed, index - 1);
                 let signature: u32 = get_sym_type(typed, destination);
-                |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && |tside|::expr_types_get(typed, index - 1) == signature && (origin == 0
-                    || origin == destination)
+                |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && |tside|::expr_types_get(typed, index - 1) == signature
+                    && (origin == 0 || origin == destination)
             }
         }
     }
@@ -2293,7 +2311,10 @@ machine emit_cpu_supports(
         false -> |rside|::SYMBOL_NONE
     };
     let variant_slot: u64 = (variant_sym as u64) -| 1u64;
-    let name_id: u32 = match variant_sym > 0u32 && variant_slot < resolved.symbol_kind.length && variant_slot < resolved.symbol_name.length && |rside|::symbol_kind_get(resolved, variant_slot) == |rside|::KIND_VARIANT {
+    let name_id: u32 = match variant_sym > 0u32 && variant_slot < resolved.symbol_kind.length && variant_slot < resolved.symbol_name.length && |rside|::symbol_kind_get(
+            resolved,
+            variant_slot
+        ) == |rside|::KIND_VARIANT {
         true -> |rside|::symbol_name_get(resolved, variant_slot),
         false -> 0u32
     };
@@ -2691,8 +2712,10 @@ machine can_zero_named_scalar(
                     false -> false,
                     true -> {
                         let at: u64 = (target -1) as u64;
-                        at < resolved.symbol_kind.length && at < resolved.symbol_name.length && at < typed.sym_types.length && |rside|::symbol_kind_get(resolved, at) == |rside|::KIND_BUILTIN_TYPE
-                            && |rside|::symbol_name_get(resolved, at) == name && |tside|::sym_types_get(typed, at) == ty
+                        at < resolved.symbol_kind.length && at < resolved.symbol_name.length && at < typed.sym_types.length && |rside|::symbol_kind_get(
+                            resolved,
+                            at
+                        ) == |rside|::KIND_BUILTIN_TYPE && |rside|::symbol_name_get(resolved, at) == name && |tside|::sym_types_get(typed, at) == ty
                     }
                 }
             }
@@ -3134,7 +3157,8 @@ machine emit_selection(
             // The next instruction must consume that borrow in prepare.
             let at: u64 = row.values.start.arena_index as u64;
             let target: u32 = match row.target != 0 && at > 0 && at <= tables.expressions.expression_handles.length {
-                true -> helper(typed, prepared, block, row.target, get_expr_val(map, |exprs|::expr_expression_handles_get(@tables.expressions, at - 1)), program),
+                true ->
+                    helper(typed, prepared, block, row.target, get_expr_val(map, |exprs|::expr_expression_handles_get(@tables.expressions, at - 1)), program),
                 false -> 0
             };
             let receiver: u32 = match row.receiver {
@@ -3317,7 +3341,13 @@ machine selected_signature(
                     transition {
                         index == 0 || index > prepared.specs.template_sym.length || spec > prepared.specs.count -> 0,
                         |pside|::spec_arg_count_get(@prepared.specs, index - 1) != 0 -> 0,
-                        _ -> implementation_signature(resolved, typed, |rside|::expr_syms_get(resolved, slot) as u64, |pside|::spec_template_sym_get(@prepared.specs, index - 1) as u64)
+                        _ ->
+                            implementation_signature(
+                                resolved,
+                                typed,
+                                |rside|::expr_syms_get(resolved, slot) as u64,
+                                |pside|::spec_template_sym_get(@prepared.specs, index - 1) as u64
+                            )
                     }
                 },
                 _ -> 0
@@ -3343,8 +3373,10 @@ machine implementation_signature(
 ) -> u32 {
     transition {
         requirement == 0 || requirement > |rside|::MAX_SYMBOLS || member == 0 || member > |rside|::MAX_SYMBOLS -> 0,
-        |rside|::symbol_kind_get(resolved, requirement - 1) != |rside|::KIND_STATE || !operation_record(resolved, |rside|::symbol_parent_get(resolved, requirement - 1)) -> 0,
-        |rside|::symbol_kind_get(resolved, member - 1) != |rside|::KIND_MACHINE || |rside|::symbol_name_get(resolved, member - 1) != |rside|::symbol_name_get(resolved, requirement - 1) -> 0,
+        |rside|::symbol_kind_get(resolved, requirement - 1) != |rside|::KIND_STATE || !operation_record(resolved, |rside|::symbol_parent_get(resolved, requirement - 1)) ->
+            0,
+        |rside|::symbol_kind_get(resolved, member - 1) != |rside|::KIND_MACHINE || |rside|::symbol_name_get(resolved, member - 1) != |rside|::symbol_name_get(resolved, requirement - 1) ->
+            0,
         _ -> {
             let provider: u64 = |rside|::symbol_parent_get(resolved, member - 1) as u64;
             let signature: u32 = get_sym_type(typed, member as u32);
@@ -3419,17 +3451,25 @@ machine specialized_result(
             |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && |tside|::type_data_c(@typed.pool, signature) == declared
         }
     };
+    let span_start: u64 = match slot < tables.expressions.spans.length {
+        true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64,
+        false -> 0u64
+    };
+    let span_end: u64 = match slot < tables.expressions.spans.length {
+        true -> |exprs|::expr_spans_get(@tables.expressions, slot).span.end as u64,
+        false -> 0u64
+    };
     transition valid {
         true -> {
             let applied: u32 = |instance_types|::applied_type(resolved, typed, prepared, spec, owner, declared);
             match applied == |tside|::TYPE_NONE {
-                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared),
+                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, declared),
                 false -> {}
             };
             applied
         },
         false -> {
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared);
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, declared);
             |tside|::TYPE_NONE
         }
     }
@@ -3465,8 +3505,10 @@ machine finish_lower_expr(
                         true -> |tside|::type_data_c(@typed.pool, signature_binding),
                         false -> |tside|::expr_types_get(typed, slot)
                     };
-                    let instance: u32 = match |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Call && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_GENERIC_INSTANCE
-                            && |instance_types|::lookup(@val_map.substitutions, declared) == |tside|::TYPE_NONE {
+                    let instance: u32 = match |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Call && |tside|::type_kind(
+                            @typed.pool,
+                            declared
+                        ) == |tside|::TY_KIND_GENERIC_INSTANCE && |instance_types|::lookup(@val_map.substitutions, declared) == |tside|::TYPE_NONE {
                         true -> specialized_result(tables, resolved, typed, prepared, val_map.owner_spec, slot, declared, program),
                         false -> instance_type(@val_map.substitutions, declared, program)
                     };
@@ -3483,8 +3525,10 @@ machine finish_lower_expr(
                     let ready: bool8 = match node {
                         |exprs|::ExpressionNode::Cast { .. } -> false,
                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                            (int_slot as u64) < tables.expressions.integer_expressions.length && !|numbers|::needs_integer128(|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value)
-                                && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT),
+                            (int_slot as u64) < tables.expressions.integer_expressions.length && !|numbers|::needs_integer128(|exprs|::expr_integer_expressions_get(
+                                @tables.expressions,
+                                int_slot as u64
+                            ).value) && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT),
                         _ ->
                             folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL || folded.kind == |pside|::CONST_INTEGER128
                     };
@@ -3565,7 +3609,10 @@ machine finish_lower_expr(
                                     let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                                     let sym: u32 = |rside|::expr_syms_get(resolved, slot);
                                     let is_builtin_ordering_sym: bool8 = sym == |rside|::SYMBOL_NONE || (sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS
-                                        && |rside|::symbol_kind_get(resolved, (sym - 1u32) as u64) == |rside|::KIND_CONSTANT && |rside|::symbol_decl_index_get(resolved, (sym - 1u32) as u64) == |rside|::NO_ROOT_DECLARATION);
+                                        && |rside|::symbol_kind_get(resolved, (sym - 1u32) as u64) == |rside|::KIND_CONSTANT && |rside|::symbol_decl_index_get(
+                                        resolved,
+                                        (sym - 1u32) as u64
+                                    ) == |rside|::NO_ROOT_DECLARATION);
                                     let ordering_code: u8 = match is_builtin_ordering_sym && expr_ty == |tside|::TYPE_U8 {
                                         true -> ordering_literal_code(source, tables, name, members),
                                         false -> 0u8
@@ -4047,7 +4094,8 @@ machine finish_lower_expr(
                                                                         receiver == 0 -> 0,
                                                                         receiver <= typed.member_fields.length && |tside|::member_fields_get(typed, receiver - 1) != 0 ->
                                                                             |tside|::member_fields_get(typed, receiver - 1) as u64,
-                                                                        receiver <= resolved.expr_syms.length -> |rside|::expr_syms_get(resolved, receiver - 1) as u64,
+                                                                        receiver <= resolved.expr_syms.length ->
+                                                                            |rside|::expr_syms_get(resolved, receiver - 1) as u64,
                                                                         _ -> 0
                                                                     };
                                                                     match operation > 0 && (operation as u64) <= |lpir|::MAX_LOWERED_INSTS && binding > 0
@@ -4772,7 +4820,14 @@ machine expand_assign_target(
                     match target_node {
                         |exprs|::ExpressionNode::Member { slot as member_slot } ->
                             match (member_slot as u64) < tables.expressions.member_expressions.length {
-                                true -> push_work(stack, WORK_EXPR_EXPAND, |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver, 0u32, program),
+                                true ->
+                                    push_work(
+                                        stack,
+                                        WORK_EXPR_EXPAND,
+                                        |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver,
+                                        0u32,
+                                        program
+                                    ),
                                 false -> {}
                             },
                         |exprs|::ExpressionNode::Indexed { expression } -> {
@@ -5192,7 +5247,16 @@ machine schedule_fact(
             let target: u32 = |tside|::fact_targets_get(typed, index - 1);
             push_work_ext(stack, WORK_DOMAIN_FOLD, row, value, remaining, combined, program);
             match target != 0 {
-                true -> push_work_ext(stack, WORK_MEMBERSHIP, value, |rel|::PageHandle { .. }, target, |tside|::fact_indices_get(typed, index - 1).start.arena_index, program),
+                true ->
+                    push_work_ext(
+                        stack,
+                        WORK_MEMBERSHIP,
+                        value,
+                        |rel|::PageHandle { .. },
+                        target,
+                        |tside|::fact_indices_get(typed, index - 1).start.arena_index,
+                        program
+                    ),
                 false -> {}
             };
             match value.arena_index != previous {
@@ -5362,7 +5426,10 @@ machine drain_lower_worklist(
                                             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
                                             match node {
                                                 |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
-                                                    let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64);
+                                                    let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(
+                                                        @tables.expressions,
+                                                        mem_slot as u64
+                                                    );
                                                     let domain: u32 = |tside|::membership_domains_get(typed, slot);
                                                     let target: u32 = match domain != 0 {
                                                         true -> domain,
@@ -5396,7 +5463,11 @@ machine drain_lower_worklist(
                                                     match {
                                                         folded.kind != |pside|::CONST_NONE -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program),
                                                         expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
-                                                            let result: u32 = instance_type(@val_map.substitutions, |tside|::expr_types_get(typed, slot), program);
+                                                            let result: u32 = instance_type(
+                                                                @val_map.substitutions,
+                                                                |tside|::expr_types_get(typed, slot),
+                                                                program
+                                                            );
                                                             match |tside|::is_boolean_type(@typed.pool, result) {
                                                                 true -> expand_boolean_value(work.handle, work.handle, result, stack, program),
                                                                 false ->
@@ -5983,7 +6054,10 @@ machine drain_lower_worklist(
                                                 |flow|::StatementNode::Transition { slot as trans_slot } ->
                                                     match ((trans_slot as u64) < tables.statements.transitions.length) {
                                                         true -> {
-                                                            let value: |flow|::TableTransition = |flow|::stmt_transitions_get(@tables.statements, trans_slot as u64);
+                                                            let value: |flow|::TableTransition = |flow|::stmt_transitions_get(
+                                                                @tables.statements,
+                                                                trans_slot as u64
+                                                            );
                                                             let guard: |flow|::TransitionGuardNode = value.guard;
                                                             match guard {
                                                                 |flow|::TransitionGuardNode::When { condition } -> {
@@ -6055,7 +6129,10 @@ machine drain_lower_worklist(
                                                             // Stage 01 assigns Trap = 1, Abort = 2. Stage 07 consumes the same tags.
                                                             let tag: u64 = target_index as u64;
                                                             match (cause == 1 || cause == 2) && tag > 0 && tag <= tables.statements.target_count as u64
-                                                                    && tag <= tables.statements.targets.length && |flow|::stmt_targets_get(@tables.statements, tag - 1) in |flow|::TransitionTargetNode::Terminal {
+                                                                    && tag <= tables.statements.targets.length && |flow|::stmt_targets_get(
+                                                                    @tables.statements,
+                                                                    tag - 1
+                                                                ) in |flow|::TransitionTargetNode::Terminal {
                                                                 true -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_CRASH, cause, 0, 0, 0),
                                                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0, 0, 0)
                                                             };
@@ -6066,7 +6143,10 @@ machine drain_lower_worklist(
                                                                     let tslot: u64 = (target_index - 1u32) as u64;
                                                                     match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
                                                                         true -> {
-                                                                            let tnode: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(@tables.statements, tslot);
+                                                                            let tnode: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(
+                                                                                @tables.statements,
+                                                                                tslot
+                                                                            );
                                                                             match tnode in |flow|::TransitionTargetNode::Terminal {
                                                                                 true -> {},
                                                                                 false -> {
@@ -6127,7 +6207,8 @@ machine enqueue_nested_lower(
         _ -> {
             let base: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
-            transition base <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - base && base <= 4294967294u64 && count <= 4294967294u64 - base {
+            transition base <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - base && base <= 4294967294u64
+                    && count <= 4294967294u64 - base {
                 true -> loop (resolved, parent_sym, base, 0u64, count, stack, program),
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_sym)
             }
@@ -6662,7 +6743,8 @@ public machine closed_instance(
                 let arity: u64 = |pside|::spec_arg_count_get(@prepared.specs, instance) as u64;
                 transition {
                     template == 0 || template > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.type_parameters.length -> false,
-                    |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::type_parameters_get(resolved, slot).count != |pside|::spec_arg_count_get(@prepared.specs, instance) -> false,
+                    |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::type_parameters_get(resolved, slot).count != |pside|::spec_arg_count_get(@prepared.specs, instance) ->
+                        false,
                     first >= start || arity > start - first -> false,
                     !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_TEMPLATE_VALIDATED) -> false,
                     |pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_BODYLESS) -> false,
@@ -6709,7 +6791,8 @@ public machine closed_instance(
                     structure != |tside|::TYPE_NONE ->
                         symbol == |rside|::SYMBOL_NONE && |tside|::structured_argument(resolved, @typed.pool, structure) == structure,
                     id > |pside|::MAX_PREPARED_SYMS -> !plain_types && closed_callback(resolved, typed, prepared, symbol, start),
-                    id == 0 || id > |rside|::MAX_SYMBOLS || id > resolved.symbol_count as u64 || |rside|::type_parameters_get(resolved, id - 1).count != 0 -> false,
+                    id == 0 || id > |rside|::MAX_SYMBOLS || id > resolved.symbol_count as u64 || |rside|::type_parameters_get(resolved, id - 1).count != 0 ->
+                        false,
                     |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_CONSTANT -> {
                         let carrier: u32 = get_sym_type(typed, symbol);
                         let value: |pside|::ConstValue = |pside|::get_sym_const(prepared, symbol);
@@ -6723,8 +6806,8 @@ public machine closed_instance(
                     },
                     |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_CONFORMANCE -> !plain_types,
                     _ ->
-                        (|rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_BUILTIN_TYPE || |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_DATA || (!plain_types
-                            && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_MACHINE)) && get_sym_type(typed, symbol) != |tside|::TYPE_NONE
+                        (|rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_BUILTIN_TYPE || |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_DATA
+                            || (!plain_types && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_MACHINE)) && get_sym_type(typed, symbol) != |tside|::TYPE_NONE
                 };
                 transition valid {
                     true -> closed_arguments(resolved, typed, prepared, owner, start + 1, count - 1, plain_types),
@@ -6895,11 +6978,24 @@ machine lower_instance(
     transition {
         !|lpir|::is_ok(program) || spec_id == |pside|::SPEC_NONE -> {},
         |tside|::type_kind(@typed.pool, ret_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, machine_sym),
+            |lpir|::record_refusal(
+                program,
+                |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                declaration.span.span.start as u64,
+                declaration.span.span.end as u64,
+                machine_sym
+            ),
         _ -> {
             let mslot: u64 = program.machine_count as u64;
             transition mslot < |lpir|::MAX_LOWERED_MACHINES {
-                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, machine_sym),
+                false ->
+                    |lpir|::record_refusal(
+                        program,
+                        |lpir|::LOWER_REFUSAL_CAPACITY,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
+                        machine_sym
+                    ),
                 true -> {
                     let local_start: u32 = program.local_count;
                     let block_start: u32 = program.block_count;
@@ -7010,7 +7106,10 @@ machine lower_instance(
                     };
                     |service_ceilings|::retain(@tables.type_references, resolved, typed, machine_sym, @declaration, mslot, program);
                     let instance: u64 = (spec_id as u64) -| 1;
-                    match spec_id != 0 && instance < prepared.specs.arg_count.length && instance < prepared.specs.arg_start.length && |pside|::spec_arg_count_get(@prepared.specs, instance) == 1 {
+                    match spec_id != 0 && instance < prepared.specs.arg_count.length && instance < prepared.specs.arg_start.length && |pside|::spec_arg_count_get(
+                            @prepared.specs,
+                            instance
+                        ) == 1 {
                         true -> {
                             let first: u64 = |pside|::spec_arg_start_get(@prepared.specs, instance) as u64;
                             match first < prepared.specs.type_args.length && first < (prepared.specs.type_args_count as u64) {
@@ -7065,6 +7164,14 @@ machine lower_instance(
                                     lower_contracts(source, tables, resolved, typed, prepared, clauses, start - 1, count, owner, machine_sym, pspan, program),
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                             };
+                        },
+                        false -> {}
+                    };
+                    match !|lpir|::is_ok(program) && program.refusal.span_start == 0u64 && program.refusal.span_end == 0u64 {
+                        true -> {
+                            program.refusal.span_start = declaration.span.span.start as u64;
+                            program.refusal.span_end = declaration.span.span.end as u64;
+                            program.refusal.related_symbol = machine_sym;
                         },
                         false -> {}
                     };
