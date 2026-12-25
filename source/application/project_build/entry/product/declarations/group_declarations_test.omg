@@ -3,6 +3,7 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/bindings/installed_requests.omg as installed;
 use product/declarations/group_declarations.omg as declarations;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source/source_imports.omg as imports;
@@ -136,6 +137,7 @@ machine name(
 
 machine select(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     build: @|custody|::SourceFile,
     inputs: @Inputs,
     imported: @Import,
@@ -144,6 +146,7 @@ machine select(
     let pool: @[u8] = "/p/suite.omg/p/data/setup.omguse suite.omg; use data/setup.omg as fx; public machine build(b: @mutable Build) { _ = b.tests.group::<|suite|::Tests::run, |fx|::setup>(); }public trait Tests { machine run(); }public data Body = machine(); public machine setup<const Test: Body>() { Test(); }";
     |declarations|::select_imported(
         session,
+        group_names,
         0,
         build,
         @inputs.items[..],
@@ -206,6 +209,7 @@ machine insert(
 
 machine verify(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     inputs: @Inputs
 )
     reaches |os_vm|::OsPageMemory
@@ -237,7 +241,7 @@ machine verify(
     page.roots[0] = owner;
     let run: u32 = insert(@mutable page, "run", |symbols|::KIND_STATE, owner, 0, 29);
     check(
-        match select(session, @build, inputs, @inputs.requirement, @page) {
+        match select(session, group_names, @build, inputs, @inputs.requirement, @page) {
             |declarations|::Selection::Requirement { owner as actual, symbol } -> actual == owner && symbol == run,
             _ -> false
         }
@@ -245,22 +249,22 @@ machine verify(
     check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
     let outer: u64 = (owner - 1) as u64;
     |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, true);
-    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, false);
     mutable param_span: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(@page.product, outer);
     param_span.count = 1;
     |symbols|::type_parameters_set(@mutable page.product, outer, param_span);
-    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     param_span.count = 0;
     |symbols|::type_parameters_set(@mutable page.product, outer, param_span);
     page.file.package_identity.digest[0] = 2;
-    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     page.file.package_identity.digest[0] = 1;
     page.file.path = |custody|::TextSpan { start: 12, len: 17 };
-    check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
 
     page.file.path = |custody|::TextSpan { start: 0, len: 12 };
-    check_additional(session, @build, inputs, @mutable page);
+    check_additional(session, group_names, @build, inputs, @mutable page);
 
     setup(@mutable page, 8, 82, "data/setup.omg");
     page.file.path = |custody|::TextSpan { start: 12, len: 17 };
@@ -278,22 +282,22 @@ machine verify(
     let fixture: u32 = insert(@mutable page, "setup", |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, 1, 45);
     page.roots[1] = fixture;
     check(
-        match select(session, @build, inputs, @inputs.fixture, @page) {
+        match select(session, group_names, @build, inputs, @inputs.fixture, @page) {
             |declarations|::Selection::Fixture { symbol } -> symbol == fixture,
             _ -> false
         }
     );
     body.bodyless = true;
     page.declaration = |declarations|::Root::Machine { declaration: body };
-    check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     body.bodyless = false;
     page.declaration = |declarations|::Root::Machine { declaration: body };
     page.names[0].source_gen = 7;
-    check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     page.names[0].source_gen = 8;
     check(fixture > 0 && (fixture as u64) <= page.typed.sym_types.length);
     |typing|::sym_types_set(@mutable page.typed, (fixture - 1) as u64, |typing|::TYPE_U64);
-    check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     page_release(move page);
 }
 
@@ -301,6 +305,7 @@ machine verify(
 // neither hide the imported declaration nor stand in for its owner.
 machine check_additional(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     build: @|custody|::SourceFile,
     inputs: @Inputs,
     page: @mutable Page
@@ -316,17 +321,17 @@ machine check_additional(
     page.module_scope = scope;
     let owner: u32 = insert(page, "Tests", |symbols|::KIND_TRAIT, scope, 0, 13);
     let run: u32 = insert(page, "run", |symbols|::KIND_STATE, owner, 0, 29);
-    check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
     page.roots[0] = owner;
     check(
-        match select(session, build, inputs, @inputs.requirement, page) {
+        match select(session, group_names, build, inputs, @inputs.requirement, page) {
             |declarations|::Selection::Requirement { owner as actual, symbol } -> actual == owner && symbol == run,
             _ -> false
         }
     );
     |symbols|::module_in_build_scope_set(@mutable page.product, slot, true);
-    check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
     |symbols|::module_in_build_scope_set(@mutable page.product, slot, false);
     |symbols|::module_filename_set(@mutable page.product, slot, other);
-    check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
+    check(select(session, group_names, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
 }

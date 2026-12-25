@@ -16,9 +16,9 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 
-use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_facade}/publication/build_publication.omg as publication;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -294,6 +294,7 @@ machine execute(
 
 machine run(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     pool: @[u8],
     build: @Entry,
     build_ws: @|frontend|::Stage06Workspace,
@@ -303,6 +304,7 @@ machine run(
 ) -> |policy|::DeclarationAdmission {
     |admission|::admit(
         session,
+        group_names,
         pool,
         @build.file,
         @build_ws.parsed.roots,
@@ -399,6 +401,7 @@ machine machine_symbol(
 
 machine publish(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     pool: @[u8],
     build: @Entry,
     build_ws: @|frontend|::Stage06Workspace,
@@ -413,7 +416,7 @@ machine publish(
     // Probe the same checked publisher as the runner with mismatched
     // symbols as well as the real ones. The roster never emits bad pairs.
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
-    let admitted: |policy|::DeclarationAdmission = run(session, pool, build, build_ws, product, product_ws, @mutable rows[..]);
+    let admitted: |policy|::DeclarationAdmission = run(session, group_names, pool, build, build_ws, product, product_ws, @mutable rows[..]);
     let start: u64 = product.file.source.start;
     let byte_length: u64 = product.file.source.len;
     transition {
@@ -435,6 +438,7 @@ machine publish(
 
 machine check_selection_with_scratch(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     groups_streams: @|streams|::Expectations,
     pool: @[u8],
     build: @Entry,
@@ -467,6 +471,7 @@ machine check_selection_with_scratch(
         2,
         |preflight|::Route::Psi,
         session,
+        group_names,
         pool,
         @build.file,
         @build_ws.parsed.roots,
@@ -550,6 +555,7 @@ machine check_selection_with_scratch(
 
 machine check_selection(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     groups_streams: @|streams|::Expectations,
     pool: @[u8],
     build: @Entry,
@@ -573,6 +579,7 @@ machine check_selection(
             mutable parsed_scratch: |syntax|::ParsedText = move owned_parsed;
             check_selection_with_scratch(
                 session,
+                group_names,
                 groups_streams,
                 pool,
                 build,
@@ -593,6 +600,7 @@ machine check_selection(
 
 machine check_entries(
     session: @|installed|::Session,
+    group_names: @|retained_inputs|::CompanionNames,
     groups_streams: @|streams|::Expectations,
     pool: @[u8],
     build: @Entry,
@@ -616,11 +624,12 @@ machine check_entries(
     mutable bytes: [u8; 32768];
     check(|frontend|::publish_checked_application("test_helper", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
     check(!|frontend|::publish_checked_application("left", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 0, left, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, unrelated, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, helper, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 0, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, unrelated, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, helper, @mutable workspace, @mutable bytes[..]).ok);
     let beta: |frontend|::ApplicationPublication = publish(
         session,
+        group_names,
         pool,
         build,
         build_ws,
@@ -635,6 +644,7 @@ machine check_entries(
     check(beta.ok && beta.written > 0 && |fixture|::published_symbol(@$product_ws, second) == right);
     let alpha: |frontend|::ApplicationPublication = publish(
         session,
+        group_names,
         pool,
         build,
         build_ws,
@@ -697,9 +707,24 @@ machine check_entries(
             // a test_ prefix, and the unregistered test_helper must never run.
             let both: [bool8; 2] = [true, true];
             let alpha_only: [bool8; 2] = [false, true];
-            check_selection(session, groups_streams, pool, build, build_ws, @$product, @$product_ws, @both[..], 2, 1, @mutable workspace, @mutable live_vm);
             check_selection(
                 session,
+                group_names,
+                groups_streams,
+                pool,
+                build,
+                build_ws,
+                @$product,
+                @$product_ws,
+                @both[..],
+                2,
+                1,
+                @mutable workspace,
+                @mutable live_vm
+            );
+            check_selection(
+                session,
+                group_names,
                 groups_streams,
                 pool,
                 build,
@@ -718,21 +743,21 @@ machine check_entries(
     let owner: u32 = product.binding.type_syms[0];
     check(owner != 0);
     product.binding.type_syms[0] = 0;
-    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
     product.binding.type_syms[0] = owner;
 
     // Proven clauses never authorize a leftover proof obligation.
     check(|fixture|::leave_obligation(product_ws, first, |fixture|::Clause::Precondition));
-    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
     check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
     check(|fixture|::leave_obligation(product_ws, first, |fixture|::Clause::Postcondition));
-    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
     check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
 
     // A matching name cannot replace the checked satisfaction edge.
     check(|fixture|::remove_requirement(product_ws, second));
     check(!|frontend|::publish_checked_application("test_helper", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 0, right, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, group_names, pool, build, build_ws, @$product, @$product_ws, 0, right, @mutable workspace, @mutable bytes[..]).ok);
     check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
 
     // A missing input page rejects preparation before lowering. The old
@@ -742,6 +767,7 @@ machine check_entries(
     check(!|fixture|::admitted(@$product_ws));
     let stale: |frontend|::ApplicationPublication = publish(
         session,
+        group_names,
         pool,
         build,
         build_ws,
@@ -769,32 +795,34 @@ machine run_registrations_in_workspace(
     let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build_ws.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
     check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
     check(build_ws.typed.selection_count == 2 && build_ws.resolved.build_plan != 0);
-    mutable workspace: |frontend|::ApplicationPublicationWorkspace;
-    mutable bytes: [u8; 32768];
-    let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(
-        issuer as u64,
-        @build.binding,
-        1,
-        build_ws,
-        @mutable workspace,
-        @mutable bytes[..]
-    );
-    match result {
-        |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
-            check(machine_symbol == issuer && written > 0);
-            transition |installed|::allocate_session_buffers() {
-                |installed|::SessionBuffersOutcome::Failed -> {
-                    crash Trap;
-                },
-                |installed|::SessionBuffersOutcome::Ok { buffers as owned_sb } -> {
-                    mutable session_buffers: |installed|::SessionBuffers = move owned_sb;
+    transition |installed|::allocate_session_buffers() {
+        |installed|::SessionBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |installed|::SessionBuffersOutcome::Ok { buffers as owned_sb } -> {
+            mutable session_buffers: |installed|::SessionBuffers = move owned_sb;
+            mutable workspace: |frontend|::ApplicationPublicationWorkspace;
+            mutable bytes: [u8; 32768];
+            let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(
+                issuer as u64,
+                @build.binding,
+                1,
+                build_ws,
+                @mutable workspace,
+                @mutable session_buffers.published_names,
+                @mutable bytes[..]
+            );
+            match result {
+                |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
+                    check(machine_symbol == issuer && written > 0);
                     exercise_product(pool, @build, @$build_ws, issuer, fingerprint, |publication|::sites(@workspace), @mutable session_buffers);
                     |installed|::release_session_buffers(move session_buffers);
+                },
+                _ -> {
+                    |installed|::release_session_buffers(move session_buffers);
+                    crash Trap;
                 }
             }
-        },
-        _ -> {
-            crash Trap;
         }
     }
 }
@@ -845,16 +873,7 @@ machine exercise_product_in_workspace(
     // Beta expects bytes from a test that traps without writing. Alpha has no expectation.
     check(|streams|::set(@mutable session_buffers.activation.streams, 0, |streams|::STDOUT, "42"));
     check(|tickets|::finish(@mutable session.host.roots, @mutable session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(
-        companion,
-        @session.host.roots,
-        @session_buffers.activation.streams,
-        1,
-        9,
-        1,
-        @mutable session.groups,
-        @mutable session_buffers.groups_streams
-    ));
+    check(|installed|::retain_groups(companion, @mutable session, session_buffers, 1, 9, 1));
     let trait_name: u32 = |symbols|::lookup_name_id(@product_ws.resolved.names, "Tests");
     let parent: u32 = |symbols|::find_child_by_name_and_kind(@product_ws.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
     let first: u32 = |symbols|::find_child_by_name_and_kind(
@@ -871,21 +890,21 @@ machine exercise_product_in_workspace(
     );
     check(first != 0 && second != 0 && first != second);
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
-    let accepted: |policy|::DeclarationAdmission = run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]);
+    let accepted: |policy|::DeclarationAdmission = run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]);
     check(accepted.status == |policy|::DECL_OK && accepted.count == 2);
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
     check(rows[1].event_ordinal == 1 && rows[1].requirement_symbol_id == (first as u64));
     check(rows[0].selecting_machine_id == (issuer as u64) && rows[1].selecting_machine_id == (issuer as u64));
-    check_entries(@session, @session_buffers.groups_streams, pool, build, build_ws, @mutable product, product_ws);
+    check_entries(@session, @session_buffers.group_names, @session_buffers.groups_streams, pool, build, build_ws, @mutable product, product_ws);
     let filename: u32 = |symbols|::module_filename_get(@product_ws.resolved, 0);
     |symbols|::module_filename_set(@mutable product_ws.resolved, 0, 0);
-    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
     |symbols|::module_filename_set(@mutable product_ws.resolved, 0, filename);
     product.page[0].generation = 0;
-    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
     product.page[0].generation = product.binding.generation;
     session.groups.rows[1].request.subject.name = session.groups.rows[0].request.subject.name;
-    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
+    check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
     owner.invocation = 2;
     session.last_activation = 2;
     session.host.registrations.owner.activation_id = 2;
@@ -893,17 +912,17 @@ machine exercise_product_in_workspace(
     execute(@mutable session, @mutable session_buffers.activation, 1, 0);
     execute(@mutable session, @mutable session_buffers.activation, 1, 1);
     check(|tickets|::finish(@mutable session.host.roots, @mutable session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(
-        companion,
-        @session.host.roots,
-        @session_buffers.activation.streams,
-        2,
-        9,
-        1,
-        @mutable session.groups,
-        @mutable session_buffers.groups_streams
-    ));
-    let duplicate: |policy|::DeclarationAdmission = run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]);
+    check(|installed|::retain_groups(companion, @mutable session, session_buffers, 2, 9, 1));
+    let duplicate: |policy|::DeclarationAdmission = run(
+        @session,
+        @session_buffers.group_names,
+        pool,
+        build,
+        build_ws,
+        @product,
+        @$product_ws,
+        @mutable rows[..]
+    );
     check(duplicate.status == |policy|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
     owner.invocation = 3;
     session.last_activation = 3;
@@ -912,22 +931,13 @@ machine exercise_product_in_workspace(
     // Only the second registration ran. It becomes the first event.
     execute(@mutable session, @mutable session_buffers.activation, 1, 0);
     check(|tickets|::finish(@mutable session.host.roots, @mutable session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(
-        companion,
-        @session.host.roots,
-        @session_buffers.activation.streams,
-        3,
-        9,
-        1,
-        @mutable session.groups,
-        @mutable session_buffers.groups_streams
-    ));
-    let single: |policy|::DeclarationAdmission = run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..1]);
+    check(|installed|::retain_groups(companion, @mutable session, session_buffers, 3, 9, 1));
+    let single: |policy|::DeclarationAdmission = run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..1]);
     check(single.status == |policy|::DECL_OK && single.count == 1);
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
     // An extra retained row cannot stand in for a real execution.
     session.groups.count = 2;
-    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_ACTIVATION_MISSING);
+    check(run(@session, @session_buffers.group_names, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_ACTIVATION_MISSING);
 }
 
 // Keep the two compiler workspaces in separate frames. The combined

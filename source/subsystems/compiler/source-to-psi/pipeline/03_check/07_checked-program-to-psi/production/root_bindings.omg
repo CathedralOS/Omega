@@ -5,6 +5,8 @@ use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Site [copy] {
     machine_id: u64;
@@ -18,15 +20,95 @@ public data Binding [copy] {
     request: |types|::RootBindingRequest;
 }
 
-public const COMPANION_NAME_CAPACITY: u64 = 4096;
-public const COMPANION_NAME_BYTES: u64 = 262144;
-
-public data CompanionNames {
-    bytes: [u8; COMPANION_NAME_BYTES];
-    starts: [u32; COMPANION_NAME_CAPACITY];
-    lengths: [u16; COMPANION_NAME_CAPACITY];
+public data CompanionNames [linear] {
+    bytes: |dyn|::DynamicBuffer<u8>;
+    starts: |dyn|::DynamicBuffer<u32>;
+    lengths: |dyn|::DynamicBuffer<u16>;
     count: u32;
     byte_len: u32;
+}
+
+public data CompanionNamesOutcome {
+    case Ok(names: CompanionNames);
+    case Failed;
+}
+
+public machine companion_names_create(
+) -> CompanionNamesOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> CompanionNamesOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as bytes } ->
+            match |dyn|::allocate::<u32>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move bytes);
+                    CompanionNamesOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as starts } ->
+                    match |dyn|::allocate::<u16>(0u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move starts);
+                            |dyn|::release::<u8>(move bytes);
+                            CompanionNamesOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as lengths } ->
+                            CompanionNamesOutcome::Ok {
+                                names: CompanionNames {
+                                    bytes: move bytes,
+                                    starts: move starts,
+                                    lengths: move lengths,
+                                    count: 0u32,
+                                    byte_len: 0u32
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine companion_names_release(
+    names: CompanionNames
+)
+    reaches |vm|::OsPageMemory {
+    let { bytes, starts, lengths, .. } = move names;
+    |dyn|::release::<u16>(move lengths);
+    |dyn|::release::<u32>(move starts);
+    |dyn|::release::<u8>(move bytes);
+}
+
+public machine companion_names_clear(
+    names: @mutable CompanionNames
+)
+    reaches none {
+    |dyn|::clear::<u8>(@mutable names.bytes);
+    |dyn|::clear::<u32>(@mutable names.starts);
+    |dyn|::clear::<u16>(@mutable names.lengths);
+    names.count = 0u32;
+    names.byte_len = 0u32;
+}
+
+public machine raw_bytes<'view>(
+    names: @'view CompanionNames
+) -> @'view [u8]
+    reaches none
+    ensures result.length == names.bytes.length {
+    |dyn|::as_slice::<u8>(@names.bytes)
+}
+
+public machine raw_starts<'view>(
+    names: @'view CompanionNames
+) -> @'view [u32]
+    reaches none
+    ensures result.length == names.starts.length {
+    |dyn|::as_slice::<u32>(@names.starts)
+}
+
+public machine raw_lengths<'view>(
+    names: @'view CompanionNames
+) -> @'view [u16]
+    reaches none
+    ensures result.length == names.lengths.length {
+    |dyn|::as_slice::<u16>(@names.lengths)
 }
 
 public machine bounded(
@@ -36,20 +118,23 @@ public machine bounded(
     (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
 }
 
-public machine path(
-    names: @CompanionNames,
+public machine path<'view>(
+    names: @'view CompanionNames,
     name: u32
-) -> @[u8]
+) -> @'view [u8]
     reaches none {
-    let slot: u64 = (name as u64) -| 1;
+    let raw: @'view [u8] = |dyn|::as_slice::<u8>(@names.bytes);
+    let starts: @[u32] = |dyn|::as_slice::<u32>(@names.starts);
+    let lengths: @[u16] = |dyn|::as_slice::<u16>(@names.lengths);
+    let slot: u64 = (name as u64) -| 1u64;
     transition {
-        name == 0 || name > names.count || slot >= names.starts.length || slot >= names.lengths.length -> "",
+        name == 0u32 || name > names.count || slot >= starts.length || slot >= lengths.length -> @raw[0u64..0u64],
         _ -> {
-            let start: u64 = names.starts[slot] as u64;
-            let end: u64 = start + (names.lengths[slot] as u64);
-            transition start < end && end <= (names.byte_len as u64) && end <= names.bytes.length {
-                true -> @names.bytes[start..end],
-                false -> ""
+            let start: u64 = starts[slot] as u64;
+            let end: u64 = start + (lengths[slot] as u64);
+            transition start < end && end <= (names.byte_len as u64) && end <= raw.length {
+                true -> @raw[start..end],
+                false -> @raw[0u64..0u64]
             }
         }
     }
@@ -62,7 +147,7 @@ public machine matches_text(
 ) -> bool8
     reaches none {
     let actual: @[u8] = path(names, name);
-    actual.length == expected.length && bytes_equal(actual, expected, 0)
+    actual.length == expected.length && bytes_equal(actual, expected, 0u64)
 
     machine bytes_equal(
         left: @[u8],
@@ -74,7 +159,7 @@ public machine matches_text(
         transition {
             index == left.length -> true,
             left[index] != right[index] -> false,
-            _ -> bytes_equal(left, right, index + 1)
+            _ -> bytes_equal(left, right, index + 1u64)
         }
     }
 }
@@ -84,67 +169,41 @@ public machine lookup_name_id(
     spelling: @[u8]
 ) -> u32
     reaches none {
-    lookup_entry(pool, spelling, 0, pool.count as u64)
-}
-
-public machine intern_name(
-    pool: @mutable CompanionNames,
-    spelling: @[u8]
-) -> u32
-    reaches none {
-    let existing: u32 = lookup_entry(@($pool), spelling, 0, pool.count as u64);
-    transition {
-        existing != 0 -> existing,
-        spelling.length == 0 || spelling.length > 65535 -> 0,
-        (pool.count as u64) >= pool.starts.length || (pool.count as u64) >= pool.lengths.length -> 0,
-        (pool.byte_len as u64) > pool.bytes.length || spelling.length > pool.bytes.length - (pool.byte_len as u64) -> 0,
-        _ -> {
-            let slot: u64 = pool.count as u64;
-            let start: u64 = pool.byte_len as u64;
-            copy_bytes(@mutable pool.bytes[..], start, spelling, 0);
-            pool.starts[slot] = start as u32;
-            pool.lengths[slot] = spelling.length as u16;
-            pool.byte_len = (start + spelling.length) as u32;
-            pool.count = pool.count + 1;
-            pool.count
-        }
-    }
-
-    machine copy_bytes(
-        destination: @mutable [u8],
-        offset: u64,
-        source: @[u8],
-        index: u64
+    lookup_entry(
+        |dyn|::as_slice::<u8>(@pool.bytes),
+        |dyn|::as_slice::<u32>(@pool.starts),
+        |dyn|::as_slice::<u16>(@pool.lengths),
+        spelling,
+        0u64,
+        pool.count as u64
     )
-        requires index <= source.length && offset <= destination.length && source.length <= destination.length - offset
-        terminates by source.length - index {
-        transition index < source.length {
-            false -> {},
-            true -> {
-                destination[offset + index] = source[index];
-                copy_bytes(destination, offset, source, index + 1)
-            }
-        }
-    }
-}
 
-machine lookup_entry(
-    pool: @CompanionNames,
-    spelling: @[u8],
-    index: u64,
-    limit: u64
-) -> u32
-    requires index <= limit
-    terminates by limit - index {
-    transition {
-        index == limit || index >= pool.starts.length || index >= pool.lengths.length -> 0,
-        _ -> {
-            let start: u64 = pool.starts[index] as u64;
-            let len: u64 = pool.lengths[index] as u64;
-            let end: u64 = start + len;
-            transition len == spelling.length && end <= pool.bytes.length && bytes_eq(@pool.bytes[start..end], spelling, 0) {
-                true -> (index + 1) as u32,
-                false -> lookup_entry(pool, spelling, index + 1, limit)
+    machine lookup_entry(
+        raw: @[u8],
+        starts: @[u32],
+        lengths: @[u16],
+        spelling: @[u8],
+        index: u64,
+        limit: u64
+    ) -> u32
+        requires index <= limit && limit <= 4294967295u64
+        terminates by limit - index {
+        transition {
+            index == limit || index >= starts.length || index >= lengths.length -> 0u32,
+            _ -> {
+                let start: u64 = starts[index] as u64;
+                let len: u64 = lengths[index] as u64;
+                let end: u64 = start + len;
+                transition start <= end && end <= raw.length && len == spelling.length {
+                    false -> lookup_entry(raw, starts, lengths, spelling, index + 1u64, limit),
+                    true -> {
+                        let candidate: @[u8] = @raw[start..end];
+                        transition candidate.length == spelling.length && bytes_eq(candidate, spelling, 0u64) {
+                            true -> (index + 1u64) as u32,
+                            false -> lookup_entry(raw, starts, lengths, spelling, index + 1u64, limit)
+                        }
+                    }
+                }
             }
         }
     }
@@ -159,13 +218,48 @@ machine lookup_entry(
         transition {
             index == left.length -> true,
             left[index] != right[index] -> false,
-            _ -> bytes_eq(left, right, index + 1)
+            _ -> bytes_eq(left, right, index + 1u64)
+        }
+    }
+}
+
+public machine intern_name(
+    pool: @mutable CompanionNames,
+    spelling: @[u8]
+) -> u32
+    reaches |vm|::OsPageMemory {
+    let existing: u32 = lookup_name_id(@($pool), spelling);
+    transition {
+        existing != 0u32 -> existing,
+        spelling.length == 0u64 || spelling.length > 65535u64 -> 0u32,
+        pool.count >= 4294967295u32 -> 0u32,
+        (pool.byte_len as u64) != pool.bytes.length || (pool.count as u64) != pool.starts.length || (pool.count as u64) != pool.lengths.length -> 0u32,
+        spelling.length > 4294967295u64 - (pool.byte_len as u64) -> 0u32,
+        _ -> {
+            let start: u64 = pool.bytes.length;
+            let prev_count: u64 = pool.starts.length;
+            transition {
+                !|dyn|::extend_bytes_in_place(@mutable pool.bytes, spelling) -> 0u32,
+                !|dyn|::push_in_place::<u32>(@mutable pool.starts, start as u32) -> {
+                    |dyn|::truncate::<u8>(@mutable pool.bytes, start);
+                    0u32
+                },
+                !|dyn|::push_in_place::<u16>(@mutable pool.lengths, spelling.length as u16) -> {
+                    |dyn|::truncate::<u32>(@mutable pool.starts, prev_count);
+                    |dyn|::truncate::<u8>(@mutable pool.bytes, start);
+                    0u32
+                },
+                _ -> {
+                    pool.byte_len = (start + spelling.length) as u32;
+                    pool.count = pool.count + 1u32;
+                    pool.count
+                }
+            }
         }
     }
 }
 
 public data Bindings {
-    names: CompanionNames;
     rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
     count: u64;
 }
@@ -177,16 +271,109 @@ public data PendingEntry [copy] {
     binding_index: u32;
 }
 
-public data Pending {
-    entries: [PendingEntry; |codec|::CANONICAL_MAX_STRUCT_OPS];
-    used: u64;
+public data Pending [linear] {
+    entries: |dyn|::DynamicBuffer<PendingEntry>;
     count: u64;
+}
+
+public data PendingOutcome {
+    case Ok(pending: Pending);
+    case Failed;
+}
+
+public machine pending_create(
+) -> PendingOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<PendingEntry>(0u64) {
+        |dyn|::CreateOutcome::Failed -> PendingOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as entries } -> PendingOutcome::Ok { pending: Pending { entries: move entries, count: 0u64 } }
+    }
+}
+
+public machine pending_release(
+    pending: Pending
+)
+    reaches |vm|::OsPageMemory {
+    let { entries, .. } = move pending;
+    |dyn|::release::<PendingEntry>(move entries);
+}
+
+public data PendingTables [linear] {
+    roots: Pending;
+    providers: Pending;
+    groups: Pending;
+    native: Pending;
+}
+
+public data PendingTablesOutcome {
+    case Ok(tables: PendingTables);
+    case Failed;
+}
+
+public machine pending_tables_create(
+) -> PendingTablesOutcome
+    reaches |vm|::OsPageMemory {
+    transition pending_create() {
+        PendingOutcome::Failed -> PendingTablesOutcome::Failed,
+        PendingOutcome::Ok { pending as roots } ->
+            match pending_create() {
+                PendingOutcome::Failed -> {
+                    pending_release(move roots);
+                    PendingTablesOutcome::Failed
+                },
+                PendingOutcome::Ok { pending as providers } ->
+                    match pending_create() {
+                        PendingOutcome::Failed -> {
+                            pending_release(move providers);
+                            pending_release(move roots);
+                            PendingTablesOutcome::Failed
+                        },
+                        PendingOutcome::Ok { pending as groups } ->
+                            match pending_create() {
+                                PendingOutcome::Failed -> {
+                                    pending_release(move groups);
+                                    pending_release(move providers);
+                                    pending_release(move roots);
+                                    PendingTablesOutcome::Failed
+                                },
+                                PendingOutcome::Ok { pending as native } ->
+                                    PendingTablesOutcome::Ok {
+                                        tables: PendingTables {
+                                            roots: move roots,
+                                            providers: move providers,
+                                            groups: move groups,
+                                            native: move native
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine pending_tables_release(
+    tables: PendingTables
+)
+    reaches |vm|::OsPageMemory {
+    let { roots, providers, groups, native } = move tables;
+    pending_release(move native);
+    pending_release(move groups);
+    pending_release(move providers);
+    pending_release(move roots);
+}
+
+public machine pending_tables_has_any(
+    tables: @PendingTables
+) -> bool8
+    reaches none {
+    tables.roots.count != 0u64 || tables.providers.count != 0u64 || tables.groups.count != 0u64 || tables.native.count != 0u64
 }
 
 public machine reset(
     pending: @mutable Pending
-) {
-    pending.used = 0u64;
+)
+    reaches none {
+    |dyn|::clear::<PendingEntry>(@mutable pending.entries);
     pending.count = 0u64;
 }
 
@@ -210,17 +397,18 @@ public machine keep(
     source: @|symbols|::NamePool,
     name: u32,
     destination: @mutable CompanionNames
-) -> u32 {
-    let slot: u64 = (name as u64) -| 1;
+) -> u32
+    reaches |vm|::OsPageMemory {
+    let slot: u64 = (name as u64) -| 1u64;
     transition {
-        name == 0 || name > source.count || slot >= source.starts.length || slot >= source.lengths.length -> 0,
+        name == 0u32 || name > source.count || slot >= source.starts.length || slot >= source.lengths.length -> 0u32,
         _ -> {
             let start: u64 = |symbols|::name_start_at(source, slot) as u64;
             let end: u64 = start + (|symbols|::name_length_at(source, slot) as u64);
             let bytes: @[u8] = |symbols|::name_bytes_slice(source);
             transition start < end && end <= (source.byte_len as u64) && end <= bytes.length {
                 true -> intern_name(destination, @bytes[start..end]),
-                false -> 0
+                false -> 0u32
             }
         }
     }
@@ -233,23 +421,25 @@ public machine retain(
     slot: u64,
     site: Site,
     pending: @mutable Pending,
+    names: @mutable CompanionNames,
     bindings: @mutable Bindings
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
-        site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
+        site.machine_id == 0u64 || site.operation_id == 0u64 || site.boundary_id == 0u64 -> false,
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let id: u64 = inst.selection as u64;
             let input: u64 = inst.arg_b as u64;
             transition {
-                inst.op != |ir|::OP_BOUNDARY_CALL || inst.imm_u64 != 1 || input >= program.args.length || input >= (program.arg_count as u64) -> false,
-                id == 0 || id > typed.selection_count || id > typed.selections.length -> false,
+                inst.op != |ir|::OP_BOUNDARY_CALL || inst.imm_u64 != 1u64 || input >= program.args.length || input >= (program.arg_count as u64) -> false,
+                id == 0u64 || id > typed.selection_count || id > typed.selections.length -> false,
                 _ -> {
-                    let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1);
+                    let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1u64);
                     transition {
                         row.root.source_span.span.start >= row.root.source_span.span.end -> false,
-                        inst.arg_a == row.prepare -> prepare(@typed.selection_names, row.root, slot, site, pending, bindings),
+                        inst.arg_a == row.prepare -> prepare(@typed.selection_names, row.root, slot, site, pending, names, bindings),
                         inst.arg_a == row.commit -> commit(program, |ir|::args_at(program, input) as u64, inst.selection, row.prepare, site, pending, bindings),
                         _ -> false
                     }
@@ -260,20 +450,22 @@ public machine retain(
 }
 
 machine prepare(
-    names: @|symbols|::NamePool,
+    source_names: @|symbols|::NamePool,
     root: |types|::RootBindingRequest,
     slot: u64,
     site: Site,
     pending: @mutable Pending,
+    names: @mutable CompanionNames,
     bindings: @mutable Bindings
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let at: u64 = bindings.count;
     transition {
         at >= bindings.rows.length -> false,
         _ -> {
-            let key: u32 = keep(names, root.slot, @mutable bindings.names);
-            let implementation: u32 = keep(names, root.implementation, @mutable bindings.names);
-            transition key != 0 && implementation != 0 && remember(slot, at, pending) {
+            let key: u32 = keep(source_names, root.slot, names);
+            let implementation: u32 = keep(source_names, root.implementation, names);
+            transition key != 0u32 && implementation != 0u32 && remember(slot, at, pending) {
                 false -> false,
                 true -> {
                     bindings.rows[at] = Binding {
@@ -285,7 +477,7 @@ machine prepare(
                         },
                         ..
                     };
-                    bindings.count = at + 1;
+                    bindings.count = at + 1u64;
                     true
                 }
             }
@@ -299,17 +491,22 @@ public machine remember(
     slot: u64,
     at: u64,
     pending: @mutable Pending
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = pending.count;
-    let used: u64 = pending.used;
+    let entries_view: @[PendingEntry] = |dyn|::as_slice::<PendingEntry>(@pending.entries);
+    let used: u64 = entries_view.length;
     transition {
-        count > at || at >= 4294967295u64 || slot > 4294967295u64 || used >= pending.entries.length -> false,
-        find_pending_entry(@pending.entries[..], used, slot as u32, 0u64) < used -> false,
+        count > at || at > 4294967294u64 || slot > 4294967295u64 -> false,
+        find_pending_entry(entries_view, used, slot as u32, 0u64) < used -> false,
         _ -> {
-            pending.entries[used] = PendingEntry { slot: slot as u32, binding_index: (at + 1u64) as u32 };
-            pending.used = used + 1u64;
-            pending.count = count + 1u64;
-            true
+            transition |dyn|::push_in_place::<PendingEntry>(@mutable pending.entries, PendingEntry { slot: slot as u32, binding_index: (at + 1u64) as u32 }) {
+                false -> false,
+                true -> {
+                    pending.count = count + 1u64;
+                    true
+                }
+            }
         }
     }
 }
@@ -320,19 +517,22 @@ public machine lookup(
     selection: u32,
     application: u32,
     pending: @Pending
-) -> u64 {
+) -> u64
+    reaches none {
+    let entries_view: @[PendingEntry] = |dyn|::as_slice::<PendingEntry>(@pending.entries);
+    let used: u64 = entries_view.length;
     transition {
-        value == 0 || value > program.insts.length || value >(program.inst_count as u64) || pending.count == 0 || pending.used > pending.entries.length -> 0,
+        value == 0u64 || value > program.insts.length || value >(program.inst_count as u64) || pending.count == 0u64 -> 0u64,
         _ -> {
             let slot: u64 = value - 1u64;
             let source: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             transition source.op == |ir|::OP_BOUNDARY_CALL && source.selection == selection && source.arg_a == application && slot <= 4294967295u64 {
-                false -> 0,
+                false -> 0u64,
                 true -> {
-                    let found: u64 = find_pending_entry(@pending.entries[..], pending.used, slot as u32, 0u64);
-                    match found < pending.used {
-                        true -> pending.entries[found].binding_index as u64,
-                        false -> 0
+                    let found: u64 = find_pending_entry(entries_view, used, slot as u32, 0u64);
+                    match found < used {
+                        true -> entries_view[found].binding_index as u64,
+                        false -> 0u64
                     }
                 }
             }
@@ -343,25 +543,26 @@ public machine lookup(
 public machine consume(
     value: u64,
     pending: @mutable Pending
-) -> bool8 {
+) -> bool8
+    reaches none {
     let count: u64 = pending.count;
-    let used: u64 = pending.used;
-    transition count > 0 && value > 0 && used <= pending.entries.length && (value - 1u64) <= 4294967295u64 {
+    let entries_mut: @mutable [PendingEntry] = |dyn|::as_mut_slice::<PendingEntry>(@mutable pending.entries);
+    let used: u64 = entries_mut.length;
+    transition count > 0u64 && value > 0u64 && used > 0u64 && (value - 1u64) <= 4294967295u64 {
         false -> false,
         true -> {
-            let found: u64 = find_pending_entry(@pending.entries[..], used, (value - 1u64) as u32, 0u64);
+            let found: u64 = find_pending_entry(entries_mut, used, (value - 1u64) as u32, 0u64);
             transition found < used {
                 false -> false,
                 true -> {
-                    let last: u64 = used - 1u64;
-                    match found < last {
+                    let last_index: u64 = used - 1u64;
+                    match found < last_index {
                         true -> {
-                            pending.entries[found] = pending.entries[last];
+                            entries_mut[found] = entries_mut[last_index];
                         },
                         false -> {}
                     };
-                    pending.entries[last] = PendingEntry { slot: 0u32, binding_index: 0u32 };
-                    pending.used = last;
+                    |dyn|::truncate::<PendingEntry>(@mutable pending.entries, last_index);
                     pending.count = count - 1u64;
                     true
                 }
@@ -378,13 +579,14 @@ machine commit(
     site: Site,
     pending: @mutable Pending,
     bindings: @mutable Bindings
-) -> bool8 {
+) -> bool8
+    reaches none {
     let index: u64 = lookup(program, value, selection, application, pending);
     transition {
-        index == 0 || index > bindings.count || index > bindings.rows.length -> false,
-        bindings.rows[index - 1].prepare.machine_id != site.machine_id || !consume(value, pending) -> false,
+        index == 0u64 || index > bindings.count || index > bindings.rows.length -> false,
+        bindings.rows[index - 1u64].prepare.machine_id != site.machine_id || !consume(value, pending) -> false,
         _ -> {
-            bindings.rows[index - 1].bind = site;
+            bindings.rows[index - 1u64].bind = site;
             true
         }
     }

@@ -1,5 +1,6 @@
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
+use production/build_requests.omg;
 use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
@@ -32,7 +33,8 @@ machine translate_machine_blocks(
     shape: |machine_results|::Shape,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> |block_state|::MachineBlockState
     requires block_offset <= block_count && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start {
     let blocks: @[|lowered_ir|::LoweredBlock] = |lowered_ir|::blocks_slice(program);
@@ -52,7 +54,8 @@ machine translate_machine_blocks(
         shape,
         state,
         workspace,
-        arenas
+        arenas,
+        companion_names
     )
 }
 
@@ -71,7 +74,8 @@ machine step_blocks(
     shape: |machine_results|::Shape,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> |block_state|::MachineBlockState
     requires block_offset <= block_count && block_start <= 2147483647u64 && block_count <= 2147483647u64 - block_start
     terminates by block_count - block_offset {
@@ -122,7 +126,8 @@ machine step_blocks(
                                 shape,
                                 state,
                                 workspace,
-                                arenas
+                                arenas,
+                                companion_names
                             ),
                         false ->
                             translate_block_fast(
@@ -141,7 +146,8 @@ machine step_blocks(
                                 shape,
                                 state,
                                 workspace,
-                                arenas
+                                arenas,
+                                companion_names
                             )
                     };
                     transition next_state.error_code != |publisher|::CANONICAL_PUB_OK {
@@ -162,7 +168,8 @@ machine step_blocks(
                                 shape,
                                 next_state,
                                 workspace,
-                                arenas
+                                arenas,
+                                companion_names
                             )
                     }
                 }
@@ -187,7 +194,8 @@ machine translate_block_fast(
     shape: |machine_results|::Shape,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> |block_state|::MachineBlockState
     requires source_offset < |scalar_body|::MAX_BLOCKS {
     let source_first_op: u64 = workspace.input.op_count;
@@ -225,7 +233,8 @@ machine translate_block_fast(
                 local_count,
                 @mutable start,
                 workspace,
-                arenas
+                arenas,
+                companion_names
             ),
         false -> {
             start.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
@@ -455,7 +464,8 @@ machine translate_block_with_roots(
     shape: |machine_results|::Shape,
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> |block_state|::MachineBlockState
     requires source_offset < |scalar_body|::MAX_BLOCKS {
     let source_first_op: u64 = workspace.input.op_count;
@@ -491,7 +501,8 @@ machine translate_block_with_roots(
                 local_count,
                 @mutable start,
                 workspace,
-                arenas
+                arenas,
+                companion_names
             ),
         false -> {
             start.error_code = |publisher|::CANONICAL_PUB_CAPACITY;

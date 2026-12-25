@@ -7,6 +7,7 @@ use cleanup.omg;
 use production/machines/boolean_edges.omg;
 use production/machines/callbacks.omg;
 use production/machines/call_arguments.omg;
+use production/root_bindings.omg as roots;
 use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
@@ -26,6 +27,7 @@ public data Stage07TranslationArenas [linear] {
     val_types: |dyn|::DynamicBuffer<u16>;
     local_val: |dyn|::DynamicBuffer<u64>;
     local_types: |dyn|::DynamicBuffer<u16>;
+    pending: |roots|::PendingTables;
 }
 
 public data TranslationArenasCreateOutcome {
@@ -458,22 +460,42 @@ public machine create(
                 TranslationArenasCreateOutcome::Failed
             },
             |dyn|::CreateOutcome::Ok { buffer as local_types } ->
-                TranslationArenasCreateOutcome::Ok {
-                    arenas: Stage07TranslationArenas {
-                        layout: move layout,
-                        ownership: move ownership,
-                        storage_types: move storage_types,
-                        callbacks: move callbacks,
-                        callers: move callers,
-                        value_places: move value_places,
-                        last_storage_use: move last_storage_use,
-                        needs_value: move needs_value,
-                        local_places: move local_places,
-                        val_remap: move val_remap,
-                        val_types: move val_types,
-                        local_val: move local_val,
-                        local_types: move local_types
-                    }
+                match |roots|::pending_tables_create() {
+                    |roots|::PendingTablesOutcome::Failed -> {
+                        |dyn|::release::<u16>(move local_types);
+                        |dyn|::release::<u64>(move local_val);
+                        |dyn|::release::<u16>(move val_types);
+                        |dyn|::release::<u64>(move val_remap);
+                        |dyn|::release::<|projection|::Place>(move local_places);
+                        |dyn|::release::<bool8>(move needs_value);
+                        |dyn|::release::<u32>(move last_storage_use);
+                        |dyn|::release::<|projection|::Place>(move value_places);
+                        |dyn|::release::<|call_arguments|::Caller>(move callers);
+                        |callbacks|::release(move callbacks);
+                        |storage|::release_type_map(move storage_types);
+                        |cleanup|::release(move ownership);
+                        |boolean_edges|::release(move layout);
+                        TranslationArenasCreateOutcome::Failed
+                    },
+                    |roots|::PendingTablesOutcome::Ok { tables as pending } ->
+                        TranslationArenasCreateOutcome::Ok {
+                            arenas: Stage07TranslationArenas {
+                                layout: move layout,
+                                ownership: move ownership,
+                                storage_types: move storage_types,
+                                callbacks: move callbacks,
+                                callers: move callers,
+                                value_places: move value_places,
+                                last_storage_use: move last_storage_use,
+                                needs_value: move needs_value,
+                                local_places: move local_places,
+                                val_remap: move val_remap,
+                                val_types: move val_types,
+                                local_val: move local_val,
+                                local_types: move local_types,
+                                pending: move pending
+                            }
+                        }
                 }
         }
     }
@@ -496,8 +518,10 @@ public machine release(
         val_remap,
         val_types,
         local_val,
-        local_types
+        local_types,
+        pending
     } = move arenas;
+    |roots|::pending_tables_release(move pending);
     |dyn|::release::<u16>(move local_types);
     |dyn|::release::<u64>(move local_val);
     |dyn|::release::<u16>(move val_types);

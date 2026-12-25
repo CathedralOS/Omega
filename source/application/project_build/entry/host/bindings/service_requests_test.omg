@@ -83,30 +83,102 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     publication.calls[3] = call(4, |source|::Request::DescribeService { occurrence: 20, service: 3 });
     publication.calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 3 });
     summary.identity.program_fingerprint[31] = 1;
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     summary.identity.program_fingerprint[31] = 0;
     publication.count = 4;
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     publication.count = 5;
     check(host.count == 0 && host.catalog.count == 0);
     publication.calls[4].machine_id = 2;
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     publication.calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 9 });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     publication.calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 3 });
     publication.calls[1] = call(2, |source|::Request::PrepareService { occurrence: 10, service: 3 });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     publication.calls[1] = call(2, |source|::Request::RegisterPath);
     check(host.service_bytes == 0);
     names[9].end = 12;
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     check(host.service_bytes == 0 && host.catalog.count == 0);
     names[9].end = 5;
     host.service_bytes = host.service_paths.length - 6;
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     check(host.service_bytes == host.service_paths.length - 6 && host.catalog.count == 0);
     host.service_bytes = 0;
-    check(|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, @semantic[..], @names[..]));
+    check(|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        @semantic[..],
+        @names[..]
+    ));
     check(host.count == 2 && host.service_bytes == 11);
     check(host.catalog.names[0].offset == 0 && host.catalog.names[0].len == 6 && host.service_paths[0] == 80);
     check(host.catalog.names[1].offset == 6 && host.catalog.names[1].len == 5 && host.service_paths[6] == 67);
@@ -193,32 +265,87 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     reference.source_span.source_id = 7;
     reference.source_span.span.start = 1;
     reference.source_span.span.end = 15;
-    reference.subject.name = |companion_names|::intern_name(@mutable publication.service_names, "|io|::Read");
+    |companion_names|::companion_names_clear(@mutable buffers.session_buffers.published_names.services);
+    reference.subject.name = |companion_names|::intern_name(@mutable buffers.session_buffers.published_names.services, "|io|::Read");
     reference.subject.written.start = 18;
     reference.subject.written.end = 28;
     publication.count = 2;
     publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
     // A matching pair from a helper must not borrow the entry's imports.
     publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
     reference.source_span.source_id = 0;
     publication.calls[1] = call(5, |source|::Request::DescribeProductService { occurrence: 9, operand: reference });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
     publication.calls[0] = call(1, |source|::Request::PrepareProductService { occurrence: 9, operand: reference });
     publication.fingerprint[31] = 1;
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
     publication.fingerprint[31] = 0;
     publication.count = 3;
     publication.calls[2] = call(3, |source|::Request::PrepareService { occurrence: 12, service: 2 });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
     check(host.count == 0 && host.service_bytes == 0 && host.catalog.count == 0);
     publication.count = 4;
     publication.calls[2] = call(6, |source|::Request::PrepareUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
     publication.calls[3] = call(7, |source|::Request::EnableUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
     check(host.count == 0 && host.service_bytes == 0 && host.catalog.count == 0);
     publication.count = 2;
-    check(|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "", @names[..]));
+    check(|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "",
+        @names[..]
+    ));
     check(host.count == 1 && host.service_bytes == 10 && host.deferred_count == 0);
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
     check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, prepare, |tickets|::Arguments::Original { receiver: receiver }) in |tickets|::Result::Ticket);
@@ -361,16 +488,52 @@ public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
     publication.calls[1] = call(2, |source|::Request::PrepareService { occurrence: 20, service: 3 });
     publication.calls[2] = call(3, |source|::Request::DescribeService { occurrence: 20, service: 3 });
     publication.calls[3] = call(4, |source|::Request::EnableUnsafe { occurrence: 10, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "Read",
+        @names[..]
+    ));
     check(host.count == 0 && host.catalog.count == 0 && host.service_bytes == 0);
     publication.calls[3] = call(4, |source|::Request::EnableUnsafe { occurrence: 10, atom: atom });
     publication.calls[0] = call(1, |source|::Request::PrepareService { occurrence: 10, service: atom as u64 });
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "Read",
+        @names[..]
+    ));
     publication.calls[0] = call(1, |source|::Request::PrepareUnsafe { occurrence: 10, atom: atom });
     publication.calls[3].machine_id = 2;
-    check(!|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    check(!|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "Read",
+        @names[..]
+    ));
     publication.calls[3].machine_id = 1;
-    check(|adapter|::install(@mutable host, @mutable buffers.session_buffers.activation, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    check(|adapter|::install(
+        @mutable host,
+        @mutable buffers.session_buffers.activation,
+        @publication,
+        @buffers.session_buffers.published_names.services,
+        @summary,
+        @buffers.tables,
+        "Read",
+        @names[..]
+    ));
     check(host.count == 2 && host.catalog.count == 1 && host.service_bytes == 4);
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
     let enable: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 8 };

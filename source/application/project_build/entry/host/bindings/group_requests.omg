@@ -224,6 +224,7 @@ public machine install(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     publication: @|source|::Companions,
+    group_name_count: u32,
     summary: @|inspection|::ModuleSummary,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot],
@@ -245,7 +246,7 @@ public machine install(
         semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
         rows.length != summary.counts.structural_type_count || declarations.length != summary.counts.boundary_machine_count -> false,
         count > publication.groups.rows.length -> false,
-        install_rows(host, buffers, @publication.groups.rows[..count], publication.groups.names.count, semantic, names, rows, declarations, 0) -> true,
+        install_rows(host, buffers, @publication.groups.rows[..count], group_name_count, semantic, names, rows, declarations, 0) -> true,
         _ -> {
             |tickets|::discard_unissued_pairs(host, buffers, prior);
             host.group_sites = 0;

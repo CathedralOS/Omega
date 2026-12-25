@@ -299,7 +299,7 @@ machine capture_in_workspace_with_slices<'q>(
                             queue.failure_reason = 5u8;
                             false
                         },
-                        !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch.parsed, scratch, queue, qslices, 0, count) -> {
+                        !visit(execution, session_buffers, build, inputs, input_slabs, @mutable scratch_slabs.scratch.parsed, scratch, queue, qslices, 0, count) -> {
                             queue.failure_reason = 6u8;
                             false
                         },
@@ -483,7 +483,7 @@ machine capture_with_slices<'q>(
                             queue.failure_reason = 5u8;
                             false
                         },
-                        !visit(execution, build, inputs, input_slabs, @mutable scratch_slabs.scratch.parsed, scratch, queue, qslices, 0, count) -> {
+                        !visit(execution, session_buffers, build, inputs, input_slabs, @mutable scratch_slabs.scratch.parsed, scratch, queue, qslices, 0, count) -> {
                             queue.failure_reason = 6u8;
                             false
                         },
@@ -561,6 +561,7 @@ machine capture_with_slices<'q>(
 
 machine visit<'q>(
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageStorage,
@@ -577,6 +578,7 @@ machine visit<'q>(
     mutable loaded_source_id: u64 = 0u64;
     visit_loop(
         execution,
+        session_buffers,
         build,
         inputs,
         |page_slabs|::slice_bytes(@input_slabs.product_pool),
@@ -594,6 +596,7 @@ machine visit<'q>(
 
 machine visit_loop<'q, 'a>(
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
@@ -627,7 +630,7 @@ machine visit_loop<'q, 'a>(
                     let generation: u32 = owner.generation;
                     let selected_page: |imports|::Selection = select_page(
                         build,
-                        execution,
+                        session_buffers,
                         inputs,
                         inputs_pool,
                         additional,
@@ -675,6 +678,7 @@ machine visit_loop<'q, 'a>(
                                             qslices.formations[cursor] = FormationSlot { page: page, next: count };
                                             visit_loop(
                                                 execution,
+                                                session_buffers,
                                                 build,
                                                 inputs,
                                                 inputs_pool,
@@ -703,7 +707,7 @@ machine visit_loop<'q, 'a>(
 
 machine select_page<'a>(
     build: @|frontend|::Stage06Workspace,
-    execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
     additional: |packed|::View<'a>,
@@ -715,10 +719,10 @@ machine select_page<'a>(
     output: @mutable |authored|::EntryImports
 ) -> |imports|::Selection {
     transition id == 0 {
-        true -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output),
+        true -> from_page(@build.parsed.roots, row, @session_buffers.native_site_names, inputs, inputs_pool, id, generation, output),
         false ->
             match $loaded_source_id == id {
-                true -> from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output),
+                true -> from_page(@restored.roots, row, @session_buffers.native_site_names, inputs, inputs_pool, id, generation, output),
                 false ->
                     match |packed|::read(additional, id - 1, restored) {
                         false -> {
@@ -727,7 +731,7 @@ machine select_page<'a>(
                         },
                         true -> {
                             $loaded_source_id = id;
-                            from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output)
+                            from_page(@restored.roots, row, @session_buffers.native_site_names, inputs, inputs_pool, id, generation, output)
                         }
                     }
             }
@@ -1024,6 +1028,7 @@ machine check_pages_with_buffers<'q>(
                         library_buffers,
                         library_bytes,
                         execution,
+                        session_buffers,
                         build,
                         inputs,
                         input_slabs,
@@ -1052,6 +1057,7 @@ machine run_batched_native_verification<'q>(
     library_buffers: @|bundle|::WorkspaceBuffers,
     library_bytes: @[u8],
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageStorage,
@@ -1087,6 +1093,7 @@ machine run_batched_native_verification<'q>(
                         directory.files,
                         directory.binding.owner,
                         execution,
+                        session_buffers,
                         build,
                         inputs,
                         input_slabs,
@@ -1121,6 +1128,7 @@ machine run_batched_native_verification<'q>(
                                     verify_all_batched(
                                         sources_view[0].package_key,
                                         execution,
+                                        session_buffers,
                                         build,
                                         inputs,
                                         input_slabs,
@@ -1139,6 +1147,7 @@ machine run_batched_native_verification<'q>(
                                     let verified: bool8 = verify_all_batched(
                                         sources_view[0].package_key,
                                         execution,
+                                        session_buffers,
                                         build,
                                         inputs,
                                         input_slabs,
@@ -1241,6 +1250,7 @@ machine collect_batch_targets<'q>(
     members: @[|member|::Entry],
     owner: |provenance|::PackageKeyIdentity,
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageStorage,
@@ -1270,7 +1280,7 @@ machine collect_batch_targets<'q>(
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
                     match select_page(
                             build,
-                            execution,
+                            session_buffers,
                             inputs,
                             |page_slabs|::slice_bytes(@input_slabs.product_pool),
                             |packed|::view(@input_slabs.additional),
@@ -1310,6 +1320,7 @@ machine collect_batch_targets<'q>(
                                         members,
                                         owner,
                                         execution,
+                                        session_buffers,
                                         build,
                                         inputs,
                                         input_slabs,
@@ -1336,6 +1347,7 @@ machine collect_batch_targets<'q>(
 machine verify_all_batched<'q>(
     package: [u8; 32],
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     build: @|frontend|::Stage06Workspace,
     inputs: @|sources|::Workspace,
     input_slabs: @|page_slabs|::PageStorage,
@@ -1369,7 +1381,7 @@ machine verify_all_batched<'q>(
                     mutable unused_loaded_id: u64 = 0u64;
                     match select_page(
                             build,
-                            execution,
+                            session_buffers,
                             inputs,
                             |page_slabs|::slice_bytes(@input_slabs.product_pool),
                             |packed|::view(@input_slabs.additional),
@@ -1392,6 +1404,7 @@ machine verify_all_batched<'q>(
                                         inputs.files[id],
                                         |page_slabs|::slice_bytes_prefix(@input_slabs.product_pool, used),
                                         execution,
+                                        session_buffers,
                                         scratch,
                                         |page_slabs|::slice_bytes(@active_slabs.product_pool),
                                         |packed|::view(@active_slabs.additional),
@@ -1409,6 +1422,7 @@ machine verify_all_batched<'q>(
                                             verify_all_batched(
                                                 package,
                                                 execution,
+                                                session_buffers,
                                                 build,
                                                 inputs,
                                                 input_slabs,
@@ -1442,6 +1456,7 @@ machine verify_batched_page_entry<'q, 'a>(
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     scratch: @mutable |standalone_query|::Workspace,
     product_pool: @[u8],
     additional: |packed|::View<'a>,
@@ -1469,6 +1484,7 @@ machine verify_batched_page_entry<'q, 'a>(
                                 build_file,
                                 build_pool,
                                 execution,
+                                session_buffers,
                                 scratch,
                                 product_pool,
                                 product,
@@ -1523,6 +1539,7 @@ machine verify_batched_page_entry<'q, 'a>(
                                                 build_file,
                                                 build_pool,
                                                 execution,
+                                                session_buffers,
                                                 scratch,
                                                 product_pool,
                                                 @scratch_slot.parsed.roots,
@@ -1549,6 +1566,7 @@ machine verify_group_batched_entry0<'q>(
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     scratch: @mutable |standalone_query|::Workspace,
     product_pool: @[u8],
     product: @|frontend|::Stage03Workspace,
@@ -1573,7 +1591,7 @@ machine verify_group_batched_entry0<'q>(
                 false -> {
                     let anchor: |declarations|::Anchor = |declarations|::resolve_prepared_batch_entry0(
                         execution.dependencies.native.formations[cursor],
-                        @execution.dependencies.native.names,
+                        @session_buffers.native_site_names,
                         build_file,
                         build_pool,
                         scratch,
@@ -1598,6 +1616,7 @@ machine verify_group_batched_entry0<'q>(
                                 build_file,
                                 build_pool,
                                 execution,
+                                session_buffers,
                                 scratch,
                                 product_pool,
                                 product,
@@ -1621,6 +1640,7 @@ machine verify_group_batched_additional<'q>(
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
     execution: @|activation|::InterpreterWorkspace,
+    session_buffers: @|installed|::SessionBuffers,
     scratch: @mutable |standalone_query|::Workspace,
     product_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -1647,7 +1667,7 @@ machine verify_group_batched_additional<'q>(
                 false -> {
                     let anchor: |declarations|::Anchor = |declarations|::resolve_prepared_batch(
                         execution.dependencies.native.formations[cursor],
-                        @execution.dependencies.native.names,
+                        @session_buffers.native_site_names,
                         target_source_id,
                         build_file,
                         build_pool,
@@ -1676,6 +1696,7 @@ machine verify_group_batched_additional<'q>(
                                 build_file,
                                 build_pool,
                                 execution,
+                                session_buffers,
                                 scratch,
                                 product_pool,
                                 roots,

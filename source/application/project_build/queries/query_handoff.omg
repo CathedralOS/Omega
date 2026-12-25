@@ -14,6 +14,7 @@ use {build_entry}/host/queries/query_requests.omg as queries;
 use {build_entry}/host/queries/query_sites.omg as roster;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 
@@ -29,6 +30,7 @@ public data Trace {
 public machine observe(
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
+    service_names: @|retained_inputs|::CompanionNames,
     execution: @|activation|::InterpreterWorkspace,
     vm: @|storage|::InterpreterState,
     trace: @mutable Trace
@@ -45,7 +47,7 @@ public machine observe(
         },
         _ -> {
             let site: u64 = |roster|::ordinary(|build_publication|::sites(publication), @execution.dependencies.calls[..count], vm.waiting.call.site);
-            transition |queries|::select(|build_publication|::sites(publication), entry, @execution.dependencies.calls[..count], @vm.waiting) {
+            transition |queries|::select(|build_publication|::sites(publication), service_names, entry, @execution.dependencies.calls[..count], @vm.waiting) {
                 |queries|::Selection::Selected { serial, query } -> {
                     transition {
                         site == 0 || site > count -> {

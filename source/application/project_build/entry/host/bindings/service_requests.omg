@@ -25,6 +25,7 @@ public machine install(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     publication: @|source|::Companions,
+    service_names: @|companion_names|::CompanionNames,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
@@ -43,7 +44,7 @@ public machine install(
         semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
         services > tables.services.length || parents > tables.service_parents.length -> false,
         !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
-        retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], @publication.service_names, calls_machine_sorted(@publication.calls[..publication.count], 0), 0, 0, 0) ->
+        retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], service_names, calls_machine_sorted(@publication.calls[..publication.count], 0), 0, 0, 0) ->
             true,
         _ -> {
             // Discard appended names and pairs together. Keep earlier bindings intact.
@@ -201,115 +202,130 @@ machine install_pair(
         |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, buffers, prepare, site(row), occurrence, atom),
         |source|::Request::SelectBoundaryAcceptance { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
+            let raw: @[u8] = |companion_names|::raw_bytes(names);
+            let starts: @[u32] = |companion_names|::raw_starts(names);
+            let lengths: @[u16] = |companion_names|::raw_lengths(names);
             transition {
                 operand.source_span.source_id != 0 -> false,
-                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
                 operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
                 _ -> {
-                    let offset: u64 = names.starts[name - 1] as u64;
-                    let size: u64 = names.lengths[name - 1] as u64;
+                    let offset: u64 = starts[name - 1] as u64;
+                    let size: u64 = lengths[name - 1] as u64;
                     let end: u64 = offset + size;
-                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_boundary_acceptance(
+                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_boundary_acceptance(
                         host,
                         buffers,
                         prepare,
                         site(row),
                         occurrence,
-                        @names.bytes[offset..end]
+                        @raw[offset..end]
                     )
                 }
             }
         },
         |source|::Request::SelectRepresentation { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
+            let raw: @[u8] = |companion_names|::raw_bytes(names);
+            let starts: @[u32] = |companion_names|::raw_starts(names);
+            let lengths: @[u16] = |companion_names|::raw_lengths(names);
             transition {
                 operand.source_span.source_id != 0 -> false,
-                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
                 operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
                 _ -> {
-                    let offset: u64 = names.starts[name - 1] as u64;
-                    let size: u64 = names.lengths[name - 1] as u64;
+                    let offset: u64 = starts[name - 1] as u64;
+                    let size: u64 = lengths[name - 1] as u64;
                     let end: u64 = offset + size;
-                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_representation_selection(
+                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_representation_selection(
                         host,
                         buffers,
                         prepare,
                         site(row),
                         occurrence,
-                        @names.bytes[offset..end]
+                        @raw[offset..end]
                     )
                 }
             }
         },
         |source|::Request::SelectServiceAudit { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
+            let raw: @[u8] = |companion_names|::raw_bytes(names);
+            let starts: @[u32] = |companion_names|::raw_starts(names);
+            let lengths: @[u16] = |companion_names|::raw_lengths(names);
             transition {
                 operand.source_span.source_id != 0 -> false,
-                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
                 operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
                 _ -> {
-                    let offset: u64 = names.starts[name - 1] as u64;
-                    let size: u64 = names.lengths[name - 1] as u64;
+                    let offset: u64 = starts[name - 1] as u64;
+                    let size: u64 = lengths[name - 1] as u64;
                     let end: u64 = offset + size;
-                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_service_audit(
+                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_service_audit(
                         host,
                         buffers,
                         prepare,
                         site(row),
                         occurrence,
-                        @names.bytes[offset..end]
+                        @raw[offset..end]
                     )
                 }
             }
         },
         |source|::Request::SelectServiceExclusion { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
+            let raw: @[u8] = |companion_names|::raw_bytes(names);
+            let starts: @[u32] = |companion_names|::raw_starts(names);
+            let lengths: @[u16] = |companion_names|::raw_lengths(names);
             transition {
                 operand.source_span.source_id != 0 -> false,
-                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
                 operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
                 _ -> {
-                    let offset: u64 = names.starts[name - 1] as u64;
-                    let size: u64 = names.lengths[name - 1] as u64;
+                    let offset: u64 = starts[name - 1] as u64;
+                    let size: u64 = lengths[name - 1] as u64;
                     let end: u64 = offset + size;
-                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_service_exclusion(
+                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_service_exclusion(
                         host,
                         buffers,
                         prepare,
                         site(row),
                         occurrence,
-                        @names.bytes[offset..end]
+                        @raw[offset..end]
                     )
                 }
             }
         },
         |source|::Request::DescribeProductService { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
+            let raw: @[u8] = |companion_names|::raw_bytes(names);
+            let starts: @[u32] = |companion_names|::raw_starts(names);
+            let lengths: @[u16] = |companion_names|::raw_lengths(names);
             transition {
                 // The Product currently retains the entry Build's import page.
                 // A helper's alias cannot be resolved against that page.
                 operand.source_span.source_id != 0 -> false,
-                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
                 operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 -> false,
                 // The pool contains the base path. Applied arguments require
                 // their written spelling before they can identify a marker.
                 operand.subject.applied -> false,
                 _ -> {
-                    let offset: u64 = names.starts[name - 1] as u64;
-                    let size: u64 = names.lengths[name - 1] as u64;
+                    let offset: u64 = starts[name - 1] as u64;
+                    let size: u64 = lengths[name - 1] as u64;
                     let end: u64 = offset + size;
-                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_product_service(
+                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_product_service(
                         host,
                         buffers,
                         prepare,
                         site(row),
                         occurrence,
-                        @names.bytes[offset..end]
+                        @raw[offset..end]
                     )
                 }
             }

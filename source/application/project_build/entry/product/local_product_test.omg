@@ -49,7 +49,7 @@ public trait LocalCaptureTests {
 }
 
 machine returned_application(
-    storage: @|buffers|::Buffers
+    storage: @mutable |buffers|::Buffers
 ) -> |local|::Admission
     reaches |os_vm|::OsPageMemory
     crashes? Trap {
@@ -67,6 +67,7 @@ machine returned_application(
     let admitted: |local|::Admission = |local|::admit(
         result,
         @storage.session,
+        @mutable storage.session_buffers,
         "demo",
         @storage.companion,
         |targets|::PROFILE_ALPHA_BOOTSTRAP,
@@ -111,7 +112,7 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
-    |binding|::pair(@mutable storage.companion.roots);
+    |binding|::pair(@mutable storage.companion.roots, @mutable storage.session_buffers.published_names.roots);
     |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
     let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
@@ -123,7 +124,16 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
         tests_disabled: true,
         settings: |returned_settings|::defaults()
     };
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::MissingBinding);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::MissingBinding);
     |binding|::prepare(
         @mutable storage.session.host,
         @mutable storage.session_buffers.activation,
@@ -139,27 +149,72 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     ) in |requests|::Response::Unit);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
     |fixture|::check(|adapter|::complete(@mutable storage.session.host, @mutable storage.session_buffers.activation, returned).event in |engine|::RunEvent::CompleteUnit);
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |fixture|::check(policy.target == |catalog|::TARGET_NONE);
     // A dependency registration belongs to the same receiver as the entry.
     // Target profile numbers and Product target codes have different orders.
     _ = |registrations|::issue(@mutable storage.session.host.registrations, @mutable storage.session.host.issued[..], |registrations|::Purpose::Product, 8);
     |fixture|::check(storage.session.host.registrations.count == 1);
     storage.session.host.registrations.owner.activation_id = 6;
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::InvalidProviders);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::InvalidProviders);
     |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
     storage.session.host.registrations.owner.activation_id = storage.session.last_activation;
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |fixture|::check(policy.target == |catalog|::TARGET_LINUX_X86_64 && policy.original.root == 41);
-    storage.companion.roots.names.bytes[1] = 67;
+    |companion_names|::companion_names_clear(@mutable storage.session_buffers.published_names.roots);
     let name: @[u8] = |local|::implementation(@selected, 0);
     |fixture|::check(selected.count == 1 && name.length == 1 && name[0] == 66);
     storage.companion.fingerprint[0] = 1;
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::WrongOwner);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::WrongOwner);
     |fixture|::check(selected.count == 0 && |executed|::name_byte_len(@selected) == 0);
     storage.companion.fingerprint[0] = 0;
     storage.session.last_activation = 6;
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::WrongOwner);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::WrongOwner);
     |fixture|::check(selected.count == 0);
 }
 
@@ -172,7 +227,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     crashes? Trap {
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
-    |binding|::pair(@mutable storage.companion.roots);
+    |binding|::pair(@mutable storage.companion.roots, @mutable storage.session_buffers.published_names.roots);
     |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
     |binding|::prepare(
@@ -203,6 +258,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     |fixture|::check(|local|::admit(
         package_result,
         @storage.session,
+        @mutable storage.session_buffers,
         "demo",
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
@@ -225,33 +281,96 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     storage.session.host.roots.native_count = 1;
     storage.session.native.count = 1;
     storage.session.native.owner = storage.session.host.roots.owner;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     // Negative twin: count mismatch between host.roots.native_count and session.native.count refuses fail-closed.
     storage.session.native.count = 0;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::UnsupportedRequests);
     storage.session.native.count = 1;
     // Negative twin: native bindings from another activation refuse fail-closed.
     |fixture|::check(storage.session.host.roots.owner.invocation != 999);
     storage.session.native.owner.invocation = 999;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::WrongOwner);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::WrongOwner);
     storage.session.native.owner = storage.session.host.roots.owner;
     // Negative twin: unaccounted consumed tickets refuse fail-closed.
     storage.session.host.roots.issued = 3;
     storage.session.host.roots.consumed = 3;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnaccountedTickets);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::UnaccountedTickets);
 
     // Registering a test alongside the native binding accounts for the
     // third ticket. The single Application entry is still the same one.
     storage.companion.groups.count = 1;
     storage.session.host.roots.group_sites = 1;
     storage.session.host.roots.group_count = 1;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::UnsupportedRequests);
     storage.session.groups.count = 1;
     storage.session.groups.owner = storage.session.host.roots.owner;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 0);
     storage.session.groups.owner.invocation = 999;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::WrongOwner);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::WrongOwner);
     |fixture|::check(selected.count == 0);
     // Positive/negative twins for ReviewedUnsafeAuthority admission and custom proof limits.
     storage.session.groups.owner = storage.session.host.roots.owner;
@@ -259,12 +378,39 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     storage.session.host.roots.consumed = 4;
     storage.session.host.roots.unsafe_enables = 1;
     storage.session.host.roots.enabled_unsafe_atoms.bits = 8;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     storage.session.host.roots.enabled_unsafe_atoms.bits = 16;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::UnsupportedRequests);
     storage.session.host.roots.unsafe_enables = 0;
     storage.session.host.roots.enabled_unsafe_atoms.bits = 8;
-    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    |fixture|::check(|local|::admit(
+        app_result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::UnsupportedRequests);
     storage.session.host.roots.enabled_unsafe_atoms.bits = 0;
     storage.session.host.roots.issued = 3;
     storage.session.host.roots.consumed = 3;
@@ -280,6 +426,7 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     |fixture|::check(|local|::admit(
         custom_proof,
         @storage.session,
+        @mutable storage.session_buffers,
         "demo",
         @storage.companion,
         |targets|::PROFILE_LINUX_X64,
@@ -295,7 +442,16 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
         tests_disabled: true,
         settings: |returned_settings|::defaults()
     };
-    |fixture|::check(|local|::admit(zero_proof, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedProofLimit);
+    |fixture|::check(|local|::admit(
+        zero_proof,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::UnsupportedProofLimit);
 }
 
 machine register_path(
@@ -329,11 +485,11 @@ machine provider_activation(
     row.request.subject.written.end = 63;
     row.request.provider.written.start = 65;
     row.request.provider.written.end = 78;
-    row.request.subject.name = |companion_names|::intern_name(@mutable storage.companion.providers.names, "|app|::Provider");
-    row.request.provider.name = |companion_names|::intern_name(@mutable storage.companion.providers.names, "|app|::Actual");
+    row.request.subject.name = |companion_names|::intern_name(@mutable storage.session_buffers.published_names.providers, "|app|::Provider");
+    row.request.provider.name = |companion_names|::intern_name(@mutable storage.session_buffers.published_names.providers, "|app|::Actual");
     storage.companion.providers.rows[0] = row;
     storage.companion.providers.count = 1;
-    |binding|::pair(@mutable storage.companion.roots);
+    |binding|::pair(@mutable storage.companion.roots, @mutable storage.session_buffers.published_names.roots);
     |binding|::stage(@mutable storage.session.host, @mutable storage.session_buffers.activation, @mutable storage.vm);
     storage.session.last_activation = storage.session.host.registrations.owner.activation_id;
     let owner: |tickets|::Owner = storage.session.host.roots.owner;
@@ -368,11 +524,13 @@ machine provider_activation(
     |fixture|::check(|adapter|::complete(@mutable storage.session.host, @mutable storage.session_buffers.activation, returned).event in |engine|::RunEvent::CompleteUnit);
     |fixture|::check(|providers|::retain(
         @storage.companion,
+        @storage.session_buffers.published_names.providers,
         @storage.session.host.roots,
         owner.invocation,
         original.root,
         original.record_type,
-        @mutable storage.session.providers
+        @mutable storage.session.providers,
+        @mutable storage.session_buffers.provider_names
     ));
     |receiver|::Invocation::Completed {
         receiver_type: original.record_type,
@@ -395,14 +553,45 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     let result: |receiver|::Invocation = provider_activation(storage, false);
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && policy.target == |catalog|::TARGET_LINUX_X86_64);
     |fixture|::check(|providers|::applies(policy.requests.rows[0], policy.target));
-    |fixture|::check(policy.requests.rows[0].request.provider.name != 0 && |companion_names|::lookup_name_id(@policy.requests.names, "|app|::Actual") == policy.requests.rows[0].request.provider.name);
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|companion_names|::matches_text(
+        @storage.session_buffers.targeted_provider_names,
+        policy.requests.rows[0].request.provider.name,
+        "|app|::Actual"
+    ));
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_MACOS_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && !|providers|::applies(policy.requests.rows[0], policy.target));
     storage.session.providers.rows[0].request.provider.written.end = 72;
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected) in |local|::Admission::InvalidProviders);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_MACOS_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::InvalidProviders);
     |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
 }
 
@@ -418,10 +607,28 @@ public machine test_package_closure_preserves_the_returning_provider_owner(
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     let result: |receiver|::Invocation = provider_activation(storage, true);
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_LINUX_X64,
+        @mutable policy,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |fixture|::check(policy.requests.count == 1 && |providers|::applies(policy.requests.rows[0], policy.target));
     mutable inactive: |providers|::Targeted;
-    |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable inactive, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(|local|::admit(
+        result,
+        @storage.session,
+        @mutable storage.session_buffers,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_MACOS_X64,
+        @mutable inactive,
+        @mutable selected
+    ) in |local|::Admission::Accepted);
     |fixture|::check(inactive.requests.count == 1 && !|providers|::applies(inactive.requests.rows[0], inactive.target));
     check_provider_package(@mutable storage.session.host, @storage.session_buffers.activation, @mutable policy, @inactive);
 }

@@ -38,9 +38,10 @@ machine validate_with_pending(
     requires pairs <= pairs_view.length && session.call_count <= session.calls.length {
     |roster|::ordinary(companion, @session.calls[..session.call_count], site) == 1 && walk(
         @companion.calls[..calls],
-        @companion.native_names,
+        @buffers.published_names.natives,
         @pairs_view[..pairs],
         session,
+        buffers,
         resolved,
         typed,
         @mutable pending[..calls],
@@ -229,6 +230,7 @@ machine checked(
     expected: |sites|::Selection,
     names: @|companion_names|::CompanionNames,
     session: @|installed|::Session,
+    buffers: @|installed|::SessionBuffers,
     slot: u64,
     resolved: @|facts|::Publication,
     typed: @|lowered|::LoweredTypes
@@ -240,8 +242,8 @@ machine checked(
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || name.length == 0 -> false,
         slot >= session.native.formations.length || slot >= session.host.native_bindings.selections.length -> false,
-        !selected(expected, session.host.native_bindings.selections[slot], @session.host.native_bindings.names, name) -> false,
-        !selected(expected, session.native.formations[slot], @session.native.names, name) -> false,
+        !selected(expected, session.host.native_bindings.selections[slot], @buffers.native_site_names, name) -> false,
+        !selected(expected, session.native.formations[slot], @buffers.native_names, name) -> false,
         _ -> {
             let row: |lowered|::BuildSelection = |lowered|::selection_at(typed, id - 1);
             transition {
@@ -278,6 +280,7 @@ machine walk(
     names: @|companion_names|::CompanionNames,
     pairs: @[|tickets|::Pair],
     session: @|installed|::Session,
+    buffers: @|installed|::SessionBuffers,
     resolved: @|facts|::Publication,
     typed: @|lowered|::LoweredTypes,
     pending: @mutable [bool8],
@@ -297,51 +300,89 @@ machine walk(
                 |source|::Request::Unsupported -> false,
                 |source|::Request::PrepareNative { .. } -> {
                     pending[cursor] = true;
-                    walk(calls, names, pairs, session, resolved, typed, pending, cursor + 1, prepared + 1, slot, pair)
+                    walk(calls, names, pairs, session, buffers, resolved, typed, pending, cursor + 1, prepared + 1, slot, pair)
                 },
                 |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
                     let index: u64 = next_native(pairs, pair);
-                    transition {
-                        index >= pairs.length || slot >= session.native.formation_count || storage == 0 -> false,
-                        preparation == 0 || preparation > cursor || !pending[preparation - 1] -> false,
-                        _ -> {
-                            let start: |source|::Call = calls[preparation - 1];
-                            let installed_pair: |tickets|::Pair = pairs[index];
-                            let matched: bool8 = match installed_pair.selection {
-                                |tickets|::Selection::Native { index as ordinal,.. } -> ordinal == slot,
-                                _ -> false
-                            };
-                            transition {
-                                !matched || !same_site(start, installed_pair.prepare) || !same_site(row, installed_pair.commit) -> false,
-                                start.machine_id != row.machine_id || start.operation_id >= row.operation_id -> false,
-                                _ -> {
-                                    transition start.request {
-                                        |source|::Request::PrepareNative { occurrence as original, selecting_machine, operand } -> {
-                                            let expected: |sites|::Selection = |sites|::Selection {
-                                                preparation: preparation,
-                                                declaration: |sites|::Declaration {
-                                                    occurrence: occurrence,
-                                                    selecting_machine: |retained_inputs|::origin(selecting_machine),
-                                                    operand: |retained_inputs|::operands(operand)
-                                                },
-                                                site: installed_pair.commit,
-                                                storage: storage,
-                                                locator: locator
-                                            };
-                                            pending[preparation - 1] = false;
-                                            transition original == occurrence && checked(expected, names, session, slot, resolved, typed) {
-                                                false -> false,
-                                                true -> walk(calls, names, pairs, session, resolved, typed, pending, cursor + 1, prepared, slot + 1, index + 1)
-                                            }
-                                        },
-                                        _ -> false
-                                    }
-                                }
-                            }
-                        }
+                    let valid_commit: bool8 = verify_commit_native(
+                        calls,
+                        names,
+                        pairs,
+                        session,
+                        buffers,
+                        resolved,
+                        typed,
+                        pending,
+                        cursor,
+                        slot,
+                        index,
+                        row,
+                        occurrence,
+                        preparation,
+                        storage,
+                        locator
+                    );
+                    transition valid_commit {
+                        false -> false,
+                        true -> walk(calls, names, pairs, session, buffers, resolved, typed, pending, cursor + 1, prepared, slot + 1, index + 1)
                     }
                 },
-                _ -> walk(calls, names, pairs, session, resolved, typed, pending, cursor + 1, prepared, slot, pair)
+                _ -> walk(calls, names, pairs, session, buffers, resolved, typed, pending, cursor + 1, prepared, slot, pair)
+            }
+        }
+    }
+}
+
+machine verify_commit_native(
+    calls: @[|source|::Call],
+    names: @|companion_names|::CompanionNames,
+    pairs: @[|tickets|::Pair],
+    session: @|installed|::Session,
+    buffers: @|installed|::SessionBuffers,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    pending: @mutable [bool8],
+    cursor: u64,
+    slot: u64,
+    index: u64,
+    row: |source|::Call,
+    occurrence: u64,
+    preparation: u64,
+    storage: u64,
+    locator: |native|::Locator
+) -> bool8 {
+    transition {
+        index >= pairs.length || slot >= session.native.formation_count || storage == 0 -> false,
+        preparation == 0 || preparation > cursor || preparation > calls.length || preparation > pending.length || !pending[preparation - 1] -> false,
+        _ -> {
+            let start: |source|::Call = calls[preparation - 1];
+            let installed_pair: |tickets|::Pair = pairs[index];
+            let matched: bool8 = match installed_pair.selection {
+                |tickets|::Selection::Native { index as ordinal,.. } -> ordinal == slot,
+                _ -> false
+            };
+            transition {
+                !matched || !same_site(start, installed_pair.prepare) || !same_site(row, installed_pair.commit) -> false,
+                start.machine_id != row.machine_id || start.operation_id >= row.operation_id -> false,
+                _ ->
+                    match start.request {
+                        |source|::Request::PrepareNative { occurrence as original, selecting_machine, operand } -> {
+                            let expected: |sites|::Selection = |sites|::Selection {
+                                preparation: preparation,
+                                declaration: |sites|::Declaration {
+                                    occurrence: occurrence,
+                                    selecting_machine: |retained_inputs|::origin(selecting_machine),
+                                    operand: |retained_inputs|::operands(operand)
+                                },
+                                site: installed_pair.commit,
+                                storage: storage,
+                                locator: locator
+                            };
+                            pending[preparation - 1] = false;
+                            original == occurrence && checked(expected, names, session, buffers, slot, resolved, typed)
+                        },
+                        _ -> false
+                    }
             }
         }
     }

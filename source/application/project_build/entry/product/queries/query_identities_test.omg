@@ -172,7 +172,14 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     build.source = |custody|::TextSpan { start: 13, len: 93 };
     mutable query: |queries|::Query;
-    mutable names: |companion_names|::CompanionNames;
+    mutable names: |companion_names|::CompanionNames = match |companion_names|::companion_names_create() {
+        |companion_names|::CompanionNamesOutcome::Ok { names as owned_names } -> move owned_names,
+        |companion_names|::CompanionNamesOutcome::Failed -> {
+            |typing|::typed_syntax_side_table_release(move typed);
+            |trees|::syntax_tree_tables_release(move tables);
+            crash Trap;
+        }
+    };
     query.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
     query.occurrence = 1;
     query.result_type = 77;
@@ -238,6 +245,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     check(equal(@arena[..], rows[1].identity, "package:0100000000000000000000000000000000000000000000000000000000000000::tables.omg::Result::Ok"));
     |typing|::variant_owner_set(@mutable typed, (variant - 1) as u64, owner);
     check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows[..], @mutable arena[..]));
+    |companion_names|::companion_names_release(move names);
     |typing|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
 }

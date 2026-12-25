@@ -11,6 +11,7 @@ use production/machines/machine_order.omg;
 use production/values/scalar_views.omg;
 use production/values/structural_joins.omg as joins;
 use production/boundary_calls.omg;
+use production/build_requests.omg;
 use production/machines/call_arguments.omg;
 use production/machines/callbacks.omg;
 use production/values/collection_views.omg;
@@ -168,11 +169,12 @@ machine emit_block_ops(
     local_count: u64,
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 )
     requires offset <= inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base {
     let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
-    step(resolved, typed, verdict, program, insts, inst_base, offset, inst_count, local_start, local_count, state, workspace, arenas);
+    step(resolved, typed, verdict, program, insts, inst_base, offset, inst_count, local_start, local_count, state, workspace, arenas, companion_names);
 
     machine step(
         resolved: @|resolved_table|::Publication,
@@ -187,7 +189,8 @@ machine emit_block_ops(
         local_count: u64,
         state: @mutable |block_state|::MachineBlockState,
         workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-        arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+        arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+        companion_names: @mutable |build_requests|::CompanionNamePools
     )
         requires offset <= inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base
         terminates by inst_count - offset {
@@ -199,10 +202,40 @@ machine emit_block_ops(
                     true -> insts[inst_slot],
                     false -> zero_value::<|lowered_ir|::LoweredInst>()
                 };
-                emit_one_inst(resolved, typed, verdict, program, original, inst_base, offset, inst_count, local_start, local_count, state, workspace, arenas);
+                emit_one_inst(
+                    resolved,
+                    typed,
+                    verdict,
+                    program,
+                    original,
+                    inst_base,
+                    offset,
+                    inst_count,
+                    local_start,
+                    local_count,
+                    state,
+                    workspace,
+                    arenas,
+                    companion_names
+                );
                 transition state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 {
                     true ->
-                        step(resolved, typed, verdict, program, insts, inst_base, offset + 1u64, inst_count, local_start, local_count, state, workspace, arenas),
+                        step(
+                            resolved,
+                            typed,
+                            verdict,
+                            program,
+                            insts,
+                            inst_base,
+                            offset + 1u64,
+                            inst_count,
+                            local_start,
+                            local_count,
+                            state,
+                            workspace,
+                            arenas,
+                            companion_names
+                        ),
                     false -> {}
                 }
             }
@@ -223,7 +256,8 @@ machine emit_one_inst(
     local_count: u64,
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 )
     requires offset < inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base {
     let inst_slot: u64 = inst_base + offset;
@@ -246,11 +280,39 @@ machine emit_one_inst(
             emit_store_local(resolved, typed, verdict, program, original, inst_slot, inst_base, inst_count, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_BLOCK_PARAM -> emit_block_param(resolved, typed, program, original, inst_slot, offset, inst_count, state, workspace, arenas),
         |lowered_ir|::OP_CALL ->
-            emit_call_or_boundary(resolved, typed, verdict, program, original, inst_slot, inst_base, offset, inst_count, state, workspace, arenas),
+            emit_call_or_boundary(
+                resolved,
+                typed,
+                verdict,
+                program,
+                original,
+                inst_slot,
+                inst_base,
+                offset,
+                inst_count,
+                state,
+                workspace,
+                arenas,
+                companion_names
+            ),
         |lowered_ir|::OP_BOUNDARY_CALL ->
-            emit_call_or_boundary(resolved, typed, verdict, program, original, inst_slot, inst_base, offset, inst_count, state, workspace, arenas),
+            emit_call_or_boundary(
+                resolved,
+                typed,
+                verdict,
+                program,
+                original,
+                inst_slot,
+                inst_base,
+                offset,
+                inst_count,
+                state,
+                workspace,
+                arenas,
+                companion_names
+            ),
         |lowered_ir|::OP_INDIRECT_CALL ->
-            emit_indirect_call(resolved, typed, verdict, program, original, inst_slot, inst_base, offset, inst_count, state, workspace, arenas),
+            emit_indirect_call(resolved, typed, verdict, program, original, inst_slot, inst_base, offset, inst_count, state, workspace, arenas, companion_names),
         |lowered_ir|::OP_CAST ->
             emit_cast_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_ADD -> emit_arithmetic_op(typed, verdict, program, original, inst_slot, state, workspace, arenas),
@@ -1138,7 +1200,8 @@ machine emit_indirect_call(
     inst_count: u64,
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 )
     requires inst_slot <= 2147483647u64 && offset < inst_count {
     let target: u32 = |callbacks|::resolve_call(
@@ -1167,7 +1230,8 @@ machine emit_indirect_call(
     };
     workspace.diagnostic_op = call.op;
     transition call.op == |lowered_ir|::OP_CALL {
-        true -> emit_call_or_boundary(resolved, typed, verdict, program, call, inst_slot, inst_base, offset, inst_count, state, workspace, arenas),
+        true ->
+            emit_call_or_boundary(resolved, typed, verdict, program, call, inst_slot, inst_base, offset, inst_count, state, workspace, arenas, companion_names),
         false -> {
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
         }
@@ -1186,7 +1250,8 @@ machine emit_call_or_boundary(
     inst_count: u64,
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 )
     requires inst_slot <= 2147483647u64 && offset < inst_count {
     let opcode: u8 = instruction.op;
@@ -1194,7 +1259,7 @@ machine emit_call_or_boundary(
         opcode == |lowered_ir|::OP_CALL && is_erased_call_inst(typed, program, instruction) -> {},
         opcode == |lowered_ir|::OP_BOUNDARY_CALL && |boundary_calls|::is_process_exit_call(resolved, typed, instruction) ->
             emit_process_exit_call(resolved, typed, program, instruction, inst_slot, inst_base, inst_count, state, workspace, arenas),
-        _ -> emit_machine_call(resolved, typed, verdict, program, instruction, inst_slot, offset, inst_count, state, workspace, arenas)
+        _ -> emit_machine_call(resolved, typed, verdict, program, instruction, inst_slot, offset, inst_count, state, workspace, arenas, companion_names)
     }
 }
 
@@ -1265,7 +1330,8 @@ machine emit_machine_call(
     inst_count: u64,
     state: @mutable |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 )
     requires inst_slot <= 2147483647u64 && offset < inst_count {
     let inst_one_based: u32 = (inst_slot + 1u64) as u32;
@@ -1335,6 +1401,8 @@ machine emit_machine_call(
                 @arenas.storage_types,
                 @verdict.moved_into_argument,
                 @mutable workspace.boundaries,
+                @mutable arenas.pending,
+                companion_names,
                 @mutable workspace.input
             )
     };

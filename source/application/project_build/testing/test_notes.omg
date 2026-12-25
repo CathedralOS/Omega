@@ -15,13 +15,14 @@ use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 // long. The caller can always report the original reason without a prefix.
 public machine failure_context(
     groups: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     ordinal: u64,
     test_name: @[u8],
     target: @[u8],
     output: @mutable [u8]
 ) -> u64 {
-    let name: |selection|::Text = group_name(groups, ordinal);
-    let bytes: @[u8] = |retained_inputs|::bytes_slice(@groups.names);
+    let name: |selection|::Text = group_name(groups, group_names, ordinal);
+    let bytes: @[u8] = |retained_inputs|::bytes_slice(group_names);
     transition {
         name.start >= name.end || name.end > bytes.length -> 0,
         _ -> {
@@ -39,11 +40,12 @@ public machine failure_context(
 
 machine group_name(
     groups: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     ordinal: u64
 ) -> |selection|::Text {
     transition ordinal < groups.count && ordinal < groups.rows.length {
         false -> |selection|::Text { .. },
-        true -> |group_catalog|::requirement(@groups.names, groups.rows[ordinal].request.subject.name)
+        true -> |group_catalog|::requirement(group_names, groups.rows[ordinal].request.subject.name)
     }
 }
 
@@ -69,15 +71,17 @@ public machine write_disabled(
 
 public machine write(
     groups: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     unmatched: @[bool8],
     target: @[u8],
     prefix: @[u8]
 )
     reaches |process|::StandardError {
-    visit(groups, unmatched, target, prefix, 0)
+    visit(groups, group_names, unmatched, target, prefix, 0)
 
     machine visit(
         groups: @|returned|::Executed,
+        group_names: @|retained_inputs|::CompanionNames,
         unmatched: @[bool8],
         target: @[u8],
         prefix: @[u8],
@@ -91,10 +95,10 @@ public machine write(
             _ -> {
                 let disabled: bool8 = groups.rows[index].disabled;
                 match disabled || unmatched[index] {
-                    true -> write_group(groups, index, target, prefix, disabled),
+                    true -> write_group(groups, group_names, index, target, prefix, disabled),
                     false -> {}
                 };
-                visit(groups, unmatched, target, prefix, index + 1)
+                visit(groups, group_names, unmatched, target, prefix, index + 1)
             }
         }
     }
@@ -102,14 +106,15 @@ public machine write(
 
 machine write_group(
     groups: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     index: u64,
     target: @[u8],
     prefix: @[u8],
     disabled: bool8
 )
     reaches |process|::StandardError {
-    let name: |selection|::Text = group_name(groups, index);
-    let bytes: @[u8] = |retained_inputs|::bytes_slice(@groups.names);
+    let name: |selection|::Text = group_name(groups, group_names, index);
+    let bytes: @[u8] = |retained_inputs|::bytes_slice(group_names);
     transition name.start < name.end && name.end <= bytes.length {
         false -> {},
         true -> {
@@ -132,18 +137,20 @@ machine write_group(
 // the target or turn two different successes into identical lines.
 public machine write_pass(
     groups: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     ordinal: u64,
     test_name: @[u8],
     target: @[u8],
     message: @[u8]
 )
     reaches |process|::StandardError {
-    write_label(groups, ordinal, test_name, target, "test `");
+    write_label(groups, group_names, ordinal, test_name, target, "test `");
     |err|::ErrorConsole::write_line(message)
 }
 
 public machine write_planned(
     groups: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     ordinal: u64,
     test_name: @[u8],
     target: @[u8],
@@ -151,7 +158,7 @@ public machine write_planned(
     route: |preflight|::Route
 )
     reaches |process|::StandardError {
-    write_label(groups, ordinal, test_name, target, "test plan for `");
+    write_label(groups, group_names, ordinal, test_name, target, "test plan for `");
     |err|::ErrorConsole::write("Psi interpreter ");
     |err|::ErrorConsole::write(|engine_plan|::psi_status(plan));
     match route {
@@ -173,17 +180,18 @@ public machine write_planned(
 
 machine write_label(
     groups: @|returned|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     ordinal: u64,
     test_name: @[u8],
     target: @[u8],
     prefix: @[u8]
 )
     reaches |process|::StandardError {
-    let name: |selection|::Text = group_name(groups, ordinal);
+    let name: |selection|::Text = group_name(groups, group_names, ordinal);
     |err|::ErrorConsole::write(prefix);
     |err|::ErrorConsole::write(test_name);
     |err|::ErrorConsole::write("` in group `");
-    let bytes: @[u8] = |retained_inputs|::bytes_slice(@groups.names);
+    let bytes: @[u8] = |retained_inputs|::bytes_slice(group_names);
     match name.start < name.end && name.end <= bytes.length {
         true -> |err|::ErrorConsole::write(@bytes[name.start..name.end]),
         false -> |err|::ErrorConsole::write("<unknown>")

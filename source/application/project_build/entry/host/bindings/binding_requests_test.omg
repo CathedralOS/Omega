@@ -33,17 +33,10 @@ machine check(
     }
 }
 
-machine pair(
+machine pair_rows(
     bindings: @mutable |roots|::Bindings
 ) {
     bindings.count = 1;
-    bindings.names.count = 2;
-    bindings.names.byte_len = 2;
-    bindings.names.starts[1] = 1;
-    bindings.names.lengths[0] = 1;
-    bindings.names.lengths[1] = 1;
-    bindings.names.bytes[0] = 65;
-    bindings.names.bytes[1] = 66;
     bindings.rows[0].request.source_span.source_id = 4;
     bindings.rows[0].request.source_span.span.start = 11;
     bindings.rows[0].request.source_span.span.end = 23;
@@ -51,6 +44,17 @@ machine pair(
     bindings.rows[0].request.implementation = 2;
     bindings.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 4, boundary_id: 1 };
     bindings.rows[0].bind = |roots|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
+}
+
+machine pair(
+    bindings: @mutable |roots|::Bindings,
+    root_names: @mutable |roots|::CompanionNames
+)
+    reaches |os_vm|::OsPageMemory {
+    pair_rows(bindings);
+    |roots|::companion_names_clear(root_names);
+    bindings.rows[0].request.slot = |roots|::intern_name(root_names, "A");
+    bindings.rows[0].request.implementation = |roots|::intern_name(root_names, "B");
 }
 
 machine stage(
@@ -77,7 +81,7 @@ machine stage(
         ..
     };
     mutable bindings: |roots|::Bindings;
-    pair(@mutable bindings);
+    pair_rows(@mutable bindings);
     bindings.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 };
     bindings.rows[0].bind = |roots|::Site { machine_id: 1, operation_id: 203, boundary_id: 14 };
     let pause: |engine|::RecordStart = |engine|::RecordStart::Requested { call: vm.waiting.call };
@@ -297,24 +301,24 @@ public machine test_root_pair_needs_two_free_sites_before_insertion(
     terminates?
     crashes? Trap {
     mutable bindings: |roots|::Bindings;
-    pair(@mutable bindings);
+    pair(@mutable bindings, @mutable buffers.session_buffers.published_names.roots);
     mutable calls: [|requests|::Site; 3];
     calls[0] = |requests|::Site { machine_id: 1, operation_id: 5, boundary_id: 2 };
     calls[1] = |requests|::Site { machine_id: 1, operation_id: 8, boundary_id: 4 };
-    check(!|sites|::collect(@bindings, @mutable calls[..2], 1, 0));
+    check(!|sites|::collect(@bindings, @buffers.session_buffers.published_names.roots, @mutable calls[..2], 1, 0));
     check(calls[0].operation_id == 5 && calls[1].operation_id == 8);
-    check(|sites|::collect(@bindings, @mutable calls[..], 1, 0));
+    check(|sites|::collect(@bindings, @buffers.session_buffers.published_names.roots, @mutable calls[..], 1, 0));
     check(calls[0].operation_id == 4 && calls[1].operation_id == 5 && calls[2].operation_id == 7);
     bindings.rows[0].bind.operation_id = 4;
-    check(!|sites|::collect(@bindings, @mutable calls[..], 0, 0));
+    check(!|sites|::collect(@bindings, @buffers.session_buffers.published_names.roots, @mutable calls[..], 0, 0));
     bindings.rows[0].bind.operation_id = 3;
-    check(!|sites|::collect(@bindings, @mutable calls[..], 0, 0));
+    check(!|sites|::collect(@bindings, @buffers.session_buffers.published_names.roots, @mutable calls[..], 0, 0));
     bindings.rows[0].bind.operation_id = 7;
-    bindings.names.byte_len = 1;
-    check(!|sites|::collect(@bindings, @mutable calls[..], 0, 0));
-    bindings.names.byte_len = 2;
+    buffers.session_buffers.published_names.roots.byte_len = 1u32;
+    check(!|sites|::collect(@bindings, @buffers.session_buffers.published_names.roots, @mutable calls[..], 0, 0));
+    buffers.session_buffers.published_names.roots.byte_len = 2u32;
     calls[0] = |requests|::Site { machine_id: 1, operation_id: 7, boundary_id: 2 };
-    check(!|sites|::collect(@bindings, @mutable calls[..], 1, 0));
+    check(!|sites|::collect(@bindings, @buffers.session_buffers.published_names.roots, @mutable calls[..], 1, 0));
 }
 
 public machine test_install_stops_at_the_first_duplicate_operation(
@@ -325,7 +329,7 @@ public machine test_install_stops_at_the_first_duplicate_operation(
     terminates?
     crashes? Trap {
     mutable bindings: |roots|::Bindings;
-    pair(@mutable bindings);
+    pair_rows(@mutable bindings);
     bindings.rows[1] = bindings.rows[0];
     bindings.rows[2] = bindings.rows[0];
     bindings.rows[1].prepare.operation_id = 8;

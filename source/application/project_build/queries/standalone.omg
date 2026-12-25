@@ -1,5 +1,6 @@
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as publication_api;
 use {compiler_facade}/publication/build_publication.omg;
 use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
@@ -1665,7 +1666,7 @@ machine retain_supplier(
                     |packages|::retain_child_requests(graph, @execution.dependencies.host, @session_buffers.activation, bundled);
                     transition {
                         graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
-                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @product_pool[..], additional, @mutable scratch.parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections) ->
+                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @product_pool[..], additional, @mutable scratch.parsed, @checked.parsed.roots, @execution.dependencies.providers, @session_buffers.provider_names, @execution.dependencies.native, @session_buffers.native_names, selections) ->
                             false,
                         execution.dependencies.host.registrations.count == 0 -> |staged|::record(invocation, ordinal, member, returns),
                         !(|children|::check(@execution.dependencies.host, candidates) in |children|::Result::Checked) -> false,
@@ -1726,6 +1727,7 @@ machine plan(
     let admitted: |product|::Admission = |product|::admit(
         invocation,
         @execution.dependencies,
+        @mutable buffers.session,
         @execution.product_text[..],
         |build_publication|::sites(publication),
         target,
@@ -1846,6 +1848,7 @@ machine plan(
                                                 pages,
                                                 selections,
                                                 application,
+                                                @buffers.session.targeted_provider_names,
                                                 @page_bound_pool[..],
                                                 @buffers.plan,
                                                 bound_checked
@@ -1879,6 +1882,7 @@ machine dispatch_check_snapshot(
     pages: @mutable |build_sources|::Workspace,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -1901,6 +1905,7 @@ machine dispatch_check_snapshot(
                 pages,
                 selections,
                 application,
+                policy_names,
                 page_bound_pool,
                 plan,
                 bound_checked
@@ -1919,6 +1924,7 @@ machine dispatch_check_snapshot(
                 pages,
                 selections,
                 application,
+                policy_names,
                 page_bound_pool,
                 plan,
                 bound_checked
@@ -1937,6 +1943,7 @@ machine dispatch_check_snapshot(
                 pages,
                 selections,
                 application,
+                policy_names,
                 page_bound_pool,
                 plan,
                 bound_checked
@@ -1957,6 +1964,7 @@ machine check_snapshot_small(
     pages: @mutable |build_sources|::Workspace,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -1987,6 +1995,7 @@ machine check_snapshot_small(
             pages,
             selections,
             application,
+            policy_names,
             page_bound_pool,
             plan,
             bound_checked
@@ -2009,6 +2018,7 @@ machine check_snapshot_medium(
     pages: @mutable |build_sources|::Workspace,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -2039,6 +2049,7 @@ machine check_snapshot_medium(
             pages,
             selections,
             application,
+            policy_names,
             page_bound_pool,
             plan,
             bound_checked
@@ -2061,6 +2072,7 @@ machine check_snapshot_large(
     pages: @mutable |build_sources|::Workspace,
     selections: @|child_selections|::Retained,
     application: @mutable |bound|::Workspace,
+    policy_names: @|retained_inputs|::CompanionNames,
     page_bound_pool: @[u8],
     plan: @|planner|::DynamicPlanBuffers,
     bound_checked: @mutable |frontend|::Stage06Workspace
@@ -2091,6 +2103,7 @@ machine check_snapshot_large(
             pages,
             selections,
             application,
+            policy_names,
             page_bound_pool,
             plan,
             bound_checked

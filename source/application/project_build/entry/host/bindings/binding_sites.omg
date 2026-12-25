@@ -162,6 +162,7 @@ public machine sort_and_verify_sites(
 
 machine check_rows_valid(
     roots: @|roots|::Bindings,
+    root_names: @|roots|::CompanionNames,
     index: u64
 ) -> bool8
     requires roots.count <= roots.rows.length
@@ -172,12 +173,12 @@ machine check_rows_valid(
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
             transition {
-                row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(@roots.names, row.request.slot).length == 0 || |roots|::path(@roots.names, row.request.implementation).length == 0 ->
+                row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(root_names, row.request.slot).length == 0 || |roots|::path(root_names, row.request.implementation).length == 0 ->
                     false,
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
                     false,
                 !site_valid(request_site(row.prepare)) || !site_valid(request_site(row.bind)) -> false,
-                _ -> check_rows_valid(roots, index + 1)
+                _ -> check_rows_valid(roots, root_names, index + 1)
             }
         }
     }
@@ -220,6 +221,7 @@ machine check_strictly_sorted_sites(
 
 machine collect_small_loop(
     roots: @|roots|::Bindings,
+    root_names: @|roots|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -233,12 +235,12 @@ machine collect_small_loop(
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
             transition {
-                row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(@roots.names, row.request.slot).length == 0 || |roots|::path(@roots.names, row.request.implementation).length == 0 ->
+                row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(root_names, row.request.slot).length == 0 || |roots|::path(root_names, row.request.implementation).length == 0 ->
                     false,
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
                     false,
                 !insert(calls, row.prepare, count) || !insert(calls, row.bind, count + 1) -> false,
-                _ -> collect_small_loop(roots, calls, count + 2, index + 1)
+                _ -> collect_small_loop(roots, root_names, calls, count + 2, index + 1)
             }
         }
     }
@@ -246,6 +248,7 @@ machine collect_small_loop(
 
 public machine collect(
     roots: @|roots|::Bindings,
+    root_names: @|roots|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -258,8 +261,8 @@ public machine collect(
             let remaining: u64 = roots.count - index;
             transition {
                 remaining >(|publish|::BUILD_MAX_CALL_SITES - count) / 2 || remaining >(calls.length - count) / 2 -> false,
-                count + remaining * 2 <= 16 -> collect_small_loop(roots, calls, count, index),
-                !check_existing_sites_valid(@calls[..count], 0) || !check_rows_valid(roots, index) -> false,
+                count + remaining * 2 <= 16 -> collect_small_loop(roots, root_names, calls, count, index),
+                !check_existing_sites_valid(@calls[..count], 0) || !check_rows_valid(roots, root_names, index) -> false,
                 _ -> {
                     let total: u64 = (count +| remaining) +| remaining;
                     transition total <= calls.length {

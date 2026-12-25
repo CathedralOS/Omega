@@ -13,6 +13,7 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {build_entry}/host/queries/query_requests.omg as queries;
 use {build_entry}/host/queries/query_imports.omg as lookup;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {build_entry}/product/product_imports.omg as imports;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -30,6 +31,7 @@ public data Request [copy] {
 public machine request(
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
+    service_names: @|retained_inputs|::CompanionNames,
     execution: @|activation|::InterpreterWorkspace,
     vm: @|storage|::InterpreterState,
     roots: @|parser|::ParsedRootItems,
@@ -40,12 +42,29 @@ public machine request(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
-    request_with_loaded_author(entry, publication, execution, vm, roots, inputs, additional, typed_pages, product_pool, false, 0u64, 0u32, restored, output)
+    request_with_loaded_author(
+        entry,
+        publication,
+        service_names,
+        execution,
+        vm,
+        roots,
+        inputs,
+        additional,
+        typed_pages,
+        product_pool,
+        false,
+        0u64,
+        0u32,
+        restored,
+        output
+    )
 }
 
 public machine request_with_loaded_author(
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
+    service_names: @|retained_inputs|::CompanionNames,
     execution: @|activation|::InterpreterWorkspace,
     vm: @|storage|::InterpreterState,
     roots: @|parser|::ParsedRootItems,
@@ -66,6 +85,7 @@ public machine request_with_loaded_author(
         _ -> {
             let call: |queries|::Selection = |queries|::select(
                 |build_publication|::sites(publication),
+                service_names,
                 entry,
                 @execution.dependencies.calls[..count],
                 @vm.waiting
@@ -73,6 +93,7 @@ public machine request_with_loaded_author(
             locate(
                 call,
                 publication,
+                service_names,
                 roots,
                 inputs,
                 additional,
@@ -91,6 +112,7 @@ public machine request_with_loaded_author(
 machine locate(
     call: |queries|::Selection,
     publication: @|frontend|::ApplicationPublicationWorkspace,
+    service_names: @|retained_inputs|::CompanionNames,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     page_additional: @|packed|::Block,
@@ -106,6 +128,7 @@ machine locate(
     locate_in_slabs(
         call,
         publication,
+        service_names,
         roots,
         inputs,
         @product_pool[..],
@@ -122,6 +145,7 @@ machine locate(
 machine locate_in_slabs(
     call: |queries|::Selection,
     publication: @|frontend|::ApplicationPublicationWorkspace,
+    service_names: @|retained_inputs|::CompanionNames,
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
@@ -145,7 +169,20 @@ machine locate_in_slabs(
                 id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
                 owner.source_id != id -> Request::Refused,
                 owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
-                id == 0 -> from_page(call, serial, id, publication, roots, @inputs.files[id], inputs_pool, inputs.prepared.byte_count, owner.generation, output),
+                id == 0 ->
+                    from_page(
+                        call,
+                        serial,
+                        id,
+                        publication,
+                        service_names,
+                        roots,
+                        @inputs.files[id],
+                        inputs_pool,
+                        inputs.prepared.byte_count,
+                        owner.generation,
+                        output
+                    ),
                 !keep_loaded && !|packed|::read(|packed|::view(additional), id - 1, restored) -> Request::Refused,
                 _ ->
                     from_page(
@@ -153,6 +190,7 @@ machine locate_in_slabs(
                         serial,
                         id,
                         publication,
+                        service_names,
                         @restored.roots,
                         @inputs.files[id],
                         inputs_pool,
@@ -170,6 +208,7 @@ machine from_page(
     serial: u64,
     id: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
+    service_names: @|retained_inputs|::CompanionNames,
     roots: @|parser|::ParsedRootItems,
     file: @|custody|::SourceFile,
     pool: @[u8],
@@ -190,7 +229,7 @@ machine from_page(
         _ -> {
             transition |lookup|::project(
                     call,
-                    |build_publication|::sites(publication),
+                    service_names,
                     @pool[start..start + length],
                     file,
                     generation,

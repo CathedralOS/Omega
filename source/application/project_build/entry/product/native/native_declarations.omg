@@ -1,7 +1,6 @@
 // native_binding_declarations.rs::resolve_boundary_requirement_in_syntax.
 // A returned native request names one boundary requirement in its selected
 // Product file. These symbols are valid only within that checked page.
-use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/bindings/installed_requests.omg as installed;
 use product/native/native_imports.omg as native;
 use product/product_imports.omg as deferred;
@@ -26,7 +25,7 @@ public data Selection [copy] {
 // the current page and package on every lookup, even for the same alias.
 public machine select(
     session: @|installed|::Session,
-    act_bufs: @|tickets|::ActivationBuffers,
+    buffers: @|installed|::SessionBuffers,
     index: u64,
     build: @|custody|::SourceFile,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -56,7 +55,7 @@ public machine select(
             mutable request: |authored|::EntryImports;
             let result: |deferred|::Selection = |native|::select(
                 session,
-                act_bufs,
+                buffers,
                 index,
                 build,
                 build_pool,
@@ -69,7 +68,7 @@ public machine select(
             );
             let alias: @[u8] = |deferred|::text(build_pool, |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, @request));
             let operand: |typing|::ProductOperand = session.native.rows[index].declaration.operand.subject;
-            let qualified: @[u8] = |companion_names|::path(@session.native.names, operand.name);
+            let qualified: @[u8] = |companion_names|::path(@buffers.native_names, operand.name);
             let path: @[u8] = |deferred|::text(qualified, |deferred|::member(qualified, alias));
             let symbol: u32 = |lookup|::candidate(product, path, |symbols|::KIND_STATE, product.symbol_count as u64, 0);
             let owner: u32 = roots[root];

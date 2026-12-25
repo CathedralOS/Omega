@@ -378,7 +378,9 @@ machine launch(
                                     // refused pause before retiring this activation.
                                     let started: bool8 = |selections|::start(
                                         companion,
+                                        @buffers.published_names,
                                         @mutable session.host,
+                                        @mutable buffers.native_site_names,
                                         @mutable buffers.activation,
                                         step,
                                         @summary,
@@ -451,6 +453,7 @@ machine advance(
             let semantic: @[u8] = @artifact[start..start + length];
             let result: |engine|::RecordStart = |selections|::drive_session(
                 companion,
+                @buffers.published_names.services,
                 @mutable session.host,
                 @mutable buffers.activation,
                 @mutable buffers.host_deps,
@@ -485,11 +488,11 @@ machine advance(
                     );
                     transition {
                         !(completed in Invocation::Completed) -> completed,
-                        !|providers|::retain(companion, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers) ->
+                        !|providers|::retain(companion, @buffers.published_names.providers, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers, @mutable buffers.provider_names) ->
                             Invocation::InvalidPublication { reason: 25u8 },
-                        !|groups|::retain(companion, @session.host.roots, @buffers.activation.streams, session.last_activation, invocation.root_id, receiver, @mutable session.groups, @mutable buffers.groups_streams) ->
+                        !|groups|::retain(companion, @buffers.published_names.groups, @session.host.roots, @buffers.activation.streams, session.last_activation, invocation.root_id, receiver, @mutable session.groups, @mutable buffers.group_names, @mutable buffers.groups_streams) ->
                             Invocation::InvalidPublication { reason: 26u8 },
-                        !|native|::retain(companion, @session.host.roots, @buffers.activation, @session.host.native_bindings, session.last_activation, invocation.root_id, receiver, @mutable session.native) -> {
+                        !|native|::retain(companion, @session.host.roots, @buffers.activation, @session.host.native_bindings, @buffers.native_site_names, session.last_activation, invocation.root_id, receiver, @mutable session.native, @mutable buffers.native_names) -> {
                             |installed|::clear(session, buffers);
                             Invocation::InvalidPublication { reason: 27u8 }
                         },

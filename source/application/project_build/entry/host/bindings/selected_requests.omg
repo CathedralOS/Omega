@@ -27,6 +27,7 @@ use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as reco
 
 machine collect_providers_small(
     rows: @|providers|::Bindings,
+    provider_names: @|companion_names|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -43,10 +44,10 @@ machine collect_providers_small(
                 row.prepare.machine_id != row.select.machine_id || row.prepare.operation_id >= row.select.operation_id || row.prepare.boundary_id == row.select.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |companion_names|::path(@rows.names, row.request.subject.name).length == 0 || |companion_names|::path(@rows.names, row.request.provider.name).length == 0 ->
+                |companion_names|::path(provider_names, row.request.subject.name).length == 0 || |companion_names|::path(provider_names, row.request.provider.name).length == 0 ->
                     false,
                 !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.select, count +| 1) -> false,
-                _ -> collect_providers_small(rows, calls, count +| 2, index + 1)
+                _ -> collect_providers_small(rows, provider_names, calls, count +| 2, index + 1)
             }
         }
     }
@@ -54,6 +55,7 @@ machine collect_providers_small(
 
 machine check_and_append_providers(
     rows: @|providers|::Bindings,
+    provider_names: @|companion_names|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -73,13 +75,13 @@ machine check_and_append_providers(
                 row.prepare.machine_id != row.select.machine_id || row.prepare.operation_id >= row.select.operation_id || row.prepare.boundary_id == row.select.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
-                |companion_names|::path(@rows.names, row.request.subject.name).length == 0 || |companion_names|::path(@rows.names, row.request.provider.name).length == 0 ->
+                |companion_names|::path(provider_names, row.request.subject.name).length == 0 || |companion_names|::path(provider_names, row.request.provider.name).length == 0 ->
                     false,
                 !|bindings|::site_valid(first) || !|bindings|::site_valid(second) -> false,
                 _ -> {
                     calls[count] = first;
                     calls[count + 1] = second;
-                    check_and_append_providers(rows, calls, count + 2, index + 1)
+                    check_and_append_providers(rows, provider_names, calls, count + 2, index + 1)
                 }
             }
         }
@@ -88,6 +90,7 @@ machine check_and_append_providers(
 
 machine collect_providers(
     rows: @|providers|::Bindings,
+    provider_names: @|companion_names|::CompanionNames,
     calls: @mutable [|requests|::Site],
     count: u64,
     index: u64
@@ -100,9 +103,9 @@ machine collect_providers(
             let remaining: u64 = rows.count - index;
             transition {
                 remaining >(calls.length - count) / 2 -> false,
-                (count +| remaining) +| remaining <= 16 -> collect_providers_small(rows, calls, count, index),
+                (count +| remaining) +| remaining <= 16 -> collect_providers_small(rows, provider_names, calls, count, index),
                 !|bindings|::check_existing_sites_valid(@calls[..count], 0) -> false,
-                !check_and_append_providers(rows, calls, count, index) -> false,
+                !check_and_append_providers(rows, provider_names, calls, count, index) -> false,
                 _ -> |bindings|::sort_and_verify_sites(calls, (count +| remaining) +| remaining)
             }
         }
@@ -113,7 +116,9 @@ machine collect_providers(
 // A helper may run first. All bindings still share the original receiver.
 machine start(
     companion: @|source|::Companions,
+    companion_names: @|source|::CompanionNamePools,
     host: @mutable |dependencies|::Host,
+    native_site_names: @mutable |companion_names|::CompanionNames,
     buffers: @mutable |tickets|::ActivationBuffers,
     step: |engine|::RecordStart,
     summary: @|inspection|::ModuleSummary,
@@ -136,7 +141,18 @@ machine start(
                 |engine|::RecordStart::Finished { invocation as outcome } ->
                     match outcome.event in |engine|::RunEvent::CompleteUnit {
                         false -> true,
-                        true -> |native|::dormant(@mutable host.native_bindings, @mutable host.roots, buffers, companion, invocation, outcome.root_id, receiver)
+                        true ->
+                            |native|::dormant(
+                                @mutable host.native_bindings,
+                                native_site_names,
+                                @mutable host.roots,
+                                buffers,
+                                companion,
+                                @companion_names.natives,
+                                invocation,
+                                outcome.root_id,
+                                receiver
+                            )
                     },
                 |engine|::RecordStart::Requested { call } -> {
                     match companion.roots.count == 0 {
@@ -151,9 +167,12 @@ machine start(
                     };
                     transition {
                         !host.roots.active -> false,
-                        host.site_count != count && !|services|::install(@mutable host.roots, buffers, companion, summary, tables, semantic, names) -> false,
-                        !|groups|::install(@mutable host.roots, buffers, companion, summary, tables, catalog_bufs, semantic, names) -> false,
-                        host.site_count != count && !|native|::install(@mutable host.native_bindings, @mutable host.roots, buffers, companion) -> false,
+                        host.site_count != count && !|services|::install(@mutable host.roots, buffers, companion, @companion_names.services, summary, tables, semantic, names) ->
+                            false,
+                        !|groups|::install(@mutable host.roots, buffers, companion, companion_names.groups.count, summary, tables, catalog_bufs, semantic, names) ->
+                            false,
+                        host.site_count != count && !|native|::install(@mutable host.native_bindings, native_site_names, @mutable host.roots, buffers, companion, @companion_names.natives) ->
+                            false,
                         _ -> install_providers(@mutable host.roots, buffers, @companion.providers.rows[..selections], 0)
                     }
                 }
@@ -611,6 +630,7 @@ machine commit(
 // checked against the actual waiting call before yielding to the planner.
 machine can_pause(
     companion: @|source|::Companions,
+    service_names: @|companion_names|::CompanionNames,
     host: @|dependencies|::Host,
     calls: @[|requests|::Site],
     waiting: @|requests|::Waiting
@@ -620,7 +640,7 @@ machine can_pause(
         !call.aggregate || call.serial <= host.last_serial || !host.roots.active -> false,
         host.roots.owner.invocation != host.registrations.owner.activation_id || host.receiver_type != host.roots.original.record_type -> false,
         call.receiver_root != host.roots.original.root -> false,
-        _ -> |queries|::select(companion, companion.entry_id, calls, waiting) in |queries|::Selection::Selected
+        _ -> |queries|::select(companion, service_names, companion.entry_id, calls, waiting) in |queries|::Selection::Selected
     }
 }
 
@@ -650,6 +670,7 @@ machine finish_step(
 
 machine drive_verified(
     companion: @|source|::Companions,
+    service_names: @|companion_names|::CompanionNames,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
@@ -671,7 +692,7 @@ machine drive_verified(
     transition step {
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
-            transition call.serial == vm.waiting.serial && can_pause(companion, host, calls, @vm.waiting) {
+            transition call.serial == vm.waiting.serial && can_pause(companion, service_names, host, calls, @vm.waiting) {
                 true -> {
                     // The declaration adapter advances last_serial only
                     // after matching the acquired Product to this receiver.
@@ -686,6 +707,7 @@ machine drive_verified(
                     let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, binding, reply, tables, catalog_bufs, vm);
                     drive_verified(
                         companion,
+                        service_names,
                         host,
                         buffers,
                         dep_bufs,
@@ -710,6 +732,7 @@ machine drive_verified(
 
 public machine drive_session(
     companion: @|source|::Companions,
+    service_names: @|companion_names|::CompanionNames,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
@@ -732,7 +755,7 @@ public machine drive_session(
     transition step {
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
-            transition call.serial == vm.waiting.serial && can_pause(companion, host, calls, @vm.waiting) {
+            transition call.serial == vm.waiting.serial && can_pause(companion, service_names, host, calls, @vm.waiting) {
                 true -> |engine|::RecordStart::Requested { call: vm.waiting.call },
                 false -> {
                     let saved_binding: [u8; 32] = $request_binding;
@@ -766,6 +789,7 @@ public machine drive_session(
                             );
                             drive_verified(
                                 companion,
+                                service_names,
                                 host,
                                 buffers,
                                 dep_bufs,
@@ -827,6 +851,7 @@ public machine drive_session(
                                     );
                                     drive_verified(
                                         companion,
+                                        service_names,
                                         host,
                                         buffers,
                                         dep_bufs,
@@ -854,6 +879,7 @@ public machine drive_session(
 
 public machine drive(
     companion: @|source|::Companions,
+    service_names: @|companion_names|::CompanionNames,
     host: @mutable |dependencies|::Host,
     buffers: @mutable |tickets|::ActivationBuffers,
     dep_bufs: @mutable |dep_buffers|::DependencyHostBuffers,
@@ -873,6 +899,7 @@ public machine drive(
     mutable binding_bytes: [u8; 32];
     drive_session(
         companion,
+        service_names,
         host,
         buffers,
         dep_bufs,

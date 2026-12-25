@@ -25,7 +25,6 @@ public data Binding [copy] {
 
 public data Executed {
     owner: |tickets|::Owner;
-    names: |companion_names|::CompanionNames;
     pool: |imports|::Pool;
     formation_count: u64;
     formations: [|sites|::Selection; |tickets|::MAX_BINDING_PAIRS];
@@ -34,13 +33,14 @@ public data Executed {
 }
 
 public machine clear(
-    output: @mutable Executed
-) {
+    output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames
+)
+    reaches none {
     output.owner = |tickets|::Owner { .. };
     output.formation_count = 0;
     output.count = 0;
-    output.names.count = 0;
-    output.names.byte_len = 0;
+    |companion_names|::companion_names_clear(output_names);
     output.pool.used = 0;
 }
 
@@ -49,12 +49,14 @@ public machine retain(
     host: @|tickets|::Activation,
     buffers: @|tickets|::ActivationBuffers,
     bindings: @|sites|::Bindings,
+    bindings_names: @|companion_names|::CompanionNames,
     invocation: u64,
     root: u64,
     receiver: u64,
-    output: @mutable Executed
+    output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames
 ) -> bool8 {
-    clear(output);
+    clear(output, output_names);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.native_count;
     let used: u64 = bindings.pool.used;
@@ -69,16 +71,16 @@ public machine retain(
         count > native_view.length || count > bindings.locators.length || count > output.rows.length -> false,
         used > bindings.pool.bytes.length || used > output.pool.bytes.length -> false,
         host.count > pairs_view.length || bindings.count > output.formations.length -> false,
-        !preserve(@pairs_view[..host.count], bindings, output, 0, 0) -> {
-            clear(output);
+        !preserve(@pairs_view[..host.count], bindings, bindings_names, output, output_names, 0, 0) -> {
+            clear(output, output_names);
             false
         },
         !collect(bindings, @native_view[..count], @bindings.pool.bytes[..used], output, 0, 0) -> {
-            clear(output);
+            clear(output, output_names);
             false
         },
         !|bytes|::write_bytes(@mutable output.pool.bytes[..], 0, @bindings.pool.bytes[..used]).ok -> {
-            clear(output);
+            clear(output, output_names);
             false
         },
         _ -> {
@@ -96,7 +98,9 @@ public machine retain(
 machine preserve(
     pairs: @[|tickets|::Pair],
     bindings: @|sites|::Bindings,
+    bindings_names: @|companion_names|::CompanionNames,
     output: @mutable Executed,
+    output_names: @mutable |companion_names|::CompanionNames,
     cursor: u64,
     next: u64
 ) -> bool8
@@ -116,10 +120,10 @@ machine preserve(
                             let author: u64 = declaration.selecting_machine.source_id as u64;
                             let first: u64 = declaration.selecting_machine.span.start as u64;
                             let end: u64 = declaration.selecting_machine.span.end as u64;
-                            let spelling: @[u8] = |companion_names|::path(@bindings.names, declaration.operand.subject.name);
+                            let spelling: @[u8] = |companion_names|::path(bindings_names, declaration.operand.subject.name);
                             let name: u32 = match spelling.length == 0 {
                                 true -> 0,
-                                false -> |companion_names|::intern_name(@mutable output.names, spelling)
+                                false -> |companion_names|::intern_name(output_names, spelling)
                             };
                             let expected: u8 = match selection.locator {
                                 |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
@@ -140,13 +144,13 @@ machine preserve(
                                 _ -> {
                                     selection.declaration.operand.subject.name = name;
                                     output.formations[next] = selection;
-                                    preserve(pairs, bindings, output, cursor + 1, next + 1)
+                                    preserve(pairs, bindings, bindings_names, output, output_names, cursor + 1, next + 1)
                                 }
                             }
                         }
                     }
                 },
-                _ -> preserve(pairs, bindings, output, cursor + 1, next)
+                _ -> preserve(pairs, bindings, bindings_names, output, output_names, cursor + 1, next)
             }
         }
     }

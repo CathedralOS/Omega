@@ -12,6 +12,7 @@ use {application_test_groups}/planning/preflight.omg;
 use {application_test_groups}/planning/roster.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_groups.omg as registrations;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
@@ -88,6 +89,7 @@ public machine candidates<'a>(
     target: u8,
     selected: @[bool8],
     execution: @|activation|::InterpreterWorkspace,
+    group_names: @|retained_inputs|::CompanionNames,
     inputs: @|build_sources|::Workspace,
     inputs_pool: @[u8],
     author: |custody|::SourceFile,
@@ -113,6 +115,7 @@ public machine candidates<'a>(
                 target,
                 route,
                 @execution.dependencies,
+                group_names,
                 inputs_pool,
                 @author,
                 @build_workspace.parsed.roots,
@@ -136,6 +139,7 @@ public machine report(
     route: |preflight|::Route,
     target: u8,
     execution: @|activation|::InterpreterWorkspace,
+    group_names: @|retained_inputs|::CompanionNames,
     product_checked: @|frontend|::Stage06Workspace
 ) -> |test_entries|::DiscoveryOutcome
     reaches |process|::StandardError
@@ -146,7 +150,7 @@ public machine report(
             mutable unmatched: [bool8; 512];
             let groups: @|registrations|::Executed = @execution.dependencies.groups;
             let name: @[u8] = |targets|::profile_target_name(target);
-            transition write_groups(plan, @mutable unmatched[..], groups, product_checked, route, name, 0, 0) {
+            transition write_groups(plan, @mutable unmatched[..], groups, group_names, product_checked, route, name, 0, 0) {
                 false -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
                 true -> {
                     let compare: bool8 = match route {
@@ -160,7 +164,7 @@ public machine report(
                         },
                         false -> {}
                     };
-                    |test_notes|::write(groups, @unmatched[..], name, "test plan: ");
+                    |test_notes|::write(groups, group_names, @unmatched[..], name, "test plan: ");
                     |test_entries|::DiscoveryOutcome::Ready
                 }
             }
@@ -172,6 +176,7 @@ machine write_groups(
     plan: @|roster|::Plan,
     unmatched: @mutable [bool8],
     groups: @|registrations|::Executed,
+    group_names: @|retained_inputs|::CompanionNames,
     product: @|frontend|::Stage06Workspace,
     route: |preflight|::Route,
     target: @[u8],
@@ -194,13 +199,13 @@ machine write_groups(
                         false -> plan.groups[ordinal - 1].end
                     };
                     unmatched[ordinal] = !row.skipped && start == position;
-                    write_groups(plan, unmatched, groups, product, route, target, ordinal + 1, position)
+                    write_groups(plan, unmatched, groups, group_names, product, route, target, ordinal + 1, position)
                 },
                 row.skipped || position >= plan.count || position >= plan.tests.length -> false,
                 _ -> {
                     let name: @[u8] = |diagnostics|::symbol_name(product, plan.tests[position].symbol);
-                    |test_notes|::write_planned(groups, ordinal, name, target, row.engines, route);
-                    write_groups(plan, unmatched, groups, product, route, target, ordinal, position + 1)
+                    |test_notes|::write_planned(groups, group_names, ordinal, name, target, row.engines, route);
+                    write_groups(plan, unmatched, groups, group_names, product, route, target, ordinal, position + 1)
                 }
             }
         }

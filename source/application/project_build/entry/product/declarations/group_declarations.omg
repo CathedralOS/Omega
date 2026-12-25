@@ -32,6 +32,7 @@ public data Selection [copy] {
 // the current page and package on every lookup, even for the same alias.
 public machine select(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     index: u64,
     build: @|custody|::SourceFile,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -52,6 +53,7 @@ public machine select(
 ) -> Selection {
     select_pools(
         session,
+        group_names,
         index,
         build,
         resolved,
@@ -77,6 +79,7 @@ public machine select(
 // Product workspace. Each source span belongs to exactly one of them.
 public machine select_pools(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     index: u64,
     build: @|custody|::SourceFile,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -98,6 +101,7 @@ public machine select_pools(
 ) -> Selection {
     select_in_scope(
         session,
+        group_names,
         index,
         build,
         resolved,
@@ -145,6 +149,7 @@ machine bare_fixture(
 // declaration. Neither can be inferred from an unqualified symbol name.
 public machine select_in_scope(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     index: u64,
     build: @|custody|::SourceFile,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -167,14 +172,28 @@ public machine select_in_scope(
 ) -> Selection {
     let role: |groups|::Role = match {
         index >= session.groups.rows.length -> role_of(declaration),
-        declaration in Root::Machine && bare_fixture(|companion_names|::path(@session.groups.names, session.groups.rows[index].request.provider.name)) ->
+        declaration in Root::Machine && bare_fixture(|companion_names|::path(group_names, session.groups.rows[index].request.provider.name)) ->
             |groups|::Role::Requirement,
         _ -> role_of(declaration)
     };
     mutable request: |authored|::EntryImports;
-    let result: |deferred|::Selection = |groups|::select(session, index, role, build, build_pool, resolved, scope, generation, items, members, @mutable request);
+    let result: |deferred|::Selection = |groups|::select(
+        session,
+        group_names,
+        index,
+        role,
+        build,
+        build_pool,
+        resolved,
+        scope,
+        generation,
+        items,
+        members,
+        @mutable request
+    );
     select_imported(
         session,
+        group_names,
         index,
         build,
         items,
@@ -226,6 +245,7 @@ machine local_module(
 // the current Product file before using any of that file's symbols.
 machine select_imported(
     session: @|installed|::Session,
+    group_names: @|companion_names|::CompanionNames,
     index: u64,
     build: @|custody|::SourceFile,
     items: @[|imports|::Row],
@@ -258,10 +278,10 @@ machine select_imported(
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider
             };
-            let written: @[u8] = |companion_names|::path(@session.groups.names, operand.name);
+            let written: @[u8] = |companion_names|::path(group_names, operand.name);
             let path: @[u8] = match role in |groups|::Role::Fixture && bare_fixture(written) {
                 true -> {
-                    let subject: @[u8] = |companion_names|::path(@session.groups.names, session.groups.rows[index].request.subject.name);
+                    let subject: @[u8] = |companion_names|::path(group_names, session.groups.rows[index].request.subject.name);
                     match |deferred|::member(subject, alias).len != 0 {
                         true -> written,
                         false -> @written[..0]

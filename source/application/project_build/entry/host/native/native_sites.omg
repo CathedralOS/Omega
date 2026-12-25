@@ -34,7 +34,6 @@ public data Selection [copy] {
 public data Bindings {
     count: u64;
     owner: |tickets|::Owner;
-    names: |companion_names|::CompanionNames;
     // Native.index selects the declaration. The Build publication may
     // already be reused when Product scope resolves the retained name.
     selections: [Selection; |tickets|::MAX_BINDING_PAIRS];
@@ -44,12 +43,13 @@ public data Bindings {
 }
 
 public machine clear(
-    bindings: @mutable Bindings
-) {
+    bindings: @mutable Bindings,
+    names: @mutable |companion_names|::CompanionNames
+)
+    reaches none {
     bindings.count = 0;
     bindings.owner = |tickets|::Owner { .. };
-    bindings.names.count = 0;
-    bindings.names.byte_len = 0;
+    |companion_names|::companion_names_clear(names);
     bindings.pool.used = 0;
 }
 
@@ -88,9 +88,11 @@ machine site(
 // ticket. The normal completion check must still return this receiver.
 public machine dormant(
     bindings: @mutable Bindings,
+    bindings_names: @mutable |companion_names|::CompanionNames,
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     companion: @|source|::Companions,
+    companion_native_names: @|companion_names|::CompanionNames,
     invocation: u64,
     root: u64,
     receiver: u64
@@ -108,7 +110,7 @@ public machine dormant(
                 |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint },
                 |tickets|::Receiver { root: root, record_type: receiver }
             );
-            install(bindings, host, buffers, companion)
+            install(bindings, bindings_names, host, buffers, companion, companion_native_names)
         }
     }
 
@@ -128,9 +130,11 @@ public machine dormant(
 
 public machine install(
     bindings: @mutable Bindings,
+    bindings_names: @mutable |companion_names|::CompanionNames,
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
-    companion: @|source|::Companions
+    companion: @|source|::Companions,
+    companion_native_names: @|companion_names|::CompanionNames
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
     let prior: u64 = host.count;
@@ -138,13 +142,13 @@ public machine install(
         !host.active || host.native_sites != 0 || host.issued != 0 || companion.refused || companion.count > companion.calls.length -> false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @companion.fingerprint) -> false,
         _ -> {
-            clear(bindings);
-            transition collect(bindings, host, buffers, companion, 0, 0) {
+            clear(bindings, bindings_names);
+            transition collect(bindings, bindings_names, host, buffers, companion, companion_native_names, 0, 0) {
                 false -> {
                     // Discard this suffix without losing earlier service or root pairs.
                     |tickets|::discard_unissued_pairs(host, buffers, prior);
                     host.native_sites = 0;
-                    clear(bindings);
+                    clear(bindings, bindings_names);
                     false
                 },
                 true -> {
@@ -158,9 +162,11 @@ public machine install(
 
     machine collect(
         bindings: @mutable Bindings,
+        bindings_names: @mutable |companion_names|::CompanionNames,
         host: @mutable |tickets|::Activation,
         buffers: @mutable |tickets|::ActivationBuffers,
         companion: @|source|::Companions,
+        companion_native_names: @|companion_names|::CompanionNames,
         index: u64,
         prepared: u64
     ) -> bool8
@@ -181,8 +187,8 @@ public machine install(
                                 false,
                             operand.source_span.span.end >= operand.subject.written.start || operand.subject.written.start >= operand.subject.written.end ->
                                 false,
-                            |companion_names|::path(@companion.native_names, operand.subject.name).length == 0 -> false,
-                            _ -> collect(bindings, host, buffers, companion, index + 1, prepared + 1)
+                            |companion_names|::path(companion_native_names, operand.subject.name).length == 0 -> false,
+                            _ -> collect(bindings, bindings_names, host, buffers, companion, companion_native_names, index + 1, prepared + 1)
                         }
                     },
                     |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
@@ -192,7 +198,7 @@ public machine install(
                             slot >= bindings.selections.length || locator in |native|::Locator::Invalid -> false,
                             _ -> {
                                 let earlier: |source|::Call = companion.calls[preparation - 1];
-                                let declaration: Declaration = retain(earlier.request, @companion.native_names, @mutable bindings.names);
+                                let declaration: Declaration = retain(earlier.request, companion_native_names, bindings_names);
                                 let kind: u8 = match locator {
                                     |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
                                     |native|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
@@ -209,13 +215,13 @@ public machine install(
                                             storage: storage,
                                             locator: locator
                                         };
-                                        collect(bindings, host, buffers, companion, index + 1, prepared)
+                                        collect(bindings, bindings_names, host, buffers, companion, companion_native_names, index + 1, prepared)
                                     }
                                 }
                             }
                         }
                     },
-                    _ -> collect(bindings, host, buffers, companion, index + 1, prepared)
+                    _ -> collect(bindings, bindings_names, host, buffers, companion, companion_native_names, index + 1, prepared)
                 }
             }
         }

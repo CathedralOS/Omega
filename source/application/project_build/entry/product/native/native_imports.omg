@@ -28,14 +28,14 @@ machine same_span(
 // returned ticket's site index, never by the execution index or target.
 machine current(
     session: @|installed|::Session,
-    act_bufs: @|tickets|::ActivationBuffers,
+    buffers: @|installed|::SessionBuffers,
     index: u64,
     row: |returned|::Binding,
     path: @[u8]
 ) -> bool8 {
     let count: u64 = session.native.count;
     let activation: u64 = session.last_activation;
-    let native_rows: @[|tickets|::Native] = |tickets|::native_slice(act_bufs);
+    let native_rows: @[|tickets|::Native] = |tickets|::native_slice(@buffers.activation);
     transition {
         activation == 0 || activation != session.host.registrations.owner.activation_id || activation != session.native.owner.invocation -> false,
         index >= count || count != session.host.roots.native_count || count > native_rows.length -> false,
@@ -61,7 +61,7 @@ machine current(
                         actual.operand.source_span,
                         expected.operand.source_span
                     ) && actual.operand.subject.written.start == expected.operand.subject.written.start && actual.operand.subject.written.end == expected.operand.subject.written.end
-                        && |companion_names|::matches_text(@session.host.native_bindings.names, expected.operand.subject.name, path)
+                        && |companion_names|::matches_text(@buffers.native_site_names, expected.operand.subject.name, path)
                 }
             }
         }
@@ -70,7 +70,7 @@ machine current(
 
 public machine select(
     session: @|installed|::Session,
-    act_bufs: @|tickets|::ActivationBuffers,
+    buffers: @|installed|::SessionBuffers,
     index: u64,
     file: @|custody|::SourceFile,
     pool: @[u8],
@@ -94,9 +94,9 @@ public machine select(
             let row: |returned|::Binding = session.native.rows[index];
             let author: |syntax|::SyntaxSourceSpan = row.declaration.selecting_machine;
             let call: |syntax|::SyntaxSourceSpan = row.declaration.operand.source_span;
-            let path: @[u8] = |deferred|::text(source, |deferred|::spelling(source, row.declaration.operand.subject, @session.native.names));
+            let path: @[u8] = |deferred|::text(source, |deferred|::spelling(source, row.declaration.operand.subject, @buffers.native_names));
             transition {
-                !current(session, act_bufs, index, row, path) -> |deferred|::Selection::Refused,
+                !current(session, buffers, index, row, path) -> |deferred|::Selection::Refused,
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start ->
                     |deferred|::Selection::Refused,
                 !|deferred|::owns_call(resolved, scope, source, author) -> |deferred|::Selection::Refused,

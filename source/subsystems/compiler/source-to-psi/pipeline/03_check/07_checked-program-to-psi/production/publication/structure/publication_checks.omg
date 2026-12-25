@@ -133,8 +133,7 @@ machine allows_requirements(
         purpose in |publisher|::CallablePurpose::Inspection || purpose in |publisher|::CallablePurpose::Module -> true,
         purpose in |publisher|::CallablePurpose::Application && !catalog.collect_requests -> all_boundaries_discharged(workspace, target),
         !catalog.collect_requests || catalog.requests.refused -> false,
-        catalog.pending_roots.count != 0 || catalog.pending_providers.count != 0 || catalog.pending_groups.count != 0 || catalog.pending_native.count != 0 ->
-            false,
+        catalog.has_pending -> false,
         _ -> catalog.requests.groups.count != 0 || catalog.requests.count != 0 || catalog.requests.roots.count != 0 || catalog.requests.providers.count != 0
     }
 }

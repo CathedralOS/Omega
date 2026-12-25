@@ -126,8 +126,8 @@ public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
     crashes? Trap {
     sites(@mutable buffers.companion);
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    let slot: u32 = |roots|::intern_name(@mutable buffers.companion.roots.names, "linux_x86_64::ProgramEntry");
-    let implementation: u32 = |roots|::intern_name(@mutable buffers.companion.roots.names, "main");
+    let slot: u32 = |roots|::intern_name(@mutable buffers.session_buffers.published_names.roots, "linux_x86_64::ProgramEntry");
+    let implementation: u32 = |roots|::intern_name(@mutable buffers.session_buffers.published_names.roots, "main");
     buffers.companion.roots.count = 1;
     buffers.companion.roots.rows[0].request.slot = slot;
     buffers.companion.roots.rows[0].request.implementation = implementation;
@@ -178,15 +178,15 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     reference.source_span.source_id = 0;
     reference.source_span.span.start = 1;
     reference.source_span.span.end = 15;
-    reference.subject.name = |roots|::intern_name(@mutable buffers.companion.service_names, "|io|::Read");
+    reference.subject.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.services, "|io|::Read");
     reference.subject.written.start = 18;
     reference.subject.written.end = 28;
     buffers.companion.calls[5] = published(8, 18, |source|::Request::PrepareProductService { occurrence: 3, operand: reference });
     buffers.companion.calls[6] = published(9, 19, |source|::Request::DescribeService { occurrence: 3, service: 3 });
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[6] = published(9, 19, |source|::Request::DescribeProductService { occurrence: 3, operand: reference });
-    let subject: u32 = |roots|::intern_name(@mutable buffers.companion.providers.names, "Host");
-    let implementation: u32 = |roots|::intern_name(@mutable buffers.companion.providers.names, "Linux");
+    let subject: u32 = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "Host");
+    let implementation: u32 = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "Linux");
     buffers.companion.providers.count = 1;
     buffers.companion.providers.rows[0].request.source_span.span.end = 4;
     buffers.companion.providers.rows[0].request.subject.name = subject;
@@ -222,7 +222,9 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
     |fixtures|::check(|selected|::start(
         @buffers.companion,
+        @buffers.session_buffers.published_names,
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session_buffers.activation,
         first,
         @buffers.vm.waiting.summary,
@@ -387,7 +389,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     query.operand.source_span.source_id = 3;
     query.operand.source_span.span.start = 41;
     query.operand.source_span.span.end = 67;
-    query.operand.subject.name = |roots|::intern_name(@mutable buffers.companion.service_names, "|app|::Pair::second");
+    query.operand.subject.name = |roots|::intern_name(@mutable buffers.session_buffers.published_names.services, "|app|::Pair::second");
     buffers.companion.calls[1].request = |source|::Request::ProductQuery { query: query };
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
@@ -410,7 +412,9 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
     |fixtures|::check(|selected|::start(
         @buffers.companion,
+        @buffers.session_buffers.published_names,
         @mutable buffers.session.host,
+        @mutable buffers.session_buffers.native_site_names,
         @mutable buffers.session_buffers.activation,
         first,
         @buffers.vm.waiting.summary,
@@ -420,13 +424,26 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         @buffers.identities[..0]
     ));
     buffers.vm.waiting.call.receiver_root = 3;
-    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    |fixtures|::check(!|selected|::can_pause(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.services,
+        @buffers.session.host,
+        @buffers.session.calls[..3],
+        @buffers.vm.waiting
+    ));
     buffers.vm.waiting.call.receiver_root = 2;
     buffers.vm.waiting.call.scoped_reference = true;
-    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    |fixtures|::check(!|selected|::can_pause(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.services,
+        @buffers.session.host,
+        @buffers.session.calls[..3],
+        @buffers.vm.waiting
+    ));
     buffers.vm.waiting.call.scoped_reference = false;
     let paused: |engine|::RecordStart = |selected|::drive(
         @buffers.companion,
+        @buffers.session_buffers.published_names.services,
         @mutable buffers.session.host,
         @mutable buffers.session_buffers.activation,
         @mutable buffers.session_buffers.host_deps,
@@ -444,12 +461,30 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
     |fixtures|::check(buffers.vm.waiting.call.available && buffers.session.host.last_serial == 0 && !buffers.session.host.roots.returned);
     // Simulate the declaration adapter admitting this serial after the pause.
     buffers.session.host.last_serial = 13;
-    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    |fixtures|::check(!|selected|::can_pause(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.services,
+        @buffers.session.host,
+        @buffers.session.calls[..3],
+        @buffers.vm.waiting
+    ));
     buffers.vm.waiting.serial = 14;
     buffers.vm.waiting.call.serial = 14;
-    |fixtures|::check(|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    |fixtures|::check(|selected|::can_pause(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.services,
+        @buffers.session.host,
+        @buffers.session.calls[..3],
+        @buffers.vm.waiting
+    ));
     buffers.vm.waiting.call.site = buffers.session.calls[2];
-    |fixtures|::check(!|selected|::can_pause(@buffers.companion, @buffers.session.host, @buffers.session.calls[..3], @buffers.vm.waiting));
+    |fixtures|::check(!|selected|::can_pause(
+        @buffers.companion,
+        @buffers.session_buffers.published_names.services,
+        @buffers.session.host,
+        @buffers.session.calls[..3],
+        @buffers.vm.waiting
+    ));
     // A caller cannot submit the same interpreter event as its own reply.
     buffers.vm.waiting.call.site = buffers.session.calls[1];
     buffers.vm.waiting.call.serial = 13;
@@ -592,8 +627,8 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
     buffers.companion.count = count;
     fill(@mutable buffers.companion.calls[..count], registrations, 0);
     buffers.companion.roots.count = 1;
-    buffers.companion.roots.rows[0].request.slot = |roots|::intern_name(@mutable buffers.companion.roots.names, "linux_x86_64::ProgramEntry");
-    buffers.companion.roots.rows[0].request.implementation = |roots|::intern_name(@mutable buffers.companion.roots.names, "main");
+    buffers.companion.roots.rows[0].request.slot = |roots|::intern_name(@mutable buffers.session_buffers.published_names.roots, "linux_x86_64::ProgramEntry");
+    buffers.companion.roots.rows[0].request.implementation = |roots|::intern_name(@mutable buffers.session_buffers.published_names.roots, "main");
     buffers.companion.roots.rows[0].request.source_span.span.end = 8;
     buffers.companion.roots.rows[0].prepare = |roots|::Site {
         machine_id: 1,

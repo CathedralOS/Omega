@@ -27,7 +27,6 @@ public data Binding [copy] {
 }
 
 public data Bindings {
-    names: |roots|::CompanionNames;
     rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
     count: u64;
 }
@@ -41,6 +40,7 @@ public machine retain(
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
     pending: @mutable |roots|::Pending,
+    names: @mutable |roots|::CompanionNames,
     bindings: @mutable Bindings
 ) -> bool8 {
     transition {
@@ -58,7 +58,7 @@ public machine retain(
                     let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1);
                     transition {
                         action in Action::Prepare ->
-                            inst.arg_a == row.prepare && inst.imm_u64 == 1 && prepare(typed, row.operands, slot, site, pending, bindings),
+                            inst.arg_a == row.prepare && inst.imm_u64 == 1 && prepare(typed, row.operands, slot, site, pending, names, bindings),
                         action in Action::Absent || inst.arg_a != row.commit || inst.imm_u64 != (row.value_count as u64) + 1 -> false,
                         _ -> {
                             let value: u64 = |ir|::args_at(program, first) as u64;
@@ -122,6 +122,7 @@ machine prepare(
     slot: u64,
     site: |roots|::Site,
     pending: @mutable |roots|::Pending,
+    names: @mutable |roots|::CompanionNames,
     bindings: @mutable Bindings
 ) -> bool8 {
     let at: u64 = bindings.count;
@@ -131,8 +132,8 @@ machine prepare(
         request.subject.written.end >= request.provider.written.start || request.provider.written.start >= request.provider.written.end -> false,
         _ -> {
             mutable saved: |types|::ProductOperands = request;
-            saved.subject.name = |roots|::keep(@typed.selection_names, request.subject.name, @mutable bindings.names);
-            saved.provider.name = |roots|::keep(@typed.selection_names, request.provider.name, @mutable bindings.names);
+            saved.subject.name = |roots|::keep(@typed.selection_names, request.subject.name, names);
+            saved.provider.name = |roots|::keep(@typed.selection_names, request.provider.name, names);
             transition saved.subject.name != 0 && saved.provider.name != 0 && |roots|::remember(slot, at, pending) {
                 false -> false,
                 true -> {

@@ -1,5 +1,7 @@
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
+use production/build_requests.omg;
+use production/root_bindings.omg as roots;
 use production/publication/structure/block_state.omg;
 use production/publication/values/value_bindings.omg;
 use production/publication/values/scalar_operations.omg;
@@ -36,7 +38,8 @@ machine translate_program(
     entry: u64,
     numbering: |machine_order|::Numbering,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> u8 {
     let count: u64 = program.machine_count as u64;
     let base: u64 = workspace.input.machine_count;
@@ -63,8 +66,9 @@ machine translate_program(
             );
             let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable arenas.callbacks, 0) {
                 true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, 0u64, workspace, arenas)
+                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, 0u64, workspace, arenas, companion_names)
             };
+            workspace.boundaries.has_pending = |roots|::pending_tables_has_any(@arenas.pending);
             let used_places: u64 = clamp_limit(workspace.input.structural_place_count, |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES);
             match used_places > workspace.dirty_place_count {
                 true -> {
@@ -202,7 +206,8 @@ machine translate_machines(
     limit: u64,
     local_high_water: u64,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
-    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas,
+    companion_names: @mutable |build_requests|::CompanionNamePools
 ) -> u8
     requires ordinal <= limit && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
     terminates by limit - ordinal {
@@ -374,7 +379,8 @@ machine translate_machines(
                                                         shape,
                                                         initial_state,
                                                         workspace,
-                                                        arenas
+                                                        arenas,
+                                                        companion_names
                                                     );
                                                     let emitted_contract: |scalar_contracts|::EmittedContract = match final_state.error_code == |publisher|::CANONICAL_PUB_OK {
                                                         false -> |scalar_contracts|::EmittedContract { .. },
@@ -474,7 +480,8 @@ machine translate_machines(
                                                                 limit,
                                                                 next_local_hw,
                                                                 workspace,
-                                                                arenas
+                                                                arenas,
+                                                                companion_names
                                                             )
                                                         }
                                                     }

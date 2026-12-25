@@ -919,7 +919,9 @@ public machine capture(
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed_providers: @|providers|::Executed,
+    executed_provider_names: @|retained_inputs|::CompanionNames,
     executed_natives: @|native|::Executed,
+    executed_native_names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained
 ) -> bool8
     reaches |vm|::OsPageMemory {
@@ -929,8 +931,10 @@ public machine capture(
         !|provenance|::package_key_is_valid(package_key) -> false,
         executed_providers.count > executed_providers.rows.length || executed_natives.count > executed_natives.rows.length -> false,
         has_captured_package(|db|::as_slice::<|provenance|::PackageKeyIdentity>(@retained.packages), package_key, 0u64) -> true,
-        !capture_providers(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_providers, retained, 0u64) -> false,
-        !capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_natives, retained, 0u64) -> false,
+        !capture_providers(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_providers, executed_provider_names, retained, 0u64) ->
+            false,
+        !capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_natives, executed_native_names, retained, 0u64) ->
+            false,
         _ -> |db|::push_in_place::<|provenance|::PackageKeyIdentity>(@mutable retained.packages, package_key)
     }
 
@@ -958,6 +962,7 @@ machine capture_providers(
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|providers|::Executed,
+    executed_names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
@@ -971,7 +976,19 @@ machine capture_providers(
             let row: |providers|::Selection = executed.rows[row_index];
             transition !|providers|::applies(row, catalog_target) {
                 true ->
-                    capture_providers(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed, retained, row_index + 1u64),
+                    capture_providers(
+                        package_key,
+                        catalog_target,
+                        inputs,
+                        inputs_pool,
+                        additional,
+                        restored,
+                        root_parsed,
+                        executed,
+                        executed_names,
+                        retained,
+                        row_index + 1u64
+                    ),
                 false -> {
                     transition {
                         row.mode != |catalog|::COMP_MODE_FUSED -> false,
@@ -987,7 +1004,7 @@ machine capture_providers(
                                     root_parsed,
                                     source_id,
                                     row.request.subject,
-                                    @executed.names,
+                                    executed_names,
                                     retained,
                                     @mutable subject
                                 ) && resolve_operand_path_with_additional(
@@ -998,7 +1015,7 @@ machine capture_providers(
                                     root_parsed,
                                     source_id,
                                     row.request.provider,
-                                    @executed.names,
+                                    executed_names,
                                     retained,
                                     @mutable provider
                                 ) {
@@ -1025,6 +1042,7 @@ machine capture_providers(
                                                 restored,
                                                 root_parsed,
                                                 executed,
+                                                executed_names,
                                                 retained,
                                                 row_index + 1u64
                                             )
@@ -1048,6 +1066,7 @@ public machine capture_root_natives(
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
+    executed_names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained
 ) -> bool8
     reaches |vm|::OsPageMemory {
@@ -1055,7 +1074,7 @@ public machine capture_root_natives(
     transition {
         executed.count == 0u64 -> true,
         catalog_target >= |catalog|::TARGET_COUNT || executed.count > executed.rows.length -> false,
-        _ -> capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed, retained, 0u64)
+        _ -> capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed, executed_names, retained, 0u64)
     }
 }
 
@@ -1068,6 +1087,7 @@ machine capture_natives(
     restored: @mutable |syntax|::ParsedText,
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
+    executed_names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
@@ -1081,7 +1101,19 @@ machine capture_natives(
             let row: |native|::Binding = executed.rows[row_index];
             transition row.target != catalog_target {
                 true ->
-                    capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed, retained, row_index + 1u64),
+                    capture_natives(
+                        package_key,
+                        catalog_target,
+                        inputs,
+                        inputs_pool,
+                        additional,
+                        restored,
+                        root_parsed,
+                        executed,
+                        executed_names,
+                        retained,
+                        row_index + 1u64
+                    ),
                 false -> {
                     transition row.locator {
                         |native_requests|::Locator::Import { value } -> {
@@ -1098,7 +1130,7 @@ machine capture_natives(
                                             root_parsed,
                                             source_id,
                                             row.declaration.operand.subject,
-                                            @executed.names,
+                                            executed_names,
                                             retained,
                                             @mutable declaration
                                         ) {
@@ -1174,6 +1206,7 @@ machine capture_natives(
                                                                         restored,
                                                                         root_parsed,
                                                                         executed,
+                                                                        executed_names,
                                                                         retained,
                                                                         row_index + 1u64
                                                                     )
@@ -1197,6 +1230,7 @@ machine capture_natives(
                                 restored,
                                 root_parsed,
                                 executed,
+                                executed_names,
                                 retained,
                                 row_index + 1u64
                             ),

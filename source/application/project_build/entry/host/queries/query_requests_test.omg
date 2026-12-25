@@ -49,6 +49,7 @@ machine span(
 
 machine prepare(
     publication: @|source|::Companions,
+    service_names: @|roots|::CompanionNames,
     sites: @[|requests|::Site],
     waiting: @|requests|::Waiting,
     fixture: @mutable |wire|::Fixture,
@@ -66,6 +67,7 @@ machine prepare(
     items[0] = |imports|::declared(|imports|::local_root(), 0, 1, 1, |ids|::ident_source_backed(1, span(16, alias_end)), span(0, 17));
     |adapter|::prepare_in_scope(
         publication,
+        service_names,
         3,
         sites,
         waiting,
@@ -94,13 +96,34 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryRequestTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable files: |local|::Files;
-    |local|::prepare(product, @mutable files);
+    transition |roots|::companion_names_create() {
+        |roots|::CompanionNamesOutcome::Failed -> {
+            crash Trap;
+        },
+        |roots|::CompanionNamesOutcome::Ok { names as owned_names } -> {
+            mutable service_names: |roots|::CompanionNames = move owned_names;
+            mutable files: |local|::Files = |local|::files_create();
+            run_query_test(product, @mutable service_names, @mutable files);
+            |local|::files_release(move files);
+            |roots|::companion_names_release(move service_names);
+        }
+    }
+}
+
+machine run_query_test(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    service_names: @mutable |roots|::CompanionNames,
+    files: @mutable |local|::Files
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    |local|::prepare(product, files);
     files.build.package_root = files.page.package_root;
     files.build.source.len = 188;
     files.page.source.start = 199;
-    mutable query: |queries|::Query = |local|::query(@mutable files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 73, 83, "|h|::Ops::run::this");
+    mutable query: |queries|::Query = |local|::query(files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 73, 83, "|h|::Ops::run::this");
     query.selecting_machine = |published|::Origin {
         source_id: 3,
         span: |published|::Range { start: 27, end: 32 }
@@ -115,7 +138,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     publication.entry_id = 3;
     publication.count = 2;
     publication.fingerprint[1] = 6;
-    check(query.operand.subject.name == |roots|::intern_name(@mutable publication.service_names, "|h|::Ops::run::this"));
+    check(query.operand.subject.name == |roots|::intern_name(service_names, "|h|::Ops::run::this"));
     publication.calls[0] = |source|::Call {
         machine_id: 3,
         operation_id: 1,
@@ -138,7 +161,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     waiting.summary.identity_count = fixture.names.length;
     waiting.summary.counts.structural_type_count = fixture.rows.length;
     waiting.serial = fixture.call.serial;
-    let selected: |adapter|::Selection = |adapter|::select(@publication, 3, @sites[..], @waiting);
+    let selected: |adapter|::Selection = |adapter|::select(@publication, @($service_names), 3, @sites[..], @waiting);
     check(
         match selected {
             |adapter|::Selection::Selected { serial, query as found } -> serial == 15 && found.occurrence == 2,
@@ -163,16 +186,16 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     publication.providers.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
     publication.providers.rows[0].select = |roots|::Site { machine_id: 3, operation_id: 5, boundary_id: 10 };
     waiting.call.site = mixed[3];
-    check(prepare(@publication, @mixed[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) > 0);
-    check(|adapter|::select(@publication, 3, @mixed[..5], @waiting) in |adapter|::Selection::Refused);
+    check(prepare(@publication, @($service_names), @mixed[..], @waiting, @mutable fixture, @($files), 17, product, @mutable payload[..]) > 0);
+    check(|adapter|::select(@publication, @($service_names), 3, @mixed[..5], @waiting) in |adapter|::Selection::Refused);
     mixed[5].boundary_id = 12;
-    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
     mixed[5].boundary_id = 11;
     publication.providers.rows[0].prepare = publication.roots.rows[0].prepare;
-    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
     publication.providers.rows[0].prepare = |roots|::Site { machine_id: 3, operation_id: 3, boundary_id: 9 };
     waiting.call.site = mixed[2];
-    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
     publication.providers.count = 0;
     // A group may surround the same query without becoming a Product
     // request. Changing only its commit identity invalidates the roster.
@@ -180,17 +203,17 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     publication.groups.rows[0].prepare = publication.providers.rows[0].prepare;
     publication.groups.rows[0].registration = publication.providers.rows[0].select;
     waiting.call.site = mixed[3];
-    check(prepare(@publication, @mixed[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) > 0);
+    check(prepare(@publication, @($service_names), @mixed[..], @waiting, @mutable fixture, @($files), 17, product, @mutable payload[..]) > 0);
     waiting.call.site = mixed[4];
-    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
     waiting.call.site = mixed[3];
     publication.groups.rows[0].registration.boundary_id = 12;
-    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
     publication.groups.count = 0;
     publication.roots.count = 0;
     publication.calls[1].operation_id = 2;
     waiting.call.site = second;
-    let used: u64 = prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]);
+    let used: u64 = prepare(@publication, @($service_names), @sites[..], @waiting, @mutable fixture, @($files), 17, product, @mutable payload[..]);
     check(used > 0 && fixture.result.serial == 15 && fixture.result.structural_type == 12 && fixture.result.count == 6);
     check(
         fixture.result.fields[3].id == 93 && match fixture.result.fields[3].value {
@@ -199,25 +222,25 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
             _ -> false
         }
     );
-    check(prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 16, product, @mutable payload[..]) == 0);
+    check(prepare(@publication, @($service_names), @sites[..], @waiting, @mutable fixture, @($files), 16, product, @mutable payload[..]) == 0);
     check(fixture.result.serial == 0 && fixture.result.count == 0);
-    check(prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..1]) == 0);
+    check(prepare(@publication, @($service_names), @sites[..], @waiting, @mutable fixture, @($files), 17, product, @mutable payload[..1]) == 0);
     files.page.path.len = 10;
-    check(prepare(@publication, @sites[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) == 0);
+    check(prepare(@publication, @($service_names), @sites[..], @waiting, @mutable fixture, @($files), 17, product, @mutable payload[..]) == 0);
     check(fixture.result.serial == 0 && fixture.result.count == 0);
-    check(|adapter|::select(@publication, 4, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 4, @sites[..], @waiting) in |adapter|::Selection::Refused);
     publication.fingerprint[1] = 7;
-    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
     publication.fingerprint[1] = 6;
     sites[0] = second;
-    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
     publication.calls[0].operation_id = 2;
-    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
     publication.calls[0].operation_id = 1;
     sites[0] = first;
     waiting.call.result_type = 24;
-    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
     waiting.call.result_type = 12;
     waiting.serial = 16;
-    check(|adapter|::select(@publication, 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
+    check(|adapter|::select(@publication, @($service_names), 3, @sites[..], @waiting) in |adapter|::Selection::Refused);
 }

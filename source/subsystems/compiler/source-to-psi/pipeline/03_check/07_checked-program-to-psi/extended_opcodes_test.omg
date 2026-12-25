@@ -6,6 +6,7 @@
 // and OP_AUTHORED_ASSEMBLY (48 -> explicit CANONICAL_PUB_UNSUPPORTED_OP).
 
 use publish_canonical_psiart.omg as publisher;
+use production/build_requests.omg;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
 use production/publication/structure/instructions.omg;
@@ -712,25 +713,40 @@ public machine test_byte_words_atomics_and_assembly_refusal()
 
     // OP_AUTHORED_ASSEMBLY fails closed explicitly in emit_one_inst.
     mutable asm_state: |block_state|::MachineBlockState = fresh_state();
-    |instructions|::emit_one_inst(
-        @resolved,
-        @types,
-        @verdict,
-        @program,
-        |lpir|::LoweredInst {
-            op: |lpir|::OP_AUTHORED_ASSEMBLY,
-            type_id: |typed_table|::TYPE_UNIT,
-            ..
+    match |build_requests|::companion_name_pools_create() {
+        |build_requests|::CompanionNamePoolsOutcome::Failed -> {
+            |arenas_mod|::release(move arenas);
+            |cverdict|::verdict_release(move verdict);
+            |lpir|::lowered_program_release(move program);
+            |resolved_table|::publication_release(move resolved);
+            |typed_table|::lowered_types_release(move types);
+            crash Trap;
         },
-        0u64,
-        0u64,
-        1u64,
-        0u64,
-        0u64,
-        @mutable asm_state,
-        @mutable workspace,
-        @mutable arenas
-    );
+        |build_requests|::CompanionNamePoolsOutcome::Ok { pools as owned_pools } -> {
+            mutable companion_names: |build_requests|::CompanionNamePools = move owned_pools;
+            |instructions|::emit_one_inst(
+                @resolved,
+                @types,
+                @verdict,
+                @program,
+                |lpir|::LoweredInst {
+                    op: |lpir|::OP_AUTHORED_ASSEMBLY,
+                    type_id: |typed_table|::TYPE_UNIT,
+                    ..
+                },
+                0u64,
+                0u64,
+                1u64,
+                0u64,
+                0u64,
+                @mutable asm_state,
+                @mutable workspace,
+                @mutable arenas,
+                @mutable companion_names
+            );
+            |build_requests|::companion_name_pools_release(move companion_names);
+        }
+    };
     check(asm_state.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
 
     |arenas_mod|::release(move arenas);
