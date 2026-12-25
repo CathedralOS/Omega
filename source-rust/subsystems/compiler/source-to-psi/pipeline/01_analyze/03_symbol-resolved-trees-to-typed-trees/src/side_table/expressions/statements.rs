@@ -531,9 +531,15 @@ impl<'input> SideTableTyper<'input> {
         let Some(condition_type) = self.type_expression(expression, None) else {
             return;
         };
+        let peeled = self.typed.type_pool.peel_references(condition_type);
+        let expected_boolean = if self.is_boolean_carrier(peeled) {
+            peeled
+        } else {
+            TypeId::BOOL
+        };
         if !self.is_boolean_carrier(condition_type)
             && condition_type != TypeId::NEVER
-            && !self.refuse_implicit_read(expression, condition_type, TypeId::BOOL)
+            && !self.refuse_implicit_read(expression, condition_type, expected_boolean)
         {
             self.record_refusal(
                 TypeRefusalKind::NonBoolCondition,
