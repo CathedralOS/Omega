@@ -308,8 +308,8 @@ machine finish_direct_or_fallback(
                                 imports,
                                 workspace,
                                 artifact_buf,
-                                |page_slab|::as_chunk_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.slab.tree.hi.hi.a),
-                                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.slab.tree.hi.hi.b),
+                                |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
+                                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
                                 |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
                                 |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b),
                                 |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable vbufs.slab.tree.lo.hi.a),
@@ -741,7 +741,9 @@ public machine verify_saved_for_execution(
 }
 
 data VerifiedBlockBuffers [linear] {
-    slab: |page_slab|::PageHetero8<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, |scalar_inspection|::MachineSummary, |scalar_body|::ScalarBlock>;
+    machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
+    block_rows: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>;
+    slab: |page_slab|::PageHetero8<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>;
 }
 
 data VerifiedBlockBuffersOutcome {
@@ -753,8 +755,10 @@ machine release_verified_block_buffers(
     bufs: VerifiedBlockBuffers
 )
     reaches |vm|::OsPageMemory {
-    let VerifiedBlockBuffers { slab } = move bufs;
-    |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, |scalar_inspection|::MachineSummary, |scalar_body|::ScalarBlock>(move slab);
+    let VerifiedBlockBuffers { machines, block_rows, slab } = move bufs;
+    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+    |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+    |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move slab);
 }
 
 machine sized_identity_slots(
@@ -794,18 +798,40 @@ machine alloc_verified_block_buffers_exact(
 ) -> VerifiedBlockBuffersOutcome
     requires m_cap >= 1u64, m_cap <= |canonical|::CANONICAL_MAX_MACHINES, b_cap >= 1u64, b_cap <= |scalar_body|::MAX_BLOCKS, bp_cap >= 1u64, bp_cap <= |scalar_body|::MAX_BLOCK_PARAMS, lit_cap >= 1u64, lit_cap <= |scalar_body|::MAX_BYTE_LITERAL_POOL, rec_cap >= 1u64, rec_cap <= |inputs|::MAX_INPUTS, prf_cap >= 1u64, prf_cap <= |scalar_body|::MAX_COLD_PROOFS, rt_cap >= 1u64, rt_cap <= |scalar_body|::MAX_COLD_RUNTIME_INDICES, rr_cap >= 1u64, rr_cap <= |scalar_body|::MAX_COLD_RECORD_RESULTS
     reaches |vm|::OsPageMemory {
-    match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, |scalar_inspection|::MachineSummary, |scalar_body|::ScalarBlock>(
-            bp_cap,
-            lit_cap,
-            rec_cap,
-            prf_cap,
-            rt_cap,
-            rr_cap,
-            m_cap,
-            b_cap
-        ) {
-        |page_slab|::PageHetero8Outcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
-        |page_slab|::PageHetero8Outcome::Ok { slab } -> VerifiedBlockBuffersOutcome::Ok { bufs: VerifiedBlockBuffers { slab: move slab } }
+    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(m_cap) {
+        |dyn|::CreateOutcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as m_buf } ->
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(b_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                    VerifiedBlockBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as br_buf } ->
+                    match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
+                u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(
+                    bp_cap,
+                    lit_cap,
+                    rec_cap,
+                    prf_cap,
+                    rt_cap,
+                    rr_cap,
+                    1u64,
+                    1u64
+                ) {
+                    |page_slab|::PageHetero8Outcome::Failed -> {
+                        |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                        |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                        VerifiedBlockBuffersOutcome::Failed
+                    },
+                    |page_slab|::PageHetero8Outcome::Ok { slab } -> VerifiedBlockBuffersOutcome::Ok {
+                        bufs: VerifiedBlockBuffers {
+                            machines: move m_buf,
+                            block_rows: move br_buf,
+                            slab: move slab
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -969,8 +995,8 @@ machine emit_verified_input(
                 target,
                 optimizations,
                 ids,
-                |page_slab|::as_chunk_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.slab.tree.hi.hi.a),
-                |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.slab.tree.hi.hi.b),
+                |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
                 |page_slab|::as_chunk_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.slab.tree.lo.lo.a),
                 |page_slab|::as_chunk_mut_slice::<u8>(@mutable vbufs.slab.tree.lo.lo.b),
                 |page_slab|::as_chunk_mut_slice::<|inputs|::Input>(@mutable vbufs.slab.tree.lo.hi.a),
