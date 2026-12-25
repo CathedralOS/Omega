@@ -176,6 +176,8 @@ pub(super) struct AddressCseScratch {
     use_scope: Vec<u32>,
     source_value_table: Vec<Option<semantic_vocabulary::ValueId>>,
     used_by_exact_arithmetic: Vec<bool>,
+    has_constrained_use: Vec<bool>,
+    has_clobbered_constrained_use: Vec<bool>,
     seen: super::FlatMap<PureKey, (VirtualRegisterId, usize)>,
     repl_map: selected_instructions::scratch::StampMap<VirtualRegisterId>,
     delete: Vec<bool>,
@@ -633,6 +635,12 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
     let used_by_exact_arithmetic = &mut scratch.used_by_exact_arithmetic;
     used_by_exact_arithmetic.clear();
     used_by_exact_arithmetic.resize(max_vreg + 1, false);
+    let has_constrained_use = &mut scratch.has_constrained_use;
+    has_constrained_use.clear();
+    has_constrained_use.resize(max_vreg + 1, false);
+    let has_clobbered_constrained_use = &mut scratch.has_clobbered_constrained_use;
+    has_clobbered_constrained_use.clear();
+    has_clobbered_constrained_use.resize(max_vreg + 1, false);
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             let is_exact_arithmetic = matches!(
@@ -651,14 +659,24 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                     | SelectedInstructionKind::ExactShiftRightI64 { .. }
                     | SelectedInstructionKind::ExactShiftRightU64 { .. }
             );
+            let inst_may_clobber = is_call_like_inst(&inst.kind)
+                || !inst.clobbers.is_empty()
+                || !inst.implicit_defs.is_empty()
+                || inst.operands.iter().any(|o| o.early_clobber);
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def) {
                     record_block_use(use_scope, op.virtual_register, b_idx);
-                    if is_exact_arithmetic {
-                        let idx = op.virtual_register.0 as usize;
-                        if idx < used_by_exact_arithmetic.len() {
-                            used_by_exact_arithmetic[idx] = true;
+                    let idx = op.virtual_register.0 as usize;
+                    if (op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+                        && idx < has_constrained_use.len()
+                    {
+                        has_constrained_use[idx] = true;
+                        if inst_may_clobber {
+                            has_clobbered_constrained_use[idx] = true;
                         }
+                    }
+                    if is_exact_arithmetic && idx < used_by_exact_arithmetic.len() {
+                        used_by_exact_arithmetic[idx] = true;
                     }
                 }
             }
@@ -666,6 +684,12 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
         for op in &terminator_instruction(&block.terminator).operands {
             if !matches!(op.access, RegisterOperandAccess::Def) {
                 record_block_use(use_scope, op.virtual_register, b_idx);
+                let idx = op.virtual_register.0 as usize;
+                if (op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+                    && idx < has_constrained_use.len()
+                {
+                    has_constrained_use[idx] = true;
+                }
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -824,9 +848,18 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                 };
 
                 if let (Some(k), Some(dst)) = (key, dst) {
+                    let dst_constrained = has_constrained_use
+                        .get(dst.0 as usize)
+                        .copied()
+                        .unwrap_or(false);
+                    let dst_clobbered_constrained = has_clobbered_constrained_use
+                        .get(dst.0 as usize)
+                        .copied()
+                        .unwrap_or(false);
                     let inst_id = inst.id;
                     if let Some(&(prev_vreg, prev_idx)) = seen.get(&k) {
-                        let local_only = b_idx < USE_SCOPE_NONLOCAL as usize
+                        let local_only = !dst_constrained
+                            && b_idx < USE_SCOPE_NONLOCAL as usize
                             && use_scope.get(dst.0 as usize).copied() == Some(b_idx as u32);
                         let exact_provenance_compatible = !used_by_exact_arithmetic
                             .get(dst.0 as usize)
@@ -873,10 +906,10 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                             delete[i] = true;
                             continue;
                         }
-                        if let Some(entry) = seen.get_mut(&k) {
+                        if !dst_clobbered_constrained && let Some(entry) = seen.get_mut(&k) {
                             *entry = (dst, i);
                         }
-                    } else {
+                    } else if !dst_clobbered_constrained {
                         seen.insert(k, (dst, i));
                     }
                 }
@@ -1192,6 +1225,30 @@ mod tests {
         assert!(
             !cse_same_block_address_offsets_and_immediates(&mut func_early_clobber),
             "must not eliminate duplicate MaterializeI64 carrying an early_clobber operand"
+        );
+
+        // Negative twin: duplicate MaterializeI64 registers used with fixed_view constraints
+        // (e.g. distinct ABI argument registers at a call site) must not be merged into one vreg.
+        let mut func_fixed_use = make_func(false, false);
+        func_fixed_use.blocks[0].instructions[2].operands[0].fixed_view =
+            Some(register_model::RegisterViewId(0));
+        func_fixed_use.blocks[0].instructions[2].operands[1].fixed_view =
+            Some(register_model::RegisterViewId(1));
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_fixed_use),
+            "must not merge duplicate MaterializeI64 whose uses carry fixed_view constraints"
+        );
+
+        // Negative twin: a MaterializeI64 used with a fixed_view at a clobbering instruction
+        // must not be reused to replace a later unconstrained MaterializeI64.
+        let mut func_fixed_prev = make_func(false, false);
+        func_fixed_prev.blocks[0].instructions[2].operands[0].fixed_view =
+            Some(register_model::RegisterViewId(0));
+        func_fixed_prev.blocks[0].instructions[2].clobbers =
+            register_model::RegisterUnitList::from(&[register_model::RegisterUnitId(0)][..]);
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_fixed_prev),
+            "must not reuse a clobbered fixed_view-constrained MaterializeI64 as CSE replacement"
         );
 
         // Positive/negative twin for split_aarch64_large_address_offsets with SpillAddress.
