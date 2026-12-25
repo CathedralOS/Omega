@@ -577,9 +577,20 @@ impl Lowering<'_> {
 
     fn qualified_expression(&mut self, expression: &Expression) -> Evaluation<Value> {
         let mut evaluated = self.expression_inner(expression)?;
-        if let Reached::Value(Value::Scalar(value)) = evaluated
-            && let Some(ValueType::Scalar(carrier, qualification)) = expression.result
-        {
+        if let Reached::Value(Value::Scalar(value)) = evaluated {
+            evaluated = Reached::Value(Value::Scalar(
+                self.finish_scalar_qualification(expression, value)?,
+            ));
+        }
+        Ok(evaluated)
+    }
+
+    fn finish_scalar_qualification(
+        &mut self,
+        expression: &Expression,
+        value: ValueId,
+    ) -> Checked<ValueId> {
+        if let Some(ValueType::Scalar(carrier, qualification)) = expression.result {
             // Primitive operations compute on raw integer values and establish
             // any result qualification through the ordinary cast check.
             let value = if !qualification.is_none()
@@ -601,9 +612,9 @@ impl Lowering<'_> {
                 value
             };
             self.qualify(value, qualification)?;
-            evaluated = Reached::Value(Value::Scalar(value));
+            return Ok(value);
         }
-        Ok(evaluated)
+        Ok(value)
     }
 
     fn expression_inner(&mut self, expression: &Expression) -> Evaluation<Value> {
@@ -1303,10 +1314,42 @@ impl Lowering<'_> {
                         .negate_equality(equal, result, source)
                         .map(Reached::Value);
                 }
-                let left = continuing!(self.scalar(left_expression));
-                let right = continuing!(self.scalar(right));
-                self.strict_expression(expression, left, right)
-                    .map(Reached::Value)
+                let mut spine = Vec::new();
+                let mut cursor = expression;
+                while let ExpressionKind::Strict {
+                    left: inner_left, ..
+                } = &cursor.kind
+                    && !matches!(inner_left.result, Some(ValueType::Record(..)))
+                {
+                    spine.push(cursor);
+                    cursor = inner_left;
+                }
+                let mut left = continuing!(self.scalar(cursor));
+                let mut last_value = Value::Scalar(left);
+                let last_index = spine.len().saturating_sub(1);
+                for (step, node) in spine.into_iter().rev().enumerate() {
+                    let ExpressionKind::Strict { right, .. } = &node.kind else {
+                        unreachable!();
+                    };
+                    let right = continuing!(self.scalar(right));
+                    if step < last_index {
+                        let raw = self
+                            .strict_expression(node, left, right)
+                            .map_err(|failure| expression_refusal(node.source, failure))?;
+                        let Value::Scalar(scalar) = raw else {
+                            return Err(
+                                self.internal("a scalar expression produced no scalar value")
+                            );
+                        };
+                        left = self
+                            .finish_scalar_qualification(node, scalar)
+                            .map_err(|failure| expression_refusal(node.source, failure))?;
+                        last_value = Value::Scalar(left);
+                    } else {
+                        last_value = self.strict_expression(node, left, right)?;
+                    }
+                }
+                Ok(Reached::Value(last_value))
             }
             ExpressionKind::ShortCircuit {
                 conjunction,

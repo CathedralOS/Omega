@@ -319,104 +319,152 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::BitwiseXor
             | BinaryOperator::ShiftLeft
             | BinaryOperator::ShiftRight => {
-                let left_type = self.type_expression(left_handle, None)?;
-                let right_type = self.type_expression(right_handle, None)?;
-                if self.needs_declared_operator(operator, left_handle, right_handle) {
-                    // Built-in operand unification and shift rules do not
-                    // determine the result of a selected operator machine.
-                    return self.declared_operator_result(
-                        operator,
-                        left_type,
-                        right_type,
-                        [left_handle, right_handle],
-                        span,
-                        MissingOperator::QualifiedArithmetic,
-                    );
-                }
-                let is_bitwise = matches!(
-                    operator,
-                    BinaryOperator::BitwiseAnd
-                        | BinaryOperator::BitwiseOr
-                        | BinaryOperator::BitwiseXor
-                        | BinaryOperator::ShiftLeft
-                        | BinaryOperator::ShiftRight
-                );
-                let valid_operand = |ty: TypeId| {
-                    if self
-                        .typed
-                        .type_pool
-                        .row(ty)
-                        .is_some_and(|row| row.kind == TypeKind::GenericParam)
-                        || self.is_generic_width_integer(ty).is_some()
-                    {
-                        true
-                    } else if is_bitwise {
-                        self.typed.type_pool.is_integer(ty)
-                    } else {
-                        self.typed.type_pool.is_numeric(ty)
-                    }
-                };
-                if !valid_operand(left_type) || !valid_operand(right_type) {
-                    return self.declared_operator_result(
-                        operator,
-                        left_type,
-                        right_type,
-                        [left_handle, right_handle],
-                        span,
-                        MissingOperator::Builtin(TypeRefusalKind::InvalidOperator),
-                    );
-                }
-                if matches!(
-                    operator,
-                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
-                ) {
-                    return Some(left_type);
-                }
-                if left_type == TypeId::ADDRESS && right_type == TypeId::ADDRESS {
-                    if matches!(operator, BinaryOperator::Subtract) {
-                        return Some(TypeId::U64);
-                    }
-                    self.record_refusal(
-                        TypeRefusalKind::InvalidOperator,
-                        span,
-                        Some(left_type),
-                        Some(right_type),
-                    );
-                    return None;
-                }
-                if matches!(operator, BinaryOperator::Add | BinaryOperator::Subtract)
-                    && left_type == TypeId::ADDRESS
-                    && right_type == TypeId::U64
+                let mut spine = vec![(expression, left_handle, operator, right_handle, span)];
+                let mut cursor = left_handle;
+                while let ExpressionNode::Binary(inner) = self.ast.expressions.expression(cursor)
+                    && matches!(
+                        inner.operator,
+                        BinaryOperator::Add
+                            | BinaryOperator::Subtract
+                            | BinaryOperator::Multiply
+                            | BinaryOperator::Divide
+                            | BinaryOperator::Modulo
+                            | BinaryOperator::BitwiseAnd
+                            | BinaryOperator::BitwiseOr
+                            | BinaryOperator::BitwiseXor
+                            | BinaryOperator::ShiftLeft
+                            | BinaryOperator::ShiftRight
+                    )
                 {
-                    return Some(TypeId::ADDRESS);
+                    let inner_span = self.ast.expressions.source_span(cursor);
+                    spine.push((cursor, inner.left, inner.operator, inner.right, inner_span));
+                    cursor = inner.left;
                 }
-                if let Some(unified) = self.unify_binary_types(left_type, right_type) {
-                    let _ = self.apply_expected_type(left_handle, unified, left_type);
-                    let _ = self.apply_expected_type(right_handle, unified, right_type);
-                    Some(unified)
-                } else if self.is_generic_parameter_type(left_type) {
-                    Some(left_type)
-                } else if self.is_generic_parameter_type(right_type) {
-                    Some(right_type)
-                } else {
-                    let right_span = self.ast.expressions.source_span(right_handle);
-                    let message = self.refusal_message(
-                        TypeRefusalKind::TypeMismatch,
-                        Some(left_type),
-                        Some(right_type),
-                        super::refusals::Destination::Value,
-                        Some(right_handle),
-                    );
-                    self.record_diagnostic(
-                        TypeRefusalKind::TypeMismatch,
-                        right_span,
-                        Some(left_type),
-                        Some(right_type),
-                        message,
-                    );
-                    None
+                let mut current_left_type = self.type_expression(cursor, None)?;
+                let last_index = spine.len() - 1;
+                for (step, (node_handle, node_left, node_op, node_right, node_span)) in
+                    spine.into_iter().rev().enumerate()
+                {
+                    let step_type = self.type_arithmetic_binary(
+                        node_left,
+                        node_op,
+                        node_right,
+                        node_span,
+                        current_left_type,
+                    )?;
+                    if step < last_index {
+                        self.record_expression_type(node_handle, step_type);
+                    }
+                    current_left_type = step_type;
                 }
+                Some(current_left_type)
             }
+        }
+    }
+
+    fn type_arithmetic_binary(
+        &mut self,
+        left_handle: ExpressionHandle,
+        operator: BinaryOperator,
+        right_handle: ExpressionHandle,
+        span: SourceSpan,
+        left_type: TypeId,
+    ) -> Option<TypeId> {
+        let right_type = self.type_expression(right_handle, None)?;
+        if self.needs_declared_operator(operator, left_handle, right_handle) {
+            // Built-in operand unification and shift rules do not
+            // determine the result of a selected operator machine.
+            return self.declared_operator_result(
+                operator,
+                left_type,
+                right_type,
+                [left_handle, right_handle],
+                span,
+                MissingOperator::QualifiedArithmetic,
+            );
+        }
+        let is_bitwise = matches!(
+            operator,
+            BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight
+        );
+        let valid_operand = |ty: TypeId| {
+            if self
+                .typed
+                .type_pool
+                .row(ty)
+                .is_some_and(|row| row.kind == TypeKind::GenericParam)
+                || self.is_generic_width_integer(ty).is_some()
+            {
+                true
+            } else if is_bitwise {
+                self.typed.type_pool.is_integer(ty)
+            } else {
+                self.typed.type_pool.is_numeric(ty)
+            }
+        };
+        if !valid_operand(left_type) || !valid_operand(right_type) {
+            return self.declared_operator_result(
+                operator,
+                left_type,
+                right_type,
+                [left_handle, right_handle],
+                span,
+                MissingOperator::Builtin(TypeRefusalKind::InvalidOperator),
+            );
+        }
+        if matches!(
+            operator,
+            BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+        ) {
+            return Some(left_type);
+        }
+        if left_type == TypeId::ADDRESS && right_type == TypeId::ADDRESS {
+            if matches!(operator, BinaryOperator::Subtract) {
+                return Some(TypeId::U64);
+            }
+            self.record_refusal(
+                TypeRefusalKind::InvalidOperator,
+                span,
+                Some(left_type),
+                Some(right_type),
+            );
+            return None;
+        }
+        if matches!(operator, BinaryOperator::Add | BinaryOperator::Subtract)
+            && left_type == TypeId::ADDRESS
+            && right_type == TypeId::U64
+        {
+            return Some(TypeId::ADDRESS);
+        }
+        if let Some(unified) = self.unify_binary_types(left_type, right_type) {
+            let _ = self.apply_expected_type(left_handle, unified, left_type);
+            let _ = self.apply_expected_type(right_handle, unified, right_type);
+            Some(unified)
+        } else if self.is_generic_parameter_type(left_type) {
+            Some(left_type)
+        } else if self.is_generic_parameter_type(right_type) {
+            Some(right_type)
+        } else {
+            let right_span = self.ast.expressions.source_span(right_handle);
+            let message = self.refusal_message(
+                TypeRefusalKind::TypeMismatch,
+                Some(left_type),
+                Some(right_type),
+                super::refusals::Destination::Value,
+                Some(right_handle),
+            );
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                right_span,
+                Some(left_type),
+                Some(right_type),
+                message,
+            );
+            None
         }
     }
 }

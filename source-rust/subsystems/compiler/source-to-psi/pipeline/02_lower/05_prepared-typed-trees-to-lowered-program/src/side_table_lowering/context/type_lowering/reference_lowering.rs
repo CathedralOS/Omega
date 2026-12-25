@@ -111,6 +111,35 @@ impl<'a> SideTableContext<'a> {
         type_id: TypeId,
         spec_type_args: &[u32],
     ) -> Checked<Option<ValueType>> {
+        if (!type_reference.is_valid()
+            || (self.typed.type_pool.kind(type_id) == Some(TypeKind::GenericParam)
+                && matches!(
+                    self.syntax.type_references.type_reference(type_reference),
+                    syntax_trees::types::TypeReferenceNode::Named(_)
+                )
+                && self
+                    .resolved
+                    .type_symbol(self.dense_index, type_reference)
+                    .and_then(|sym| self.item_for_symbol(sym.raw()))
+                    .is_none()))
+            && self
+                .active_spec_arg_ref_for_type_reference(type_reference)
+                .is_none()
+            && self.policy_for_type_reference(type_reference).is_none()
+        {
+            return self.lower_type(machine_id, type_id, spec_type_args);
+        }
+        self.lower_type_for_reference_full(machine_id, type_reference, type_id, spec_type_args)
+    }
+
+    #[inline(never)]
+    fn lower_type_for_reference_full(
+        &mut self,
+        machine_id: MachineId,
+        type_reference: TypeReferenceHandle,
+        type_id: TypeId,
+        spec_type_args: &[u32],
+    ) -> Checked<Option<ValueType>> {
         if type_reference.is_valid()
             && self.typed.type_pool.kind(type_id) == Some(TypeKind::Machine)
         {
@@ -350,12 +379,12 @@ impl<'a> SideTableContext<'a> {
                             })
                     })
                 && let Some(item) = self.item_for_symbol(row.data_first)
-                && let Item::Data(definition) = self.syntax.items.item(item).clone()
+                && let Item::Data(definition) = self.syntax.items.item(item)
             {
                 let qualified_id = self.qualify_generic_data_record(
                     machine_id,
                     base_id,
-                    &definition,
+                    definition,
                     &[resident],
                     &[inner.raw()],
                     spec_type_args,
@@ -384,7 +413,7 @@ impl<'a> SideTableContext<'a> {
                     || row.data_first != alias_symbol
             })
             && let Some(alias_item) = self.item_for_symbol(alias_symbol)
-            && let Item::TypeAlias(alias) = self.syntax.items.item(alias_item).clone()
+            && let Item::TypeAlias(alias) = self.syntax.items.item(alias_item)
             && alias.type_parameters.is_empty()
         {
             let target_ref = if alias.expansion.is_valid() {
@@ -411,7 +440,7 @@ impl<'a> SideTableContext<'a> {
                     || row.data_first != alias_symbol
             })
             && let Some(alias_item) = self.item_for_symbol(alias_symbol)
-            && let Item::TypeAlias(alias) = self.syntax.items.item(alias_item).clone()
+            && let Item::TypeAlias(alias) = self.syntax.items.item(alias_item)
         {
             let arg_refs: Vec<TypeReferenceHandle> = self
                 .syntax
@@ -695,13 +724,13 @@ impl<'a> SideTableContext<'a> {
                                     .type_reference_has_spec_param_descendant(arg, machine_tparams))
                     }))
                     && let Some(item_handle) = self.item_for_symbol(owner_symbol)
-                    && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
+                    && let Item::Data(definition) = self.syntax.items.item(item_handle)
                 {
                     let record_id = if substituted_any {
                         self.materialize_data_record(
                             machine_id,
                             owner_symbol,
-                            &definition,
+                            definition,
                             &instance_args,
                             spec_type_args,
                             None,
@@ -714,7 +743,7 @@ impl<'a> SideTableContext<'a> {
                         self.materialize_data_record(
                             machine_id,
                             owner_symbol,
-                            &definition,
+                            definition,
                             &instance_args,
                             spec_type_args,
                             None,
@@ -723,7 +752,7 @@ impl<'a> SideTableContext<'a> {
                     let qualified_id = self.qualify_generic_data_record(
                         machine_id,
                         record_id,
-                        &definition,
+                        definition,
                         &arg_refs,
                         &instance_args,
                         spec_type_args,
@@ -749,7 +778,7 @@ impl<'a> SideTableContext<'a> {
             if !arg_refs.is_empty()
                 && arg_refs.len() <= raw_instance_args.len()
                 && let Some(item_handle) = self.item_for_symbol(owner_symbol)
-                && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
+                && let Item::Data(definition) = self.syntax.items.item(item_handle)
             {
                 let mut instance_args = Vec::with_capacity(raw_instance_args.len());
                 let mut encoded_static_machine = false;
@@ -777,7 +806,7 @@ impl<'a> SideTableContext<'a> {
                     let record_id = self.materialize_data_record(
                         machine_id,
                         owner_symbol,
-                        &definition,
+                        definition,
                         &instance_args,
                         spec_type_args,
                         None,
@@ -785,7 +814,7 @@ impl<'a> SideTableContext<'a> {
                     let qualified_id = self.qualify_generic_data_record(
                         machine_id,
                         record_id,
-                        &definition,
+                        definition,
                         &arg_refs,
                         &instance_args,
                         spec_type_args,
@@ -801,7 +830,7 @@ impl<'a> SideTableContext<'a> {
                     let qualified_id = self.qualify_generic_data_record(
                         machine_id,
                         base_id,
-                        &definition,
+                        definition,
                         &arg_refs,
                         &raw_instance_args,
                         spec_type_args,
