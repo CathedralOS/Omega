@@ -16,6 +16,7 @@ use production/machines/callbacks.omg;
 use production/values/collection_views.omg;
 use production/stored_views.omg as views;
 use production/publication/places/indexed_access.omg;
+use production/publication/places/atomic_access.omg;
 use production/machines/machine_results.omg;
 use production/values/returned_borrow.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -280,6 +281,52 @@ machine emit_one_inst(
             emit_erased_or_place_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             emit_erased_or_place_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
+        |lowered_ir|::OP_SCALAR_BIT -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_scalar_bit_op(typed, original, inst_slot, current, workspace, arenas);
+            apply_next_state(state, next);
+        },
+        |lowered_ir|::OP_CPU_SUPPORTS -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_cpu_supports_op(typed, original, inst_slot, current, workspace, arenas);
+            apply_next_state(state, next);
+        },
+        |lowered_ir|::OP_FLOAT_OPERATION -> {
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |scalar_operations|::emit_float_operation_op(
+                typed,
+                program,
+                original,
+                inst_slot,
+                current,
+                workspace,
+                arenas
+            );
+            apply_next_state(state, next);
+        },
+        |lowered_ir|::OP_BYTE_WORD_READ -> {
+            workspace.value_places_dirty = true;
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(typed, verdict, program, inst_slot, current, workspace, arenas);
+            apply_next_state(state, next);
+        },
+        |lowered_ir|::OP_BYTE_WORD_WRITE -> {
+            workspace.value_places_dirty = true;
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |indexed_access|::emit_byte_word_access(typed, verdict, program, inst_slot, current, workspace, arenas);
+            apply_next_state(state, next);
+        },
+        |lowered_ir|::OP_ATOMIC_OP -> {
+            workspace.value_places_dirty = true;
+            let current: |block_state|::MachineBlockState = $state;
+            let next: |block_state|::MachineBlockState = |atomic_access|::emit_atomic_op(typed, program, original, inst_slot, current, workspace, arenas);
+            apply_next_state(state, next);
+        },
+        |lowered_ir|::OP_AUTHORED_ASSEMBLY -> {
+            // Arbitrary authored assembly graphs have no single Psi OperationKind
+            // wire tag; fail closed until Stage 05 lowers them to typed register ops.
+            state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
+        },
         _ -> emit_other_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
     }
 }

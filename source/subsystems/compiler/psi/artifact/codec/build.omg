@@ -19,6 +19,7 @@ use publication/providers/provider_selections_test.omg as selected;
 use publication/providers/provider_candidates_test.omg as candidates;
 use publication/scratch_reuse_test.omg as scratch_reuse;
 use publication/byte_access_test.omg as byte_access;
+use publication/machines/encoding/extended_operation_encoding_test.omg as ext_enc_tests;
 use slab_stream_test.omg as slab_stream_tests;
 
 machine build(
@@ -81,5 +82,6 @@ machine build(
     _ = builder.tests.group::<|candidates|::ProviderCandidateTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|scratch_reuse|::PublicationScratchReuseTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|byte_access|::ByteAccessTests::run, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|ext_enc_tests|::ExtendedOperationEncodingTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|slab_stream_tests|::SlabStreamTests::run>();
 }

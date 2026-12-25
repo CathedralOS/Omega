@@ -12,6 +12,7 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use publication/canonical_publish.omg as canon;
 use publication/machines/graph/machine_graph.omg;
 use publication/machines/encoding/operand_paths.omg;
+use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
 
 machine validate_nonzero_struct_ids(
     input: @|canon|::CanonicalPublishInput,
@@ -799,6 +800,7 @@ machine validate_one_struct_op(
                                         || (sop.sub_tag == |sop_enc|::FLOAT_POLICY_SATURATING && sop.id_b != 0u64)),
                                 sop.op_tag == |sop_enc|::OP_INTEGER_BIT_OP ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |sop_enc|::BIT_OP_COUNT_ONES && sop.id_a != 0u64,
+                                |ext_enc|::is_extended_struct_op_tag(sop.op_tag) -> |ext_enc|::validate_extended_struct_op(input, sop),
                                 _ -> false
                             }
                         }

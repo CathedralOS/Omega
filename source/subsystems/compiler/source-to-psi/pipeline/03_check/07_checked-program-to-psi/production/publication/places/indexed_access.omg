@@ -461,3 +461,235 @@ machine emit_measured_write(
         }
     }
 }
+
+const INVALID_VIEW_ACCESS: u8 = 0u8;
+
+machine byte_word_view_access(
+    pool: @|typed_table|::TypePool,
+    type_id: u32
+) -> u8 {
+    let slice_type: u32 = |typed_table|::type_data_a(pool, type_id);
+    let ref_access: u32 = |typed_table|::type_data_b(pool, type_id);
+    transition {
+        |typed_table|::type_kind(pool, type_id) != |typed_table|::TY_KIND_REFERENCE -> INVALID_VIEW_ACCESS,
+        |typed_table|::type_kind(pool, slice_type) != |typed_table|::TY_KIND_SLICE -> INVALID_VIEW_ACCESS,
+        |typed_table|::type_data_a(pool, slice_type) != |typed_table|::TYPE_U8 -> INVALID_VIEW_ACCESS,
+        ref_access == |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
+        ref_access == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
+        _ -> INVALID_VIEW_ACCESS
+    }
+}
+
+machine emit_byte_word_read_row(
+    slot: u64,
+    argument: u64,
+    index_val: u64,
+    word_bytes: u64,
+    word_scalar: |scalar_body|::ScalarType,
+    measured_id: u64,
+    min_len: u64,
+    bound: |facts|::OperandFact,
+    after_measure: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let obligation: u64 = after_measure.next_obligation_id;
+    let item: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    transition {
+        argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        !|measured_index|::prove_access(@mutable workspace.input, after_measure.machine_id, index_val, obligation, measured_id, min_len, bound, word_bytes, 0u64) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            let operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_BYTE_SEQUENCE_READ,
+                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                first_a: argument as u32,
+                count_a: 1u32,
+                first_b: 0u32,
+                count_b: 0u32,
+                id_a: index_val,
+                id_b: measured_id,
+                id_c: obligation,
+                ..
+            };
+            mutable next: |block_state|::MachineBlockState = after_measure;
+            next.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+            emit_measured_scalar(slot, word_scalar, operation, next, workspace, arenas)
+        }
+    }
+}
+
+machine emit_byte_word_write_row(
+    source: |projection|::Place,
+    argument: u64,
+    index_val: u64,
+    write_val: u64,
+    word_bytes: u64,
+    measured_id: u64,
+    min_len: u64,
+    bound: |facts|::OperandFact,
+    after_measure: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState {
+    let obligation: u64 = after_measure.next_obligation_id;
+    let item: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    transition {
+        argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        !|measured_index|::prove_access(@mutable workspace.input, after_measure.machine_id, index_val, obligation, measured_id, min_len, bound, word_bytes, 0u64) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_BYTE_SEQUENCE_WRITE,
+                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                first_a: argument as u32,
+                count_a: 1u32,
+                id_a: index_val,
+                id_b: write_val,
+                id_c: measured_id,
+                id_d: obligation,
+                ..
+            };
+            workspace.input.struct_op_count = item + 1u64;
+            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                id: after_measure.next_op_id,
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                ..
+            };
+            workspace.input.op_count = target + 1u64;
+            match source.id > 0u64 && source.id <= workspace.changed_homes.length {
+                true -> {
+                    workspace.changed_homes[source.id - 1u64] = true;
+                },
+                false -> {}
+            };
+            mutable done: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+                after_measure,
+                |block_state|::increment_u64_clamped(after_measure.next_op_id),
+                after_measure.next_value_id
+            );
+            done.next_obligation_id = |block_state|::increment_u64_clamped(obligation);
+            done
+        }
+    }
+}
+
+machine emit_byte_word_after_measure(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    inst: |lowered_ir|::LoweredInst,
+    slot: u64,
+    is_write: bool8,
+    source: |projection|::Place,
+    word_bytes: u64,
+    word_scalar: |scalar_body|::ScalarType,
+    index_val: u64,
+    write_val: u64,
+    argument: u64,
+    measured_id: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    // A strict `< len` comparison guard covers one byte only, so multi-byte
+    // word accesses pass guarded_length = 0 and require index + word_bytes <= min_len.
+    let min_len: u64 = |checked_verdict|::index_minimum_length_at(verdict, slot);
+    let bound: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, index_val, @workspace.input, @workspace.changed_homes[..], state.first_op);
+    let after_measure: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
+        state,
+        |block_state|::increment_u64_clamped(state.next_op_id),
+        |block_state|::increment_u64_clamped(state.next_value_id)
+    );
+    transition {
+        min_len < word_bytes -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        !is_write -> emit_byte_word_read_row(slot, argument, index_val, word_bytes, word_scalar, measured_id, min_len, bound, after_measure, workspace, arenas),
+        _ -> emit_byte_word_write_row(source, argument, index_val, write_val, word_bytes, measured_id, min_len, bound, after_measure, workspace)
+    }
+}
+
+// Publishes OP_BYTE_WORD_READ (wire 151) and OP_BYTE_WORD_WRITE (wire 152)
+// over a shared/mutable byte slice with exact 4-byte (u32) or 8-byte (u64)
+// measured bounds evidence.
+public machine emit_byte_word_access(
+    typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState {
+    let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+    let is_write: bool8 = inst.op == |lowered_ir|::OP_BYTE_WORD_WRITE;
+    let view_ref: u64 = inst.arg_a as u64;
+    let pos_ref: u64 = inst.arg_b as u64;
+    let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    transition {
+        view_ref == 0u64 || view_ref > slot || pos_ref == 0u64 || pos_ref > slot -> invalid,
+        !is_write && inst.imm_u64 != 0u64 -> invalid,
+        is_write && (inst.type_id != |typed_table|::TYPE_UNIT || inst.imm_u64 == 0u64 || inst.imm_u64 > slot) -> invalid,
+        _ -> {
+            let view_ty: u32 = |lowered_ir|::insts_at(program, view_ref - 1u64).type_id as u32;
+            let expected_access: u8 = byte_word_view_access(@typed.pool, view_ty);
+            let source: |projection|::Place = |arenas_mod|::value_places_at(arenas, view_ref - 1u64);
+            let word_type_id: u32 = match is_write {
+                true -> |lowered_ir|::insts_at(program, inst.imm_u64 - 1u64).type_id as u32,
+                false -> inst.type_id as u32
+            };
+            let word_bytes: u64 = match {
+                word_type_id == |typed_table|::TYPE_U32 -> 4u64,
+                word_type_id == |typed_table|::TYPE_U64 -> 8u64,
+                _ -> 0u64
+            };
+            let index_val: u64 = |arenas_mod|::val_remap_at(arenas, pos_ref - 1u64);
+            let index_ty: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, pos_ref - 1u64));
+            let word_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, word_type_id);
+            let write_val: u64 = match is_write {
+                true -> |arenas_mod|::val_remap_at(arenas, inst.imm_u64 - 1u64),
+                false -> 0u64
+            };
+            let write_ty: |scalar_body|::ScalarType = match is_write {
+                true -> |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, inst.imm_u64 - 1u64)),
+                false -> word_scalar
+            };
+            let access_ok: bool8 = match is_write {
+                true -> expected_access == |declaration|::ACCESS_MUTABLE_BORROW && source.access == |declaration|::ACCESS_MUTABLE_BORROW,
+                false ->
+                    expected_access != 0u8 && (source.access == |declaration|::ACCESS_SHARED_BORROW || source.access == |declaration|::ACCESS_MUTABLE_BORROW)
+            };
+            let argument: u64 = workspace.input.struct_arg_count;
+            let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: state.next_value_id,
+                scalar_type: |scalar_body|::unsigned_type(64)
+            };
+            transition {
+                word_bytes == 0u64 || !access_ok || |projection|::whole(source) == 0u64 -> invalid,
+                index_val == 0u64 || !|scalar_body|::same_type(index_ty, |scalar_body|::unsigned_type(64)) -> invalid,
+                is_write && (write_val == 0u64 || !|scalar_body|::same_type(write_ty, word_scalar)) -> invalid,
+                !|collection_views|::measure_with_access(@mutable workspace.input, source, source.access, |structural|::OP_BYTE_SEQUENCE_LENGTH, state.next_op_id, measured) ->
+                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                _ ->
+                    emit_byte_word_after_measure(
+                        verdict,
+                        inst,
+                        slot,
+                        is_write,
+                        source,
+                        word_bytes,
+                        word_scalar,
+                        index_val,
+                        write_val,
+                        argument,
+                        measured.id,
+                        state,
+                        workspace,
+                        arenas
+                    )
+            }
+        }
+    }
+}
