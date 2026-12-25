@@ -839,3 +839,248 @@ public machine test_callee_clobber_lookup_sorted_sparse_and_unsorted_tables()
         2u16
     ) && !|ipra|::unit_mask_contains(unsorted_clobbers, 3u16) && |ipra|::unit_mask_contains(unsorted_clobbers, 70u16));
 }
+
+public machine test_extended_argument_writes_private_windows_and_frame_scratch()
+    satisfies AllocateIpraTests::run
+    crashes? Trap {
+    let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
+    // 1. Mixed SIMD + private integer argument setup marks only x9/x10, not q0/q1 or x8.
+    let ops_arm: [|ipra|::IpraOperandDesc; 4] = [
+        |ipra|::IpraOperandDesc {
+            access: |ipra|::IPRA_ACCESS_USE,
+            vreg: 0u32,
+            has_fixed_view: true,
+            fixed_view_id: 0u16,
+            fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_OTHER,
+            fixed_read_units: |ipra|::unit_mask_single(8u16),
+            fixed_write_units: empty
+        },
+        |ipra|::IpraOperandDesc {
+            access: |ipra|::IPRA_ACCESS_USE,
+            vreg: 1u32,
+            has_fixed_view: true,
+            fixed_view_id: 1u16,
+            fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_ARM64_X9,
+            fixed_read_units: |ipra|::unit_mask_single(9u16),
+            fixed_write_units: empty
+        },
+        |ipra|::IpraOperandDesc {
+            access: |ipra|::IPRA_ACCESS_USE,
+            vreg: 2u32,
+            has_fixed_view: true,
+            fixed_view_id: 2u16,
+            fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_ARM64_X10,
+            fixed_read_units: |ipra|::unit_mask_single(10u16),
+            fixed_write_units: empty
+        },
+        |ipra|::IpraOperandDesc {
+            access: |ipra|::IPRA_ACCESS_USE,
+            vreg: 3u32,
+            has_fixed_view: true,
+            fixed_view_id: 3u16,
+            fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_OTHER,
+            fixed_read_units: |ipra|::unit_mask_single(40u16),
+            fixed_write_units: empty
+        }
+    ];
+    let arm_writes: |ipra|::UnitMask128 = |ipra|::extended_argument_writes(empty, |ipra|::IPRA_ARCH_AARCH64, @ops_arm[..]);
+    require_ok(!|ipra|::unit_mask_contains(arm_writes, 8u16) && |ipra|::unit_mask_contains(arm_writes, 9u16) && |ipra|::unit_mask_contains(arm_writes, 10u16)
+        && !|ipra|::unit_mask_contains(arm_writes, 40u16));
+
+    // x86-64 private integer args mark r10/r11/rax only on Use operands.
+    let ops_x86: [|ipra|::IpraOperandDesc; 3] = [
+        |ipra|::IpraOperandDesc {
+            access: |ipra|::IPRA_ACCESS_USE,
+            vreg: 0u32,
+            has_fixed_view: true,
+            fixed_view_id: 0u16,
+            fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_X86_R10,
+            fixed_read_units: |ipra|::unit_mask_single(10u16),
+            fixed_write_units: empty
+        },
+        |ipra|::IpraOperandDesc {
+            access: |ipra|::IPRA_ACCESS_USE,
+            vreg: 1u32,
+            has_fixed_view: true,
+            fixed_view_id: 1u16,
+            fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_X86_RAX,
+            fixed_read_units: |ipra|::unit_mask_single(0u16),
+            fixed_write_units: empty
+        },
+        |ipra|::IpraOperandDesc {
+            access: |ipra|::IPRA_ACCESS_DEF,
+            vreg: 2u32,
+            has_fixed_view: true,
+            fixed_view_id: 2u16,
+            fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_X86_R11,
+            fixed_read_units: |ipra|::unit_mask_single(11u16),
+            fixed_write_units: empty
+        }
+    ];
+    let x86_writes: |ipra|::UnitMask128 = |ipra|::extended_argument_writes(empty, |ipra|::IPRA_ARCH_X86_64, @ops_x86[..]);
+    require_ok(|ipra|::unit_mask_contains(x86_writes, 10u16) && |ipra|::unit_mask_contains(x86_writes, 0u16) && !|ipra|::unit_mask_contains(x86_writes, 11u16));
+
+    // 2. Private Windows x64 uses SysV argument registers (`rdi`, `rsi`, `xmm4..7`).
+    let name_rdi: [u8; 3] = [114u8, 100u8, 105u8];
+    let name_rcx: [u8; 3] = [114u8, 99u8, 120u8];
+    let name_xmm5: [u8; 4] = [120u8, 109u8, 109u8, 53u8];
+    let name_x16: [u8; 3] = [120u8, 49u8, 54u8];
+    let name_x17: [u8; 3] = [120u8, 49u8, 55u8];
+    let name_x0: [u8; 2] = [120u8, 48u8];
+    let tag_rdi: u8 = |ipra|::classify_ipra_view_name(@name_rdi[..]);
+    let tag_rcx: u8 = |ipra|::classify_ipra_view_name(@name_rcx[..]);
+    let tag_xmm5: u8 = |ipra|::classify_ipra_view_name(@name_xmm5[..]);
+    let tag_x16: u8 = |ipra|::classify_ipra_view_name(@name_x16[..]);
+    let tag_x17: u8 = |ipra|::classify_ipra_view_name(@name_x17[..]);
+    require_ok(tag_rdi == |ipra|::IPRA_VIEW_TAG_X86_SYSV_ONLY_GPR && tag_rcx == |ipra|::IPRA_VIEW_TAG_X86_WIN_GPR && tag_xmm5 == |ipra|::IPRA_VIEW_TAG_X86_VEC4_VEC7
+        && tag_x16 == |ipra|::IPRA_VIEW_TAG_ARM64_X16_X17 && tag_x17 == |ipra|::IPRA_VIEW_TAG_ARM64_X16_X17);
+    require_ok(!|ipra|::is_abi_argument_view_tag(|ipra|::IPRA_ARCH_X86_64, true, false, tag_rdi));
+    require_ok(|ipra|::is_abi_argument_view_tag(|ipra|::IPRA_ARCH_X86_64, true, true, tag_rdi));
+    require_ok(|ipra|::is_abi_argument_view_tag(|ipra|::IPRA_ARCH_X86_64, true, true, tag_xmm5));
+    require_ok(!|ipra|::is_abi_argument_view_tag(|ipra|::IPRA_ARCH_X86_64, true, false, tag_xmm5));
+
+    // 3. AArch64 reserves x16/x17 as frame/veneer scratch; x86-64 reserves none.
+    let vtags: [u8; 3] = [
+        tag_x16,
+        tag_x17,
+        |ipra|::classify_ipra_view_name(@name_x0[..])
+    ];
+    let vunits: [|ipra|::UnitMask128; 3] = [
+        |ipra|::unit_mask_single(16u16),
+        |ipra|::unit_mask_single(17u16),
+        |ipra|::unit_mask_single(0u16)
+    ];
+    let arm_scratch: |ipra|::UnitMask128 = |ipra|::aarch64_frame_scratch_units(|ipra|::IPRA_ARCH_AARCH64, @vtags[..], @vunits[..]);
+    let x86_scratch: |ipra|::UnitMask128 = |ipra|::aarch64_frame_scratch_units(|ipra|::IPRA_ARCH_X86_64, @vtags[..], @vunits[..]);
+    require_ok(|ipra|::unit_mask_contains(arm_scratch, 16u16) && |ipra|::unit_mask_contains(arm_scratch, 17u16) && !|ipra|::unit_mask_contains(
+        arm_scratch,
+        0u16
+    ) && x86_scratch.lo == 0u64 && x86_scratch.hi == 0u64);
+}
+
+public machine test_ipra_record_function_fail_closed_and_refine_legality()
+    satisfies AllocateIpraTests::run
+    crashes? Trap {
+    let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
+    let v_reads: [|ipra|::UnitMask128; 2] = [
+        |ipra|::unit_mask_single(1u16),
+        |ipra|::unit_mask_single(19u16)
+    ];
+    let v_writes: [|ipra|::UnitMask128; 2] = [empty, empty];
+    let homes_ok: [u16; 1] = [0u16];
+    let homes_missing: [u16; 1] = [|ipra|::IPRA_NO_VIEW];
+    let ops: [|ipra|::IpraOperandDesc; 1] = [|ipra|::IpraOperandDesc { access: |ipra|::IPRA_ACCESS_DEF, vreg: 0u32, has_fixed_view: false, fixed_view_id: 0u16, fixed_arg_tag: |ipra|::IPRA_ARG_VIEW_OTHER, fixed_read_units: empty, fixed_write_units: empty }];
+    let insts: [|ipra|::IpraInstRecordDesc; 1] = [|ipra|::IpraInstRecordDesc { operand_start: 0u64, operand_len: 1u64, implicit_defs: empty, raw_clobbers: empty, direct_callee: |ipra|::NO_CALLEE }];
+    mutable table: [|ipra|::CalleeClobberRow; 4];
+    let scratch_x16_x17: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_single(16u16), 17u16);
+    let rec_ok: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
+        7u32,
+        |ipra|::IPRA_ARCH_AARCH64,
+        @insts[..],
+        @ops[..],
+        @homes_ok[..],
+        @v_reads[..],
+        @v_writes[..],
+        |ipra|::unit_mask_single(1u16),
+        scratch_x16_x17,
+        |ipra|::unit_mask_single(19u16),
+        false,
+        false,
+        empty,
+        @mutable table[..],
+        0u64
+    );
+    require_ok(rec_ok.recorded && rec_ok.table_len == 1u64 && |ipra|::unit_mask_contains(rec_ok.clobbers, 1u16) && |ipra|::unit_mask_contains(
+        rec_ok.clobbers,
+        16u16
+    ) && |ipra|::unit_mask_contains(rec_ok.clobbers, 17u16));
+
+    // Negative: missing home removes prior entry for machine_id 7 and fails closed.
+    let rec_bad: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
+        7u32,
+        |ipra|::IPRA_ARCH_AARCH64,
+        @insts[..],
+        @ops[..],
+        @homes_missing[..],
+        @v_reads[..],
+        @v_writes[..],
+        |ipra|::unit_mask_single(1u16),
+        scratch_x16_x17,
+        |ipra|::unit_mask_single(19u16),
+        false,
+        false,
+        empty,
+        @mutable table[..],
+        1u64
+    );
+    require_ok(!rec_bad.recorded && rec_bad.table_len == 0u64);
+
+    // Negative: private_windows_x64 without saved units fails closed.
+    let rec_priv_bad: |ipra|::IpraRecordResult = |ipra|::ipra_record_function(
+        9u32,
+        |ipra|::IPRA_ARCH_X86_64,
+        @insts[..],
+        @ops[..],
+        @homes_ok[..],
+        @v_reads[..],
+        @v_writes[..],
+        |ipra|::unit_mask_single(1u16),
+        empty,
+        empty,
+        true,
+        false,
+        empty,
+        @mutable table[..],
+        0u64
+    );
+    require_ok(!rec_priv_bad.recorded && rec_priv_bad.table_len == 0u64);
+
+    // refine_caller_legality_spans: filters blocked units and emits empty set instead of falling back.
+    let spans: [|ipra|::IpraSpanRef; 2] = [
+        |ipra|::IpraSpanRef {
+            site_idx: 0u64,
+            has_fixed_at_point: false,
+            is_write: false,
+            orig_start: 0u64,
+            orig_len: 2u64
+        },
+        |ipra|::IpraSpanRef {
+            site_idx: 1u64,
+            has_fixed_at_point: false,
+            is_write: true,
+            orig_start: 0u64,
+            orig_len: 2u64
+        }
+    ];
+    let orig: [u16; 2] = [10u16, 20u16];
+    let site_blocked: [|ipra|::UnitMask128; 2] = [
+        |ipra|::unit_mask_single(1u16),
+        |ipra|::unit_mask_union(|ipra|::unit_mask_single(1u16), |ipra|::unit_mask_single(2u16))
+    ];
+    let views: [|ipra|::ViewUnitDesc; 2] = [
+        |ipra|::ViewUnitDesc {
+            view_id: 10u16,
+            read_units: |ipra|::unit_mask_single(1u16),
+            write_units: empty
+        },
+        |ipra|::ViewUnitDesc {
+            view_id: 20u16,
+            read_units: |ipra|::unit_mask_single(2u16),
+            write_units: empty
+        }
+    ];
+    mutable out_cands: [u16; 4];
+    mutable out_offs: [u64; 2];
+    mutable out_lens: [u64; 2];
+    let ref_res: |ipra|::IpraRefineResult = |ipra|::refine_caller_legality_spans(
+        @spans[..],
+        @orig[..],
+        @site_blocked[..],
+        @views[..],
+        @mutable out_cands[..],
+        @mutable out_offs[..],
+        @mutable out_lens[..]
+    );
+    require_ok(ref_res.ok && ref_res.any_refined && ref_res.had_empty_refined && ref_res.written_count == 1u64);
+    require_ok(out_lens[0u64] == 1u64 && out_cands[0u64] == 20u16 && out_lens[1u64] == 0u64);
+}

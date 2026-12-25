@@ -1516,3 +1516,1327 @@ public machine aarch64_row_has_extended_sp_escape(
         }
     }
 }
+
+// =========================================================================
+// GAP-17: Stack operand matching, XMM/YMM/ZMM copy encoding, EVEX wide frame
+// move classification, pure-return exit liveness, and loop-invariant reload
+// promotion (`spill_reload.rs`).
+// =========================================================================
+
+public const CALLER_SAVED_MASK: u32 = 3975u32;
+const CALLER_SAVED_ORDER: [u8; 9] = [8u8, 9u8, 10u8, 11u8, 6u8, 7u8, 0u8, 1u8, 2u8];
+
+public const WIDE_MEM_UNKNOWN: u8 = 0u8;
+public const WIDE_MEM_NONE_OR_LOAD: u8 = 1u8;
+public const WIDE_MEM_STORE_SP: u8 = 2u8;
+
+public const HOIST_CTRL_NONE: u8 = 0u8;
+public const HOIST_CTRL_CALL: u8 = 1u8;
+public const HOIST_CTRL_INVOKE_NO_NORMAL: u8 = 2u8;
+public const HOIST_CTRL_BRANCH: u8 = 3u8;
+public const HOIST_CTRL_EXIT_OR_TRAP: u8 = 4u8;
+
+public const HOIST_MEM_NONE: u8 = 0u8;
+public const HOIST_MEM_LOAD: u8 = 1u8;
+public const HOIST_MEM_STORE: u8 = 2u8;
+
+public const HOIST_REWRITE_NONE: u8 = 0u8;
+public const HOIST_REWRITE_MOV_REG: u8 = 1u8;
+public const HOIST_REWRITE_RELOAD_AFTER_CALL: u8 = 2u8;
+
+public data X86StackOperandMatch [copy] {
+    matched: bool8;
+    reg: u8;
+    slot: SlotKey;
+}
+
+public data RegOnlySourceMatch [copy] {
+    matched: bool8;
+    src: u8;
+}
+
+public data WideFrameMoveEffect [copy] {
+    kind: u8;
+    offset: i64;
+    size: u8;
+}
+
+public data ExitLivenessRow [copy] {
+    has_branch: bool8;
+    is_external_effect_barrier: bool8;
+    control_kind: u8;
+    is_empty: bool8;
+    is_barrier: bool8;
+    is_partial_gpr_write: bool8;
+    reads_mask: u32;
+    writes_mask: u32;
+}
+
+public data ExitLiveInResult [copy] {
+    valid: bool8;
+    live_mask: u32;
+}
+
+public data HoistRowSpec [copy] {
+    has_branch: bool8;
+    control_kind: u8;
+    is_external_effect_barrier: bool8;
+    is_empty_or_vzeroupper: bool8;
+    is_barrier: bool8;
+    is_reg_only_pure: bool8;
+    reg_only_src: u8;
+    reg_only_dst: u8;
+    reads_mask: u32;
+    writes_mask: u32;
+    vex_gpr_reads: u32;
+    mem_kind: u8;
+    is_rewritable: bool8;
+    has_stack_operand: bool8;
+    stack_reg: u8;
+    stack_offset: i32;
+    stack_size: u8;
+}
+
+public data HoistedSlotReg [copy] {
+    slot: SlotKey;
+    reg: u8;
+}
+
+public data HoistRewriteOut [copy] {
+    kind: u8;
+    src_reg: u8;
+    dst_reg: u8;
+}
+
+public data LoopHoistResult [copy] {
+    ok: bool8;
+    changed: bool8;
+    hoist_count: u64;
+}
+
+data HoistScanState [copy] {
+    ok: bool8;
+    used_gprs: u32;
+    has_call: bool8;
+    store_len: u64;
+    slot_len: u64;
+}
+
+data HoistLoopSummary [copy] {
+    scan: HoistScanState;
+    exit_live: u32;
+}
+
+machine u32_bits_to_i32(
+    bits: u32
+) -> i32 {
+    let as_i64: i64 = bits as i64;
+    transition as_i64 >= 2147483648i64 {
+        true -> (as_i64 - 4294967296i64) as i32,
+        false -> as_i64 as i32
+    }
+}
+
+machine i32_to_u32_bits(
+    val: i32
+) -> u32 {
+    let as_i64: i64 = val as i64;
+    transition as_i64 < 0i64 {
+        true -> (as_i64 + 4294967296i64) as u32,
+        false -> as_i64 as u32
+    }
+}
+
+// Mirrors `spill_reload.rs::match_x86_64_stack_operand`: exact dword/qword
+// MOV or LEA with no index and an unextended RSP base.
+public machine match_x86_64_stack_operand(
+    bytes: @[u8],
+    opcode: u8
+) -> X86StackOperandMatch {
+    let no_match: X86StackOperandMatch = X86StackOperandMatch {
+        matched: false,
+        reg: 0u8,
+        slot: SlotKey { offset: 0i32, size: 0u8 }
+    };
+    transition bytes.length < 3u64 {
+        true -> no_match,
+        false -> {
+            let b0: u8 = bytes[0u64];
+            let has_rex: bool8 = b0 == 0x40u8 || b0 == 0x44u8 || b0 == 0x48u8 || b0 == 0x4cu8;
+            let rex: u8 = match has_rex {
+                true -> b0,
+                false -> 0u8
+            };
+            let body_off: u64 = match has_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let body_len: u64 = bytes.length - body_off;
+            transition body_len < 3u64 || body_off > 1u64 || bytes.length > 18446744073709551600u64 || bytes.length <= body_off + 2u64 {
+                true -> no_match,
+                false -> decode_stack_body(bytes, body_off, body_len, rex, opcode, no_match)
+            }
+        }
+    }
+
+    machine decode_stack_body(
+        buf: @[u8],
+        off: u64,
+        blen: u64,
+        rex: u8,
+        want_op: u8,
+        fail_res: X86StackOperandMatch
+    ) -> X86StackOperandMatch
+        requires off <= 1u64
+            && off <= buf.length
+            && blen == buf.length - off
+            && blen >= 3u64
+            && buf.length <= 18446744073709551600u64
+            && off + 2u64 < buf.length {
+        let op: u8 = buf[off];
+        let modrm: u8 = buf[off + 1u64];
+        let sib: u8 = buf[off + 2u64];
+        let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+        transition op != want_op || (modrm & 7u8) != 4u8 || sib != 0x24u8 || reg == X86_RSP {
+            true -> fail_res,
+            false -> {
+                let size: u8 = match (rex & 8u8) == 0u8 {
+                    true -> 4u8,
+                    false -> 8u8
+                };
+                let mode: u8 = modrm >> 6u8;
+                transition {
+                    mode == 0u8 && blen == 3u64 -> X86StackOperandMatch {
+                            matched: true,
+                            reg: reg,
+                            slot: SlotKey { offset: 0i32, size: size }
+                        },
+                    mode == 1u8 && blen == 4u64 -> {
+                        let disp_byte: u8 = buf[off + 3u64];
+                        let disp_i32: i32 = match disp_byte >= 128u8 {
+                            true -> (disp_byte as i32) - 256i32,
+                            false -> disp_byte as i32
+                        };
+                        X86StackOperandMatch {
+                            matched: true,
+                            reg: reg,
+                            slot: SlotKey { offset: disp_i32, size: size }
+                        }
+                    },
+                    mode == 2u8 && blen == 7u64 -> {
+                        let d0: u32 = buf[off + 3u64] as u32;
+                        let d1: u32 = (buf[off + 4u64] as u32) << 8u32;
+                        let d2: u32 = (buf[off + 5u64] as u32) << 16u32;
+                        let d3: u32 = (buf[off + 6u64] as u32) << 24u32;
+                        X86StackOperandMatch {
+                            matched: true,
+                            reg: reg,
+                            slot: SlotKey { offset: u32_bits_to_i32(d0 | d1 | d2 | d3), size: size }
+                        }
+                    },
+                    _ -> fail_res
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `spill_reload.rs::match_x86_64_reg_only_source`: returns the source
+// GPR read by `movsxd r64, r32` or `cmovcc r, r`.
+public machine match_x86_64_reg_only_source(
+    bytes: @[u8]
+) -> RegOnlySourceMatch {
+    let no_match: RegOnlySourceMatch = RegOnlySourceMatch { matched: false, src: 0u8 };
+    transition {
+        bytes.length == 3u64 -> {
+            let b0: u8 = bytes[0u64];
+            let b1: u8 = bytes[1u64];
+            let modrm: u8 = bytes[2u64];
+            let mod_reg: bool8 = (modrm >> 6u8) == 3u8;
+            transition {
+                (b0 & 0xfau8) == 0x48u8 && b1 == 0x63u8 && mod_reg -> RegOnlySourceMatch { matched: true, src: (modrm & 7u8) | ((b0 & 1u8) << 3u8) },
+                b0 == 0x0fu8 && b1 >= 0x40u8 && b1 <= 0x4fu8 && mod_reg -> RegOnlySourceMatch { matched: true, src: modrm & 7u8 },
+                _ -> no_match
+            }
+        },
+        bytes.length == 4u64 -> {
+            let rex: u8 = bytes[0u64];
+            let b1: u8 = bytes[1u64];
+            let b2: u8 = bytes[2u64];
+            let modrm: u8 = bytes[3u64];
+            match (rex & 0xf2u8) == 0x40u8 && b1 == 0x0fu8 && b2 >= 0x40u8 && b2 <= 0x4fu8 && (modrm >> 6u8) == 3u8 {
+                true -> RegOnlySourceMatch { matched: true, src: (modrm & 7u8) | ((rex & 1u8) << 3u8) },
+                false -> no_match
+            }
+        },
+        _ -> no_match
+    }
+}
+
+// Mirrors `spill_reload.rs::encode_x86_64_stack_load` writing into `out`.
+// Returns encoded length (4, 5, or 8) or 0 on invalid register / undersized buffer.
+public machine encode_x86_64_stack_load(
+    reg: u8,
+    offset: i32,
+    out: @mutable [u8]
+) -> u64 {
+    transition reg >= 16u8 {
+        true -> 0u64,
+        false -> {
+            let rex: u8 = 0x48u8 | ((reg >> 3u8) << 2u8);
+            let reg_bits: u8 = (reg & 7u8) << 3u8;
+            let bits: u32 = i32_to_u32_bits(offset);
+            transition {
+                offset == 0i32 && out.length >= 4u64 -> {
+                    out[0u64] = rex;
+                    out[1u64] = 0x8bu8;
+                    out[2u64] = reg_bits | 0x04u8;
+                    out[3u64] = 0x24u8;
+                    4u64
+                },
+                offset >= -128i32 && offset <= 127i32 && out.length >= 5u64 -> {
+                    out[0u64] = rex;
+                    out[1u64] = 0x8bu8;
+                    out[2u64] = 0x44u8 | reg_bits;
+                    out[3u64] = 0x24u8;
+                    out[4u64] = (bits & 255u32) as u8;
+                    5u64
+                },
+                offset != 0i32 && (offset < -128i32 || offset > 127i32) && out.length >= 8u64 -> {
+                    out[0u64] = rex;
+                    out[1u64] = 0x8bu8;
+                    out[2u64] = 0x84u8 | reg_bits;
+                    out[3u64] = 0x24u8;
+                    out[4u64] = (bits & 255u32) as u8;
+                    out[5u64] = ((bits >> 8u32) & 255u32) as u8;
+                    out[6u64] = ((bits >> 16u32) & 255u32) as u8;
+                    out[7u64] = ((bits >> 24u32) & 255u32) as u8;
+                    8u64
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+// Encodes GPR (4/8 byte), XMM (16 byte), YMM (32 byte), and ZMM (64 byte)
+// register-to-register copies into `out`, promoting XMM/YMM >= 16 via EVEX.VL.
+// Returns encoded byte length, or 0 on invalid size, register, or buffer.
+public machine encode_x86_64_copy(
+    source: u8,
+    destination: u8,
+    size: u8,
+    out: @mutable [u8]
+) -> u64 {
+    transition {
+        size == 4u8 || size == 8u8 -> encode_gpr_copy(source, destination, size, out),
+        size == 16u8 -> encode_xmm_copy(source, destination, out),
+        size == 32u8 -> encode_ymm_copy(source, destination, out),
+        size == 64u8 -> encode_evex_reg_copy(source, destination, 0u8, 0x48u8, 0x10u8, out),
+        _ -> 0u64
+    }
+
+    machine encode_gpr_copy(
+        src: u8,
+        dst: u8,
+        byte_size: u8,
+        buf: @mutable [u8]
+    ) -> u64 {
+        transition src >= 16u8 || dst >= 16u8 {
+            true -> 0u64,
+            false -> {
+                let rex: u8 = 0x40u8 | (byte_size & 8u8) | ((src >> 3u8) << 2u8) | (dst >> 3u8);
+                let modrm: u8 = 0xc0u8 | ((src & 7u8) << 3u8) | (dst & 7u8);
+                transition rex == 0x40u8 {
+                    true -> {
+                        transition buf.length >= 2u64 {
+                            false -> 0u64,
+                            true -> {
+                                buf[0u64] = 0x89u8;
+                                buf[1u64] = modrm;
+                                2u64
+                            }
+                        }
+                    },
+                    false -> {
+                        transition buf.length >= 3u64 {
+                            false -> 0u64,
+                            true -> {
+                                buf[0u64] = rex;
+                                buf[1u64] = 0x89u8;
+                                buf[2u64] = modrm;
+                                3u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_xmm_copy(
+        src: u8,
+        dst: u8,
+        buf: @mutable [u8]
+    ) -> u64 {
+        transition {
+            src >= 32u8 || dst >= 32u8 -> 0u64,
+            (src | dst) >= 16u8 -> encode_evex_reg_copy(src, dst, 2u8, 0x08u8, 0x6fu8, buf),
+            src < 8u8 && buf.length >= 4u64 -> {
+                buf[0u64] = 0xc5u8;
+                buf[1u64] = 0xfau8 ^ ((dst & 8u8) << 4u8);
+                buf[2u64] = 0x6fu8;
+                buf[3u64] = 0xc0u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
+                4u64
+            },
+            src >= 8u8 && buf.length >= 5u64 -> {
+                buf[0u64] = 0xc4u8;
+                buf[1u64] = 0xe1u8 ^ ((dst & 8u8) << 4u8) ^ ((src & 8u8) << 2u8);
+                buf[2u64] = 0x7eu8;
+                buf[3u64] = 0x6fu8;
+                buf[4u64] = 0xc0u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
+                5u64
+            },
+            _ -> 0u64
+        }
+    }
+
+    machine encode_ymm_copy(
+        src: u8,
+        dst: u8,
+        buf: @mutable [u8]
+    ) -> u64 {
+        transition {
+            src >= 32u8 || dst >= 32u8 -> 0u64,
+            (src | dst) >= 16u8 -> encode_evex_reg_copy(src, dst, 0u8, 0x28u8, 0x28u8, buf),
+            src < 8u8 && buf.length >= 4u64 -> {
+                buf[0u64] = 0xc5u8;
+                buf[1u64] = 0xfcu8 ^ ((dst & 8u8) << 4u8);
+                buf[2u64] = 0x28u8;
+                buf[3u64] = 0xc0u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
+                4u64
+            },
+            src >= 8u8 && buf.length >= 5u64 -> {
+                buf[0u64] = 0xc4u8;
+                buf[1u64] = 0xe1u8 ^ ((dst & 8u8) << 4u8) ^ ((src & 8u8) << 2u8);
+                buf[2u64] = 0x7cu8;
+                buf[3u64] = 0x28u8;
+                buf[4u64] = 0xc0u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
+                5u64
+            },
+            _ -> 0u64
+        }
+    }
+
+    machine encode_evex_reg_copy(
+        src: u8,
+        dst: u8,
+        prefix: u8,
+        control: u8,
+        opcode: u8,
+        buf: @mutable [u8]
+    ) -> u64 {
+        transition src >= 32u8 || dst >= 32u8 || buf.length < 6u64 {
+            true -> 0u64,
+            false -> {
+                buf[0u64] = 0x62u8;
+                buf[1u64] = 0xf1u8 ^ ((dst & 8u8) << 4u8) ^ ((src & 8u8) << 2u8) ^ (dst & 16u8) ^ ((src & 16u8) << 2u8);
+                buf[2u64] = 0x7cu8 | prefix;
+                buf[3u64] = control;
+                buf[4u64] = opcode;
+                buf[5u64] = 0xc0u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
+                6u64
+            }
+        }
+    }
+}
+
+// Mirrors `spill_reload.rs::classify_wide_frame_move`: decodes canonical EVEX
+// YMM (`VmovupsYmmLoad`/`Store`, disp8*32) and ZMM (`LoadIntegerZmm`/`StoreIntegerZmm`,
+// disp8*64) RSP-based memory moves directly without cross-package deps.
+public machine classify_wide_frame_move(
+    bytes: @[u8]
+) -> WideFrameMoveEffect {
+    let unknown: WideFrameMoveEffect = WideFrameMoveEffect { kind: WIDE_MEM_UNKNOWN, offset: 0i64, size: 0u8 };
+    transition bytes.length < 7u64 {
+        true -> unknown,
+        false -> {
+            let b0: u8 = bytes[0u64];
+            let ext: u8 = bytes[1u64];
+            let src_byte: u8 = bytes[2u64];
+            let ctrl: u8 = bytes[3u64];
+            let opcode: u8 = bytes[4u64];
+            let modrm: u8 = bytes[5u64];
+            let sib: u8 = bytes[6u64];
+            let ctrl_ok: bool8 = ctrl == 0x20u8 || ctrl == 0x28u8 || ctrl == 0x40u8 || ctrl == 0x48u8;
+            let map: u8 = ext & 7u8;
+            let first_src: u8 = ((src_byte >> 3u8) ^ 15u8) & 15u8;
+            let first_src_hi: u8 = match (ctrl & 8u8) == 0u8 {
+                true -> 16u8,
+                false -> 0u8
+            };
+            let base: u8 = (((ext >> 2u8) ^ 24u8) & 24u8) | (modrm & 7u8);
+            let mode: u8 = modrm >> 6u8;
+            transition b0 != 0x62u8 || !ctrl_ok || map != 1u8 || (first_src | first_src_hi) != 0u8 || mode == 3u8 || base != X86_RSP || sib != 0x24u8 {
+                true -> unknown,
+                false -> classify_wide_disp(bytes, src_byte, ctrl, opcode, mode, unknown)
+            }
+        }
+    }
+
+    machine classify_wide_disp(
+        buf: @[u8],
+        src_byte: u8,
+        ctrl: u8,
+        opcode: u8,
+        mode: u8,
+        fail_res: WideFrameMoveEffect
+    ) -> WideFrameMoveEffect
+        requires buf.length >= 7u64 {
+        let is_zmm: bool8 = ctrl >= 0x40u8;
+        let pfx: u8 = src_byte & 0x83u8;
+        let zmm_pfx_ok: bool8 = pfx == 0x03u8 || pfx == 0x83u8 || pfx == 0x02u8 || pfx == 0x82u8;
+        transition (opcode != 0x6fu8 && opcode != 0x7fu8) || (is_zmm && !zmm_pfx_ok) {
+            true -> fail_res,
+            false -> {
+                let scale: i64 = match is_zmm {
+                    true -> 64i64,
+                    false -> 32i64
+                };
+                let size_bytes: u8 = match is_zmm {
+                    true -> 64u8,
+                    false -> 32u8
+                };
+                let want_len: u64 = match mode == 0u8 {
+                    true -> 7u64,
+                    false ->
+                        match mode == 1u8 {
+                            true -> 8u64,
+                            false -> 11u64
+                        }
+                };
+                transition buf.length != want_len {
+                    true -> fail_res,
+                    false -> {
+                        let disp: i64 = match mode == 0u8 {
+                            true -> 0i64,
+                            false ->
+                                match mode == 1u8 {
+                                    true -> {
+                                        let raw: u8 = buf[7u64];
+                                        let signed: i64 = match raw >= 128u8 {
+                                            true -> (raw as i64) - 256i64,
+                                            false -> raw as i64
+                                        };
+                                        signed * scale
+                                    },
+                                    false -> {
+                                        let d0: u32 = buf[7u64] as u32;
+                                        let d1: u32 = (buf[8u64] as u32) << 8u32;
+                                        let d2: u32 = (buf[9u64] as u32) << 16u32;
+                                        let d3: u32 = (buf[10u64] as u32) << 24u32;
+                                        u32_bits_to_i32(d0 | d1 | d2 | d3) as i64
+                                    }
+                                }
+                        };
+                        match opcode == 0x6fu8 {
+                            true -> WideFrameMoveEffect { kind: WIDE_MEM_NONE_OR_LOAD, offset: disp, size: size_bytes },
+                            false -> WideFrameMoveEffect { kind: WIDE_MEM_STORE_SP, offset: disp, size: size_bytes }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `spill_reload.rs::pure_return_exit_live_in`: walks a return exit
+// block backward from `{rax, rdx}` and rejects branches, barriers, or calls.
+public machine pure_return_exit_live_in(
+    rows: @[ExitLivenessRow]
+) -> ExitLiveInResult {
+    walk_exit_rev(rows, rows.length, false, 5u32)
+
+    machine walk_exit_rev(
+        list: @[ExitLivenessRow],
+        remaining: u64,
+        saw_return: bool8,
+        live: u32
+    ) -> ExitLiveInResult
+        requires remaining <= list.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> ExitLiveInResult { valid: saw_return, live_mask: live },
+            false -> {
+                let row: ExitLivenessRow = list[remaining - 1u64];
+                transition {
+                    row.has_branch || row.is_external_effect_barrier -> ExitLiveInResult { valid: false, live_mask: 0u32 },
+                    row.control_kind == HOIST_CTRL_EXIT_OR_TRAP -> walk_exit_rev(list, remaining - 1u64, true, live),
+                    row.control_kind != HOIST_CTRL_NONE -> ExitLiveInResult { valid: false, live_mask: 0u32 },
+                    !saw_return || row.is_empty -> walk_exit_rev(list, remaining - 1u64, saw_return, live),
+                    row.is_barrier -> ExitLiveInResult { valid: false, live_mask: 0u32 },
+                    _ -> {
+                        let writes: u32 = match row.is_partial_gpr_write {
+                            true -> 0u32,
+                            false -> row.writes_mask & 65535u32
+                        };
+                        let reads: u32 = row.reads_mask & 65535u32;
+                        walk_exit_rev(list, remaining - 1u64, true, (live & ~writes) | reads)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `spill_reload.rs::promote_loop_invariant_reloads_with_escape` over
+// caller-supplied dynamic slices (zero heap allocation, zero fixed MAX arrays).
+public machine promote_loop_invariant_reloads_with_escape(
+    blocks: @[SpillBlockSpec],
+    succs: @[u32],
+    live_in: @[u32],
+    header_block: u64,
+    members: @[u64],
+    preheaders: @[u64],
+    rows: @[HoistRowSpec],
+    exit_rows: @[ExitLivenessRow],
+    exit_block_for_rows: u64,
+    esc: StackEscapeSummary,
+    esc_ranges: @[EscapeRange],
+    esc_range_count: u64,
+    in_loop: @mutable [bool8],
+    written_slots: @mutable [SlotKey],
+    slot_keys: @mutable [SlotKey],
+    slot_counts: @mutable [u32],
+    out_hoists: @mutable [HoistedSlotReg],
+    out_rewrites: @mutable [HoistRewriteOut]
+) -> LoopHoistResult {
+    let fail_res: LoopHoistResult = LoopHoistResult { ok: false, changed: false, hoist_count: 0u64 };
+    let no_change: LoopHoistResult = LoopHoistResult { ok: true, changed: false, hoist_count: 0u64 };
+    let bounds_ok: bool8 = header_block < blocks.length && blocks.length <= live_in.length && blocks.length <= in_loop.length && esc_range_count <= esc_ranges.length
+        && rows.length <= out_rewrites.length && preheaders.length >= 1u64 && preheaders.length <= 4u64;
+    transition bounds_ok {
+        false -> fail_res,
+        true ->
+            run_hoist(
+                blocks,
+                succs,
+                live_in,
+                header_block,
+                members,
+                preheaders,
+                rows,
+                exit_rows,
+                exit_block_for_rows,
+                esc,
+                esc_ranges,
+                esc_range_count,
+                in_loop,
+                written_slots,
+                slot_keys,
+                slot_counts,
+                out_hoists,
+                out_rewrites,
+                no_change
+            )
+    }
+
+    machine clear_rewrites(
+        rewrites: @mutable [HoistRewriteOut],
+        len: u64,
+        index: u64
+    )
+        requires len <= rewrites.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            true -> {
+                rewrites[index] = HoistRewriteOut { kind: HOIST_REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
+                clear_rewrites(rewrites, len, index + 1u64);
+            },
+            false -> {}
+        }
+    }
+
+    machine set_members_flag(
+        mem: @[u64],
+        flags: @mutable [bool8],
+        val: bool8,
+        index: u64
+    ) -> bool8
+        requires index <= mem.length
+        terminates by mem.length - index {
+        transition index < mem.length {
+            false -> true,
+            true -> {
+                let blk: u64 = mem[index];
+                transition blk < flags.length {
+                    false -> false,
+                    true -> {
+                        flags[blk] = val;
+                        set_members_flag(mem, flags, val, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_preheaders(
+        blks: @[SpillBlockSpec],
+        suc: @[u32],
+        hdr: u64,
+        pre: @[u64],
+        index: u64
+    ) -> bool8
+        requires index <= pre.length
+        terminates by pre.length - index {
+        transition index < pre.length {
+            false -> true,
+            true -> {
+                let pid: u64 = pre[index];
+                transition pid < blks.length {
+                    false -> false,
+                    true -> {
+                        let bspec: SpillBlockSpec = blks[pid];
+                        let ok: bool8 = bspec.succ_len == 1u64 && bspec.succ_start < suc.length && (suc[bspec.succ_start] as u64) == hdr;
+                        match ok {
+                            true -> check_preheaders(blks, suc, hdr, pre, index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine slot_overlaps_any(
+        stores: @[SlotKey],
+        store_len: u64,
+        key: SlotKey,
+        index: u64
+    ) -> bool8
+        requires store_len <= stores.length && index <= store_len
+        terminates by store_len - index {
+        transition index < store_len {
+            false -> false,
+            true -> {
+                match slot_overlaps(stores[index], key.offset as i64, key.size) {
+                    true -> true,
+                    false -> slot_overlaps_any(stores, store_len, key, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_slot(
+        keys: @[SlotKey],
+        len: u64,
+        target: SlotKey,
+        index: u64
+    ) -> u64
+        requires len <= keys.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            false -> len,
+            true -> {
+                let k: SlotKey = keys[index];
+                match k.offset == target.offset && k.size == target.size {
+                    true -> index,
+                    false -> find_slot(keys, len, target, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_succs_exit_live(
+        suc: @[u32],
+        lin: @[u32],
+        in_lp: @[bool8],
+        ex_rows: @[ExitLivenessRow],
+        ex_blk: u64,
+        scan: u64,
+        end_idx: u64,
+        acc_live: u32
+    ) -> u32
+        requires scan <= end_idx && end_idx <= suc.length
+        terminates by end_idx - scan {
+        transition scan < end_idx {
+            false -> acc_live,
+            true -> {
+                let sid: u64 = suc[scan] as u64;
+                transition sid < in_lp.length && sid < lin.length {
+                    false -> 65535u32,
+                    true -> {
+                        let added: u32 = match in_lp[sid] {
+                            true -> 0u32,
+                            false -> {
+                                match sid == ex_blk {
+                                    true -> {
+                                        let ret_info: ExitLiveInResult = pure_return_exit_live_in(ex_rows);
+                                        match ret_info.valid {
+                                            true -> ret_info.live_mask,
+                                            false -> lin[sid]
+                                        }
+                                    },
+                                    false -> lin[sid]
+                                }
+                            }
+                        };
+                        scan_succs_exit_live(suc, lin, in_lp, ex_rows, ex_blk, scan + 1u64, end_idx, acc_live | added)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_block_rows(
+        row_list: @[HoistRowSpec],
+        scan: u64,
+        end_idx: u64,
+        used_gprs: u32,
+        has_call: bool8,
+        stores: @mutable [SlotKey],
+        store_len: u64,
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32],
+        slot_len: u64
+    ) -> HoistScanState
+        requires scan <= end_idx && end_idx <= row_list.length
+        terminates by end_idx - scan {
+        transition scan < end_idx {
+            false -> HoistScanState {
+                    ok: true,
+                    used_gprs: used_gprs,
+                    has_call: has_call,
+                    store_len: store_len,
+                    slot_len: slot_len
+                },
+            true -> {
+                let row: HoistRowSpec = row_list[scan];
+                let bad_state: HoistScanState = HoistScanState {
+                    ok: false,
+                    used_gprs: used_gprs,
+                    has_call: has_call,
+                    store_len: store_len,
+                    slot_len: slot_len
+                };
+                transition {
+                    row.has_branch || row.control_kind == HOIST_CTRL_BRANCH ->
+                        scan_block_rows(row_list, scan + 1u64, end_idx, used_gprs, has_call, stores, store_len, keys, counts, slot_len),
+                    row.control_kind == HOIST_CTRL_INVOKE_NO_NORMAL || row.control_kind == HOIST_CTRL_EXIT_OR_TRAP -> bad_state,
+                    row.control_kind == HOIST_CTRL_CALL ->
+                        scan_block_rows(row_list, scan + 1u64, end_idx, used_gprs, true, stores, store_len, keys, counts, slot_len),
+                    row.is_external_effect_barrier -> bad_state,
+                    row.is_empty_or_vzeroupper ->
+                        scan_block_rows(row_list, scan + 1u64, end_idx, used_gprs, has_call, stores, store_len, keys, counts, slot_len),
+                    row.is_barrier -> {
+                        transition row.is_reg_only_pure {
+                            false -> bad_state,
+                            true -> {
+                                let dst_bit: u32 = 1u32 << ((row.reg_only_dst & 15u8) as u32);
+                                let src_bit: u32 = 1u32 << ((row.reg_only_src & 15u8) as u32);
+                                scan_block_rows(
+                                    row_list,
+                                    scan + 1u64,
+                                    end_idx,
+                                    used_gprs | dst_bit | src_bit,
+                                    has_call,
+                                    stores,
+                                    store_len,
+                                    keys,
+                                    counts,
+                                    slot_len
+                                )
+                            }
+                        }
+                    },
+                    (row.writes_mask & 16u32) != 0u32 -> bad_state,
+                    _ -> step_normal_row(row_list, scan, end_idx, row, used_gprs, has_call, stores, store_len, keys, counts, slot_len, bad_state)
+                }
+            }
+        }
+    }
+
+    machine step_normal_row(
+        row_list: @[HoistRowSpec],
+        scan: u64,
+        end_idx: u64,
+        row: HoistRowSpec,
+        used_gprs: u32,
+        has_call: bool8,
+        stores: @mutable [SlotKey],
+        store_len: u64,
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32],
+        slot_len: u64,
+        bad_state: HoistScanState
+    ) -> HoistScanState
+        requires scan < end_idx && end_idx <= row_list.length
+        terminates by end_idx - (scan + 1u64) {
+        let next_used: u32 = used_gprs | ((row.reads_mask | row.writes_mask) & 65535u32) | (row.vex_gpr_reads & 65535u32);
+        transition row.mem_kind == HOIST_MEM_STORE {
+            true -> {
+                transition row.has_stack_operand && store_len < stores.length {
+                    true -> {
+                        stores[store_len] = SlotKey { offset: row.stack_offset, size: row.stack_size };
+                        scan_block_rows(row_list, scan + 1u64, end_idx, next_used, has_call, stores, store_len + 1u64, keys, counts, slot_len)
+                    },
+                    false -> {
+                        transition (row.reads_mask & 16u32) != 0u32 {
+                            true -> bad_state,
+                            false -> scan_block_rows(row_list, scan + 1u64, end_idx, next_used, has_call, stores, store_len, keys, counts, slot_len)
+                        }
+                    }
+                }
+            },
+            false -> {
+                transition row.mem_kind == HOIST_MEM_LOAD && row.is_rewritable && row.has_stack_operand && row.stack_size == 8u8 {
+                    false -> scan_block_rows(row_list, scan + 1u64, end_idx, next_used, has_call, stores, store_len, keys, counts, slot_len),
+                    true -> tally_load_slot(row_list, scan, end_idx, row, next_used, has_call, stores, store_len, keys, counts, slot_len, bad_state)
+                }
+            }
+        }
+    }
+
+    machine tally_load_slot(
+        row_list: @[HoistRowSpec],
+        scan: u64,
+        end_idx: u64,
+        row: HoistRowSpec,
+        next_used: u32,
+        has_call: bool8,
+        stores: @mutable [SlotKey],
+        store_len: u64,
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32],
+        slot_len: u64,
+        bad_state: HoistScanState
+    ) -> HoistScanState
+        requires scan < end_idx && end_idx <= row_list.length
+        terminates by end_idx - (scan + 1u64) {
+        let key: SlotKey = SlotKey { offset: row.stack_offset, size: 8u8 };
+        transition slot_len <= keys.length && slot_len <= counts.length {
+            false -> bad_state,
+            true -> {
+                let found: u64 = find_slot(keys, slot_len, key, 0u64);
+                transition found < slot_len {
+                    true -> {
+                        let prev_cnt: u32 = counts[found];
+                        counts[found] = match prev_cnt < 4294967295u32 {
+                            true -> prev_cnt + 1u32,
+                            false -> prev_cnt
+                        };
+                        scan_block_rows(row_list, scan + 1u64, end_idx, next_used, has_call, stores, store_len, keys, counts, slot_len)
+                    },
+                    false -> {
+                        transition slot_len < keys.length && slot_len < counts.length {
+                            false -> bad_state,
+                            true -> {
+                                keys[slot_len] = key;
+                                counts[slot_len] = 1u32;
+                                scan_block_rows(row_list, scan + 1u64, end_idx, next_used, has_call, stores, store_len, keys, counts, slot_len + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_all_members(
+        blks: @[SpillBlockSpec],
+        suc: @[u32],
+        lin: @[u32],
+        in_lp: @[bool8],
+        mem: @[u64],
+        row_list: @[HoistRowSpec],
+        ex_rows: @[ExitLivenessRow],
+        ex_blk: u64,
+        index: u64,
+        exit_live: u32,
+        state: HoistScanState,
+        stores: @mutable [SlotKey],
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32]
+    ) -> HoistLoopSummary
+        requires index <= mem.length
+        terminates by mem.length - index {
+        transition index < mem.length {
+            false -> HoistLoopSummary { scan: state, exit_live: exit_live },
+            true -> {
+                let mid: u64 = mem[index];
+                transition mid < blks.length {
+                    false ->
+                        HoistLoopSummary {
+                            scan: HoistScanState {
+                                ok: false,
+                                used_gprs: 0u32,
+                                has_call: false,
+                                store_len: 0u64,
+                                slot_len: 0u64
+                            },
+                            exit_live: 0u32
+                        },
+                    true -> {
+                        let bspec: SpillBlockSpec = blks[mid];
+                        let s_end: u64 = bspec.succ_start +% bspec.succ_len;
+                        let r_end: u64 = bspec.row_start +% bspec.row_len;
+                        transition s_end >= bspec.succ_start && s_end <= suc.length && r_end >= bspec.row_start && r_end <= row_list.length {
+                            false ->
+                                HoistLoopSummary {
+                                    scan: HoistScanState {
+                                        ok: false,
+                                        used_gprs: 0u32,
+                                        has_call: false,
+                                        store_len: 0u64,
+                                        slot_len: 0u64
+                                    },
+                                    exit_live: 0u32
+                                },
+                            true -> {
+                                let next_exit: u32 = scan_succs_exit_live(suc, lin, in_lp, ex_rows, ex_blk, bspec.succ_start, s_end, exit_live);
+                                let next_state: HoistScanState = scan_block_rows(
+                                    row_list,
+                                    bspec.row_start,
+                                    r_end,
+                                    state.used_gprs,
+                                    state.has_call,
+                                    stores,
+                                    state.store_len,
+                                    keys,
+                                    counts,
+                                    state.slot_len
+                                );
+                                match next_state.ok {
+                                    false -> HoistLoopSummary { scan: next_state, exit_live: next_exit },
+                                    true ->
+                                        scan_all_members(
+                                            blks,
+                                            suc,
+                                            lin,
+                                            in_lp,
+                                            mem,
+                                            row_list,
+                                            ex_rows,
+                                            ex_blk,
+                                            index + 1u64,
+                                            next_exit,
+                                            next_state,
+                                            stores,
+                                            keys,
+                                            counts
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine filter_slots(
+        esc_sum: StackEscapeSummary,
+        eranges: @[EscapeRange],
+        ecnt: u64,
+        stores: @[SlotKey],
+        store_len: u64,
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32],
+        src_len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires ecnt <= eranges.length
+            && store_len <= stores.length
+            && src_len <= keys.length
+            && src_len <= counts.length
+            && read_idx <= src_len
+            && write_idx <= read_idx
+        terminates by src_len - read_idx {
+        transition read_idx < src_len {
+            false -> write_idx,
+            true -> {
+                let k: SlotKey = keys[read_idx];
+                let c: u32 = counts[read_idx];
+                let not_stored: bool8 = !slot_overlaps_any(stores, store_len, k, 0u64);
+                let esc_safe: bool8 = !esc_sum.any_escape || is_slot_non_escaping_sorted(esc_sum, eranges, ecnt, k);
+                transition not_stored && esc_safe {
+                    true -> {
+                        keys[write_idx] = k;
+                        counts[write_idx] = c;
+                        filter_slots(esc_sum, eranges, ecnt, stores, store_len, keys, counts, src_len, read_idx + 1u64, write_idx + 1u64)
+                    },
+                    false -> filter_slots(esc_sum, eranges, ecnt, stores, store_len, keys, counts, src_len, read_idx + 1u64, write_idx)
+                }
+            }
+        }
+    }
+
+    machine slot_ranks_before(
+        left_k: SlotKey,
+        left_c: u32,
+        right_k: SlotKey,
+        right_c: u32
+    ) -> bool8 {
+        left_c > right_c || (left_c == right_c && left_k.offset < right_k.offset)
+    }
+
+    machine sort_slots_desc(
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32],
+        len: u64,
+        index: u64
+    )
+        requires len <= keys.length && len <= counts.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            false -> {},
+            true -> {
+                shift_slot(keys, counts, index, keys[index], counts[index]);
+                sort_slots_desc(keys, counts, len, index + 1u64);
+            }
+        }
+    }
+
+    machine shift_slot(
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32],
+        pos: u64,
+        item_k: SlotKey,
+        item_c: u32
+    )
+        requires pos < keys.length && pos < counts.length
+        terminates by pos {
+        transition pos > 0u64 && slot_ranks_before(item_k, item_c, keys[pos - 1u64], counts[pos - 1u64]) {
+            true -> {
+                keys[pos] = keys[pos - 1u64];
+                counts[pos] = counts[pos - 1u64];
+                shift_slot(keys, counts, pos - 1u64, item_k, item_c);
+            },
+            false -> {
+                keys[pos] = item_k;
+                counts[pos] = item_c;
+            }
+        }
+    }
+
+    machine assign_caller_saved_regs(
+        available: u32,
+        keys: @[SlotKey],
+        slot_len: u64,
+        out_h: @mutable [HoistedSlotReg],
+        order_idx: u64,
+        assigned: u64
+    ) -> u64
+        requires slot_len <= keys.length && order_idx <= 9u64 && assigned <= slot_len
+        terminates by 9u64 - order_idx {
+        transition order_idx < 9u64 && assigned < slot_len && assigned < out_h.length {
+            false -> assigned,
+            true -> {
+                let reg: u8 = CALLER_SAVED_ORDER[order_idx];
+                let bit: u32 = 1u32 << (reg as u32);
+                match (available & bit) != 0u32 {
+                    true -> {
+                        out_h[assigned] = HoistedSlotReg { slot: keys[assigned], reg: reg };
+                        assign_caller_saved_regs(available, keys, slot_len, out_h, order_idx + 1u64, assigned + 1u64)
+                    },
+                    false -> assign_caller_saved_regs(available, keys, slot_len, out_h, order_idx + 1u64, assigned)
+                }
+            }
+        }
+    }
+
+    machine find_hoisted_reg(
+        hoists: @[HoistedSlotReg],
+        hcount: u64,
+        offset: i32,
+        size: u8,
+        index: u64
+    ) -> u8
+        requires hcount <= hoists.length && index <= hcount
+        terminates by hcount - index {
+        transition index < hcount {
+            false -> 255u8,
+            true -> {
+                let h: HoistedSlotReg = hoists[index];
+                match h.slot.offset == offset && h.slot.size == size {
+                    true -> h.reg,
+                    false -> find_hoisted_reg(hoists, hcount, offset, size, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine mark_rewrites_for_members(
+        blks: @[SpillBlockSpec],
+        mem: @[u64],
+        row_list: @[HoistRowSpec],
+        hoists: @[HoistedSlotReg],
+        hcount: u64,
+        rewrites: @mutable [HoistRewriteOut],
+        m_idx: u64
+    )
+        requires hcount <= hoists.length && row_list.length <= rewrites.length && m_idx <= mem.length
+        terminates by mem.length - m_idx {
+        transition m_idx < mem.length {
+            false -> {},
+            true -> {
+                let mid: u64 = mem[m_idx];
+                match mid < blks.length {
+                    true -> {
+                        let bspec: SpillBlockSpec = blks[mid];
+                        match bspec.row_start <= row_list.length && bspec.row_len <= row_list.length - bspec.row_start {
+                            true -> {
+                                mark_block_rewrites(row_list, hoists, hcount, rewrites, bspec.row_start, bspec.row_start + bspec.row_len);
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                mark_rewrites_for_members(blks, mem, row_list, hoists, hcount, rewrites, m_idx + 1u64);
+            }
+        }
+    }
+
+    machine mark_block_rewrites(
+        row_list: @[HoistRowSpec],
+        hoists: @[HoistedSlotReg],
+        hcount: u64,
+        rewrites: @mutable [HoistRewriteOut],
+        scan: u64,
+        end_idx: u64
+    )
+        requires hcount <= hoists.length && row_list.length <= rewrites.length && scan <= end_idx && end_idx <= row_list.length
+        terminates by end_idx - scan {
+        transition scan < end_idx {
+            false -> {},
+            true -> {
+                let row: HoistRowSpec = row_list[scan];
+                match row.control_kind == HOIST_CTRL_CALL {
+                    true -> {
+                        rewrites[scan] = HoistRewriteOut {
+                            kind: HOIST_REWRITE_RELOAD_AFTER_CALL,
+                            src_reg: 0u8,
+                            dst_reg: 0u8
+                        };
+                    },
+                    false -> {
+                        match row.mem_kind == HOIST_MEM_LOAD && row.is_rewritable && row.has_stack_operand && row.stack_size == 8u8 {
+                            true -> {
+                                let src_r: u8 = find_hoisted_reg(hoists, hcount, row.stack_offset, 8u8, 0u64);
+                                match src_r != 255u8 {
+                                    true -> {
+                                        rewrites[scan] = HoistRewriteOut {
+                                            kind: HOIST_REWRITE_MOV_REG,
+                                            src_reg: src_r,
+                                            dst_reg: row.stack_reg
+                                        };
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false -> {}
+                        }
+                    }
+                };
+                mark_block_rewrites(row_list, hoists, hcount, rewrites, scan + 1u64, end_idx);
+            }
+        }
+    }
+
+    machine run_hoist(
+        blks: @[SpillBlockSpec],
+        suc: @[u32],
+        lin: @[u32],
+        hdr: u64,
+        mem: @[u64],
+        pre: @[u64],
+        row_list: @[HoistRowSpec],
+        ex_rows: @[ExitLivenessRow],
+        ex_blk: u64,
+        esc_sum: StackEscapeSummary,
+        eranges: @[EscapeRange],
+        ecnt: u64,
+        in_lp: @mutable [bool8],
+        stores: @mutable [SlotKey],
+        keys: @mutable [SlotKey],
+        counts: @mutable [u32],
+        out_h: @mutable [HoistedSlotReg],
+        rewrites: @mutable [HoistRewriteOut],
+        no_chg: LoopHoistResult
+    ) -> LoopHoistResult
+        requires hdr < blks.length && blks.length <= lin.length && blks.length <= in_lp.length && ecnt <= eranges.length && row_list.length <= rewrites.length {
+        clear_rewrites(rewrites, row_list.length, 0u64);
+        let pre_ok: bool8 = check_preheaders(blks, suc, hdr, pre, 0u64);
+        let mark_ok: bool8 = set_members_flag(mem, in_lp, true, 0u64);
+        transition !pre_ok || !mark_ok {
+            true -> {
+                let _clr: bool8 = set_members_flag(mem, in_lp, false, 0u64);
+                no_chg
+            },
+            false -> {
+                let init_scan: HoistScanState = HoistScanState {
+                    ok: true,
+                    used_gprs: 1u32 << (X86_RSP as u32),
+                    has_call: false,
+                    store_len: 0u64,
+                    slot_len: 0u64
+                };
+                let summary: HoistLoopSummary = scan_all_members(
+                    blks,
+                    suc,
+                    lin,
+                    @in_lp[..],
+                    mem,
+                    row_list,
+                    ex_rows,
+                    ex_blk,
+                    0u64,
+                    0u32,
+                    init_scan,
+                    stores,
+                    keys,
+                    counts
+                );
+                let _clr: bool8 = set_members_flag(mem, in_lp, false, 0u64);
+                transition !summary.scan.ok || summary.scan.store_len > stores.length || summary.scan.slot_len > keys.length || summary.scan.slot_len > counts.length {
+                    true -> no_chg,
+                    false -> {
+                        let kept: u64 = filter_slots(
+                            esc_sum,
+                            eranges,
+                            ecnt,
+                            @stores[..],
+                            summary.scan.store_len,
+                            keys,
+                            counts,
+                            summary.scan.slot_len,
+                            0u64,
+                            0u64
+                        );
+                        let ret_regs: u32 = match summary.scan.has_call {
+                            true -> 5u32,
+                            false -> 0u32
+                        };
+                        let avail: u32 = CALLER_SAVED_MASK & ~summary.scan.used_gprs & ~summary.exit_live & ~lin[hdr] & ~ret_regs;
+                        transition kept == 0u64 || avail == 0u32 || kept > keys.length || kept > counts.length || kept > out_h.length {
+                            true -> no_chg,
+                            false -> {
+                                sort_slots_desc(keys, counts, kept, 1u64);
+                                let hcount: u64 = assign_caller_saved_regs(avail, @keys[..], kept, out_h, 0u64, 0u64);
+                                transition hcount == 0u64 || hcount > out_h.length {
+                                    true -> no_chg,
+                                    false -> {
+                                        mark_rewrites_for_members(blks, mem, row_list, @out_h[..], hcount, rewrites, 0u64);
+                                        LoopHoistResult { ok: true, changed: true, hoist_count: hcount }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

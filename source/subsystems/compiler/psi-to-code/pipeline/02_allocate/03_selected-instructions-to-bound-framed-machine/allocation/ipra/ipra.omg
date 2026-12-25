@@ -1453,14 +1453,7 @@ public machine compute_csr_sccs_with_scratch(
                                                             tarjan_len,
                                                             frame_len
                                                         ),
-                                                    _ ->
-                                                        match on_stack[target_idx] && target_stamp < lowlink[node_idx] {
-                                                            true -> {
-                                                                lowlink[node_idx] = target_stamp;
-                                                                true
-                                                            },
-                                                            false -> true
-                                                        }
+                                                    _ -> update_lowlink_if_on_stack(node_idx, target_idx, target_stamp, @on_stack[..], lowlink)
                                                 }
                                             }
                                         }
@@ -1522,6 +1515,23 @@ public machine compute_csr_sccs_with_scratch(
                     }
                 }
             }
+        }
+    }
+
+    machine update_lowlink_if_on_stack(
+        node_idx: u64,
+        target_idx: u64,
+        target_stamp: u32,
+        on_stack: @[bool8],
+        lowlink: @mutable [u32]
+    ) -> bool8
+        requires node_idx < lowlink.length && target_idx < on_stack.length {
+        match on_stack[target_idx] && target_stamp < lowlink[node_idx] {
+            true -> {
+                lowlink[node_idx] = target_stamp;
+                true
+            },
+            false -> true
         }
     }
 
@@ -1602,6 +1612,614 @@ public machine compute_csr_sccs_with_scratch(
                 }
             },
             false -> true
+        }
+    }
+}
+
+// =========================================================================
+// GAP-13: extended_argument_writes, ABI & private Windows argument view
+// classification, AArch64 x16/x17 frame scratch units, fail-closed
+// record_function, and full refine_caller_legality (`ipra.rs`).
+// =========================================================================
+
+public const IPRA_ARCH_OTHER: u8 = 0u8;
+public const IPRA_ARCH_X86_64: u8 = 1u8;
+public const IPRA_ARCH_AARCH64: u8 = 2u8;
+
+public const IPRA_ACCESS_USE: u8 = 0u8;
+public const IPRA_ACCESS_DEF: u8 = 1u8;
+public const IPRA_ACCESS_USE_DEF: u8 = 2u8;
+
+public const IPRA_ARG_VIEW_OTHER: u8 = 0u8;
+public const IPRA_ARG_VIEW_X86_R10: u8 = 1u8;
+public const IPRA_ARG_VIEW_X86_R11: u8 = 2u8;
+public const IPRA_ARG_VIEW_X86_RAX: u8 = 3u8;
+public const IPRA_ARG_VIEW_ARM64_X9: u8 = 4u8;
+public const IPRA_ARG_VIEW_ARM64_X10: u8 = 5u8;
+public const IPRA_ARG_VIEW_ARM64_X11: u8 = 6u8;
+public const IPRA_ARG_VIEW_ARM64_X12: u8 = 7u8;
+public const IPRA_ARG_VIEW_ARM64_X13: u8 = 8u8;
+public const IPRA_ARG_VIEW_ARM64_X14: u8 = 9u8;
+public const IPRA_ARG_VIEW_ARM64_X15: u8 = 10u8;
+
+public const IPRA_VIEW_TAG_OTHER: u8 = 0u8;
+public const IPRA_VIEW_TAG_ARM64_X0_X7: u8 = 1u8;
+public const IPRA_VIEW_TAG_ARM64_VEC0_VEC7: u8 = 2u8;
+public const IPRA_VIEW_TAG_ARM64_X16_X17: u8 = 3u8;
+public const IPRA_VIEW_TAG_X86_WIN_GPR: u8 = 4u8;
+public const IPRA_VIEW_TAG_X86_SYSV_ONLY_GPR: u8 = 5u8;
+public const IPRA_VIEW_TAG_X86_VEC0_VEC3: u8 = 6u8;
+public const IPRA_VIEW_TAG_X86_VEC4_VEC7: u8 = 7u8;
+
+public const IPRA_NO_VIEW: u16 = 65535u16;
+
+public data IpraOperandDesc [copy] {
+    access: u8;
+    vreg: u32;
+    has_fixed_view: bool8;
+    fixed_view_id: u16;
+    fixed_arg_tag: u8;
+    fixed_read_units: UnitMask128;
+    fixed_write_units: UnitMask128;
+}
+
+public data IpraInstRecordDesc [copy] {
+    operand_start: u64;
+    operand_len: u64;
+    implicit_defs: UnitMask128;
+    raw_clobbers: UnitMask128;
+    direct_callee: u32;
+}
+
+public data IpraRecordResult [copy] {
+    recorded: bool8;
+    table_len: u64;
+    clobbers: UnitMask128;
+}
+
+public data IpraSpanRef [copy] {
+    site_idx: u64;
+    has_fixed_at_point: bool8;
+    is_write: bool8;
+    orig_start: u64;
+    orig_len: u64;
+}
+
+public data IpraRefineResult [copy] {
+    ok: bool8;
+    any_refined: bool8;
+    had_empty_refined: bool8;
+    written_count: u64;
+}
+
+// Mirrors `ipra.rs::extended_argument_writes`: marks private extended integer
+// argument inputs (`x9..x15` on AArch64, `r10`/`r11`/`rax` on x86-64) even when
+// the callee never reads them, while leaving SIMD and base ABI inputs untouched.
+public machine extended_argument_writes(
+    clobbers: UnitMask128,
+    arch: u8,
+    operands: @[IpraOperandDesc]
+) -> UnitMask128 {
+    walk_operands(clobbers, arch, operands, 0u64)
+
+    machine walk_operands(
+        acc: UnitMask128,
+        target_arch: u8,
+        ops: @[IpraOperandDesc],
+        index: u64
+    ) -> UnitMask128
+        requires index <= ops.length
+        terminates by ops.length - index {
+        transition index < ops.length {
+            false -> acc,
+            true -> {
+                let op: IpraOperandDesc = ops[index];
+                let is_ext_arm: bool8 = target_arch == IPRA_ARCH_AARCH64 && op.fixed_arg_tag >= IPRA_ARG_VIEW_ARM64_X9 && op.fixed_arg_tag <= IPRA_ARG_VIEW_ARM64_X15;
+                let is_ext_x86: bool8 = target_arch == IPRA_ARCH_X86_64 && op.fixed_arg_tag >= IPRA_ARG_VIEW_X86_R10 && op.fixed_arg_tag <= IPRA_ARG_VIEW_X86_RAX;
+                let hit: bool8 = op.access == IPRA_ACCESS_USE && op.has_fixed_view && (is_ext_arm || is_ext_x86);
+                let next_acc: UnitMask128 = match hit {
+                    true -> unit_mask_union(acc, unit_mask_union(op.fixed_write_units, op.fixed_read_units)),
+                    false -> acc
+                };
+                walk_operands(next_acc, target_arch, ops, index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ipra.rs::is_abi_argument_view_name`: private Windows x64 callees
+// use the System V argument registers (`rdi`/`rsi`/`rdx`/`rcx`/`r8`/`r9`, `xmm/ymm 0..7`).
+public machine is_abi_argument_view_tag(
+    arch: u8,
+    is_coff: bool8,
+    private_windows_x64: bool8,
+    view_tag: u8
+) -> bool8 {
+    transition {
+        arch == IPRA_ARCH_AARCH64 -> view_tag == IPRA_VIEW_TAG_ARM64_X0_X7 || view_tag == IPRA_VIEW_TAG_ARM64_VEC0_VEC7,
+        arch == IPRA_ARCH_X86_64 && is_coff && !private_windows_x64 -> view_tag == IPRA_VIEW_TAG_X86_WIN_GPR || view_tag == IPRA_VIEW_TAG_X86_VEC0_VEC3,
+        arch == IPRA_ARCH_X86_64 ->
+            view_tag == IPRA_VIEW_TAG_X86_WIN_GPR || view_tag == IPRA_VIEW_TAG_X86_SYSV_ONLY_GPR || view_tag == IPRA_VIEW_TAG_X86_VEC0_VEC3 || view_tag == IPRA_VIEW_TAG_X86_VEC4_VEC7,
+        _ -> false
+    }
+}
+
+// Exact name-based classifier matching `ipra.rs::is_abi_argument_view_name`.
+public machine classify_ipra_view_name(
+    name: @[u8]
+) -> u8 {
+    transition {
+        name.length == 2u64 -> classify_len2(name[0u64], name[1u64]),
+        name.length == 3u64 -> classify_len3(name[0u64], name[1u64], name[2u64]),
+        name.length == 4u64 -> classify_len4(name[0u64], name[1u64], name[2u64], name[3u64]),
+        _ -> IPRA_VIEW_TAG_OTHER
+    }
+
+    machine classify_len2(
+        c0: u8,
+        c1: u8
+    ) -> u8 {
+        let is_0_to_7: bool8 = c1 >= 48u8 && c1 <= 55u8;
+        transition {
+            (c0 == 120u8 || c0 == 119u8) && is_0_to_7 -> IPRA_VIEW_TAG_ARM64_X0_X7,
+            (c0 == 118u8 || c0 == 113u8 || c0 == 100u8 || c0 == 115u8) && is_0_to_7 -> IPRA_VIEW_TAG_ARM64_VEC0_VEC7,
+            c0 == 114u8 && (c1 == 56u8 || c1 == 57u8) -> IPRA_VIEW_TAG_X86_WIN_GPR,
+            _ -> IPRA_VIEW_TAG_OTHER
+        }
+    }
+
+    machine classify_len3(
+        c0: u8,
+        c1: u8,
+        c2: u8
+    ) -> u8 {
+        transition {
+            c0 == 120u8 && c1 == 49u8 && (c2 == 54u8 || c2 == 55u8) -> IPRA_VIEW_TAG_ARM64_X16_X17,
+            c0 == 114u8 && c1 == 56u8 && c2 == 100u8 -> IPRA_VIEW_TAG_X86_WIN_GPR,
+            c0 == 114u8 && c1 == 57u8 && c2 == 100u8 -> IPRA_VIEW_TAG_X86_WIN_GPR,
+            (c0 == 114u8 || c0 == 101u8) && ((c1 == 99u8 && c2 == 120u8) || (c1 == 100u8 && c2 == 120u8)) -> IPRA_VIEW_TAG_X86_WIN_GPR,
+            (c0 == 114u8 || c0 == 101u8) && ((c1 == 100u8 && c2 == 105u8) || (c1 == 115u8 && c2 == 105u8)) -> IPRA_VIEW_TAG_X86_SYSV_ONLY_GPR,
+            _ -> IPRA_VIEW_TAG_OTHER
+        }
+    }
+
+    machine classify_len4(
+        c0: u8,
+        c1: u8,
+        c2: u8,
+        c3: u8
+    ) -> u8 {
+        let is_vec_pfx: bool8 = (c0 == 120u8 || c0 == 121u8) && c1 == 109u8 && c2 == 109u8;
+        transition {
+            is_vec_pfx && c3 >= 48u8 && c3 <= 51u8 -> IPRA_VIEW_TAG_X86_VEC0_VEC3,
+            is_vec_pfx && c3 >= 52u8 && c3 <= 55u8 -> IPRA_VIEW_TAG_X86_VEC4_VEC7,
+            _ -> IPRA_VIEW_TAG_OTHER
+        }
+    }
+}
+
+// Mirrors `ipra.rs:367-378`: reserves `x16`/`x17` (IP0/IP1) on AArch64 so
+// veneer / large-frame address scratch registers are never assumed preserved.
+public machine aarch64_frame_scratch_units(
+    arch: u8,
+    view_tags: @[u8],
+    view_units: @[UnitMask128]
+) -> UnitMask128 {
+    transition arch != IPRA_ARCH_AARCH64 {
+        true -> unit_mask_empty(),
+        false -> scan_x16_x17(view_tags, view_units, 0u64, unit_mask_empty())
+    }
+
+    machine scan_x16_x17(
+        tags: @[u8],
+        units: @[UnitMask128],
+        index: u64,
+        acc: UnitMask128
+    ) -> UnitMask128
+        requires index <= tags.length
+        terminates by tags.length - index {
+        transition index < tags.length && index < units.length {
+            false -> acc,
+            true -> {
+                let next_acc: UnitMask128 = match tags[index] == IPRA_VIEW_TAG_ARM64_X16_X17 {
+                    true -> unit_mask_union(acc, units[index]),
+                    false -> acc
+                };
+                scan_x16_x17(tags, units, index + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+// Mirrors `ipra.rs::IpraClobberTable::record_function` with strict fail-closed
+// removal on missing written-operand homes or missing private Windows saved units.
+public machine ipra_record_function(
+    machine_id: u32,
+    arch: u8,
+    insts: @[IpraInstRecordDesc],
+    operands: @[IpraOperandDesc],
+    home_of_vreg: @[u16],
+    view_read_units: @[UnitMask128],
+    view_write_units: @[UnitMask128],
+    allocatable_units: UnitMask128,
+    frame_scratch_units: UnitMask128,
+    abi_callee_saved: UnitMask128,
+    private_windows_x64: bool8,
+    has_private_x64_saved: bool8,
+    private_x64_saved: UnitMask128,
+    table: @mutable [CalleeClobberRow],
+    table_len: u64
+) -> IpraRecordResult
+    requires table_len <= table.length {
+    let acc: UnitMask128 = scan_record_insts(
+        arch,
+        insts,
+        operands,
+        home_of_vreg,
+        view_read_units,
+        view_write_units,
+        allocatable_units,
+        @table[..],
+        table_len,
+        0u64,
+        unit_mask_empty()
+    );
+    let failed_operand: bool8 = acc.lo == 18446744073709551615u64 && acc.hi == 18446744073709551615u64;
+    let missing_priv_saved: bool8 = private_windows_x64 && !has_private_x64_saved;
+    transition failed_operand || missing_priv_saved {
+        true -> {
+            let next_len: u64 = remove_table_entry(table, table_len, machine_id, 0u64);
+            IpraRecordResult {
+                recorded: false,
+                table_len: next_len,
+                clobbers: unit_mask_empty()
+            }
+        },
+        false -> {
+            let with_scratch: UnitMask128 = unit_mask_union(acc, frame_scratch_units);
+            let preserved: UnitMask128 = match private_windows_x64 {
+                true -> private_x64_saved,
+                false -> abi_callee_saved
+            };
+            let final_clobbers: UnitMask128 = unit_mask_subtract(with_scratch, preserved);
+            let next_len: u64 = upsert_table_entry(table, table_len, machine_id, final_clobbers, 0u64);
+            match next_len == 18446744073709551615u64 {
+                true -> IpraRecordResult {
+                        recorded: false,
+                        table_len: remove_table_entry(table, table_len, machine_id, 0u64),
+                        clobbers: unit_mask_empty()
+                    },
+                false -> IpraRecordResult {
+                        recorded: true,
+                        table_len: next_len,
+                        clobbers: final_clobbers
+                    }
+            }
+        }
+    }
+
+    machine fail_sentinel(
+    ) -> UnitMask128 {
+        UnitMask128 { lo: 18446744073709551615u64, hi: 18446744073709551615u64 }
+    }
+
+    machine lookup_exact_table(
+        rows: @[CalleeClobberRow],
+        len: u64,
+        id: u32,
+        index: u64
+    ) -> u64
+        requires len <= rows.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            false -> len,
+            true -> {
+                match rows[index].callee_id == id {
+                    true -> index,
+                    false -> lookup_exact_table(rows, len, id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine remove_table_entry(
+        rows: @mutable [CalleeClobberRow],
+        len: u64,
+        id: u32,
+        index: u64
+    ) -> u64
+        requires len <= rows.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            false -> len,
+            true -> {
+                match rows[index].callee_id == id {
+                    true -> {
+                        let last: u64 = len - 1u64;
+                        rows[index] = rows[last];
+                        last
+                    },
+                    false -> remove_table_entry(rows, len, id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine upsert_table_entry(
+        rows: @mutable [CalleeClobberRow],
+        len: u64,
+        id: u32,
+        clob: UnitMask128,
+        index: u64
+    ) -> u64
+        requires len <= rows.length && index <= len
+        terminates by len - index {
+        transition index < len {
+            true -> {
+                match rows[index].callee_id == id {
+                    true -> {
+                        rows[index] = CalleeClobberRow { callee_id: id, clobbers: clob };
+                        len
+                    },
+                    false -> upsert_table_entry(rows, len, id, clob, index + 1u64)
+                }
+            },
+            false -> {
+                transition len < rows.length {
+                    true -> {
+                        rows[len] = CalleeClobberRow { callee_id: id, clobbers: clob };
+                        len + 1u64
+                    },
+                    false -> 18446744073709551615u64
+                }
+            }
+        }
+    }
+
+    machine scan_op_writes(
+        ops: @[IpraOperandDesc],
+        homes: @[u16],
+        v_reads: @[UnitMask128],
+        v_writes: @[UnitMask128],
+        scan: u64,
+        end_idx: u64,
+        acc_in: UnitMask128
+    ) -> UnitMask128
+        requires scan <= end_idx && end_idx <= ops.length
+        terminates by end_idx - scan {
+        transition scan < end_idx {
+            false -> acc_in,
+            true -> {
+                let op: IpraOperandDesc = ops[scan];
+                match op.access != IPRA_ACCESS_DEF && op.access != IPRA_ACCESS_USE_DEF {
+                    true -> scan_op_writes(ops, homes, v_reads, v_writes, scan + 1u64, end_idx, acc_in),
+                    false -> {
+                        let vreg_idx: u64 = op.vreg as u64;
+                        let home_id: u16 = match vreg_idx < homes.length {
+                            true -> homes[vreg_idx],
+                            false -> IPRA_NO_VIEW
+                        };
+                        let has_home: bool8 = home_id != IPRA_NO_VIEW && (home_id as u64) < v_reads.length && (home_id as u64) < v_writes.length;
+                        let has_fixed: bool8 = op.has_fixed_view && (op.fixed_view_id as u64) < v_reads.length && (op.fixed_view_id as u64) < v_writes.length;
+                        transition !has_home && !has_fixed {
+                            true -> fail_sentinel(),
+                            false -> {
+                                let with_home: UnitMask128 = match has_home {
+                                    true -> unit_mask_union(acc_in, unit_mask_union(v_reads[home_id as u64], v_writes[home_id as u64])),
+                                    false -> acc_in
+                                };
+                                let with_fixed: UnitMask128 = match has_fixed {
+                                    true -> unit_mask_union(with_home, unit_mask_union(v_reads[op.fixed_view_id as u64], v_writes[op.fixed_view_id as u64])),
+                                    false -> with_home
+                                };
+                                scan_op_writes(ops, homes, v_reads, v_writes, scan + 1u64, end_idx, with_fixed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_record_insts(
+        target_arch: u8,
+        inst_list: @[IpraInstRecordDesc],
+        ops: @[IpraOperandDesc],
+        homes: @[u16],
+        v_reads: @[UnitMask128],
+        v_writes: @[UnitMask128],
+        alloc_units: UnitMask128,
+        rows: @[CalleeClobberRow],
+        tlen: u64,
+        index: u64,
+        acc_in: UnitMask128
+    ) -> UnitMask128
+        requires tlen <= rows.length && index <= inst_list.length
+        terminates by inst_list.length - index {
+        transition index < inst_list.length {
+            false -> acc_in,
+            true -> {
+                let inst: IpraInstRecordDesc = inst_list[index];
+                transition inst.operand_start <= ops.length && inst.operand_len <= ops.length - inst.operand_start {
+                    false -> fail_sentinel(),
+                    true -> {
+                        let op_end: u64 = inst.operand_start + inst.operand_len;
+                        let after_writes: UnitMask128 = scan_op_writes(ops, homes, v_reads, v_writes, inst.operand_start, op_end, acc_in);
+                        transition after_writes.lo == 18446744073709551615u64 && after_writes.hi == 18446744073709551615u64 {
+                            true -> fail_sentinel(),
+                            false -> {
+                                let with_implicit: UnitMask128 = unit_mask_union(after_writes, inst.implicit_defs);
+                                let hit_idx: u64 = match inst.direct_callee != NO_CALLEE {
+                                    true -> lookup_exact_table(rows, tlen, inst.direct_callee, 0u64),
+                                    false -> tlen
+                                };
+                                let next_acc: UnitMask128 = match hit_idx < tlen {
+                                    true -> {
+                                        let with_callee: UnitMask128 = unit_mask_union(with_implicit, rows[hit_idx].clobbers);
+                                        let with_ext: UnitMask128 = extended_argument_writes(with_callee, target_arch, @ops[inst.operand_start..op_end]);
+                                        let non_alloc: UnitMask128 = unit_mask_subtract(inst.raw_clobbers, alloc_units);
+                                        unit_mask_union(with_ext, non_alloc)
+                                    },
+                                    false -> unit_mask_union(with_implicit, inst.raw_clobbers)
+                                };
+                                scan_record_insts(target_arch, inst_list, ops, homes, v_reads, v_writes, alloc_units, rows, tlen, index + 1u64, next_acc)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ipra.rs::refine_caller_legality` candidate narrowing: skips fixed
+// spans, filters strictly against `blocked_by_site[site_idx]`, and never falls
+// back to original candidates when refined candidates are empty (fail closed).
+public machine refine_caller_legality_spans(
+    spans: @[IpraSpanRef],
+    original_cands: @[u16],
+    site_blocked: @[UnitMask128],
+    class_views: @[ViewUnitDesc],
+    out_cands: @mutable [u16],
+    out_offsets: @mutable [u64],
+    out_lens: @mutable [u64]
+) -> IpraRefineResult {
+    let fail_res: IpraRefineResult = IpraRefineResult {
+        ok: false,
+        any_refined: false,
+        had_empty_refined: false,
+        written_count: 0u64
+    };
+    transition spans.length <= out_offsets.length && spans.length <= out_lens.length {
+        false -> fail_res,
+        true -> walk_spans(spans, original_cands, site_blocked, class_views, out_cands, out_offsets, out_lens, 0u64, 0u64, false, false)
+    }
+
+    machine walk_spans(
+        span_list: @[IpraSpanRef],
+        orig: @[u16],
+        blocked_arr: @[UnitMask128],
+        views: @[ViewUnitDesc],
+        dst: @mutable [u16],
+        offs: @mutable [u64],
+        lens: @mutable [u64],
+        index: u64,
+        cursor: u64,
+        any_ref: bool8,
+        had_empty: bool8
+    ) -> IpraRefineResult
+        requires span_list.length <= offs.length && span_list.length <= lens.length && index <= span_list.length && cursor <= dst.length
+        terminates by span_list.length - index {
+        transition index < span_list.length {
+            false -> IpraRefineResult {
+                    ok: true,
+                    any_refined: any_ref,
+                    had_empty_refined: had_empty,
+                    written_count: cursor
+                },
+            true -> {
+                let sp: IpraSpanRef = span_list[index];
+                let bad: IpraRefineResult = IpraRefineResult {
+                    ok: false,
+                    any_refined: any_ref,
+                    had_empty_refined: had_empty,
+                    written_count: cursor
+                };
+                transition sp.orig_start <= orig.length && sp.orig_len <= orig.length - sp.orig_start {
+                    false -> bad,
+                    true -> {
+                        let should_filter: bool8 = !sp.has_fixed_at_point && sp.site_idx < blocked_arr.length;
+                        offs[index] = cursor;
+                        match should_filter {
+                            false -> {
+                                transition sp.orig_len <= dst.length - cursor {
+                                    false -> bad,
+                                    true -> {
+                                        copy_orig(orig, sp.orig_start, sp.orig_start + sp.orig_len, dst, cursor);
+                                        lens[index] = sp.orig_len;
+                                        walk_spans(span_list, orig, blocked_arr, views, dst, offs, lens, index + 1u64, cursor + sp.orig_len, any_ref, had_empty)
+                                    }
+                                }
+                            },
+                            true -> {
+                                let wrote: u64 = emit_filtered(views, blocked_arr[sp.site_idx], sp.is_write, dst, cursor, 0u64);
+                                transition wrote == 18446744073709551615u64 || wrote > dst.length - cursor {
+                                    true -> bad,
+                                    false -> {
+                                        lens[index] = wrote;
+                                        walk_spans(
+                                            span_list,
+                                            orig,
+                                            blocked_arr,
+                                            views,
+                                            dst,
+                                            offs,
+                                            lens,
+                                            index + 1u64,
+                                            cursor + wrote,
+                                            true,
+                                            had_empty || wrote == 0u64
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_orig(
+        src: @[u16],
+        scan: u64,
+        end_idx: u64,
+        dst: @mutable [u16],
+        dst_pos: u64
+    )
+        requires scan <= end_idx && end_idx <= src.length && dst_pos <= dst.length && end_idx - scan <= dst.length - dst_pos
+        terminates by end_idx - scan {
+        transition scan < end_idx && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[scan];
+                copy_orig(src, scan + 1u64, end_idx, dst, dst_pos + 1u64);
+            },
+            false -> {}
+        }
+    }
+
+    machine emit_filtered(
+        views: @[ViewUnitDesc],
+        blocked: UnitMask128,
+        is_write: bool8,
+        dst: @mutable [u16],
+        base: u64,
+        v_idx: u64
+    ) -> u64
+        requires base <= dst.length && v_idx <= views.length
+        terminates by views.length - v_idx {
+        transition v_idx < views.length {
+            false -> 0u64,
+            true -> {
+                let vw: ViewUnitDesc = views[v_idx];
+                let ok: bool8 = unit_mask_disjoint(vw.read_units, blocked) && (!is_write || unit_mask_disjoint(vw.write_units, blocked));
+                match ok {
+                    false -> emit_filtered(views, blocked, is_write, dst, base, v_idx + 1u64),
+                    true -> {
+                        transition base < dst.length {
+                            false -> 18446744073709551615u64,
+                            true -> {
+                                dst[base] = vw.view_id;
+                                let rest: u64 = emit_filtered(views, blocked, is_write, dst, base + 1u64, v_idx + 1u64);
+                                match rest == 18446744073709551615u64 {
+                                    true -> 18446744073709551615u64,
+                                    false -> rest + 1u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

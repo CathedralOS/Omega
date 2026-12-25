@@ -4936,3 +4936,249 @@ public machine test_aarch64_live_tail_copy_suffix_folding()
     require_true(!|aa|::optimize_aarch64_region_and_forward(@mutable cycle_seq[..]));
     require_true(cycle_seq[0u64] == c0 && cycle_seq[1u64] == c1 && cycle_seq[2u64] == c2);
 }
+
+public machine test_spill_reload_stack_operand_copy_and_wide_evex()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // 1. encode_x86_64_stack_load + match_x86_64_stack_operand round-trip (disp=0, disp8, disp32).
+    mutable enc_buf: [u8; 8];
+    let len0: u64 = |sr|::encode_x86_64_stack_load(0u8, 0i32, @mutable enc_buf[..]);
+    require_true(len0 == 4u64 && enc_buf[0u64] == 0x48u8 && enc_buf[1u64] == 0x8bu8 && enc_buf[2u64] == 0x04u8 && enc_buf[3u64] == 0x24u8);
+    let m0: |sr|::X86StackOperandMatch = |sr|::match_x86_64_stack_operand(@enc_buf[0u64..4u64], 0x8bu8);
+    require_true(m0.matched && m0.reg == 0u8 && m0.slot.offset == 0i32 && m0.slot.size == 8u8);
+
+    let len1: u64 = |sr|::encode_x86_64_stack_load(9u8, 32i32, @mutable enc_buf[..]);
+    require_true(len1 == 5u64 && enc_buf[0u64] == 0x4cu8 && enc_buf[4u64] == 32u8);
+    let m1: |sr|::X86StackOperandMatch = |sr|::match_x86_64_stack_operand(@enc_buf[0u64..5u64], 0x8bu8);
+    require_true(m1.matched && m1.reg == 9u8 && m1.slot.offset == 32i32 && m1.slot.size == 8u8);
+
+    let len2: u64 = |sr|::encode_x86_64_stack_load(3u8, 256i32, @mutable enc_buf[..]);
+    require_true(len2 == 8u64);
+    let m2: |sr|::X86StackOperandMatch = |sr|::match_x86_64_stack_operand(@enc_buf[0u64..8u64], 0x8bu8);
+    require_true(m2.matched && m2.reg == 3u8 && m2.slot.offset == 256i32 && m2.slot.size == 8u8);
+
+    // Negative: RSP destination and wrong opcode rejected.
+    require_true(!|sr|::match_x86_64_stack_operand(@enc_buf[0u64..8u64], 0x89u8).matched);
+    let bad_rsp: [u8; 4] = [0x48u8, 0x8bu8, 0x24u8, 0x24u8];
+    require_true(!|sr|::match_x86_64_stack_operand(@bad_rsp[..], 0x8bu8).matched);
+    require_true(|sr|::encode_x86_64_stack_load(16u8, 0i32, @mutable enc_buf[..]) == 0u64);
+
+    // 2. match_x86_64_reg_only_source (`movsxd`, `cmovcc`, and negative non-reg form).
+    let movsxd_r8_r9: [u8; 3] = [0x4du8, 0x63u8, 0xc1u8];
+    let s_movsxd: |sr|::RegOnlySourceMatch = |sr|::match_x86_64_reg_only_source(@movsxd_r8_r9[..]);
+    require_true(s_movsxd.matched && s_movsxd.src == 9u8);
+    let cmove_rax_rcx: [u8; 3] = [0x0fu8, 0x44u8, 0xc1u8];
+    let s_cmove: |sr|::RegOnlySourceMatch = |sr|::match_x86_64_reg_only_source(@cmove_rax_rcx[..]);
+    require_true(s_cmove.matched && s_cmove.src == 1u8);
+    let cmovnz_r10_r12: [u8; 4] = [0x45u8, 0x0fu8, 0x45u8, 0xd4u8];
+    let s_cmovnz: |sr|::RegOnlySourceMatch = |sr|::match_x86_64_reg_only_source(@cmovnz_r10_r12[..]);
+    require_true(s_cmovnz.matched && s_cmovnz.src == 12u8);
+    let bad_mem_cmov: [u8; 3] = [0x0fu8, 0x44u8, 0x01u8];
+    require_true(!|sr|::match_x86_64_reg_only_source(@bad_mem_cmov[..]).matched);
+
+    // 3. encode_x86_64_copy: GPR 4/8, XMM 16 (VEX & EVEX.VL), YMM 32 (VEX & EVEX.VL), ZMM 64.
+    mutable cp_buf: [u8; 8];
+    require_true(|sr|::encode_x86_64_copy(0u8, 1u8, 4u8, @mutable cp_buf[..]) == 2u64 && cp_buf[0u64] == 0x89u8 && cp_buf[1u64] == 0xc1u8);
+    require_true(|sr|::encode_x86_64_copy(8u8, 9u8, 8u8, @mutable cp_buf[..]) == 3u64 && cp_buf[0u64] == 0x4du8 && cp_buf[1u64] == 0x89u8);
+    // XMM low-bank VEX 2-byte (`vmovdqu xmm1, xmm2`) and high-bank EVEX.VL (`vmovdqu xmm17, xmm18`).
+    require_true(|sr|::encode_x86_64_copy(2u8, 1u8, 16u8, @mutable cp_buf[..]) == 4u64 && cp_buf[0u64] == 0xc5u8 && cp_buf[2u64] == 0x6fu8);
+    require_true(|sr|::encode_x86_64_copy(18u8, 17u8, 16u8, @mutable cp_buf[..]) == 6u64 && cp_buf[0u64] == 0x62u8 && cp_buf[3u64] == 0x08u8 && cp_buf[4u64] == 0x6fu8);
+    // YMM low-bank VEX 3-byte (`vmovaps ymm1, ymm9`) and high-bank EVEX.VL (`vmovaps ymm17, ymm2`).
+    require_true(|sr|::encode_x86_64_copy(9u8, 1u8, 32u8, @mutable cp_buf[..]) == 5u64 && cp_buf[0u64] == 0xc4u8 && cp_buf[3u64] == 0x28u8);
+    require_true(|sr|::encode_x86_64_copy(2u8, 17u8, 32u8, @mutable cp_buf[..]) == 6u64 && cp_buf[0u64] == 0x62u8 && cp_buf[3u64] == 0x28u8 && cp_buf[4u64] == 0x28u8);
+    // ZMM EVEX.512 (`vmovups zmm20, zmm3`).
+    require_true(|sr|::encode_x86_64_copy(3u8, 20u8, 64u8, @mutable cp_buf[..]) == 6u64 && cp_buf[0u64] == 0x62u8 && cp_buf[3u64] == 0x48u8 && cp_buf[4u64] == 0x10u8);
+    // Negative: unsupported size 12 or GPR >= 16.
+    require_true(|sr|::encode_x86_64_copy(0u8, 1u8, 12u8, @mutable cp_buf[..]) == 0u64);
+    require_true(|sr|::encode_x86_64_copy(16u8, 1u8, 8u8, @mutable cp_buf[..]) == 0u64);
+
+    // 4. classify_wide_frame_move: EVEX YMM store disp8*32 and EVEX ZMM load/store disp8*64.
+    let evex_ymm_store: [u8; 8] = [0x62u8, 0xe1u8, 0x7eu8, 0x28u8, 0x7fu8, 0x44u8, 0x24u8, 2u8];
+    let eff_ys: |sr|::WideFrameMoveEffect = |sr|::classify_wide_frame_move(@evex_ymm_store[..]);
+    require_true(eff_ys.kind == |sr|::WIDE_MEM_STORE_SP && eff_ys.offset == 64i64 && eff_ys.size == 32u8);
+
+    let evex_zmm_load: [u8; 8] = [0x62u8, 0xf1u8, 0x7eu8, 0x48u8, 0x6fu8, 0x44u8, 0x24u8, 3u8];
+    let eff_zl: |sr|::WideFrameMoveEffect = |sr|::classify_wide_frame_move(@evex_zmm_load[..]);
+    require_true(eff_zl.kind == |sr|::WIDE_MEM_NONE_OR_LOAD && eff_zl.offset == 192i64 && eff_zl.size == 64u8);
+
+    let evex_zmm_store: [u8; 8] = [0x62u8, 0xf1u8, 0x7eu8, 0x48u8, 0x7fu8, 0x44u8, 0x24u8, 1u8];
+    let eff_zs: |sr|::WideFrameMoveEffect = |sr|::classify_wide_frame_move(@evex_zmm_store[..]);
+    require_true(eff_zs.kind == |sr|::WIDE_MEM_STORE_SP && eff_zs.offset == 64i64 && eff_zs.size == 64u8);
+
+    // Negative: non-RSP base or trailing byte fails closed to WIDE_MEM_UNKNOWN.
+    let evex_bad_base: [u8; 8] = [0x62u8, 0xf1u8, 0x7eu8, 0x48u8, 0x7fu8, 0x43u8, 0x24u8, 1u8];
+    require_true(|sr|::classify_wide_frame_move(@evex_bad_base[..]).kind == |sr|::WIDE_MEM_UNKNOWN);
+    let evex_trailing: [u8; 9] = [
+        0x62u8, 0xf1u8, 0x7eu8, 0x48u8, 0x7fu8, 0x44u8, 0x24u8, 1u8, 0u8
+    ];
+    require_true(|sr|::classify_wide_frame_move(@evex_trailing[..]).kind == |sr|::WIDE_MEM_UNKNOWN);
+}
+
+public machine test_spill_reload_pure_return_exit_and_loop_hoist()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // 1. pure_return_exit_live_in: `mov rax, rcx; ret` yields live_in = {rcx, rdx} = 0b110 = 6.
+    let ret_rows: [|sr|::ExitLivenessRow; 2] = [
+        |sr|::ExitLivenessRow {
+            has_branch: false,
+            is_external_effect_barrier: false,
+            control_kind: |sr|::HOIST_CTRL_NONE,
+            is_empty: false,
+            is_barrier: false,
+            is_partial_gpr_write: false,
+            reads_mask: 2u32,
+            writes_mask: 1u32
+        },
+        |sr|::ExitLivenessRow {
+            has_branch: false,
+            is_external_effect_barrier: false,
+            control_kind: |sr|::HOIST_CTRL_EXIT_OR_TRAP,
+            is_empty: false,
+            is_barrier: false,
+            is_partial_gpr_write: false,
+            reads_mask: 0u32,
+            writes_mask: 0u32
+        }
+    ];
+    let ret_live: |sr|::ExitLiveInResult = |sr|::pure_return_exit_live_in(@ret_rows[..]);
+    require_true(ret_live.valid && ret_live.live_mask == 6u32);
+
+    // Negative: call inside exit block invalidates pure return.
+    let call_exit: [|sr|::ExitLivenessRow; 2] = [
+        |sr|::ExitLivenessRow {
+            has_branch: false,
+            is_external_effect_barrier: false,
+            control_kind: |sr|::HOIST_CTRL_CALL,
+            is_empty: false,
+            is_barrier: false,
+            is_partial_gpr_write: false,
+            reads_mask: 0u32,
+            writes_mask: 0u32
+        },
+        ret_rows[1u64]
+    ];
+    require_true(!|sr|::pure_return_exit_live_in(@call_exit[..]).valid);
+
+    // 2. promote_loop_invariant_reloads_with_escape:
+    // Block 0 (preheader) -> Block 1 (loop header, 2 reloads of [rsp+16] into r12/r13) -> Block 1, Block 2 (pure return exit).
+    let blocks: [|sr|::SpillBlockSpec; 3] = [
+        |sr|::SpillBlockSpec {
+            row_start: 0u64,
+            row_len: 0u64,
+            succ_start: 0u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 0u64,
+            row_len: 2u64,
+            succ_start: 1u64,
+            succ_len: 2u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 2u64,
+            row_len: 0u64,
+            succ_start: 3u64,
+            succ_len: 0u64
+        }
+    ];
+    let succs: [u32; 3] = [1u32, 1u32, 2u32];
+    let live_in: [u32; 3] = [0u32, 0u32, 0u32];
+    let members: [u64; 1] = [1u64];
+    let preheaders: [u64; 1] = [0u64];
+    let loop_rows: [|sr|::HoistRowSpec; 2] = [
+        |sr|::HoistRowSpec {
+            has_branch: false,
+            control_kind: |sr|::HOIST_CTRL_NONE,
+            is_external_effect_barrier: false,
+            is_empty_or_vzeroupper: false,
+            is_barrier: false,
+            is_reg_only_pure: false,
+            reg_only_src: 0u8,
+            reg_only_dst: 0u8,
+            reads_mask: 16u32,
+            writes_mask: 4096u32,
+            vex_gpr_reads: 0u32,
+            mem_kind: |sr|::HOIST_MEM_LOAD,
+            is_rewritable: true,
+            has_stack_operand: true,
+            stack_reg: 12u8,
+            stack_offset: 16i32,
+            stack_size: 8u8
+        },
+        |sr|::HoistRowSpec {
+            has_branch: false,
+            control_kind: |sr|::HOIST_CTRL_NONE,
+            is_external_effect_barrier: false,
+            is_empty_or_vzeroupper: false,
+            is_barrier: false,
+            is_reg_only_pure: false,
+            reg_only_src: 0u8,
+            reg_only_dst: 0u8,
+            reads_mask: 16u32,
+            writes_mask: 8192u32,
+            vex_gpr_reads: 0u32,
+            mem_kind: |sr|::HOIST_MEM_LOAD,
+            is_rewritable: true,
+            has_stack_operand: true,
+            stack_reg: 13u8,
+            stack_offset: 16i32,
+            stack_size: 8u8
+        }
+    ];
+    let no_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: false, unknown_escape: false };
+    let empty_esc: [|sr|::EscapeRange; 1] = [|sr|::EscapeRange { lo: 0i64, hi: 0i64 }];
+    mutable in_loop: [bool8; 3];
+    mutable written_slots: [|sr|::SlotKey; 2];
+    mutable slot_keys: [|sr|::SlotKey; 2];
+    mutable slot_counts: [u32; 2];
+    mutable out_hoists: [|sr|::HoistedSlotReg; 2];
+    mutable out_rewrites: [|sr|::HoistRewriteOut; 2];
+
+    let h_ok: |sr|::LoopHoistResult = |sr|::promote_loop_invariant_reloads_with_escape(
+        @blocks[..],
+        @succs[..],
+        @live_in[..],
+        1u64,
+        @members[..],
+        @preheaders[..],
+        @loop_rows[..],
+        @ret_rows[..],
+        2u64,
+        no_esc,
+        @empty_esc[..],
+        0u64,
+        @mutable in_loop[..],
+        @mutable written_slots[..],
+        @mutable slot_keys[..],
+        @mutable slot_counts[..],
+        @mutable out_hoists[..],
+        @mutable out_rewrites[..]
+    );
+    require_true(h_ok.ok && h_ok.changed && h_ok.hoist_count == 1u64 && out_hoists[0u64].reg == 8u8 && out_hoists[0u64].slot.offset == 16i32);
+    require_true(out_rewrites[0u64].kind == |sr|::HOIST_REWRITE_MOV_REG && out_rewrites[0u64].src_reg == 8u8 && out_rewrites[0u64].dst_reg == 12u8);
+    require_true(out_rewrites[1u64].kind == |sr|::HOIST_REWRITE_MOV_REG && out_rewrites[1u64].src_reg == 8u8 && out_rewrites[1u64].dst_reg == 13u8);
+
+    // Negative twin: unknown stack escape prevents hoisting.
+    let unk_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: true, unknown_escape: true };
+    let h_esc: |sr|::LoopHoistResult = |sr|::promote_loop_invariant_reloads_with_escape(
+        @blocks[..],
+        @succs[..],
+        @live_in[..],
+        1u64,
+        @members[..],
+        @preheaders[..],
+        @loop_rows[..],
+        @ret_rows[..],
+        2u64,
+        unk_esc,
+        @empty_esc[..],
+        0u64,
+        @mutable in_loop[..],
+        @mutable written_slots[..],
+        @mutable slot_keys[..],
+        @mutable slot_counts[..],
+        @mutable out_hoists[..],
+        @mutable out_rewrites[..]
+    );
+    require_true(h_esc.ok && !h_esc.changed && h_esc.hoist_count == 0u64);
+}

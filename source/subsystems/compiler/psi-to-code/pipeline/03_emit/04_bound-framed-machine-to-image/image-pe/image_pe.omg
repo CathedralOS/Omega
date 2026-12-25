@@ -72,6 +72,18 @@ public machine pe_decode_x64_unwind_info(
     |ur|::decode_x64_unwind_info_into(buffer, position, saved_out)
 }
 
+public machine pe_read_pe_function_frames_into(
+    image: @[u8],
+    sections_scratch: @mutable [|ur|::PeSectionSpan],
+    frames_out: @mutable [|ur|::PeFunctionFrame],
+    saved_out: @mutable [|ur|::PeSavedRegister],
+    epilogues_out: @mutable [u32],
+    child_saved_scratch: @mutable [|ur|::X64SavedRegister],
+    epi_saved_scratch: @mutable [|ur|::PeSavedRegister]
+) -> |ur|::PeReadFramesResult {
+    |ur|::read_pe_function_frames_into(image, sections_scratch, frames_out, saved_out, epilogues_out, child_saved_scratch, epi_saved_scratch)
+}
+
 public machine pe_emit_windows_internet_provider(
     make_bytes: @[u8],
     host_bytes: @[u8],

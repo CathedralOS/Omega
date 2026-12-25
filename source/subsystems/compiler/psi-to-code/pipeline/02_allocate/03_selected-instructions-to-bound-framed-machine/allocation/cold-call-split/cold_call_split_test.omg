@@ -1,4 +1,5 @@
 use cold_call_split.omg as ccs;
+use regions.omg as reg;
 
 public trait ColdCallSplitTests {
     machine run()
@@ -398,4 +399,359 @@ public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_bloc
             false -> {}
         }
     }
+}
+
+public machine test_peak_pressure_direct_frame_emit_flag_refusal_and_batch()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap {
+    // 1. peak_pressure_into: cold block 1 hits peak 3 (> capacity 2), hot block 0 skipped.
+    let domains: [|ccs|::ColdBlockDomain; 2] = [
+        |ccs|::ColdBlockDomain { start_point: 0u32, end_point: 5u32 },
+        |ccs|::ColdBlockDomain { start_point: 6u32, end_point: 11u32 }
+    ];
+    let cold: [bool8; 2] = [false, true];
+    let frags: [|ccs|::ColdPressureFragment; 4] = [
+        |ccs|::ColdPressureFragment {
+            block_idx: 1u64,
+            reg_class: 0u32,
+            start_point: 6u32,
+            end_point: 10u32
+        },
+        |ccs|::ColdPressureFragment {
+            block_idx: 1u64,
+            reg_class: 0u32,
+            start_point: 7u32,
+            end_point: 10u32
+        },
+        |ccs|::ColdPressureFragment {
+            block_idx: 1u64,
+            reg_class: 0u32,
+            start_point: 8u32,
+            end_point: 9u32
+        },
+        |ccs|::ColdPressureFragment {
+            block_idx: 0u64,
+            reg_class: 0u32,
+            start_point: 0u32,
+            end_point: 5u32
+        }
+    ];
+    mutable blk_offs: [u64; 2];
+    mutable diff_buf: [i64; 6];
+    mutable over_cap: [bool8; 2];
+    require_ok(|ccs|::peak_pressure_into(
+        2u64,
+        @domains[..],
+        @cold[..],
+        @frags[..],
+        0u32,
+        2u64,
+        @mutable blk_offs[..],
+        @mutable diff_buf[..],
+        @mutable over_cap[..]
+    ));
+    require_ok(!over_cap[0u64] && over_cap[1u64]);
+
+    // Negative: undersized scratch fails closed.
+    mutable short_buf: [i64; 5];
+    require_ok(!|ccs|::peak_pressure_into(
+        2u64,
+        @domains[..],
+        @cold[..],
+        @frags[..],
+        0u32,
+        2u64,
+        @mutable blk_offs[..],
+        @mutable short_buf[..],
+        @mutable over_cap[..]
+    ));
+
+    // 2. emit_cold_store / emit_cold_reload direct frame with scratch vs float carrier refusal.
+    mutable emitted: [|ccs|::ColdEmittedInst; 8];
+    let cur0: |ccs|::ColdEmitCursor = |ccs|::ColdEmitCursor {
+        ok: true,
+        next_inst: 10u32,
+        next_reg: 5u32,
+        out_len: 0u64,
+        added_vregs: 0u64
+    };
+    let cur1: |ccs|::ColdEmitCursor = |ccs|::emit_cold_store(|ccs|::TRANSFER_GPR_WORD_DIRECT_FRAME, 2u32, true, cur0, @mutable emitted[..]);
+    let cur2: |ccs|::ColdEmitCursor = |ccs|::emit_cold_reload(|ccs|::TRANSFER_GPR_WORD_DIRECT_FRAME, 2u32, false, cur1, @mutable emitted[..]);
+    require_ok(cur2.ok && cur2.out_len == 2u64 && cur2.added_vregs == 1u64 && cur2.next_inst == 12u32 && cur2.next_reg == 6u32);
+    require_ok(emitted[0u64].op_kind == |ccs|::COLD_OP_STORE64_FRAME && emitted[0u64].vreg_count == 2u8 && emitted[0u64].scratch_kind == |ccs|::COLD_SCRATCH_INST);
+    require_ok(emitted[1u64].op_kind == |ccs|::COLD_OP_LOAD64_FRAME && emitted[1u64].vreg_count == 1u8);
+    // Float carrier variants must fail closed.
+    require_ok(!|ccs|::emit_cold_store(|ccs|::TRANSFER_FLOAT_CARRIER_DIRECT_FRAME, 2u32, false, cur0, @mutable emitted[..]).ok);
+    require_ok(!|ccs|::emit_cold_reload(|ccs|::TRANSFER_FLOAT_CARRIER_INDIRECT_LOAD, 2u32, false, cur0, @mutable emitted[..]).ok);
+
+    // 3. Flag-liveness refusal across cold calls.
+    let flags_bit: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 1u64, hi: 0u64 };
+    let no_units: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 0u64, hi: 0u64 };
+    let fc_ok: |ccs|::ColdFlagCheckInput = |ccs|::ColdFlagCheckInput {
+        transfer_kind: |ccs|::TRANSFER_GPR_WORD_DIRECT_FRAME,
+        store_clobbers: no_units,
+        load_clobbers: no_units,
+        address_clobbers: flags_bit,
+        live_before_start: flags_bit,
+        live_after_end: flags_bit
+    };
+    require_ok(|ccs|::check_cold_split_preserves_live_units(@fc_ok));
+    // Indirect load includes address_clobbers after end -> must reject!
+    let fc_bad: |ccs|::ColdFlagCheckInput = |ccs|::ColdFlagCheckInput {
+        transfer_kind: |ccs|::TRANSFER_GPR_WORD_INDIRECT_LOAD,
+        store_clobbers: no_units,
+        load_clobbers: no_units,
+        address_clobbers: flags_bit,
+        live_before_start: no_units,
+        live_after_end: flags_bit
+    };
+    require_ok(!|ccs|::check_cold_split_preserves_live_units(@fc_bad));
+
+    // 4. apply_cold_call_splits_batch + try_split_cold_call_register_with_state.
+    let batch: [|ccs|::ColdBatchSplitSpec; 2] = [
+        |ccs|::ColdBatchSplitSpec {
+            candidate: 1u32,
+            transfer_kind: |ccs|::TRANSFER_GPR_WORD_DIRECT_FRAME,
+            store_has_scratch: false,
+            load_has_scratch: false,
+            interval_start: 0u64,
+            interval_len: 1u64
+        },
+        |ccs|::ColdBatchSplitSpec {
+            candidate: 2u32,
+            transfer_kind: |ccs|::TRANSFER_PACKED256_INDIRECT,
+            store_has_scratch: false,
+            load_has_scratch: false,
+            interval_start: 1u64,
+            interval_len: 1u64
+        }
+    ];
+    let ivs: [|ccs|::ColdSplitInterval; 2] = [
+        |ccs|::ColdSplitInterval { block_idx: 2u64, start_inst: 3u64, end_inst: 4u64 },
+        |ccs|::ColdSplitInterval { block_idx: 1u64, start_inst: 1u64, end_inst: 2u64 }
+    ];
+    mutable ev_scratch: [|ccs|::ColdSplitEvent; 4];
+    let batch_res: |ccs|::ColdBatchApplyResult = |ccs|::apply_cold_call_splits_batch(
+        @batch[..],
+        @ivs[..],
+        100u32,
+        20u32,
+        @mutable ev_scratch[..],
+        @mutable emitted[..]
+    );
+    // Block 1 (packed256 indirect: 2+2=4 insts, 2 scratch vregs) emitted before block 2 (gpr direct: 1+1=2 insts).
+    require_ok(batch_res.ok && batch_res.event_count == 4u64 && batch_res.emitted_count == 6u64 && batch_res.added_vregs == 2u64);
+    require_ok(emitted[0u64].op_kind == |ccs|::COLD_OP_FRAME_ADDRESS && emitted[4u64].op_kind == |ccs|::COLD_OP_STORE64_FRAME);
+
+    mutable ok_gate: |ccs|::CandidateGateInput;
+    ok_gate.has_class_units = true;
+    ok_gate.scalar_kind = |ccs|::SCALAR_KIND_INTEGER;
+    ok_gate.scalar_bits = 64u32;
+    ok_gate.constraints_valid = true;
+    let stateful_cands: [|ccs|::ColdStatefulCandidate; 2] = [
+        |ccs|::ColdStatefulCandidate {
+            candidate: 0u32,
+            leader: 0u32,
+            reg_class: 0u32,
+            gate: ok_gate,
+            transfer_kind: |ccs|::TRANSFER_GPR_WORD_INDIRECT_LOAD,
+            store_has_scratch: false,
+            load_has_scratch: false,
+            store_clobbers: no_units,
+            load_clobbers: no_units,
+            address_clobbers: flags_bit,
+            live_before_start: no_units,
+            live_after_end: flags_bit,
+            interval_start: 0u64,
+            interval_len: 1u64
+        },
+        |ccs|::ColdStatefulCandidate {
+            candidate: 1u32,
+            leader: 1u32,
+            reg_class: 0u32,
+            gate: ok_gate,
+            transfer_kind: |ccs|::TRANSFER_GPR_WORD_DIRECT_FRAME,
+            store_has_scratch: false,
+            load_has_scratch: false,
+            store_clobbers: no_units,
+            load_clobbers: no_units,
+            address_clobbers: no_units,
+            live_before_start: flags_bit,
+            live_after_end: flags_bit,
+            interval_start: 0u64,
+            interval_len: 1u64
+        }
+    ];
+    mutable rejected: [bool8; 4] = [false, false, false, false];
+    mutable comp_non_cold: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let try_res: |ccs|::ColdStatefulTryResult = |ccs|::try_split_cold_call_register_with_state(
+        true,
+        true,
+        @stateful_cands[..],
+        @ivs[..],
+        @mutable rejected[..],
+        @mutable comp_non_cold[..],
+        50u32,
+        10u32,
+        @mutable ev_scratch[..],
+        @mutable emitted[..]
+    );
+    // Candidate 0 rejected due to flag clobber; candidate 1 succeeds and both are marked handled.
+    require_ok(try_res.applied && try_res.candidate == 1u32 && try_res.emitted_count == 2u64 && rejected[0u64] && rejected[1u64]);
+}
+
+public machine test_region_forest_and_untouched_word_splits()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap {
+    // 1. Positive natural loop: 0 (preheader jump) -> 1 (header) -> 1 (backedge), 2 (exit).
+    // Dominators-of-block bitsets: 0 <- {0}=1, 1 <- {0,1}=3, 2 <- {0,1,2}=7.
+    let edges: [|reg|::RegionCfgEdge; 3] = [
+        |reg|::RegionCfgEdge { source: 0u64, target: 1u64 },
+        |reg|::RegionCfgEdge { source: 1u64, target: 1u64 },
+        |reg|::RegionCfgEdge { source: 1u64, target: 2u64 }
+    ];
+    let is_jump: [bool8; 3] = [true, false, false];
+    let doms: [u64; 3] = [1u64, 3u64, 7u64];
+    let peaks: [u64; 3] = [1u64, 5u64, 1u64];
+    mutable pending: [u64; 3];
+    mutable incoming: [u64; 3];
+    mutable pred_cnt: [u64; 3];
+    mutable pred_off: [u64; 4];
+    mutable pred_cur: [u64; 3];
+    mutable pred_src: [u64; 3];
+    mutable headers: [bool8; 3];
+    mutable enclosing: [u64; 3];
+    mutable outer: [u64; 3];
+    mutable boundary: [|reg|::RegionBoundary; 3];
+    mutable ready: [u64; 3];
+    mutable reg_idx: [u64; 3];
+    mutable order: [u64; 3];
+    mutable owner: [u64; 3];
+    mutable regions: [|reg|::RegionEntry; 3];
+    let forest_ok: |reg|::RegionBuildResult = |reg|::build_region_forest(
+        3u64,
+        0u64,
+        @edges[..],
+        @is_jump[..],
+        @doms[..],
+        1u64,
+        @peaks[..],
+        3u64,
+        @mutable pending[..],
+        @mutable incoming[..],
+        @mutable pred_cnt[..],
+        @mutable pred_off[..],
+        @mutable pred_cur[..],
+        @mutable pred_src[..],
+        @mutable headers[..],
+        @mutable enclosing[..],
+        @mutable outer[..],
+        @mutable boundary[..],
+        @mutable ready[..],
+        @mutable reg_idx[..],
+        @mutable order[..],
+        @mutable owner[..],
+        @mutable regions[..]
+    );
+    require_ok(forest_ok.ok && forest_ok.region_count == 1u64 && regions[0u64].header == 1u64 && regions[0u64].excess == 2u64);
+
+    // 2. Negative: irreducible cycle (1 <-> 2 neither dominating the other) fails closed.
+    let irred_edges: [|reg|::RegionCfgEdge; 4] = [
+        |reg|::RegionCfgEdge { source: 0u64, target: 1u64 },
+        |reg|::RegionCfgEdge { source: 0u64, target: 2u64 },
+        |reg|::RegionCfgEdge { source: 1u64, target: 2u64 },
+        |reg|::RegionCfgEdge { source: 2u64, target: 1u64 }
+    ];
+    let irred_doms: [u64; 3] = [1u64, 3u64, 5u64];
+    mutable pred_src4: [u64; 4];
+    let forest_bad: |reg|::RegionBuildResult = |reg|::build_region_forest(
+        3u64,
+        0u64,
+        @irred_edges[..],
+        @is_jump[..],
+        @irred_doms[..],
+        1u64,
+        @peaks[..],
+        3u64,
+        @mutable pending[..],
+        @mutable incoming[..],
+        @mutable pred_cnt[..],
+        @mutable pred_off[..],
+        @mutable pred_cur[..],
+        @mutable pred_src4[..],
+        @mutable headers[..],
+        @mutable enclosing[..],
+        @mutable outer[..],
+        @mutable boundary[..],
+        @mutable ready[..],
+        @mutable reg_idx[..],
+        @mutable order[..],
+        @mutable owner[..],
+        @mutable regions[..]
+    );
+    require_ok(!forest_bad.ok);
+
+    // 3. plan_region_word_splits saves untouched word across single-entry/single-exit gated region.
+    let reg_gated: [|reg|::RegionEntry; 1] = [|reg|::RegionEntry { header: 1u64, parent: |reg|::REGION_NONE, entry_gate: 0u64, exit_gate: 2u64, excess: 1u64, has_gates: true }];
+    let owner_map: [u64; 3] = [|reg|::REGION_NONE, 0u64, |reg|::REGION_NONE];
+    let settled: [bool8; 3] = [false, false, false];
+    let cands: [|reg|::RegionCandidateSpec; 1] = [|reg|::RegionCandidateSpec { register: 4u32, eligible: true, is_word_class: true, has_entry_fixed_view: false, origin_allowed: true, width_is_word: true, direct_frame_only: true, has_live_in_entry: false, last_preheader_gap: 1u64, single_dom_exit_rename: true }];
+    let f_offs: [u64; 2] = [0u64, 3u64];
+    let f_spans: [|reg|::RegionFragmentSpan; 3] = [
+        |reg|::RegionFragmentSpan {
+            block: 0u64,
+            live_in_block: false,
+            live_out_block: true,
+            references_reg: true
+        },
+        |reg|::RegionFragmentSpan {
+            block: 1u64,
+            live_in_block: true,
+            live_out_block: true,
+            references_reg: false
+        },
+        |reg|::RegionFragmentSpan {
+            block: 2u64,
+            live_in_block: true,
+            live_out_block: false,
+            references_reg: true
+        }
+    ];
+    mutable touched: [bool8; 1];
+    mutable live_in: [bool8; 3];
+    mutable live_out: [bool8; 3];
+    mutable saved: [bool8; 1];
+    mutable local_saves: [u64; 1];
+    mutable inherited: [u64; 1];
+    mutable s_ent: [u32; 3];
+    mutable r_ext: [u32; 3];
+    mutable edits: [|reg|::RegionSplitEdit; 4];
+    let split_res: |reg|::RegionSplitResult = |reg|::plan_region_word_splits(
+        3u64,
+        1u64,
+        @owner_map[..],
+        @reg_gated[..],
+        @settled[..],
+        @cands[..],
+        @f_offs[..],
+        @f_spans[..],
+        @mutable touched[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable saved[..],
+        @mutable local_saves[..],
+        @mutable inherited[..],
+        @mutable s_ent[..],
+        @mutable r_ext[..],
+        @mutable edits[..]
+    );
+    require_ok(split_res.ok && split_res.changed && split_res.first_register == 4u32 && split_res.edit_count == 2u64 && split_res.saved_region_count == 1u64);
+    require_ok(edits[0u64].is_store && edits[0u64].block == 0u64 && edits[0u64].gap_pos == 1u64);
+    require_ok(!edits[1u64].is_store && edits[1u64].block == 2u64 && edits[1u64].gap_pos == 0u64 && edits[1u64].has_rename);
+
+    // 4. region_edits_preserve_live_units rejects any edit gap that clobbers live flags.
+    let ok_checks: [|reg|::RegionApplyGapCheck; 1] = [|reg|::RegionApplyGapCheck { block: 0u64, gap_pos: 1u64, clobbers_live_units: false }];
+    let bad_checks: [|reg|::RegionApplyGapCheck; 1] = [|reg|::RegionApplyGapCheck { block: 2u64, gap_pos: 0u64, clobbers_live_units: true }];
+    require_ok(|reg|::region_edits_preserve_live_units(@edits[0u64..2u64], @ok_checks[..]));
+    require_ok(!|reg|::region_edits_preserve_live_units(@edits[0u64..2u64], @bad_checks[..]));
 }
