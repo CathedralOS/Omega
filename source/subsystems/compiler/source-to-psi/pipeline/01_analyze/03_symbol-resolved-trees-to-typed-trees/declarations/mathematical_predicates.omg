@@ -1003,7 +1003,7 @@ public machine check_identity_term(
         work: @mutable [ValueWorkItem],
         top: u64
     ) -> u64
-        requires offset <= args.count && top <= work.length && work.length <= 64u64
+        requires offset <= args.count && top <= work.length && work.length < 4294967295u64
         terminates by args.count - offset {
         transition offset == args.count {
             true -> top,
@@ -1012,7 +1012,7 @@ public machine check_identity_term(
                 let param_slot: u64 = param_first +| (offset as u64);
                 transition {
                     top >= work.length || arg_slot >= (tables.expressions.handle_count as u64) || arg_slot >= tables.expressions.expression_handles.length || param_slot >= (pool.args_count as u64) || param_slot >= pool.args.length ->
-                        65u64,
+                        work.length + 1u64,
                     _ -> {
                         work[top] = ValueWorkItem {
                             handle: |exprs|::expr_expression_handles_get(@tables.expressions, arg_slot),
@@ -1036,21 +1036,21 @@ public machine check_identity_term(
         work: @mutable [ValueWorkItem],
         top: u64
     ) -> u64
-        requires offset <= fields.count && top <= work.length && work.length <= 64u64
+        requires offset <= fields.count && top <= work.length && work.length < 4294967295u64
         terminates by fields.count - offset {
         transition offset == fields.count {
             true -> top,
             false -> {
                 let field_slot: u64 = slot_of(fields.start.arena_index) +| (offset as u64);
                 transition top >= work.length || field_slot >= (tables.expressions.field_count as u64) || field_slot >= tables.expressions.fields.length {
-                    true -> 65u64,
+                    true -> work.length + 1u64,
                     false -> {
                         let field_entry: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, field_slot);
                         let name_id: u32 = lookup_ident_name_id(source, @tables.expressions.path_text, resolved, field_entry.name);
                         let field_sym: u32 = |symbols|::find_child_by_name_and_kind(resolved, ctor_sym, name_id, |symbols|::KIND_FIELD);
                         let field_sym_slot: u64 = slot_of(field_sym);
                         transition field_sym == 0u32 || field_sym_slot >= typed.sym_types.length || |side|::sym_types_get(typed, field_sym_slot) == |side|::TYPE_NONE {
-                            true -> 65u64,
+                            true -> work.length + 1u64,
                             false -> {
                                 work[top] = ValueWorkItem {
                                     handle: field_entry.value,
@@ -1074,11 +1074,35 @@ public machine check_identity_term(
         expected: u32,
         typed: @mutable |side|::TypedSyntaxSideTable
     ) -> u32 {
-        mutable work: [ValueWorkItem; 64];
-        work[0] = ValueWorkItem { handle: expr_handle, expected: expected };
-        transition check_value_work(source, tables, resolved, owner, typed, @mutable work[..], 1u64, 256u64) {
-            true -> expected,
-            false -> |side|::TYPE_NONE
+        let raw_need: u64 = tables.expressions.count +| 1u64;
+        let need: u64 = match raw_need < 4294967295u64 {
+            true -> raw_need,
+            false -> 4294967294u64
+        };
+        transition need <= 64u64 {
+            true -> {
+                mutable work: [ValueWorkItem; 64];
+                work[0] = ValueWorkItem { handle: expr_handle, expected: expected };
+                transition check_value_work(source, tables, resolved, owner, typed, @mutable work[..], 1u64, 256u64) {
+                    true -> expected,
+                    false -> |side|::TYPE_NONE
+                }
+            },
+            false ->
+                match |dyn|::allocate_zeroed::<ValueWorkItem>(need) {
+                    |dyn|::CreateOutcome::Failed -> |side|::TYPE_NONE,
+                    |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                        mutable work_buf: |dyn|::DynamicBuffer<ValueWorkItem> = move raw;
+                        let slice: @mutable [ValueWorkItem] = |dyn|::as_mut_slice::<ValueWorkItem>(@mutable work_buf);
+                        slice[0] = ValueWorkItem { handle: expr_handle, expected: expected };
+                        let ok: bool8 = check_value_work(source, tables, resolved, owner, typed, slice, 1u64, need +| need);
+                        |dyn|::release::<ValueWorkItem>(move work_buf);
+                        match ok {
+                            true -> expected,
+                            false -> |side|::TYPE_NONE
+                        }
+                    }
+                }
         }
     }
 
@@ -1196,7 +1220,7 @@ public machine check_identity_term(
         base_top: u64
     ) -> ValueWorkStep
         requires slot < resolved.expr_syms.length && slot < typed.expr_types.length && slot < typed.call_targets.length
-        requires base_top <= work.length && work.length <= 64u64
+        requires base_top <= work.length && work.length < 4294967295u64
         ensures result.next_top <= work.length {
         let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
         // A unique free machine can be bound on its name. Overload groups
@@ -1252,7 +1276,7 @@ public machine check_identity_term(
         base_top: u64
     ) -> ValueWorkStep
         requires slot < resolved.expr_syms.length && slot < typed.expr_types.length
-        requires base_top <= work.length && work.length <= 64u64
+        requires base_top <= work.length && work.length < 4294967295u64
         ensures result.next_top <= work.length {
         let value: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
         let ctor_sym: u32 = |symbols|::expr_syms_get(resolved, slot);
@@ -1301,7 +1325,7 @@ public machine check_identity_term(
         top: u64,
         fuel: u64
     ) -> bool8
-        requires top <= work.length && work.length <= 64u64
+        requires top <= work.length && work.length < 4294967295u64
         terminates by fuel {
         transition {
             top == 0u64 -> true,

@@ -14,6 +14,7 @@
 //   `call_results_and_build_selections`)
 // - `items_and_atomics` (`atomic_calls`, `items`, `machine_and_data_lowering`)
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_applied_callable_signatures}/applied_callable_signatures.omg as app_sigs;
@@ -35,9 +36,9 @@ use {stage03_items_and_atomics}/atomic_calls.omg as atomics;
 use {stage03_items_and_atomics}/items.omg as item_rules;
 use {stage03_items_and_atomics}/machine_and_data_lowering.omg as item_mach;
 
-const REFINEMENT_OUTPUT_CAPACITY: u64 = 32u64;
-const SEEN_REFINEMENT_CAPACITY: u64 = 32u64;
-const WITNESS_BINDING_CAPACITY: u64 = 32u64;
+const REFINEMENT_OUTPUT_FAST: u64 = 32u64;
+const SEEN_REFINEMENT_FAST: u64 = 32u64;
+const WITNESS_BINDING_FAST: u64 = 32u64;
 
 machine bump_metric_u32(
     current: u32
@@ -69,17 +70,53 @@ public machine validate_refinement_invocation_plan(
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     let refined_count: u64 = |app_sigs|::count_refined_bounds(bounds);
     _ = |app_sigs|::should_apply_callable_signature_requests(refined_count);
-    mutable output_arguments: [|app_sigs|::InvocationArgumentBinding; REFINEMENT_OUTPUT_CAPACITY];
-    let plan: |app_sigs|::RefinementInvocationPlan = |app_sigs|::plan_refinement_invocation(bounds, bindings, @mutable output_arguments[..]);
-    transition plan.status {
-        |app_sigs|::PREP_STATUS_OK -> plan.argument_count,
-        |app_sigs|::PREP_STATUS_OUTPUT_CAPACITY_EXCEEDED -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
-            0u64
+    let need: u64 = bindings.length;
+    transition need <= REFINEMENT_OUTPUT_FAST {
+        true -> {
+            mutable output_arguments: [|app_sigs|::InvocationArgumentBinding; REFINEMENT_OUTPUT_FAST];
+            run_plan_refinement(bounds, bindings, @mutable output_arguments[..], span_start, span_end, typed)
         },
-        _ -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, plan.status as u32, 0u32);
-            0u64
+        false ->
+            match |dyn|::allocate_zeroed::<|app_sigs|::InvocationArgumentBinding>(need) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+                    0u64
+                },
+                |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                    mutable out_buf: |dyn|::DynamicBuffer<|app_sigs|::InvocationArgumentBinding> = move raw;
+                    let result: u64 = run_plan_refinement(
+                        bounds,
+                        bindings,
+                        |dyn|::as_mut_slice::<|app_sigs|::InvocationArgumentBinding>(@mutable out_buf),
+                        span_start,
+                        span_end,
+                        typed
+                    );
+                    |dyn|::release::<|app_sigs|::InvocationArgumentBinding>(move out_buf);
+                    result
+                }
+            }
+    }
+
+    machine run_plan_refinement(
+        bounds: @[|app_sigs|::ConformanceBoundDescriptor],
+        bindings: @[|app_sigs|::InvocationBindingDescriptor],
+        output_arguments: @mutable [|app_sigs|::InvocationArgumentBinding],
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u64 {
+        let plan: |app_sigs|::RefinementInvocationPlan = |app_sigs|::plan_refinement_invocation(bounds, bindings, output_arguments);
+        transition plan.status {
+            |app_sigs|::PREP_STATUS_OK -> plan.argument_count,
+            |app_sigs|::PREP_STATUS_OUTPUT_CAPACITY_EXCEEDED -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+                0u64
+            },
+            _ -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, plan.status as u32, 0u32);
+                0u64
+            }
         }
     }
 }
@@ -393,22 +430,7 @@ public machine validate_cohort_refinement_and_escapes(
 
     let refinement_ok: bool8 = match check_refinement {
         false -> true,
-        true -> {
-            mutable seen_names: [u32; SEEN_REFINEMENT_CAPACITY];
-            let check: |decl_trait|::RefinementCheckResult = |decl_trait|::validate_refinement_clause(
-                base_trait_machines,
-                refinement_clause,
-                @mutable seen_names[..],
-                0u64
-            );
-            match check.status == |decl_trait|::REFINE_OK {
-                true -> true,
-                false -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, check.status as u32, 0u32);
-                    false
-                }
-            }
-        }
+        true -> run_refinement_check(base_trait_machines, refinement_clause, span_start, span_end, typed)
     };
     transition !refinement_ok {
         true -> false,
@@ -417,16 +439,113 @@ public machine validate_cohort_refinement_and_escapes(
                 true -> true,
                 false -> {
                     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
-                    mutable witness_rows: [|decl_trait|::WitnessBindingRow; WITNESS_BINDING_CAPACITY];
-                    let escape_status: u8 = |decl_trait|::check_witness_escape_events(escape_events, @mutable witness_rows[..], 0u64);
-                    transition escape_status == |decl_trait|::ESC_OK {
-                        true -> true,
-                        false -> {
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, escape_status as u32, 0u32);
-                            false
-                        }
+                    run_escape_check(escape_events, span_start, span_end, typed)
+                }
+            }
+        }
+    }
+
+    machine run_refinement_check(
+        base_trait_machines: @[|decl_trait|::BaseTraitMachine],
+        refinement_clause: |decl_trait|::RefinementClauseInput,
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool8 {
+        let seen_need: u64 = base_trait_machines.length +| 1u64;
+        transition seen_need <= SEEN_REFINEMENT_FAST {
+            true -> {
+                mutable seen_names: [u32; SEEN_REFINEMENT_FAST];
+                finish_refinement_check(base_trait_machines, refinement_clause, @mutable seen_names[..], span_start, span_end, typed)
+            },
+            false ->
+                match |dyn|::allocate_zeroed::<u32>(seen_need) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+                        false
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                        mutable seen_buf: |dyn|::DynamicBuffer<u32> = move raw;
+                        let ok: bool8 = finish_refinement_check(
+                            base_trait_machines,
+                            refinement_clause,
+                            |dyn|::as_mut_slice::<u32>(@mutable seen_buf),
+                            span_start,
+                            span_end,
+                            typed
+                        );
+                        |dyn|::release::<u32>(move seen_buf);
+                        ok
                     }
                 }
+        }
+    }
+
+    machine finish_refinement_check(
+        base_trait_machines: @[|decl_trait|::BaseTraitMachine],
+        refinement_clause: |decl_trait|::RefinementClauseInput,
+        seen_names: @mutable [u32],
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool8 {
+        let check: |decl_trait|::RefinementCheckResult = |decl_trait|::validate_refinement_clause(base_trait_machines, refinement_clause, seen_names, 0u64);
+        match check.status == |decl_trait|::REFINE_OK {
+            true -> true,
+            false -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, check.status as u32, 0u32);
+                false
+            }
+        }
+    }
+
+    machine run_escape_check(
+        escape_events: @[|decl_trait|::EscapeEventRow],
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool8 {
+        let witness_need: u64 = escape_events.length;
+        transition witness_need <= WITNESS_BINDING_FAST {
+            true -> {
+                mutable witness_rows: [|decl_trait|::WitnessBindingRow; WITNESS_BINDING_FAST];
+                finish_escape_check(escape_events, @mutable witness_rows[..], span_start, span_end, typed)
+            },
+            false ->
+                match |dyn|::allocate_zeroed::<|decl_trait|::WitnessBindingRow>(witness_need) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+                        false
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                        mutable witness_buf: |dyn|::DynamicBuffer<|decl_trait|::WitnessBindingRow> = move raw;
+                        let ok: bool8 = finish_escape_check(
+                            escape_events,
+                            |dyn|::as_mut_slice::<|decl_trait|::WitnessBindingRow>(@mutable witness_buf),
+                            span_start,
+                            span_end,
+                            typed
+                        );
+                        |dyn|::release::<|decl_trait|::WitnessBindingRow>(move witness_buf);
+                        ok
+                    }
+                }
+        }
+    }
+
+    machine finish_escape_check(
+        escape_events: @[|decl_trait|::EscapeEventRow],
+        witness_rows: @mutable [|decl_trait|::WitnessBindingRow],
+        span_start: u64,
+        span_end: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool8 {
+        let escape_status: u8 = |decl_trait|::check_witness_escape_events(escape_events, witness_rows, 0u64);
+        transition escape_status == |decl_trait|::ESC_OK {
+            true -> true,
+            false -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, escape_status as u32, 0u32);
+                false
             }
         }
     }

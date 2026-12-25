@@ -1,6 +1,7 @@
 // expression/table/lowerer/lowerer.rs retains Int for the builtin embed.
 // read/storage/content_projections/naturals.rs checks subject fields and
 // an exact cast to the core Nat declaration. These are proof expressions.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use types/type_declarations.omg as declared;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -180,8 +181,23 @@ public machine contract_operands(
     left: u32,
     right: u32
 ) -> u32 {
-    mutable pending: [u32; 512];
-    contract_operands_into(tables, typed, expression, left, right, @mutable pending[..])
+    let need: u64 = tables.expressions.count +| 1u64;
+    transition need <= 512u64 {
+        true -> {
+            mutable pending: [u32; 512];
+            contract_operands_into(tables, typed, expression, left, right, @mutable pending[..])
+        },
+        false ->
+            match |dyn|::allocate_zeroed::<u32>(need) {
+                |dyn|::CreateOutcome::Failed -> 0u32,
+                |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                    mutable work_buf: |dyn|::DynamicBuffer<u32> = move raw;
+                    let result: u32 = contract_operands_into(tables, typed, expression, left, right, |dyn|::as_mut_slice::<u32>(@mutable work_buf));
+                    |dyn|::release::<u32>(move work_buf);
+                    result
+                }
+            }
+    }
 }
 
 // Caller-owned workstack variant of `contract_operands`, lifting the 512-entry

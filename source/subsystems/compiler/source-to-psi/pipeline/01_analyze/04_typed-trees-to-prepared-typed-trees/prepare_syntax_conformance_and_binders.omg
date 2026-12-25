@@ -1,5 +1,6 @@
 // Static callbacks, generic specialization, callable binders, conformances, requirements, and predicates.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -322,53 +323,125 @@ public machine prepare_callable_binder_contract(
                     effective_verdict
                 },
                 false -> {
-                    mutable substitutions: [|callable_binder|::SymbolPair; |ps_root|::MAX_TEMPLATE_BINDERS];
-                    mutable correspondences: [|callable_binder|::SymbolPair; |ps_root|::MAX_TEMPLATE_BINDERS];
-                    let partitioned: |callable_binder|::PartitionedBindings = |callable_binder|::partition_bound_entries(
-                        bound_entries,
-                        bound_entries.length,
-                        required_parameters,
-                        supplied_parameters,
-                        required_parameters.length,
-                        @mutable substitutions[..],
-                        @mutable correspondences[..]
-                    );
-                    match partitioned.overflowed {
+                    let need: u64 = match bound_entries.length >= required_parameters.length {
+                        true -> bound_entries.length,
+                        false -> required_parameters.length
+                    };
+                    transition need <= 32u64 {
                         true -> {
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
-                            |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT
-                        },
-                        false -> {
-                            let empty_apps: [u8; 0] = [];
-                            let static_outcome: |callable_binder|::StaticParameterCheckOutcome = |callable_binder|::compare_static_parameters(
+                            mutable substitutions: [|callable_binder|::SymbolPair; 32];
+                            mutable correspondences: [|callable_binder|::SymbolPair; 32];
+                            finish_binder_partition(
+                                binder,
+                                callback,
+                                bound_entries,
                                 required_parameters,
-                                required_parameters.length,
                                 supplied_parameters,
-                                supplied_parameters.length,
-                                @substitutions[..],
-                                partitioned.substitution_count,
-                                @correspondences[..],
-                                partitioned.correspondence_count,
-                                false,
-                                @empty_apps[..],
-                                0u64
-                            );
-                            let has_unproved_requires: bool8 = requires_facts.length > 0u64 && !|callable_binder|::contract_admits_types_only(
                                 requires_facts,
-                                requires_facts.length,
-                                expression_node_kinds
-                            );
-                            let final_verdict: u8 = |callable_binder|::evaluate_callable_binder(binder, callback, static_outcome.verdict, has_unproved_requires);
-                            match final_verdict == |callable_binder|::VERDICT_OK {
-                                true -> {
-                                    prepared.metrics.binder_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.binder_checks_count);
+                                expression_node_kinds,
+                                related_symbol,
+                                @mutable substitutions[..],
+                                @mutable correspondences[..],
+                                prepared
+                            )
+                        },
+                        false ->
+                            match |dyn|::allocate_zeroed::<|callable_binder|::SymbolPair>(need) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+                                    |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT
                                 },
-                                false -> record_binder_refusal(final_verdict, related_symbol, prepared)
-                            };
-                            final_verdict
-                        }
+                                |dyn|::CreateOutcome::Ok { buffer as sub_raw } ->
+                                    match |dyn|::allocate_zeroed::<|callable_binder|::SymbolPair>(need) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|callable_binder|::SymbolPair>(move sub_raw);
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+                                            |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as corr_raw } -> {
+                                            mutable sub_buf: |dyn|::DynamicBuffer<|callable_binder|::SymbolPair> = move sub_raw;
+                                            mutable corr_buf: |dyn|::DynamicBuffer<|callable_binder|::SymbolPair> = move corr_raw;
+                                            let verdict: u8 = finish_binder_partition(
+                                                binder,
+                                                callback,
+                                                bound_entries,
+                                                required_parameters,
+                                                supplied_parameters,
+                                                requires_facts,
+                                                expression_node_kinds,
+                                                related_symbol,
+                                                |dyn|::as_mut_slice::<|callable_binder|::SymbolPair>(@mutable sub_buf),
+                                                |dyn|::as_mut_slice::<|callable_binder|::SymbolPair>(@mutable corr_buf),
+                                                prepared
+                                            );
+                                            |dyn|::release::<|callable_binder|::SymbolPair>(move corr_buf);
+                                            |dyn|::release::<|callable_binder|::SymbolPair>(move sub_buf);
+                                            verdict
+                                        }
+                                    }
+                            }
                     }
                 }
+            }
+        }
+    }
+
+    machine finish_binder_partition(
+        binder: |callable_binder|::CallbackBinderContract,
+        callback: |callable_binder|::CallbackMachineContract,
+        bound_entries: @[|callable_binder|::BoundEntry],
+        required_parameters: @[|callable_binder|::StaticParameterSpec],
+        supplied_parameters: @[|callable_binder|::StaticParameterSpec],
+        requires_facts: @[|callable_binder|::ExpressionSubtreeRow],
+        expression_node_kinds: @[u8],
+        related_symbol: u32,
+        substitutions: @mutable [|callable_binder|::SymbolPair],
+        correspondences: @mutable [|callable_binder|::SymbolPair],
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> u8
+        requires required_parameters.length <= supplied_parameters.length {
+        let partitioned: |callable_binder|::PartitionedBindings = |callable_binder|::partition_bound_entries(
+            bound_entries,
+            bound_entries.length,
+            required_parameters,
+            supplied_parameters,
+            required_parameters.length,
+            substitutions,
+            correspondences
+        );
+        match partitioned.overflowed {
+            true -> {
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+                |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT
+            },
+            false -> {
+                let empty_apps: [u8; 0] = [];
+                let static_outcome: |callable_binder|::StaticParameterCheckOutcome = |callable_binder|::compare_static_parameters(
+                    required_parameters,
+                    required_parameters.length,
+                    supplied_parameters,
+                    supplied_parameters.length,
+                    @substitutions[..],
+                    partitioned.substitution_count,
+                    @correspondences[..],
+                    partitioned.correspondence_count,
+                    false,
+                    @empty_apps[..],
+                    0u64
+                );
+                let has_unproved_requires: bool8 = requires_facts.length > 0u64 && !|callable_binder|::contract_admits_types_only(
+                    requires_facts,
+                    requires_facts.length,
+                    expression_node_kinds
+                );
+                let final_verdict: u8 = |callable_binder|::evaluate_callable_binder(binder, callback, static_outcome.verdict, has_unproved_requires);
+                match final_verdict == |callable_binder|::VERDICT_OK {
+                    true -> {
+                        prepared.metrics.binder_checks_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.binder_checks_count);
+                    },
+                    false -> record_binder_refusal(final_verdict, related_symbol, prepared)
+                };
+                final_verdict
             }
         }
     }
@@ -688,8 +761,10 @@ machine prepare_proof_subjects(
                 |exprs|::ExpressionNode::Unary { expression } -> {
                     let child: |rel|::PageHandle = expression.operand;
                     transition expression.operator in |exprs|::UnaryOperator::LogicalNot && child.generation == value.generation && child.arena_index > 0
-                            && child.arena_index < value.arena_index && |tside|::call_targets_get(typed, index - 1) == 0 && |rside|::expr_syms_get(resolved, index - 1) == 0
-                            && |tside|::type_kind(@typed.pool, sort) == |tside|::TY_KIND_MATHEMATICAL_SORT && (|tside|::type_data_a(@typed.pool, sort) as u64) == first + (|builtin|::CORE_STRICT as u64)
+                            && child.arena_index < value.arena_index && |tside|::call_targets_get(typed, index - 1) == 0 && |rside|::expr_syms_get(
+                            resolved,
+                            index - 1
+                        ) == 0 && |tside|::type_kind(@typed.pool, sort) == |tside|::TY_KIND_MATHEMATICAL_SORT && (|tside|::type_data_a(@typed.pool, sort) as u64) == first + (|builtin|::CORE_STRICT as u64)
                             && |tside|::type_data_b(@typed.pool, sort) == 0 && |tside|::type_data_c(@typed.pool, sort) == 0 {
                         true -> prepare_proof_subjects(tables, resolved, typed, child, prepared),
                         false -> false
@@ -748,7 +823,8 @@ machine prepare_proof_subjects(
         transition {
             call.callee.generation != generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
                 false,
-            (|rside|::expr_syms_get(resolved, head - 1) as u64) != target || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) -> false,
+            (|rside|::expr_syms_get(resolved, head - 1) as u64) != target || !(|exprs|::expr_nodes_get(@tables.expressions, head - 1) in |exprs|::ExpressionNode::Name) ->
+                false,
             call.machine_arguments.start.generation != generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
                 false,
             |tside|::static_types_get(typed, carrier - 1) == |tside|::TYPE_NONE -> false,
@@ -773,7 +849,8 @@ machine prepare_proof_subjects(
             false -> {
                 let slot: u64 = target -1;
                 transition slot < resolved.symbol_kind.length && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) {
-                    true -> |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MATHEMATICAL_DEFINITION && (!strict || |tside|::sym_types_get(typed, slot) == sort),
+                    true ->
+                        |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MATHEMATICAL_DEFINITION && (!strict || |tside|::sym_types_get(typed, slot) == sort),
                     false -> false
                 }
             }

@@ -1,5 +1,7 @@
 // Prelude seeding, generic template validation, data layout, and machine spec preparation.
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -186,8 +188,8 @@ machine validate_generic_parameter_binders(
     binder_keys_out: @mutable [|copy_val|::SymbolKey],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    requires |ps_root|::MAX_TEMPLATE_BINDERS <= binder_keys_out.length
-    ensures result <= |ps_root|::MAX_TEMPLATE_BINDERS {
+    requires (generics.type_parameters.count as u64) <= binder_keys_out.length
+    ensures result <= binder_keys_out.length {
     let type_span: |rel|::PageHandleSpan = generics.type_parameters;
     transition type_span.count == 0u32 {
         true -> 0u64,
@@ -200,7 +202,8 @@ machine validate_generic_parameter_binders(
                 false -> {
                     let base_slot: u64 = (type_span.start.arena_index - 1u32) as u64;
                     let param_count: u64 = type_span.count as u64;
-                    transition base_slot <= tables.generics.types.length && param_count <= tables.generics.types.length - base_slot && param_count <= |ps_root|::MAX_TEMPLATE_BINDERS {
+                    transition base_slot <= tables.generics.types.length && param_count <= tables.generics.types.length - base_slot && param_count <= binder_keys_out.length
+                            && base_slot <= 4294967294u64 && param_count <= 4294967294u64 - base_slot {
                         false -> {
                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, owner_symbol);
                             0u64
@@ -233,19 +236,20 @@ machine validate_generic_parameter_binders(
         written_count: u64
     ) -> u64
         requires offset <= param_count
-            && param_count <= |ps_root|::MAX_TEMPLATE_BINDERS
-            && |ps_root|::MAX_TEMPLATE_BINDERS <= binder_keys_out.length
+            && param_count <= binder_keys_out.length
             && written_count <= offset
             && base_slot <= tables.generics.types.length
             && param_count <= tables.generics.types.length - base_slot
-        ensures result <= |ps_root|::MAX_TEMPLATE_BINDERS
+            && base_slot <= 4294967294u64
+            && param_count <= 4294967294u64 - base_slot
+        ensures result <= binder_keys_out.length
         terminates by param_count - offset {
         transition offset < param_count {
             false -> written_count,
             true -> {
                 let decl_slot: u32 = (base_slot + offset) as u32;
                 let generic_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner_symbol, decl_slot, |rside|::KIND_GENERIC_PARAM);
-                let next_written: u64 = match generic_symbol != |rside|::SYMBOL_NONE && written_count < |ps_root|::MAX_TEMPLATE_BINDERS {
+                let next_written: u64 = match generic_symbol != |rside|::SYMBOL_NONE && written_count < binder_keys_out.length {
                     true -> {
                         binder_keys_out[written_count] = |copy_val|::SymbolKey { arena_index: generic_symbol, generation: 1u32 };
                         written_count + 1u64
@@ -334,9 +338,25 @@ public machine validate_generic_binders_discard(
     owner_symbol: u32,
     generics: |decl|::GenericParameters,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-) {
-    mutable binder_keys: [|copy_val|::SymbolKey; |ps_root|::MAX_TEMPLATE_BINDERS];
-    _ = validate_generic_parameter_binders(tables, resolved, owner_symbol, generics, @mutable binder_keys[..], prepared);
+)
+    reaches |vm|::OsPageMemory {
+    let need: u64 = generics.type_parameters.count as u64;
+    transition need <= 32u64 {
+        true -> {
+            mutable binder_keys: [|copy_val|::SymbolKey; 32];
+            _ = validate_generic_parameter_binders(tables, resolved, owner_symbol, generics, @mutable binder_keys[..], prepared);
+        },
+        false ->
+            match |dyn|::allocate_zeroed::<|copy_val|::SymbolKey>(need) {
+                |dyn|::CreateOutcome::Failed -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, owner_symbol),
+                |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                    mutable binder_buf: |dyn|::DynamicBuffer<|copy_val|::SymbolKey> = move raw;
+                    let slice: @mutable [|copy_val|::SymbolKey] = |dyn|::as_mut_slice::<|copy_val|::SymbolKey>(@mutable binder_buf);
+                    _ = validate_generic_parameter_binders(tables, resolved, owner_symbol, generics, slice, prepared);
+                    |dyn|::release::<|copy_val|::SymbolKey>(move binder_buf);
+                }
+            }
+    }
 }
 
 // Assigns contiguous 0-based field slot indices for a `DataDefinition` and records
@@ -579,26 +599,81 @@ machine validate_nested_child_binders(
             false -> {
                 let base_slot: u64 = (child_span.start.arena_index - 1u32) as u64;
                 let child_count: u64 = child_span.count as u64;
-                transition base_slot <= tables.generics.types.length && child_count <= tables.generics.types.length - base_slot && child_count <= |ps_root|::MAX_TEMPLATE_BINDERS {
+                transition base_slot <= tables.generics.types.length && child_count <= tables.generics.types.length - base_slot {
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, nested_symbol),
                     true -> {
-                        mutable child_entries: [|copy_val|::BinderEntry; |ps_root|::MAX_TEMPLATE_BINDERS];
-                        fill_child_entries(tables, resolved, nested_symbol, base_slot, 0u64, child_count, @mutable child_entries[..]);
-                        let allowed: bool8 = |copy_val|::nested_child_binders_allowed(enclosing_binders, enclosing_count, @child_entries[0u64..child_count]);
-                        match allowed {
+                        transition child_count <= 32u64 {
+                            true -> {
+                                mutable child_entries: [|copy_val|::BinderEntry; 32];
+                                check_child_entries(
+                                    tables,
+                                    resolved,
+                                    nested_decl,
+                                    nested_symbol,
+                                    enclosing_binders,
+                                    enclosing_count,
+                                    base_slot,
+                                    child_count,
+                                    @mutable child_entries[..],
+                                    prepared
+                                );
+                            },
                             false ->
-                                |pside|::record_refusal(
-                                    prepared,
-                                    |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
-                                    nested_decl.span.span.start as u64,
-                                    nested_decl.span.span.end as u64,
-                                    nested_symbol
-                                ),
-                            true -> {}
+                                match |dyn|::allocate_zeroed::<|copy_val|::BinderEntry>(child_count) {
+                                    |dyn|::CreateOutcome::Failed -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, nested_symbol),
+                                    |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                                        mutable child_buf: |dyn|::DynamicBuffer<|copy_val|::BinderEntry> = move raw;
+                                        let slice: @mutable [|copy_val|::BinderEntry] = |dyn|::as_mut_slice::<|copy_val|::BinderEntry>(@mutable child_buf);
+                                        check_child_entries(
+                                            tables,
+                                            resolved,
+                                            nested_decl,
+                                            nested_symbol,
+                                            enclosing_binders,
+                                            enclosing_count,
+                                            base_slot,
+                                            child_count,
+                                            slice,
+                                            prepared
+                                        );
+                                        |dyn|::release::<|copy_val|::BinderEntry>(move child_buf);
+                                    }
+                                }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine check_child_entries(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        nested_decl: |machines|::Machine,
+        nested_symbol: u32,
+        enclosing_binders: @[|copy_val|::SymbolKey],
+        enclosing_count: u64,
+        base_slot: u64,
+        child_count: u64,
+        child_entries: @mutable [|copy_val|::BinderEntry],
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires enclosing_count <= enclosing_binders.length
+            && base_slot <= tables.generics.types.length
+            && child_count <= tables.generics.types.length - base_slot
+            && child_count <= child_entries.length {
+        fill_child_entries(tables, resolved, nested_symbol, base_slot, 0u64, child_count, child_entries);
+        let allowed: bool8 = |copy_val|::nested_child_binders_allowed(enclosing_binders, enclosing_count, @child_entries[0u64..child_count]);
+        match allowed {
+            false ->
+                |pside|::record_refusal(
+                    prepared,
+                    |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
+                    nested_decl.span.span.start as u64,
+                    nested_decl.span.span.end as u64,
+                    nested_symbol
+                ),
+            true -> {}
         }
     }
 
@@ -877,16 +952,63 @@ public machine prepare_machine_spec(
         resolved_kind: u8,
         view: u32,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
-    ) {
-        mutable root_binders: [|copy_val|::SymbolKey; |ps_root|::MAX_TEMPLATE_BINDERS];
-        let root_binder_count: u64 = validate_generic_parameter_binders(
-            tables,
-            resolved,
-            machine_sym,
-            declaration.generics,
-            @mutable root_binders[..],
-            prepared
-        );
+    )
+        reaches |vm|::OsPageMemory {
+        let need: u64 = declaration.generics.type_parameters.count as u64;
+        transition need <= 32u64 {
+            true -> {
+                mutable root_binders: [|copy_val|::SymbolKey; 32];
+                prepare_generic_machine_spec_with_binders(
+                    tables,
+                    resolved,
+                    typed,
+                    declaration,
+                    machine_sym,
+                    decl_index,
+                    resolved_kind,
+                    view,
+                    @mutable root_binders[..],
+                    prepared
+                );
+            },
+            false ->
+                match |dyn|::allocate_zeroed::<|copy_val|::SymbolKey>(need) {
+                    |dyn|::CreateOutcome::Failed -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, machine_sym),
+                    |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                        mutable binder_buf: |dyn|::DynamicBuffer<|copy_val|::SymbolKey> = move raw;
+                        let slice: @mutable [|copy_val|::SymbolKey] = |dyn|::as_mut_slice::<|copy_val|::SymbolKey>(@mutable binder_buf);
+                        prepare_generic_machine_spec_with_binders(
+                            tables,
+                            resolved,
+                            typed,
+                            declaration,
+                            machine_sym,
+                            decl_index,
+                            resolved_kind,
+                            view,
+                            slice,
+                            prepared
+                        );
+                        |dyn|::release::<|copy_val|::SymbolKey>(move binder_buf);
+                    }
+                }
+        }
+    }
+
+    machine prepare_generic_machine_spec_with_binders(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        declaration: |machines|::Machine,
+        machine_sym: u32,
+        decl_index: u32,
+        resolved_kind: u8,
+        view: u32,
+        root_binders: @mutable [|copy_val|::SymbolKey],
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires (declaration.generics.type_parameters.count as u64) <= root_binders.length {
+        let root_binder_count: u64 = validate_generic_parameter_binders(tables, resolved, machine_sym, declaration.generics, root_binders, prepared);
         match {
             !|pside|::is_ok(prepared) -> {},
             view != |catalog|::RANKING_VIEW_NULL -> {
@@ -1059,7 +1181,7 @@ public machine push_item(
         true -> {},
         false -> {
             let slot_index: u64 = prepared.prep_work_length;
-            transition slot_index < |ps_root|::WORKLIST_CAP && |pside|::ensure_prep_work_len(prepared, slot_index + 1u64) {
+            transition slot_index < 4294967294u64 && |pside|::ensure_prep_work_len(prepared, slot_index + 1u64) {
                 true -> {
                     |pside|::prep_work_items_set(prepared, slot_index, item);
                     prepared.prep_work_length = slot_index + 1u64;

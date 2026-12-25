@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 use expressions/walk/expression_queries.omg as queries;
 use expressions/walk/member_resolution.omg as members;
@@ -756,15 +757,39 @@ machine policy_operand(
     transition {
         actual != |tside|::TYPE_UNTYPED_INT || ty == 0u32 || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT || integer.width == 0 -> actual,
         _ -> {
-            mutable work: [|rel|::PageHandle; 32];
-            work[0] = operand;
-            transition untyped_tree_fits(tables, integer, typed, @mutable work[..], 1u64, 64u64) {
+            let need: u64 = tables.expressions.count +| 1u64;
+            transition need <= 32u64 {
                 true -> {
+                    mutable work: [|rel|::PageHandle; 32];
                     work[0] = operand;
-                    stamp_untyped_tree(tables, ty, typed, @mutable work[..], 1u64, 64u64);
-                    ty
+                    transition untyped_tree_fits(tables, integer, typed, @mutable work[..], 1u64, 64u64) {
+                        true -> {
+                            work[0] = operand;
+                            stamp_untyped_tree(tables, ty, typed, @mutable work[..], 1u64, 64u64);
+                            ty
+                        },
+                        false -> actual
+                    }
                 },
-                false -> actual
+                false ->
+                    match |dyn|::allocate_zeroed::<|rel|::PageHandle>(need) {
+                        |dyn|::CreateOutcome::Failed -> actual,
+                        |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                            mutable work_buf: |dyn|::DynamicBuffer<|rel|::PageHandle> = move raw;
+                            let slice: @mutable [|rel|::PageHandle] = |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable work_buf);
+                            slice[0] = operand;
+                            let result: u32 = match untyped_tree_fits(tables, integer, typed, slice, 1u64, need +| need) {
+                                true -> {
+                                    slice[0] = operand;
+                                    stamp_untyped_tree(tables, ty, typed, slice, 1u64, need +| need);
+                                    ty
+                                },
+                                false -> actual
+                            };
+                            |dyn|::release::<|rel|::PageHandle>(move work_buf);
+                            result
+                        }
+                    }
             }
         }
     }
@@ -793,7 +818,7 @@ machine policy_operand(
         top: u64,
         fuel: u64
     ) -> bool8
-        requires top <= work.length && work.length <= 32u64
+        requires top <= work.length
         terminates by fuel {
         transition {
             top == 0u64 -> true,
@@ -841,7 +866,7 @@ machine policy_operand(
         top: u64,
         fuel: u64
     )
-        requires top <= work.length && work.length <= 32u64
+        requires top <= work.length
         terminates by fuel {
         transition {
             top == 0u64 || fuel == 0u64 -> {},

@@ -41,8 +41,8 @@ data TypeWorkItem [copy] {
     handle: |rel|::PageHandle;
 }
 
-data TypeWorkStack {
-    items: [TypeWorkItem; TYPE_WORKLIST_CAP];
+data TypeWorkStack [linear] {
+    items: |dyn|::DynamicBuffer<TypeWorkItem>;
     len: u64;
 }
 
@@ -520,9 +520,10 @@ machine push_type_work(
         true -> {},
         false -> {
             let slot: u64 = stack.len;
-            transition slot < TYPE_WORKLIST_CAP {
+            transition slot < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<TypeWorkItem>(@mutable stack.items, slot + 1u64) {
                 true -> {
-                    stack.items[slot] = TypeWorkItem { phase: phase, handle: handle };
+                    let slice: @mutable [TypeWorkItem] = |dyn|::as_mut_slice::<TypeWorkItem>(@mutable stack.items);
+                    slice[slot] = TypeWorkItem { phase: phase, handle: handle };
                     stack.len = slot + 1u64;
                 },
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
@@ -1747,18 +1748,40 @@ machine lower_type_worklist(
     siblings: @[SiblingValueField],
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    mutable stack: TypeWorkStack;
-    stack.len = 0u64;
-    transition owner != 0u32 {
-        true -> {
-            type_arguments(tables, arguments, STATIC_EXPAND, @mutable stack, typed);
-            drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-            instance_type(tables, resolved, owner, arguments, STATIC_FINISH, @mutable stack, typed)
+    match |dyn|::allocate_zeroed::<TypeWorkItem>(64u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+            |tside|::TYPE_NONE
         },
-        false -> {
-            push_type_work(@mutable stack, TYPE_PHASE_EXPAND, handle, typed);
-            drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-            get_type_ref_type(typed, handle)
+        |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+            mutable stack: TypeWorkStack = TypeWorkStack { items: move raw, len: 0u64 };
+            let result: u32 = run_worklist(tables, resolved, handle, owner, arguments, siblings, @mutable stack, typed);
+            |dyn|::release::<TypeWorkItem>(move stack.items);
+            result
+        }
+    }
+
+    machine run_worklist(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        owner: u32,
+        arguments: |rel|::PageHandleSpan,
+        siblings: @[SiblingValueField],
+        stack: @mutable TypeWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        transition owner != 0u32 {
+            true -> {
+                type_arguments(tables, arguments, STATIC_EXPAND, stack, typed);
+                drain(tables, resolved, siblings, stack, typed, TYPE_WORKLIST_FUEL);
+                instance_type(tables, resolved, owner, arguments, STATIC_FINISH, stack, typed)
+            },
+            false -> {
+                push_type_work(stack, TYPE_PHASE_EXPAND, handle, typed);
+                drain(tables, resolved, siblings, stack, typed, TYPE_WORKLIST_FUEL);
+                get_type_ref_type(typed, handle)
+            }
         }
     }
 
@@ -1781,10 +1804,11 @@ machine lower_type_worklist(
             false -> {
                 let top_idx: u64 = stack.len - 1u64;
                 stack.len = top_idx;
-                match top_idx < TYPE_WORKLIST_CAP {
+                let items_slice: @[TypeWorkItem] = |dyn|::as_slice::<TypeWorkItem>(@stack.items);
+                match top_idx < items_slice.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                     true -> {
-                        let work: TypeWorkItem = stack.items[top_idx];
+                        let work: TypeWorkItem = items_slice[top_idx];
                         match {
                             work.phase == STATIC_EXPAND || work.phase == STATIC_FINISH -> lower_static_type(tables, resolved, work, stack, typed),
                             work.handle.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -2521,17 +2545,28 @@ machine record_domain_index_params(
     indices: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let raw_count: u64 = indices.count as u64;
-    let count: u64 = match raw_count <= 32u64 {
-        true -> raw_count,
-        false -> 32u64
-    };
-    transition owner != 0u32 && count > 0u64 && indices.start.arena_index > 0u32 && |tside|::is_ok(typed) {
+    let count: u64 = indices.count as u64;
+    transition owner != 0u32 && count > 0u64 && count <= 4294967295u64 && indices.start.arena_index > 0u32 && |tside|::is_ok(typed) {
         false -> {},
         true -> {
-            mutable params: [u32; 32];
-            collect(tables, resolved, indices, 0u64, count, @mutable params[..]);
-            _ = |tside|::record_domain_index_param_symbols(typed, owner, @params[..count]);
+            transition count <= 32u64 {
+                true -> {
+                    mutable params: [u32; 32];
+                    collect(tables, resolved, indices, 0u64, count, @mutable params[..]);
+                    _ = |tside|::record_domain_index_param_symbols(typed, owner, @params[..count]);
+                },
+                false ->
+                    match |dyn|::allocate_zeroed::<u32>(count) {
+                        |dyn|::CreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, owner, 0u32),
+                        |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                            mutable params_buf: |dyn|::DynamicBuffer<u32> = move raw;
+                            let params_slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable params_buf);
+                            collect(tables, resolved, indices, 0u64, count, params_slice);
+                            _ = |tside|::record_domain_index_param_symbols(typed, owner, @params_slice[..count]);
+                            |dyn|::release::<u32>(move params_buf);
+                        }
+                    }
+            }
         }
     }
 
@@ -2543,7 +2578,7 @@ machine record_domain_index_params(
         count: u64,
         params: @mutable [u32]
     )
-        requires offset <= count && count <= 32u64 && count <= params.length && indices.start.arena_index > 0u32
+        requires offset <= count && count <= 4294967295u64 && count <= params.length && indices.start.arena_index > 0u32
         terminates by count - offset {
         transition offset < count {
             false -> {},

@@ -1,5 +1,6 @@
 // Collect value arguments from the selected fields of one record literal.
 // The external binding defaults mirror SideTableTyper::infer_locator_literal.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {stage03_constructor_applications}/constructor_inference.omg as inference;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -127,7 +128,7 @@ data PatternPair [copy] {
     concrete: u32;
 }
 
-const PATTERN_WORK_CAPACITY: u64 = 64u64;
+const PATTERN_WORK_FAST: u64 = 64u64;
 
 machine pair_type_pattern(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -136,9 +137,25 @@ machine pair_type_pattern(
     pattern: u32,
     concrete: u32
 ) {
-    mutable pending: [PatternPair; PATTERN_WORK_CAPACITY];
-    pending[0] = PatternPair { pattern: pattern, concrete: concrete };
-    drain(resolved, typed, arguments, @mutable pending[..], 1u64, 128u64);
+    let need: u64 = (typed.pool.count as u64) +| 1u64;
+    transition need <= PATTERN_WORK_FAST {
+        true -> {
+            mutable pending: [PatternPair; PATTERN_WORK_FAST];
+            pending[0] = PatternPair { pattern: pattern, concrete: concrete };
+            drain(resolved, typed, arguments, @mutable pending[..], 1u64, 128u64);
+        },
+        false ->
+            match |dyn|::allocate_zeroed::<PatternPair>(need) {
+                |dyn|::CreateOutcome::Failed -> {},
+                |dyn|::CreateOutcome::Ok { buffer as raw } -> {
+                    mutable work_buf: |dyn|::DynamicBuffer<PatternPair> = move raw;
+                    let slice: @mutable [PatternPair] = |dyn|::as_mut_slice::<PatternPair>(@mutable work_buf);
+                    slice[0] = PatternPair { pattern: pattern, concrete: concrete };
+                    drain(resolved, typed, arguments, slice, 1u64, need +| need);
+                    |dyn|::release::<PatternPair>(move work_buf);
+                }
+            }
+    }
 
     machine drain(
         resolved: @|symbols|::ResolvedSyntaxSideTable,

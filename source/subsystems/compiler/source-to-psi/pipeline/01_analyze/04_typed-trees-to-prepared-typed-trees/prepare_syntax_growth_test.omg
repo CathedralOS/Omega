@@ -1,0 +1,74 @@
+use prepare_syntax.omg as prep;
+use prepare_syntax_const_and_calls.omg as ps_cc;
+use prepare_syntax_templates_and_layouts.omg as ps_tpl;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+
+public trait Stage04GrowthTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_many_work_items(
+    total: u32,
+    index: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires index <= total
+    terminates by total - index {
+    transition index < total {
+        false -> {},
+        true -> {
+            |ps_tpl|::push_item(|pside|::PreparedWorkItem { kind: |prep|::WORK_EXPR_FINISH, arena_index: index + 1u32, .. }, prepared);
+            push_many_work_items(total, index + 1u32, prepared)
+        }
+    }
+}
+
+public machine test_worklist_grows_past_4096_items()
+    satisfies Stage04GrowthTests::run
+    crashes? Trap {
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_raw } -> {
+            match |pside|::prepared_syntax_side_table_create() {
+                |pside|::PreparedCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_raw);
+                    crash Trap;
+                },
+                |pside|::PreparedCreateOutcome::Ok { prepared as prepared_raw } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_raw;
+                    mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_raw;
+                    |prep|::init_prepared_side_table(@mutable prepared);
+                    push_many_work_items(5000u32, 0u32, @mutable prepared);
+                    require_ok(|prep|::is_ok(@prepared));
+                    require_ok(prepared.prep_work_length == 5000u64);
+                    require_ok(prepared.prep_work_items.length >= 5000u64);
+                    mutable last_item: |pside|::PreparedWorkItem = |pside|::PreparedWorkItem { .. };
+                    mutable first_item: |pside|::PreparedWorkItem = |pside|::PreparedWorkItem { .. };
+                    |ps_cc|::next_work(@tables, @mutable prepared, 4999u64, @mutable last_item);
+                    require_ok(prepared.prep_work_items.length >= 5000u64);
+                    |ps_cc|::next_work(@tables, @mutable prepared, 0u64, @mutable first_item);
+                    require_ok(last_item.arena_index == 5000u32 && first_item.arena_index == 1u32);
+                    |pside|::prepared_syntax_side_table_release(move prepared);
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            }
+        }
+    }
+}

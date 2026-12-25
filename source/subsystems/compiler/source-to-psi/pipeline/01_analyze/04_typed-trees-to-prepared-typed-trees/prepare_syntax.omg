@@ -50,8 +50,6 @@ use prepare_syntax_worklist_and_constants.omg as ps_wc;
 use prepare_syntax_conformance_and_binders.omg as ps_cb;
 use prepare_syntax_body_and_closing.omg as ps_body;
 
-public const WORKLIST_CAP: u64 = 4096u64;
-
 // Expand and finish each expression, and visit each statement and dispatch arm once.
 public const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2u64 + |flow|::STATEMENT_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY;
 
@@ -62,8 +60,6 @@ public const MAX_U32_U64: u64 = 4294967295u64;
 public const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;
 
 public const MAX_SPEC_TYPE_ARGS: u64 = |static_args|::MAX_SPEC_TYPE_ARGS;
-
-public const MAX_TEMPLATE_BINDERS: u64 = 32u64;
 
 public const WORK_STMT: u8 = 1u8;
 
@@ -165,13 +161,16 @@ public machine is_synthetic_build_prelude_machine(
     transition {
         !|rside|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
         symbol == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
-        |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION -> false,
+        |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION ->
+            false,
         |tside|::type_kind(@typed.pool, |tside|::sym_types_get(typed, slot)) != |tside|::TY_KIND_MACHINE -> false,
         _ -> {
             let parent: u32 = |rside|::symbol_parent_get(resolved, slot);
             let parent_slot: u64 = (parent -| 1u32) as u64;
-            parent == |rside|::ROOT_SYMBOL || (parent != |rside|::SYMBOL_NONE && parent_slot < |rside|::MAX_SYMBOLS && |rside|::symbol_kind_get(resolved, parent_slot) == |rside|::KIND_MODULE
-                && |rside|::module_is_toolchain_get(resolved, parent_slot) && |rside|::module_in_build_scope_get(resolved, parent_slot))
+            parent == |rside|::ROOT_SYMBOL || (parent != |rside|::SYMBOL_NONE && parent_slot < |rside|::MAX_SYMBOLS && |rside|::symbol_kind_get(
+                resolved,
+                parent_slot
+            ) == |rside|::KIND_MODULE && |rside|::module_is_toolchain_get(resolved, parent_slot) && |rside|::module_in_build_scope_get(resolved, parent_slot))
         }
     }
 }
@@ -673,7 +672,11 @@ public machine finish_prep_expr(
                     match symbol != |rside|::SYMBOL_NONE {
                         false -> {},
                         true -> {
-                            match symbol as u64 <= typed.sym_types.length && |ps_cc|::integer_overflows(typed, |tside|::sym_types_get(typed, (symbol - 1) as u64), evaluated) {
+                            match symbol as u64 <= typed.sym_types.length && |ps_cc|::integer_overflows(
+                                    typed,
+                                    |tside|::sym_types_get(typed, (symbol - 1) as u64),
+                                    evaluated
+                                ) {
                                 true ->
                                     |pside|::record_refusal(
                                         prepared,
@@ -723,7 +726,10 @@ public machine push_fast_body_expr_status(
                                         false -> 0u8,
                                         true -> {
                                             let sym_slot: u64 = (sym_id - 1u32) as u64;
-                                            match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST_EVAL_STATE) != 0u32 && |pside|::const_eval_state_get(prepared, sym_slot) == |pside|::CONST_STATE_IN_PROGRESS) {
+                                            match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST_EVAL_STATE) != 0u32 && |pside|::const_eval_state_get(
+                                                    prepared,
+                                                    sym_slot
+                                                ) == |pside|::CONST_STATE_IN_PROGRESS) {
                                                 true -> {
                                                     |pside|::record_refusal(
                                                         prepared,
@@ -749,11 +755,20 @@ public machine push_fast_body_expr_status(
                             }
                         },
                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                            match (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large
-                                    && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative && (!|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.has_landing
-                                    || |ps_cc|::fits_integer_suffix(|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value)) {
+                            match (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
+                                    @tables.expressions,
+                                    int_slot as u64
+                                ).value.is_large && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative
+                                    && (!|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.has_landing || |ps_cc|::fits_integer_suffix(|exprs|::expr_integer_expressions_get(
+                                    @tables.expressions,
+                                    int_slot as u64
+                                ).value)) {
                                 true -> {
-                                    |pside|::expr_const_set(prepared, expr_slot, |pside|::const_uint(|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude));
+                                    |pside|::expr_const_set(
+                                        prepared,
+                                        expr_slot,
+                                        |pside|::const_uint(|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude)
+                                    );
                                     1u8
                                 },
                                 false -> {
