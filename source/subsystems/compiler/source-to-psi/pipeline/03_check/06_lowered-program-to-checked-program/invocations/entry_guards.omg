@@ -1208,7 +1208,16 @@ public machine admits(
             |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
                 embedded_sum_holds(program, facts, verdict, caller_machine_idx, call, factor, addend, scale, endpoint, branches, positive, negative),
             |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
-                (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (|record_limits|::unsigned_cursor(guard.carrier)
+                (upper_prefix == 0 && lower.field == 0 && !lower.is_length && eg_unsigned_zero_holds(
+                    program,
+                    facts,
+                    verdict,
+                    guard.carrier,
+                    actual(program, call, lower),
+                    branches,
+                    positive,
+                    negative
+                )) || (upper_prefix == 0 && ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper)) || (|record_limits|::unsigned_cursor(guard.carrier)
                     && cursor_argument(
                     program,
                     facts,
@@ -11430,7 +11439,42 @@ machine lr_const_sum_upper_holds(
         lb_len,
         right_const
     );
-    iv_ok || tele_ok || br_ok || guard_ok
+    let bp_ok: bool8 = !iv_ok && !tele_ok && !br_ok && !guard_ok && caller_machine_idx != 0u32 && ((la_field == 0u32 && !la_len && eg_min_bp_sum_upper_holds(
+        program,
+        facts,
+        history,
+        verdict,
+        workspace,
+        caller_machine_idx,
+        la_arg,
+        lb_arg,
+        lb_field,
+        lb_len,
+        false,
+        right_const,
+        0u32,
+        0u32,
+        false,
+        branches
+    )) || (lb_field == 0u32 && !lb_len && eg_min_bp_sum_upper_holds(
+        program,
+        facts,
+        history,
+        verdict,
+        workspace,
+        caller_machine_idx,
+        lb_arg,
+        la_arg,
+        la_field,
+        la_len,
+        false,
+        right_const,
+        0u32,
+        0u32,
+        false,
+        branches
+    )));
+    iv_ok || tele_ok || br_ok || guard_ok || bp_ok
 
     // Telescoping subtraction: `a + (b - a) == b <= right_const` when `a == other` and `b <= right_const`.
     machine lr_peel_exact_cast(
@@ -12706,7 +12750,26 @@ machine db_pass3_holds(
         positive,
         negative
     );
-    tele_ok || sum_br_ok || rec_ok || caller_db_ok || window_db_ok
+    let bp_ok: bool8 = !tele_ok && !sum_br_ok && !rec_ok && !caller_db_ok && !window_db_ok && caller_machine_idx != 0u32 && v_field == 0u32 && !v_len
+        && eg_min_bp_sum_upper_holds(
+        program,
+        facts,
+        history,
+        verdict,
+        workspace,
+        caller_machine_idx,
+        v_arg,
+        l_arg,
+        l_field,
+        l_len,
+        true,
+        0u64,
+        u_arg,
+        u_field,
+        u_len,
+        branches
+    );
+    tele_ok || sum_br_ok || rec_ok || caller_db_ok || window_db_ok || bp_ok
 
     machine db_sum_atom(
         program: @|ir|::LoweredProgram,
@@ -14073,6 +14136,493 @@ machine eg_col_len_is_dyn_len_of(
                 match row.owner == owner && row.result_is_length && row.position == 0u32 && row.source_has_field && row.source_position == 1u32 {
                     true -> true,
                     false -> scan_slice_rfi(program, owner, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Unsigned integer `0 <= upper` holds unconditionally for any unsigned integer carrier.
+machine eg_unsigned_zero_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let is_unsigned_int: bool8 = |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, carrier) == 0u32;
+    transition !is_unsigned_int || val == 0u32 {
+        true -> false,
+        false -> {
+            let iv: |checks|::Interval = eg_tight_unsigned_interval(program, facts, verdict, val, branches, positive, negative);
+            iv.known && iv.minimum == 0i128 && iv.maximum == 0i128
+        }
+    }
+}
+
+// Fail-closed: `cand_arg` is a `min`-like `OP_BLOCK_PARAM` where EVERY incoming `TERM_JUMP`
+// predecessor arm proves `arm <= exact OP_SUB(upper, base)` (either directly or via a
+// dominating branch on that predecessor block). Proves both `cand + base <= right_const`
+// (`has_u == false`) and `cand <= u - base` (`has_u == true`).
+machine eg_min_bp_sum_upper_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    caller_machine_idx: u32,
+    cand_arg: u32,
+    base_arg: u32,
+    base_field: u32,
+    base_len: bool8,
+    has_u: bool8,
+    right_const: u64,
+    u_arg: u32,
+    u_field: u32,
+    u_len: bool8,
+    branches: @[|bounds|::Branch]
+) -> bool8 {
+    let bp_id: u32 = eg_peel_widening(program, facts, cand_arg);
+    let bp_inst: |ir|::LoweredInst = instruction(program, bp_id);
+    let caller_slot: u64 = find_caller_slot(program, caller_machine_idx);
+    transition bp_inst.op != |ir|::OP_BLOCK_PARAM || bp_inst.arg_a != 0u32 || caller_slot >= program.machines.length {
+        true -> false,
+        false -> {
+            let caller: |ir|::LoweredMachine = program.machines[caller_slot];
+            let bstart: u64 = caller.block_start as u64;
+            let bend: u64 = bstart +| (caller.block_count as u64);
+            transition bstart > bend || bend > program.blocks.length {
+                true -> false,
+                false -> {
+                    let join_blk: u32 = find_block_of_inst(program, bstart, bend, bp_id);
+                    join_blk != 0u32 && verify_all_preds(
+                        program,
+                        facts,
+                        history,
+                        verdict,
+                        workspace,
+                        caller_machine_idx,
+                        bstart,
+                        bstart,
+                        bend,
+                        join_blk,
+                        base_arg,
+                        base_field,
+                        base_len,
+                        has_u,
+                        right_const,
+                        u_arg,
+                        u_field,
+                        u_len,
+                        branches,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+
+    machine find_caller_slot(
+        program: @|ir|::LoweredProgram,
+        caller_machine_idx: u32
+    ) -> u64 {
+        match caller_machine_idx > 0u32 && ((caller_machine_idx as u64) - 1u64) < program.machines.length {
+            true -> (caller_machine_idx as u64) - 1u64,
+            false -> program.machines.length
+        }
+    }
+
+    machine find_block_of_inst(
+        program: @|ir|::LoweredProgram,
+        pos: u64,
+        bend: u64,
+        inst_id: u32
+    ) -> u32
+        requires pos <= bend && bend <= program.
+        blocks.length
+        terminates by bend - pos {
+        transition pos == bend {
+            true -> 0u32,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[pos];
+                let istart: u64 = blk.inst_start as u64;
+                let iend: u64 = istart +| (blk.inst_count as u64);
+                let target: u64 = (inst_id as u64) -| 1u64;
+                match inst_id > 0u32 && target >= istart && target < iend && pos < 4294967295u64 {
+                    true -> (pos + 1u64) as u32,
+                    false -> find_block_of_inst(program, pos + 1u64, bend, inst_id)
+                }
+            }
+        }
+    }
+
+    machine sub_is_valid_avail(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        sub_val: u32,
+        base_arg: u32,
+        base_field: u32,
+        base_len: bool8,
+        has_u: bool8,
+        right_const: u64,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        branches: @[|bounds|::Branch],
+        b_pos: @|bounds|::BlockSet,
+        b_neg: @|bounds|::BlockSet
+    ) -> bool8 {
+        let sp: u32 = eg_peel_widening(program, facts, sub_val);
+        let si: |ir|::LoweredInst = instruction(program, sp);
+        let sub_base_ok: bool8 = si.op == |ir|::OP_SUB && si.imm_u64 == 0u64 && eg_same_value_or_field(
+            program,
+            facts,
+            history,
+            si.arg_b,
+            base_arg,
+            base_field,
+            base_len
+        );
+        transition sub_base_ok {
+            false -> false,
+            true ->
+                match has_u {
+                    false -> {
+                        let iv: |checks|::Interval = eg_tight_unsigned_interval(program, facts, verdict, si.arg_a, branches, b_pos, b_neg);
+                        iv.known && iv.minimum >= 0i128 && iv.maximum <= (right_const as i128)
+                    },
+                    true ->
+                        eg_same_value_or_field(program, facts, history, si.arg_a, u_arg, u_field, u_len) || eg_branch_proves_ordered(
+                            program,
+                            facts,
+                            history,
+                            branches,
+                            b_pos,
+                            true,
+                            si.arg_a,
+                            0u32,
+                            false,
+                            u_arg,
+                            u_field,
+                            u_len,
+                            false
+                        ) || eg_branch_proves_ordered(program, facts, history, branches, b_neg, false, si.arg_a, 0u32, false, u_arg, u_field, u_len, false)
+                            || caller_ordered_guard_holds(program, facts, history, caller_machine_idx, si.arg_a, 0u32, false, u_arg, u_field, u_len)
+                }
+        }
+    }
+
+    machine arm_branch_le_avail(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        inc_val: u32,
+        base_arg: u32,
+        base_field: u32,
+        base_len: bool8,
+        has_u: bool8,
+        right_const: u64,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        branches: @[|bounds|::Branch],
+        set: @|bounds|::BlockSet,
+        b_pos: @|bounds|::BlockSet,
+        b_neg: @|bounds|::BlockSet,
+        truth: bool8,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit
+        terminates by limit - slot {
+        transition slot == limit || slot >= branches.length {
+            true -> false,
+            false -> {
+                let br: |bounds|::Branch = branches[slot];
+                let hit: bool8 = |bounds|::has_block(set, slot) && br_le_sub_atom(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    caller_machine_idx,
+                    br.op,
+                    br.left_value,
+                    br.right_value,
+                    truth,
+                    inc_val,
+                    base_arg,
+                    base_field,
+                    base_len,
+                    has_u,
+                    right_const,
+                    u_arg,
+                    u_field,
+                    u_len,
+                    branches,
+                    b_pos,
+                    b_neg
+                );
+                match hit {
+                    true -> true,
+                    false ->
+                        arm_branch_le_avail(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            caller_machine_idx,
+                            inc_val,
+                            base_arg,
+                            base_field,
+                            base_len,
+                            has_u,
+                            right_const,
+                            u_arg,
+                            u_field,
+                            u_len,
+                            branches,
+                            set,
+                            b_pos,
+                            b_neg,
+                            truth,
+                            slot + 1u64,
+                            limit
+                        )
+                }
+            }
+        }
+    }
+
+    machine br_le_sub_atom(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        op: u8,
+        arg_a: u32,
+        arg_b: u32,
+        truth: bool8,
+        inc_val: u32,
+        base_arg: u32,
+        base_field: u32,
+        base_len: bool8,
+        has_u: bool8,
+        right_const: u64,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        branches: @[|bounds|::Branch],
+        b_pos: @|bounds|::BlockSet,
+        b_neg: @|bounds|::BlockSet
+    ) -> bool8 {
+        let is_le_ab: bool8 = (truth && (op == |ir|::OP_LE || op == |ir|::OP_LT || op == |ir|::OP_EQ)) || (!truth && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+        let is_le_ba: bool8 = (truth && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (!truth && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+        let fwd_ok: bool8 = is_le_ab && eg_same_value_or_field(program, facts, history, arg_a, inc_val, 0u32, false) && sub_is_valid_avail(
+            program,
+            facts,
+            history,
+            verdict,
+            caller_machine_idx,
+            arg_b,
+            base_arg,
+            base_field,
+            base_len,
+            has_u,
+            right_const,
+            u_arg,
+            u_field,
+            u_len,
+            branches,
+            b_pos,
+            b_neg
+        );
+        let rev_ok: bool8 = !fwd_ok && is_le_ba && eg_same_value_or_field(program, facts, history, arg_b, inc_val, 0u32, false) && sub_is_valid_avail(
+            program,
+            facts,
+            history,
+            verdict,
+            caller_machine_idx,
+            arg_a,
+            base_arg,
+            base_field,
+            base_len,
+            has_u,
+            right_const,
+            u_arg,
+            u_field,
+            u_len,
+            branches,
+            b_pos,
+            b_neg
+        );
+        fwd_ok || rev_ok
+    }
+
+    machine verify_all_preds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        bstart: u64,
+        pos: u64,
+        bend: u64,
+        join_blk: u32,
+        base_arg: u32,
+        base_field: u32,
+        base_len: bool8,
+        has_u: bool8,
+        right_const: u64,
+        u_arg: u32,
+        u_field: u32,
+        u_len: bool8,
+        branches: @[|bounds|::Branch],
+        pred_count: u64
+    ) -> bool8
+        requires bstart <= pos && pos <= bend && bend <= program.
+        blocks.length
+        terminates by bend - pos {
+        transition pos == bend {
+            true -> pred_count > 0u64,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[pos];
+                let is_bad_branch: bool8 = blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_blk || blk.term_target_false == join_blk);
+                let is_jump_in: bool8 = blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_blk;
+                transition {
+                    is_bad_branch -> false,
+                    !is_jump_in ->
+                        verify_all_preds(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            workspace,
+                            caller_machine_idx,
+                            bstart,
+                            pos + 1u64,
+                            bend,
+                            join_blk,
+                            base_arg,
+                            base_field,
+                            base_len,
+                            has_u,
+                            right_const,
+                            u_arg,
+                            u_field,
+                            u_len,
+                            branches,
+                            pred_count
+                        ),
+                    _ -> {
+                        let b_local: u64 = pos - bstart;
+                        transition b_local >= workspace.dominators.length || blk.term_val_a == 0u32 {
+                            true -> false,
+                            false -> {
+                                let b_pos: @|bounds|::BlockSet = @workspace.dominators[b_local].positive;
+                                let b_neg: @|bounds|::BlockSet = @workspace.dominators[b_local].negative;
+                                let direct_ok: bool8 = sub_is_valid_avail(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    caller_machine_idx,
+                                    blk.term_val_a,
+                                    base_arg,
+                                    base_field,
+                                    base_len,
+                                    has_u,
+                                    right_const,
+                                    u_arg,
+                                    u_field,
+                                    u_len,
+                                    branches,
+                                    b_pos,
+                                    b_neg
+                                );
+                                let br_ok: bool8 = !direct_ok && (arm_branch_le_avail(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    caller_machine_idx,
+                                    blk.term_val_a,
+                                    base_arg,
+                                    base_field,
+                                    base_len,
+                                    has_u,
+                                    right_const,
+                                    u_arg,
+                                    u_field,
+                                    u_len,
+                                    branches,
+                                    b_pos,
+                                    b_pos,
+                                    b_neg,
+                                    true,
+                                    0u64,
+                                    b_pos.limit
+                                ) || arm_branch_le_avail(
+                                    program,
+                                    facts,
+                                    history,
+                                    verdict,
+                                    caller_machine_idx,
+                                    blk.term_val_a,
+                                    base_arg,
+                                    base_field,
+                                    base_len,
+                                    has_u,
+                                    right_const,
+                                    u_arg,
+                                    u_field,
+                                    u_len,
+                                    branches,
+                                    b_neg,
+                                    b_pos,
+                                    b_neg,
+                                    false,
+                                    0u64,
+                                    b_neg.limit
+                                ));
+                                match direct_ok || br_ok {
+                                    false -> false,
+                                    true ->
+                                        verify_all_preds(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            workspace,
+                                            caller_machine_idx,
+                                            bstart,
+                                            pos + 1u64,
+                                            bend,
+                                            join_blk,
+                                            base_arg,
+                                            base_field,
+                                            base_len,
+                                            has_u,
+                                            right_const,
+                                            u_arg,
+                                            u_field,
+                                            u_len,
+                                            branches,
+                                            pred_count +| 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
