@@ -162,7 +162,6 @@
 56 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/calling-policy-selection/calling_policy_selection.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/plans/calling_policies.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/plans/plan_computation.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/signatures/boundary_signatures.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/signatures/build_time_decoding.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/signatures/policy_signature.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/assembly/assembly_returns.omg
