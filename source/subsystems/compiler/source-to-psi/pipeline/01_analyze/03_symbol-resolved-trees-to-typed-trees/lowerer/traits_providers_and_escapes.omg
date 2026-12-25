@@ -142,52 +142,48 @@ public machine validate_refinement_clause(
                     _ -> match_named(base_machines, clause, seen_names, seen_len, index + 1u64, hits, first_idx)
                 },
             _ ->
-                match hits == 0u8 || first_idx >= base_machines.length {
-                    true -> RefinementCheckResult {
+                match {
+                    hits == 0u8 || first_idx >= base_machines.length ->
+                        RefinementCheckResult {
                             status: REFINE_ERR_NO_REQUIREMENT,
                             reach_mode: REACH_MODE_INHERITED,
                             covered_count: 0u64
                         },
-                    _ ->
-                        match seen_has(seen_names, seen_len, clause.requirement_name_id, 0u64) {
-                            true -> RefinementCheckResult {
-                                    status: REFINE_ERR_DUPLICATE_CLAUSE,
+                    seen_has(seen_names, seen_len, clause.requirement_name_id, 0u64) ->
+                        RefinementCheckResult {
+                            status: REFINE_ERR_DUPLICATE_CLAUSE,
+                            reach_mode: REACH_MODE_INHERITED,
+                            covered_count: 0u64
+                        },
+                    _ -> {
+                        let narrow: u8 = check_single_machine_narrowing(clause, base_machines[first_idx]);
+                        match {
+                            narrow != REFINE_OK -> RefinementCheckResult {
+                                    status: narrow,
+                                    reach_mode: REACH_MODE_INHERITED,
+                                    covered_count: 0u64
+                                },
+                            clause.has_wildcard_reach && clause.service_reach_count > 1u32 ->
+                                RefinementCheckResult {
+                                    status: REFINE_ERR_WILDCARD_COMBINED,
                                     reach_mode: REACH_MODE_INHERITED,
                                     covered_count: 0u64
                                 },
                             _ -> {
-                                let narrow: u8 = check_single_machine_narrowing(clause, base_machines[first_idx]);
-                                match narrow != REFINE_OK {
-                                    true -> RefinementCheckResult {
-                                            status: narrow,
-                                            reach_mode: REACH_MODE_INHERITED,
-                                            covered_count: 0u64
-                                        },
-                                    _ ->
-                                        match clause.has_wildcard_reach && clause.service_reach_count > 1u32 {
-                                            true ->
-                                                RefinementCheckResult {
-                                                    status: REFINE_ERR_WILDCARD_COMBINED,
-                                                    reach_mode: REACH_MODE_INHERITED,
-                                                    covered_count: 0u64
-                                                },
-                                            _ -> {
-                                                match seen_len < seen_names.length {
-                                                    true -> {
-                                                        seen_names[seen_len] = clause.requirement_name_id;
-                                                    },
-                                                    false -> {}
-                                                };
-                                                RefinementCheckResult {
-                                                    status: REFINE_OK,
-                                                    reach_mode: resolve_clause_reach_mode(clause),
-                                                    covered_count: 1u64
-                                                }
-                                            }
-                                        }
+                                match seen_len < seen_names.length {
+                                    true -> {
+                                        seen_names[seen_len] = clause.requirement_name_id;
+                                    },
+                                    false -> {}
+                                };
+                                RefinementCheckResult {
+                                    status: REFINE_OK,
+                                    reach_mode: resolve_clause_reach_mode(clause),
+                                    covered_count: 1u64
                                 }
                             }
                         }
+                    }
                 }
         }
     }
@@ -493,63 +489,41 @@ public machine check_witness_escape_events(
         transition index < events.length {
             true -> {
                 let ev: EscapeEventRow = events[index];
-                match ev.op == STMT_OP_READ_BINDING {
-                    true -> {
+                match {
+                    ev.op == STMT_OP_READ_BINDING -> {
                         let hit: u64 = find_binding(bindings, byte_length, ev.target_symbol, 0u64);
-                        match hit < byte_length {
-                            true ->
-                                match bindings[hit].stale {
-                                    true -> ESC_ERR_OPENING_INVALIDATED,
-                                    _ -> walk(events, index + 1u64, bindings, byte_length)
-                                },
+                        match hit < byte_length && bindings[hit].stale {
+                            true -> ESC_ERR_OPENING_INVALIDATED,
                             _ -> walk(events, index + 1u64, bindings, byte_length)
                         }
                     },
-                    _ ->
-                        match ev.op == STMT_OP_RETURN {
-                            true ->
-                                match ev.source_carries {
-                                    true -> ESC_ERR_WITNESS_ESCAPE,
-                                    _ -> walk(events, index + 1u64, bindings, byte_length)
-                                },
-                            _ ->
-                                match ev.op == STMT_OP_LOCAL_INIT {
-                                    true ->
-                                        match ev.source_carries {
-                                            true ->
-                                                match !ev.type_is_inferred && !ev.type_mentions_witness {
-                                                    true -> ESC_ERR_WITNESS_ESCAPE,
-                                                    _ -> {
-                                                        let nlen: u64 = record_binding(bindings, byte_length, ev.target_symbol);
-                                                        walk(events, index + 1u64, bindings, nlen)
-                                                    }
-                                                },
-                                            _ -> walk(events, index + 1u64, bindings, byte_length)
-                                        },
-                                    _ -> {
-                                        // STMT_OP_ASSIGN
-                                        let dest_eff: bool8 = (ev.source_carries || ev.dest_is_projected) && ev.dest_carries;
-                                        match ev.source_carries && !dest_eff {
-                                            true -> ESC_ERR_WITNESS_ESCAPE,
-                                            _ ->
-                                                match dest_eff && ev.dest_is_projected && !ev.source_preserves {
-                                                    true -> ESC_ERR_DEPENDENT_MISMATCH,
-                                                    _ -> {
-                                                        let nlen: u64 = match ev.source_carries {
-                                                            true -> record_binding(bindings, byte_length, ev.target_symbol),
-                                                            _ -> byte_length
-                                                        };
-                                                        let _inv: u64 = match ev.replaces_subject {
-                                                            true -> invalidate_all(bindings, nlen, 0u64),
-                                                            _ -> nlen
-                                                        };
-                                                        walk(events, index + 1u64, bindings, nlen)
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
+                    ev.op == STMT_OP_RETURN && ev.source_carries -> ESC_ERR_WITNESS_ESCAPE,
+                    ev.op == STMT_OP_RETURN -> walk(events, index + 1u64, bindings, byte_length),
+                    ev.op == STMT_OP_LOCAL_INIT && !ev.source_carries -> walk(events, index + 1u64, bindings, byte_length),
+                    ev.op == STMT_OP_LOCAL_INIT && !ev.type_is_inferred && !ev.type_mentions_witness -> ESC_ERR_WITNESS_ESCAPE,
+                    ev.op == STMT_OP_LOCAL_INIT -> {
+                        let nlen: u64 = record_binding(bindings, byte_length, ev.target_symbol);
+                        walk(events, index + 1u64, bindings, nlen)
+                    },
+                    _ -> {
+                        // STMT_OP_ASSIGN
+                        let dest_eff: bool8 = (ev.source_carries || ev.dest_is_projected) && ev.dest_carries;
+                        match {
+                            ev.source_carries && !dest_eff -> ESC_ERR_WITNESS_ESCAPE,
+                            dest_eff && ev.dest_is_projected && !ev.source_preserves -> ESC_ERR_DEPENDENT_MISMATCH,
+                            _ -> {
+                                let nlen: u64 = match ev.source_carries {
+                                    true -> record_binding(bindings, byte_length, ev.target_symbol),
+                                    _ -> byte_length
+                                };
+                                let _inv: u64 = match ev.replaces_subject {
+                                    true -> invalidate_all(bindings, nlen, 0u64),
+                                    _ -> nlen
+                                };
+                                walk(events, index + 1u64, bindings, nlen)
+                            }
                         }
+                    }
                 }
             },
             false -> ESC_OK

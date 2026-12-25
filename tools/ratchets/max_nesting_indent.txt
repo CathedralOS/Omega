@@ -966,11 +966,6 @@
 84 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/package_openings/copy_history_and_invalidation.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/walk/finish_expression.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/expressions/walk/statement_and_expression_worklist.omg
-60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/lowerer/traits_providers_and_escapes.omg
-56 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/patterns/data_patterns.omg
-84 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/patterns/default_domains.omg
-60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/patterns/equality_and_propositions.omg
-52 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/statements/local_types.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/access_borrow_factory/access_borrow_factory.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/checks/side_table_fnv_lookups.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/types/domain_casts_and_queries/domain_cast_accounting.omg

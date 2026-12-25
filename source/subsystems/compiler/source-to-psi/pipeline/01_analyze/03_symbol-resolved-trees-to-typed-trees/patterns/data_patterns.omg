@@ -392,35 +392,32 @@ public machine resolve_record_field_rows(
                         match row.selector == SEL_NAME {
                             true -> {
                                 let hit: NameLookup = find_named_field(fields, row.member_name_id);
-                                match hit.match_count == 0u8 {
-                                    true ->
+                                match {
+                                    hit.match_count == 0u8 ->
                                         FieldRowsResult {
                                             status: PAT_ERR_FIELD_NOT_FOUND,
                                             record_symbol: record_symbol,
                                             row_count: 0u64,
                                             selected_mask: selected_mask
                                         },
-                                    _ ->
-                                        match hit.match_count > 1u8 {
-                                            true ->
-                                                FieldRowsResult {
-                                                    status: PAT_ERR_FIELD_AMBIGUOUS,
-                                                    record_symbol: record_symbol,
-                                                    row_count: 0u64,
-                                                    selected_mask: selected_mask
-                                                },
-                                            _ -> {
-                                                let nmask: u64 = bit_set_pos(selected_mask, hit.position);
-                                                let nlen: u64 = match out_len < out.length {
-                                                    true -> {
-                                                        out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
-                                                        out_len + 1u64
-                                                    },
-                                                    _ -> out_len
-                                                };
-                                                walk(record_symbol, fields, rows, index + 1u64, nmask, components, has_rest, positional, out, nlen)
-                                            }
-                                        }
+                                    hit.match_count > 1u8 ->
+                                        FieldRowsResult {
+                                            status: PAT_ERR_FIELD_AMBIGUOUS,
+                                            record_symbol: record_symbol,
+                                            row_count: 0u64,
+                                            selected_mask: selected_mask
+                                        },
+                                    _ -> {
+                                        let nmask: u64 = bit_set_pos(selected_mask, hit.position);
+                                        let nlen: u64 = match out_len < out.length {
+                                            true -> {
+                                                out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
+                                                out_len + 1u64
+                                            },
+                                            _ -> out_len
+                                        };
+                                        walk(record_symbol, fields, rows, index + 1u64, nmask, components, has_rest, positional, out, nlen)
+                                    }
                                 }
                             },
                             _ -> walk(record_symbol, fields, rows, index + 1u64, selected_mask, components, true, positional, out, out_len)
@@ -497,35 +494,32 @@ public machine resolve_case_field_rows(
                         match row.selector == SEL_NAME {
                             true -> {
                                 let hit: NameLookup = find_named_field(payload_fields, row.member_name_id);
-                                match hit.match_count == 0u8 {
-                                    true ->
+                                match {
+                                    hit.match_count == 0u8 ->
                                         FieldRowsResult {
                                             status: PAT_ERR_FIELD_NOT_FOUND,
                                             record_symbol: variant_symbol,
                                             row_count: 0u64,
                                             selected_mask: selected_mask
                                         },
-                                    _ ->
-                                        match hit.match_count > 1u8 {
-                                            true ->
-                                                FieldRowsResult {
-                                                    status: PAT_ERR_FIELD_AMBIGUOUS,
-                                                    record_symbol: variant_symbol,
-                                                    row_count: 0u64,
-                                                    selected_mask: selected_mask
-                                                },
-                                            _ -> {
-                                                let nmask: u64 = bit_set_pos(selected_mask, hit.position);
-                                                let nlen: u64 = match out_len < out.length {
-                                                    true -> {
-                                                        out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
-                                                        out_len + 1u64
-                                                    },
-                                                    _ -> out_len
-                                                };
-                                                walk(variant_symbol, payload_fields, rows, index + 1u64, nmask, has_rest, out, nlen)
-                                            }
-                                        }
+                                    hit.match_count > 1u8 ->
+                                        FieldRowsResult {
+                                            status: PAT_ERR_FIELD_AMBIGUOUS,
+                                            record_symbol: variant_symbol,
+                                            row_count: 0u64,
+                                            selected_mask: selected_mask
+                                        },
+                                    _ -> {
+                                        let nmask: u64 = bit_set_pos(selected_mask, hit.position);
+                                        let nlen: u64 = match out_len < out.length {
+                                            true -> {
+                                                out[out_len] = ResolvedFieldRow { field_symbol: hit.symbol, action: row.action, written: true };
+                                                out_len + 1u64
+                                            },
+                                            _ -> out_len
+                                        };
+                                        walk(variant_symbol, payload_fields, rows, index + 1u64, nmask, has_rest, out, nlen)
+                                    }
                                 }
                             },
                             _ -> walk(variant_symbol, payload_fields, rows, index + 1u64, selected_mask, true, out, out_len)

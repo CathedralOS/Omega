@@ -117,57 +117,40 @@ public machine declare_block_local(
     transition !symbol.valid {
         true -> DeclareResult { status: LT_OK, next_count: count },
         _ -> {
-            transition count <= rows.length {
-                true -> {
-                    transition count == 0u64 {
-                        true -> {
-                            transition count < rows.length {
-                                true -> {
-                                    rows[0u64] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
-                                    DeclareResult { status: LT_OK, next_count: 1u64 }
+            transition {
+                count > rows.length -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
+                count == 0u64 && count < rows.length -> {
+                    rows[0u64] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
+                    DeclareResult { status: LT_OK, next_count: 1u64 }
+                },
+                count == 0u64 -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
+                _ -> {
+                    let last_sym: SymbolKey = rows[count - 1u64].symbol;
+                    transition {
+                        sym_lt(last_sym, symbol) && count < rows.length -> {
+                            rows[count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
+                            DeclareResult { status: LT_OK, next_count: count + 1u64 }
+                        },
+                        sym_lt(last_sym, symbol) -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
+                        sym_eq(last_sym, symbol) -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
+                        _ -> {
+                            let slot: u64 = bsearch_binder(@rows[..], 0u64, count, count, symbol);
+                            let dup: bool8 = match slot < count {
+                                true -> sym_eq(rows[slot].symbol, symbol),
+                                _ -> false
+                            };
+                            transition {
+                                dup -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
+                                count < rows.length && slot <= count -> {
+                                    shift_right_from(rows, count, slot);
+                                    rows[slot] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
+                                    DeclareResult { status: LT_OK, next_count: count + 1u64 }
                                 },
                                 _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
                             }
-                        },
-                        _ -> {
-                            let last_idx: u64 = count - 1u64;
-                            let last_sym: SymbolKey = rows[last_idx].symbol;
-                            transition {
-                                sym_lt(last_sym, symbol) -> {
-                                    transition count < rows.length {
-                                        true -> {
-                                            rows[count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
-                                            DeclareResult { status: LT_OK, next_count: count + 1u64 }
-                                        },
-                                        _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
-                                    }
-                                },
-                                sym_eq(last_sym, symbol) -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
-                                _ -> {
-                                    let slot: u64 = bsearch_binder(@rows[..], 0u64, count, count, symbol);
-                                    let dup: bool8 = match slot < count {
-                                        true -> sym_eq(rows[slot].symbol, symbol),
-                                        _ -> false
-                                    };
-                                    transition dup {
-                                        true -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
-                                        _ -> {
-                                            transition count < rows.length && slot <= count {
-                                                true -> {
-                                                    shift_right_from(rows, count, slot);
-                                                    rows[slot] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
-                                                    DeclareResult { status: LT_OK, next_count: count + 1u64 }
-                                                },
-                                                _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
-                },
-                _ -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count }
+                }
             }
         }
     }
@@ -367,6 +350,37 @@ machine spill_local_rows_to_slots_loop(
     }
 }
 
+machine spill_local_rows_open(
+    table: @mutable LocalTypeTable,
+    rows: @[LocalTypeRow],
+    slots: @mutable [LocalTypeSlot],
+    next_count: u64
+) -> u8
+    requires next_count <= rows.length
+    requires next_count <= 4294967295u64
+    requires slots.length > 0u64 {
+    match slots.length < |probe|::DIRECT_PROBE_MIN_SLOTS || !|fnv|::fnv_is_power_of_two(slots.length) {
+        true -> LT_ERR_CAPACITY,
+        false -> {
+            table.index = |probe|::DirectProbeHeader {
+                slot_count: slots.length,
+                len: 0u64,
+                epoch: table.index.epoch
+            };
+            |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots);
+            let spilled_ok: bool8 = spill_local_rows_to_slots_loop(@mutable table.index, rows, next_count, slots, 0u64);
+            match spilled_ok {
+                true -> {
+                    table.row_count = next_count;
+                    table.spilled = true;
+                    LT_OK
+                },
+                false -> LT_ERR_CAPACITY
+            }
+        }
+    }
+}
+
 public machine declare_block_local_open(
     table: @mutable LocalTypeTable,
     rows: @mutable [LocalTypeRow],
@@ -393,28 +407,7 @@ public machine declare_block_local_open(
                             match table.spilled {
                                 false ->
                                     match next_count > INLINE_LOCAL_TYPE_LIMIT {
-                                        true -> {
-                                            match slots.length < |probe|::DIRECT_PROBE_MIN_SLOTS || !|fnv|::fnv_is_power_of_two(slots.length) {
-                                                true -> LT_ERR_CAPACITY,
-                                                false -> {
-                                                    table.index = |probe|::DirectProbeHeader {
-                                                        slot_count: slots.length,
-                                                        len: 0u64,
-                                                        epoch: table.index.epoch
-                                                    };
-                                                    |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots);
-                                                    let spilled_ok: bool8 = spill_local_rows_to_slots_loop(@mutable table.index, rows, next_count, slots, 0u64);
-                                                    match spilled_ok {
-                                                        true -> {
-                                                            table.row_count = next_count;
-                                                            table.spilled = true;
-                                                            LT_OK
-                                                        },
-                                                        false -> LT_ERR_CAPACITY
-                                                    }
-                                                }
-                                            }
-                                        },
+                                        true -> spill_local_rows_open(table, @rows[..], slots, next_count),
                                         false -> {
                                             table.row_count = next_count;
                                             LT_OK

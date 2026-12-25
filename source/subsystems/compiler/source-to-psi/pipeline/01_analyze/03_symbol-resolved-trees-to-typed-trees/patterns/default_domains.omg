@@ -39,77 +39,34 @@ public machine eval_clauses_for_case(
             true -> {
                 let index: u64 = nodes.length - remaining;
                 let count: ClauseNode = nodes[index];
-                let value: u8 = match count.kind == 0u8 {
-                    true ->
-                        match count.bool_val {
-                            true -> 2u8,
-                            false -> 1u8
-                        },
-                    false ->
-                        match count.kind == 5u8 {
-                            true ->
-                                match count.case_id == variant_case_id {
-                                    true -> 2u8,
-                                    false -> 1u8
-                                },
-                            false ->
-                                match count.kind == 3u8 {
-                                    true ->
-                                        match count.type_a == count.type_b {
-                                            true -> 2u8,
-                                            false -> 1u8
-                                        },
-                                    false ->
-                                        match count.kind == 4u8 {
-                                            true ->
-                                                match count.type_a != count.type_b {
-                                                    true -> 2u8,
-                                                    false -> 1u8
-                                                },
-                                            false ->
-                                                match count.kind == 1u8 && count.left < index && count.right < index {
-                                                    true -> {
-                                                        let lv: u8 = vals[count.left];
-                                                        match lv == 1u8 {
-                                                            true -> 1u8,
-                                                            false -> {
-                                                                let rv: u8 = vals[count.right];
-                                                                match rv == 1u8 {
-                                                                    true -> 1u8,
-                                                                    false ->
-                                                                        match lv == 2u8 && rv == 2u8 {
-                                                                            true -> 2u8,
-                                                                            false -> 0u8
-                                                                        }
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                    false ->
-                                                        match count.kind == 2u8 && count.left < index && count.right < index {
-                                                            true -> {
-                                                                let lv: u8 = vals[count.left];
-                                                                match lv == 2u8 {
-                                                                    true -> 2u8,
-                                                                    false -> {
-                                                                        let rv: u8 = vals[count.right];
-                                                                        match rv == 2u8 {
-                                                                            true -> 2u8,
-                                                                            false ->
-                                                                                match lv == 1u8 && rv == 1u8 {
-                                                                                    true -> 1u8,
-                                                                                    false -> 0u8
-                                                                                }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                            false -> 0u8
-                                                        }
-                                                }
-                                        }
-                                }
+                let value: u8 = match {
+                    count.kind == 0u8 && count.bool_val -> 2u8,
+                    count.kind == 0u8 -> 1u8,
+                    count.kind == 5u8 && count.case_id == variant_case_id -> 2u8,
+                    count.kind == 5u8 -> 1u8,
+                    count.kind == 3u8 && count.type_a == count.type_b -> 2u8,
+                    count.kind == 3u8 -> 1u8,
+                    count.kind == 4u8 && count.type_a != count.type_b -> 2u8,
+                    count.kind == 4u8 -> 1u8,
+                    count.kind == 1u8 && count.left < index && count.right < index -> {
+                        let lv: u8 = vals[count.left];
+                        let rv: u8 = vals[count.right];
+                        match {
+                            lv == 1u8 || rv == 1u8 -> 1u8,
+                            lv == 2u8 && rv == 2u8 -> 2u8,
+                            _ -> 0u8
                         }
+                    },
+                    count.kind == 2u8 && count.left < index && count.right < index -> {
+                        let lv: u8 = vals[count.left];
+                        let rv: u8 = vals[count.right];
+                        match {
+                            lv == 2u8 || rv == 2u8 -> 2u8,
+                            lv == 1u8 && rv == 1u8 -> 1u8,
+                            _ -> 0u8
+                        }
+                    },
+                    _ -> 0u8
                 };
                 vals[index] = value;
                 walk(nodes, vals, root, variant_case_id, remaining - 1u64)

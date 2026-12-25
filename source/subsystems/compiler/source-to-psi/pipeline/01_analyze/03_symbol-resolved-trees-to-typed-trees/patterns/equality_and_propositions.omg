@@ -304,58 +304,31 @@ public machine validate_proposition_application(
             true -> {
                 let right: PropBinderDecl = binders[index];
                 let left: PropStaticArg = static_args[index];
-                let step_err: u8 = match right.kind == PROP_BINDER_TYPE {
-                    true ->
-                        match left.has_const_literal {
-                            true -> PROP_ERR_TYPE_GOT_LITERAL,
-                            _ ->
-                                match classify_proposition_static_symbol(symbols, left.symbol, left.symbol_valid) == PROP_ARG_TYPE {
-                                    true -> PROP_OK,
-                                    _ -> PROP_ERR_TYPE_MISMATCH
+                let step_err: u8 = match {
+                    right.kind == PROP_BINDER_TYPE && left.has_const_literal -> PROP_ERR_TYPE_GOT_LITERAL,
+                    right.kind == PROP_BINDER_TYPE && classify_proposition_static_symbol(symbols, left.symbol, left.symbol_valid) == PROP_ARG_TYPE -> PROP_OK,
+                    right.kind == PROP_BINDER_TYPE -> PROP_ERR_TYPE_MISMATCH,
+                    right.kind == PROP_BINDER_CONST && left.has_const_literal && left.literal_fits_expected -> PROP_OK,
+                    right.kind == PROP_BINDER_CONST && left.has_const_literal -> PROP_ERR_CONST_LITERAL_FIT,
+                    right.kind == PROP_BINDER_CONST -> {
+                        // Single lookup: must be TypeParameter with PROP_ARG_CONST and matching type.
+                        let sidx: u64 = left.symbol as u64;
+                        match left.symbol_valid && sidx < symbols.length {
+                            false -> PROP_ERR_CONST_NOT_CONST,
+                            true -> {
+                                let state: StaticSymInfo = symbols[sidx];
+                                match {
+                                    state.symbol_kind != EQ_SYM_TYPE_PARAM || state.type_param_arg_kind != PROP_ARG_CONST -> PROP_ERR_CONST_NOT_CONST,
+                                    state.const_type_id == right.expected_const_type_id -> PROP_OK,
+                                    _ -> PROP_ERR_CONST_TYPE_MISMATCH
                                 }
-                        },
-                    _ ->
-                        match right.kind == PROP_BINDER_CONST {
-                            true ->
-                                match left.has_const_literal {
-                                    true ->
-                                        match left.literal_fits_expected {
-                                            true -> PROP_OK,
-                                            _ -> PROP_ERR_CONST_LITERAL_FIT
-                                        },
-                                    _ -> {
-                                        // Single lookup: must be TypeParameter with PROP_ARG_CONST and matching type.
-                                        let sidx: u64 = left.symbol as u64;
-                                        match left.symbol_valid && sidx < symbols.length {
-                                            true -> {
-                                                let state: StaticSymInfo = symbols[sidx];
-                                                match state.symbol_kind == EQ_SYM_TYPE_PARAM && state.type_param_arg_kind == PROP_ARG_CONST {
-                                                    true ->
-                                                        match state.const_type_id == right.expected_const_type_id {
-                                                            true -> PROP_OK,
-                                                            _ -> PROP_ERR_CONST_TYPE_MISMATCH
-                                                        },
-                                                    _ -> PROP_ERR_CONST_NOT_CONST
-                                                }
-                                            },
-                                            _ -> PROP_ERR_CONST_NOT_CONST
-                                        }
-                                    }
-                                },
-                            _ ->
-                                match left.has_evidence_projection {
-                                    true -> PROP_OK,
-                                    _ ->
-                                        match left.has_const_literal {
-                                            true -> PROP_ERR_MACHINE_MISMATCH,
-                                            _ ->
-                                                match classify_proposition_static_symbol(symbols, left.symbol, left.symbol_valid) == PROP_ARG_MACHINE {
-                                                    true -> PROP_OK,
-                                                    _ -> PROP_ERR_MACHINE_MISMATCH
-                                                }
-                                        }
-                                }
+                            }
                         }
+                    },
+                    left.has_evidence_projection -> PROP_OK,
+                    left.has_const_literal -> PROP_ERR_MACHINE_MISMATCH,
+                    classify_proposition_static_symbol(symbols, left.symbol, left.symbol_valid) == PROP_ARG_MACHINE -> PROP_OK,
+                    _ -> PROP_ERR_MACHINE_MISMATCH
                 };
                 match step_err != PROP_OK {
                     true -> step_err,
