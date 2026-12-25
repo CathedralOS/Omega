@@ -387,27 +387,19 @@ public machine test_place_mention_index_range_and_same_block_containment()
         },
         |pa|::PlaceMentionEntry { place_id: 9u32, block_index: 2u32, inst_index: 0u32 }
     ];
-    let no_opaque: [|pa|::OpaqueMentionSite; 0] = [];
-
     let range5: |pa|::MentionRange = |pa|::find_place_mention_range(@entries[..], 5u32);
     require_true(range5.start_index == 1u64 && range5.count == 2u64);
     let range_missing: |pa|::MentionRange = |pa|::find_place_mention_range(@entries[..], 6u32);
     require_true(range_missing.count == 0u64);
 
     // Place 5 is contained within block 1 starting at def_inst_index=2.
-    require_true(!|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 5u32, 1u32, 2u32));
+    require_true(!|pa|::place_escapes_same_block_window(@entries[..], 5u32, 1u32, 2u32));
     // Prior mention at inst 2 before def_inst_index=3 escapes the window.
-    require_true(|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 5u32, 1u32, 3u32));
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], 5u32, 1u32, 3u32));
     // Terminator mention on place 7 escapes the window.
-    require_true(|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 7u32, 1u32, 0u32));
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], 7u32, 1u32, 0u32));
     // Cross-block mention on place 9 escapes block 1.
-    require_true(|pa|::place_escapes_same_block_window(@entries[..], @no_opaque[..], 9u32, 1u32, 0u32));
-    // Opaque site in another block conservatively escapes place 5.
-    let other_opaque: [|pa|::OpaqueMentionSite; 1] = [|pa|::OpaqueMentionSite { block_index: 0u32, inst_index: 0u32 }];
-    require_true(|pa|::place_escapes_same_block_window(@entries[..], @other_opaque[..], 5u32, 1u32, 2u32));
-    // Opaque terminator mention in the owner block also escapes the same-block window.
-    let term_opaque: [|pa|::OpaqueMentionSite; 1] = [|pa|::OpaqueMentionSite { block_index: 1u32, inst_index: |pa|::TERMINATOR_MENTION_SITE }];
-    require_true(|pa|::place_escapes_same_block_window(@entries[..], @term_opaque[..], 5u32, 1u32, 2u32));
+    require_true(|pa|::place_escapes_same_block_window(@entries[..], 9u32, 1u32, 0u32));
 
     // Unsorted mention entries fail closed to empty range and escapes=true.
     let unsorted_entries: [|pa|::PlaceMentionEntry; 2] = [
@@ -415,7 +407,7 @@ public machine test_place_mention_index_range_and_same_block_containment()
         |pa|::PlaceMentionEntry { place_id: 5u32, block_index: 1u32, inst_index: 2u32 }
     ];
     require_true(|pa|::find_place_mention_range(@unsorted_entries[..], 5u32).count == 0u64);
-    require_true(|pa|::place_escapes_same_block_window(@unsorted_entries[..], @no_opaque[..], 5u32, 1u32, 2u32));
+    require_true(|pa|::place_escapes_same_block_window(@unsorted_entries[..], 5u32, 1u32, 2u32));
 }
 
 machine make_empty_pa_inst(
@@ -558,7 +550,6 @@ public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_
     mutable direct_returns: [|paa|::OpPlacePair; 3];
     mutable leaf_copies: [|paa|::OpPlacePair; 3];
     mutable mentions: [|pa|::PlaceMentionEntry; 16];
-    mutable opaque: [|pa|::OpaqueMentionSite; 3];
     mutable pred_counts: [u32; 1];
     mutable other_mutated: [u32; 6];
     mutable stored_places: [u32; 3];
@@ -581,7 +572,6 @@ public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -617,7 +607,6 @@ public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -711,7 +700,6 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
     mutable direct_returns: [|paa|::OpPlacePair; 7];
     mutable leaf_copies: [|paa|::OpPlacePair; 7];
     mutable mentions: [|pa|::PlaceMentionEntry; 32];
-    mutable opaque: [|pa|::OpaqueMentionSite; 7];
     mutable pred_counts: [u32; 1];
     mutable other_mutated: [u32; 10];
     mutable stored_places: [u32; 7];
@@ -734,7 +722,6 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -765,7 +752,6 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -795,7 +781,6 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -804,6 +789,127 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
     );
     require_true(!facts_bind.overflowed);
     require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(facts_bind, @leaf_copies[..], 20u32, 12u32));
+}
+
+public machine test_mutating_place_access_does_not_poison_disjoint_places()
+    satisfies PlaceAliasingTests::run
+    crashes? Trap {
+    let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
+        has_structural: true,
+        has_indirect_return: true,
+        return_shape_byte_size: 16u32,
+        return_shape_alignment: 8u16,
+        return_placement_fragment_ok: false
+    };
+    let params: [|paa|::PaFuncParam; 1] = [|paa|::PaFuncParam { place_id: 10u32, access: |paa|::PaAccess::SharedBorrow, multiplicity: |paa|::PaMultiplicity::Unrestricted, is_view_descriptor: false, byte_size: 16u32, alignment: 8u16 }];
+    let blocks: [|paa|::PaBlock; 1] = [|paa|::PaBlock { block_index: 0u32, is_entry_block: true, inst_start: 0u64, inst_len: 4u64, param_start: 0u64, param_len: 0u64, term_kind: |paa|::PaTermKind::Return, plain_jump_target: |pa|::NONE_BLOCK, target_0: |pa|::NONE_BLOCK, target_1: |pa|::NONE_BLOCK, return_is_op_result: true, return_producer_op: 2u32, return_place_id: 11u32, return_needs_memory_home: false, term_place_start: 0u64, term_place_len: 0u64, term_mutated_start: 0u64, term_mutated_len: 0u64, term_home_start: 0u64, term_home_len: 0u64 }];
+    mutable insts: [|paa|::PaInstruction; 4];
+    // inst 0: MutatingPlaceAccess touching unrelated place 99.
+    insts[0u64] = make_empty_pa_inst();
+    insts[0u64].operation_id = 1u32;
+    insts[0u64].kind = |paa|::PaInstKind::MutatingPlaceAccess;
+    insts[0u64].has_result_place = true;
+    insts[0u64].result_place_id = 99u32;
+    // inst 1: EstablishRecord producing place 11 -> indirect return.
+    insts[1u64] = make_empty_pa_inst();
+    insts[1u64].operation_id = 2u32;
+    insts[1u64].kind = |paa|::PaInstKind::EstablishRecord;
+    insts[1u64].has_result_place = true;
+    insts[1u64].result_place_id = 11u32;
+    insts[1u64].result_byte_size = 16u32;
+    insts[1u64].result_alignment = 8u16;
+    // inst 2: StructuralLeafCopy producing place 12 from place 10.
+    insts[2u64] = make_empty_pa_inst();
+    insts[2u64].operation_id = 3u32;
+    insts[2u64].kind = |paa|::PaInstKind::StructuralLeafCopy;
+    insts[2u64].has_result_place = true;
+    insts[2u64].result_place_id = 12u32;
+    insts[2u64].result_byte_size = 16u32;
+    insts[2u64].result_alignment = 8u16;
+    insts[2u64].has_src_0 = true;
+    insts[2u64].src_place_0 = 10u32;
+    insts[2u64].is_ordinary_path = true;
+    // inst 3: DirectScalarRead consuming place 12.
+    insts[3u64] = make_empty_pa_inst();
+    insts[3u64].operation_id = 4u32;
+    insts[3u64].kind = |paa|::PaInstKind::DirectScalarRead;
+    insts[3u64].has_src_0 = true;
+    insts[3u64].src_place_0 = 12u32;
+    insts[3u64].direct_read_canonical = true;
+    insts[3u64].direct_read_size = 4u32;
+
+    let empty_args: [|paa|::PaCallArg; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    mutable mutated: [u32; 8];
+    mutable needs_home: [u32; 8];
+    mutable deferred_locals: [|paa|::DeferredLocalAlias; 4];
+    mutable overwritten: [|paa|::OpPlacePair; 4];
+    mutable direct_returns: [|paa|::OpPlacePair; 4];
+    mutable leaf_copies: [|paa|::OpPlacePair; 4];
+    mutable mentions: [|pa|::PlaceMentionEntry; 32];
+    mutable pred_counts: [u32; 1];
+    mutable other_mutated: [u32; 8];
+    mutable stored_places: [u32; 4];
+    mutable pointer_backed: [|paa|::PointerBackedEntry; 8];
+    mutable visited_stamp: [u32; 1];
+
+    let disjoint_facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
+    );
+    require_true(!disjoint_facts.overflowed);
+    require_true(|paa|::facts_is_direct_indirect_return_record(disjoint_facts, @direct_returns[..], 2u32, 11u32));
+    require_true(|paa|::facts_is_same_block_unmutated_leaf_copy(disjoint_facts, @leaf_copies[..], 3u32, 12u32));
+
+    // Negative twin: touching place 11 and place 12 blocks both aliasing optimizations.
+    insts[0u64].result_place_id = 11u32;
+    insts[0u64].has_src_0 = true;
+    insts[0u64].src_place_0 = 12u32;
+    let touching_facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+        fn_in,
+        @params[..],
+        @blocks[..],
+        @insts[..],
+        @empty_args[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
+    );
+    require_true(!touching_facts.overflowed);
+    require_true(!|paa|::facts_is_direct_indirect_return_record(touching_facts, @direct_returns[..], 2u32, 11u32));
+    require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(touching_facts, @leaf_copies[..], 3u32, 12u32));
 }
 
 public machine test_wired_place_aliasing_entrypoints()
@@ -933,7 +1039,6 @@ public machine test_heapsort_and_sole_store_bsearch_large_inputs()
     mutable direct_returns: [|paa|::OpPlacePair; 41];
     mutable leaf_copies: [|paa|::OpPlacePair; 41];
     mutable mentions: [|pa|::PlaceMentionEntry; 128];
-    mutable opaque: [|pa|::OpaqueMentionSite; 41];
     mutable pred_counts: [u32; 1];
     mutable other_mutated: [u32; 65];
     mutable stored_places: [u32; 41];
@@ -956,7 +1061,6 @@ public machine test_heapsort_and_sole_store_bsearch_large_inputs()
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -1147,7 +1251,6 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
     mutable direct_returns: [|paa|::OpPlacePair; 64];
     mutable leaf_copies: [|paa|::OpPlacePair; 64];
     mutable mentions: [|pa|::PlaceMentionEntry; 1024];
-    mutable opaque: [|pa|::OpaqueMentionSite; 128];
     mutable pred_counts: [u32; 64];
     mutable other_mutated: [u32; 256];
     mutable stored_places: [u32; 256];
@@ -1171,7 +1274,6 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -1220,7 +1322,6 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -1252,7 +1353,6 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable tiny_preds[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],
@@ -1280,7 +1380,6 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable direct_returns[..],
         @mutable leaf_copies[..],
         @mutable mentions[..],
-        @mutable opaque[..],
         @mutable pred_counts[..],
         @mutable other_mutated[..],
         @mutable stored_places[..],

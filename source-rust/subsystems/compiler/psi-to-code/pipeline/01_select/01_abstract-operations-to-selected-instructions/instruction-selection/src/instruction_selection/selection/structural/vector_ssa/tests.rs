@@ -195,3 +195,232 @@ fn forward_packed_vector_slice_rebases_chunks_and_fails_closed() {
     assert!(!transport.forward_packed_vector_slice(quad_place, 64, 16, bad_place));
     assert_eq!(transport.packed_vectors.len(), before_failed_count);
 }
+
+#[test]
+fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_decisions() {
+    use super::super::aggregates::place_aliasing::PlaceAliasingFacts;
+    use super::super::aggregates::scalar_array::ByteSliceArrayAliasPlan;
+    use super::{VectorMemoryReason, VectorResidencyDecision, VectorSsaPlan, VectorSsaSpec};
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
+    use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+    use legalized_operations::{
+        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
+        LegalizedStructuralContract,
+    };
+    use operation_evidence::provenance::EffectLink;
+    use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
+    use register_environment::baseline_target_register_environment;
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType,
+    };
+    use std::sync::Arc;
+    use target::{NativeTarget, X86FeatureSet};
+    use terminal_psi::{
+        ArrayExtent, StructuralPlaceDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityTableBuilder,
+    };
+
+    let target = NativeTarget::macos_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let constraints = environment.selected_keys();
+    let block_id = BlockId::new(1).unwrap();
+    let element_type = StructuralTypeId::new(1).unwrap();
+    let array_type = StructuralTypeId::new(2).unwrap();
+    let literal_place = PlaceId::new(1).unwrap();
+    let input_place = PlaceId::new(2).unwrap();
+    let simd_place = PlaceId::new(3).unwrap();
+    let unused_vector_place = PlaceId::new(4).unwrap();
+    let mut names = TerminalIdentityTableBuilder::default();
+    let byte_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let array_decl = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        quotient_carrier: None,
+        id: array_type,
+        identity: names.intern("[u8; 16]"),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::FixedArray {
+            element: element_type,
+            length: ArrayExtent::Literal(16),
+        },
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+    let structural_types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: element_type,
+            identity: names.intern("u8"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(byte_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        array_decl.clone(),
+    ];
+    let make_inst =
+        |operation_raw: u64, kind: LegalizedScalarInstructionKind| LegalizedScalarInstruction {
+            operation: OperationId::new(operation_raw).unwrap(),
+            result: None,
+            kind,
+            work: Vec::new(),
+            effect: EffectLink {
+                input: operation_raw,
+                output: operation_raw + 1,
+            },
+            ownership: Vec::new(),
+        };
+    let literal_decl = StructuralPlaceDeclaration {
+        id: literal_place,
+        kind: semantic_vocabulary::StructuralPlaceKind::Result,
+    };
+    let simd_result = StructuralOperationResult {
+        place: simd_place,
+        structural_type: array_type,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        claims: Vec::new(),
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+    };
+    let input_arg = StructuralArgument {
+        place: input_place,
+        access: StructuralAccess::SharedBorrow,
+        path: Vec::new(),
+    };
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(target),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let function = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        parameters: Vec::new(),
+        entry_block: block_id,
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: structural_types.into(),
+            parameters: Vec::new(),
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        }),
+        blocks: vec![LegalizedScalarBlock {
+            id: block_id,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: vec![
+                make_inst(
+                    1,
+                    LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
+                        destination: literal_decl,
+                        structural_type: array_decl,
+                        bytes: vec![0u8; 16],
+                    },
+                ),
+                make_inst(
+                    2,
+                    LegalizedScalarInstructionKind::PackedIntegerBinary {
+                        result: simd_result,
+                        operation: IntBinary::WrappingAddU8x16,
+                        left: input_arg.clone(),
+                        right: input_arg,
+                    },
+                ),
+            ],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(1).unwrap(),
+                value: LegalizedScalarReturnValue::Unit,
+                work: Vec::new(),
+                effect: EffectLink {
+                    input: 1,
+                    output: 2,
+                },
+                ownership: Vec::new(),
+            }),
+        }],
+    };
+    let geometries =
+        NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target).unwrap();
+    let (decl, inputs) = function.native_layout_inputs();
+    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    let place_facts = vec![
+        PlaceFact {
+            place: literal_place,
+            structural_type: array_type,
+            byte_size: 16,
+            alignment: 16,
+            reg_class: PlaceRegisterClass::Vector128,
+            escapes_address: false,
+        },
+        PlaceFact {
+            place: simd_place,
+            structural_type: array_type,
+            byte_size: 16,
+            alignment: 16,
+            reg_class: PlaceRegisterClass::Vector128,
+            escapes_address: false,
+        },
+        PlaceFact {
+            place: unused_vector_place,
+            structural_type: array_type,
+            byte_size: 16,
+            alignment: 16,
+            reg_class: PlaceRegisterClass::Vector128,
+            escapes_address: false,
+        },
+    ];
+    let aliasing = PlaceAliasingFacts::analyze(&source, true);
+    let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
+    let plan = VectorSsaPlan::analyze(
+        &source,
+        &place_facts,
+        &[0],
+        None,
+        X86FeatureSet::EMPTY,
+        target,
+        &constraints,
+        true,
+        &aliasing,
+        None,
+        &byte_slice_aliases,
+    );
+    assert_eq!(
+        plan.decision(simd_place),
+        Some(VectorResidencyDecision::RegisterSsa(VectorSsaSpec {
+            total_bytes: 16,
+            chunk_bytes: 16,
+        }))
+    );
+    assert_eq!(
+        plan.decision(literal_place),
+        Some(VectorResidencyDecision::MemoryRequired(
+            VectorMemoryReason::ByteLiteralOrAliasedByteSlice
+        ))
+    );
+    assert_eq!(
+        plan.decision(unused_vector_place),
+        Some(VectorResidencyDecision::MemoryRequired(
+            VectorMemoryReason::NonVectorProducerInstruction
+        ))
+    );
+}

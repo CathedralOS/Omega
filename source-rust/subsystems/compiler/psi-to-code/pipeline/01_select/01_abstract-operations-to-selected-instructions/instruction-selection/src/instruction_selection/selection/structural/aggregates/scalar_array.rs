@@ -1132,7 +1132,7 @@ mod tests {
             .unwrap();
             let (decl, inputs) = function.native_layout_inputs();
             let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
-            let aliasing = PlaceAliasingFacts::analyze(&source);
+            let aliasing = PlaceAliasingFacts::analyze(&source, false);
             let plan = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
             let required = value_transport::required_values(
                 &function,
