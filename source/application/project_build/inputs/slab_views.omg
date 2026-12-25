@@ -48,9 +48,3 @@ public data PageSlabs<'pages> {
     bound_pool: @'pages mutable [u8];
     dec_scratch: @'pages mutable [u8];
 }
-
-public data ProjectSlabs<'pages> {
-    root: PageSlabs<'pages>;
-    child: PageSlabs<'pages>;
-    query: PageSlabs<'pages>;
-}

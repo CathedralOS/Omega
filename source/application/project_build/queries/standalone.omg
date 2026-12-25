@@ -553,6 +553,10 @@ machine evaluate_owner(
         range.entry,
         bytes,
         entries,
+        inventory,
+        @planning.validated,
+        @buffers.plan,
+        candidates,
         target,
         arguments,
         inputs,
@@ -567,8 +571,13 @@ machine evaluate_owner(
     mutable chain: |successor|::ClosedChain;
     transition |project|::advance(
             first,
-            |build_sources|::Retained::Bundled { bytes: bytes, entries: entries },
-            |project|::Supply::None,
+            bytes,
+            entries,
+            false,
+            inventory,
+            @planning.validated,
+            @buffers.plan,
+            candidates,
             target,
             @mutable chain,
             arguments,
@@ -615,14 +624,13 @@ machine evaluate_owner(
                         _ ->
                             match |project|::advance(
                                     issuer,
-                                    |build_sources|::Retained::Bundled { bytes: bytes, entries: entries },
-                                    |project|::Supply::Request {
-                                        bytes: bytes,
-                                        entries: inventory,
-                                        plan: @planning.validated,
-                                        plan_buffers: @buffers.plan,
-                                        candidates: candidates
-                                    },
+                                    bytes,
+                                    entries,
+                                    true,
+                                    inventory,
+                                    @planning.validated,
+                                    @buffers.plan,
+                                    candidates,
                                     target,
                                     @mutable chain,
                                     arguments,
@@ -935,7 +943,6 @@ machine plan(
                             match |project|::check_snapshot(
                                     inputs,
                                     @slabs.product_pool[..],
-                                    @slabs.successor_pool[..],
                                     @checked.parsed.roots,
                                     bytes,
                                     root,

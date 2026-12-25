@@ -1,3 +1,4 @@
+use project_build/planning/hosted_imports.omg;
 // StageRoots::prepare can select main.omg as Product source alongside a
 // different Build entry. Keep its bytes stable across target checks, separate
 // from the Build's syntax, names and manifest.
@@ -70,7 +71,7 @@ public machine retain(
     transition start == prefix.length && end >= start && end - start == name.length {
         false -> {},
         true -> {
-            match blocks? |local|::read_file(inventory, prefix, name, subject_bytes, @mutable subject.source, 0) {
+            match blocks? |hosted_imports|::read_file(inventory, prefix, name, subject_bytes, @mutable subject.source, 0) {
                 |local|::Stored::Present -> {
                     subject.path_len = end;
                 },

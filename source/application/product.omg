@@ -1,3 +1,4 @@
+use project_build/inputs/build_sources_test.omg as retained;
 use alpha_main.omg as alpha_app;
 use main.omg as app;
 use project_build/inputs/host_target.omg as hosted;
@@ -188,4 +189,5 @@ machine build(
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, alpha_bootstrap::ProgramEntry, |alpha_app|::entry_start);
+    _ = builder.tests.group::<|retained|::CapturedSourceTests::run>();
 }
