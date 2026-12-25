@@ -43,6 +43,18 @@ machine require_ok(
     }
 }
 
+machine symbol_slot(
+    symbol: u32
+) -> u64
+    crashes? Trap {
+    transition symbol > 0u32 {
+        true -> (symbol - 1u32) as u64,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
@@ -121,6 +133,7 @@ public machine test_const_eval_arithmetic_and_chaining()
     |trees|::clear(@mutable tables);
 
     // Put the sum A * 3 + 12 at the last expression ID the parser can issue.
+    require_ok(tables.expressions.nodes.length > 0u64);
     let last: u64 = tables.expressions.nodes.length - 1;
     |exprs|::expr_nodes_set(@mutable tables.expressions, 0, make_uint_node(@mutable tables.expressions, 10u64));
     |exprs|::expr_nodes_set(@mutable tables.expressions, 1, make_name_node());
@@ -1512,7 +1525,7 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
         ..
     };
     require_ok(template_sym != 0 && (template_sym as u64) <= typed.ranking_expression_custody.length);
-    let slot: u64 = (template_sym - 1) as u64;
+    let slot: u64 = symbol_slot(template_sym);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, ranked, template_sym, 2, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == template_sym);
@@ -2024,9 +2037,9 @@ public machine test_indexed_scalar_entry_keeps_the_declared_bound()
             mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(domain > 0 && (domain as u64) <= typed.domain_predicates.length && binder > 0 && (binder as u64) <= typed.sym_types.length);
-    |tside|::sym_types_set(@mutable typed, (binder - 1) as u64, |tside|::TYPE_U8);
-    |tside|::sym_types_set(@mutable typed, (domain - 1) as u64, |tside|::TYPE_U8);
-    |tside|::domain_predicates_set(@mutable typed, (domain - 1) as u64, |tside|::DomainPredicate {
+    |tside|::sym_types_set(@mutable typed, symbol_slot(binder), |tside|::TYPE_U8);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(domain), |tside|::TYPE_U8);
+    |tside|::domain_predicates_set(@mutable typed, symbol_slot(domain), |tside|::DomainPredicate {
         subject: subject,
         indices: make_span(0, 1),
         direct_const_indices: true,
@@ -2135,9 +2148,9 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
             mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length && member > 0 && (member as u64) <= typed.sym_types.length);
-    |rside|::symbol_is_boundary_trait_set(@mutable resolved, (owner - 1) as u64, true);
+    |rside|::symbol_is_boundary_trait_set(@mutable resolved, symbol_slot(owner), true);
     let declared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
-    |tside|::sym_types_set(@mutable typed, (member - 1) as u64, declared);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(member), declared);
     |tside|::expr_types_set(@mutable typed, 0, |tside|::TYPE_UNIT);
     |tside|::call_targets_set(@mutable typed, 0, member);
     |exprs|::expr_nodes_set(@mutable tables.expressions, 0, |exprs|::ExpressionNode::Call {
@@ -2166,7 +2179,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
         |pside|::CallTarget::BoundaryContract { symbol, signature, count,.. } -> require_ok(symbol == member && signature == declared && count == 0),
         _ -> require_ok(false)
     };
-    |rside|::symbol_is_boundary_trait_set(@mutable resolved, (owner - 1) as u64, false);
+    |rside|::symbol_is_boundary_trait_set(@mutable resolved, symbol_slot(owner), false);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 
@@ -2177,11 +2190,11 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
     let maximum: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, caller, name, false, 1, 12, 13);
     require_ok(parameter > 0 && (parameter as u64) <= typed.sym_types.length && maximum > 0 && (maximum as u64) <= typed.sym_types.length);
     require_ok(caller > 0 && (caller as u64) <= resolved.type_parameters.length && member > 0 && (member as u64) <= resolved.type_parameters.length);
-    |rside|::symbol_is_boundary_trait_set(@mutable resolved, (owner - 1) as u64, true);
-    |rside|::type_parameters_set(@mutable resolved, (member - 1) as u64, make_span(0, 1));
-    |rside|::type_parameters_set(@mutable resolved, (caller - 1) as u64, make_span(1, 1));
-    |tside|::sym_types_set(@mutable typed, (parameter - 1) as u64, |tside|::TYPE_U64);
-    |tside|::sym_types_set(@mutable typed, (maximum - 1) as u64, |tside|::TYPE_U64);
+    |rside|::symbol_is_boundary_trait_set(@mutable resolved, symbol_slot(owner), true);
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(member), make_span(0, 1));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(caller), make_span(1, 1));
+    |tside|::sym_types_set(@mutable typed, symbol_slot(parameter), |tside|::TYPE_U64);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(maximum), |tside|::TYPE_U64);
     tables.text.sources[0].generation = 1;
     |decl|::gen_types_set(@mutable tables.generics, 0, |decl|::TypeParameter {
         kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0) },
@@ -2238,7 +2251,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
     check_bound(@prepared, smaller, 64);
     check_bound(@prepared, larger, 128);
 
-    |tside|::sym_types_set(@mutable typed, (maximum - 1) as u64, |tside|::TYPE_BOOL);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(maximum), |tside|::TYPE_BOOL);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::register_boundary_contract(@tables, @resolved, requirement, member, @mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, caller, @mutable prepared);
@@ -2287,6 +2300,7 @@ public machine test_generic_binders_at_page_end()
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
             mutable tables: |trees|::SyntaxTreeTables = move tables_init;
     |trees|::clear(@mutable tables);
+    require_ok(tables.generics.types.length > 0u64 && tables.generics.types.length <= 4096u64);
     let last: u64 = tables.generics.types.length - 1;
     |decl|::gen_types_set(@mutable tables.generics, last, |decl|::TypeParameter {
         name: |ids|::ident_missing(),
@@ -2547,10 +2561,10 @@ public machine test_measure_selection_preserves_component_order_and_rejects_stal
             mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(measure > 0 && (measure as u64) <= typed.sym_types.length && caller > 0 && (caller as u64) <= resolved.ranking_views.length);
-    |tside|::sym_types_set(@mutable typed, (measure - 1) as u64, |tside|::TYPE_U64);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(measure), |tside|::TYPE_U64);
     let view: |rside|::RankingViewSelection = |rside|::RankingViewSelection::Declaration { symbol: measure };
-    |rside|::ranking_views_set(@mutable resolved, (caller - 1) as u64, view);
-    |tside|::ranking_expression_custody_set(@mutable typed, (caller - 1) as u64, |tside|::RankingExpressionCustody { view: view, subjects: make_span(2, 1), .. });
+    |rside|::ranking_views_set(@mutable resolved, symbol_slot(caller), view);
+    |tside|::ranking_expression_custody_set(@mutable typed, symbol_slot(caller), |tside|::RankingExpressionCustody { view: view, subjects: make_span(2, 1), .. });
     tables.expressions.path_count = 1;
     |exprs|::expr_nodes_set(@mutable tables.expressions, 0, make_name_node());
     |exprs|::expr_nodes_set(@mutable tables.expressions, 1, make_name_node());
@@ -2588,7 +2602,7 @@ public machine test_measure_selection_preserves_component_order_and_rejects_stal
         return_type: make_handle(0),
         ..
     };
-    |tside|::sym_types_set(@mutable typed, (measure - 1) as u64, |tside|::TYPE_I8);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(measure), |tside|::TYPE_I8);
     |tside|::expr_types_set(@mutable typed, 1, |tside|::TYPE_I8);
     |exprs|::expr_nodes_set(@mutable tables.expressions, 1, |exprs|::ExpressionNode::Integer {
         slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1), |rel|::SyntaxSpan { .. }, 0)
@@ -2877,7 +2891,7 @@ public machine test_layout_query_requires_one_closed_type()
     |tside|::init_typed_side_table(@mutable typed);
     let carrier: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, record, 0, 0);
     require_ok(query > 0 && record > 0 && (record as u64) <= typed.sym_types.length);
-    |tside|::sym_types_set(@mutable typed, (record - 1) as u64, carrier);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(record), carrier);
     |tside|::static_types_set(@mutable typed, 0, carrier);
     |tside|::expr_types_set(@mutable typed, 1, |tside|::TYPE_U64);
     match |trees|::syntax_tree_tables_create() {
@@ -3077,8 +3091,8 @@ public machine test_const_callable_param_and_machine_static_arg()
     let pair_name: u32 = |rside|::intern_name(@mutable resolved.names, "pair");
     let pair: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, pair_name, true, 3, 0, 0);
     require_ok(pair > 0 && (pair as u64) <= resolved.type_parameters.length);
-    |rside|::type_parameters_set(@mutable resolved, (pair - 1) as u64, make_span(0, 1));
-    |tside|::sym_types_set(@mutable typed, (pair - 1) as u64, observe_fn_ty);
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(pair), make_span(0, 1));
+    |tside|::sym_types_set(@mutable typed, symbol_slot(pair), observe_fn_ty);
     tables.text.sources[0].generation = 1;
     tables.expressions.static_count = 2;
     |exprs|::expr_static_arguments_set(@mutable tables.expressions, 1, |exprs|::expr_static_arguments_get(@tables.expressions, 0));
@@ -3100,7 +3114,7 @@ public machine test_const_callable_param_and_machine_static_arg()
     match |pside|::closed_call_target(@prepared, outer, 1) {
         |pside|::CallTarget::Machine { spec } -> {
             require_ok(spec > 0 && (spec as u64) <= prepared.specs.template_sym.length);
-            let slot: u64 = (spec - 1) as u64;
+            let slot: u64 = symbol_slot(spec);
             let first: u64 = |pside|::spec_arg_start_get(@prepared.specs, slot) as u64;
             require_ok(|pside|::spec_template_sym_get(@prepared.specs, slot) == pair && |pside|::spec_arg_count_get(@prepared.specs, slot) == 1);
             require_ok(first < prepared.specs.type_args.length && |pside|::spec_type_args_get(@prepared.specs, first) == witness_sym);
@@ -3208,16 +3222,16 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
 
     require_ok(conf_sym > 0 && (conf_sym as u64) <= resolved.implementation_heads.length);
     require_ok(ops_sym > 0 && (ops_sym as u64) <= resolved.implementation_heads.length);
-    mutable row_w_2565: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, (ops_sym - 1) as u64);
+    mutable row_w_2565: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, symbol_slot(ops_sym));
     row_w_2565.selected_trait = trait_sym;
-    |rside|::implementation_heads_set(@mutable resolved, (ops_sym - 1) as u64, row_w_2565);
-    mutable row_w_2566: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, (conf_sym - 1) as u64);
+    |rside|::implementation_heads_set(@mutable resolved, symbol_slot(ops_sym), row_w_2565);
+    mutable row_w_2566: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, symbol_slot(conf_sym));
     row_w_2566.selected_trait = trait_sym;
-    |rside|::implementation_heads_set(@mutable resolved, (conf_sym - 1) as u64, row_w_2566);
+    |rside|::implementation_heads_set(@mutable resolved, symbol_slot(conf_sym), row_w_2566);
     require_ok(empty_conf_sym > 0 && (empty_conf_sym as u64) <= resolved.implementation_heads.length);
-    mutable row_w_2568: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, (empty_conf_sym - 1) as u64);
+    mutable row_w_2568: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, symbol_slot(empty_conf_sym));
     row_w_2568.selected_trait = trait_sym;
-    |rside|::implementation_heads_set(@mutable resolved, (empty_conf_sym - 1) as u64, row_w_2568);
+    |rside|::implementation_heads_set(@mutable resolved, symbol_slot(empty_conf_sym), row_w_2568);
 
     // Expr 0: receiver Ops, Expr 1: callee Arith::combine, Expr 2: Call Ops::combine() inside `apply`
     |exprs|::expr_nodes_set(@mutable tables.expressions, 0, make_name_node());
@@ -3315,9 +3329,9 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
     };
 
     require_ok(req_sym > 0 && (req_sym as u64) <= resolved.machine_overloads.length);
-    mutable row_w_2660: |rside|::MachineOverload = |rside|::machine_overloads_get(@resolved, (req_sym - 1) as u64);
+    mutable row_w_2660: |rside|::MachineOverload = |rside|::machine_overloads_get(@resolved, symbol_slot(req_sym));
     row_w_2660.has_body = true;
-    |rside|::machine_overloads_set(@mutable resolved, (req_sym - 1) as u64, row_w_2660);
+    |rside|::machine_overloads_set(@mutable resolved, symbol_slot(req_sym), row_w_2660);
     // Preparing the default must not preempt a supplied override. The
     // second caller has no override and selects the default for this site.
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -3343,9 +3357,9 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
     // A same-named override from a different trait cannot implement Arith.
     let other_name: u32 = |rside|::intern_name(@mutable resolved.names, "Unrelated");
     let other_trait: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, other_name, true, 6, 68, 77);
-    mutable row_w_2686: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, (conf_sym - 1) as u64);
+    mutable row_w_2686: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, symbol_slot(conf_sym));
     row_w_2686.selected_trait = other_trait;
-    |rside|::implementation_heads_set(@mutable resolved, (conf_sym - 1) as u64, row_w_2686);
+    |rside|::implementation_heads_set(@mutable resolved, symbol_slot(conf_sym), row_w_2686);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, member_decl, member_sym, 0, @mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, apply_decl, apply_sym, 3, @mutable prepared);
@@ -3353,13 +3367,13 @@ public machine test_conformance_member_dispatch_and_zero_const_arg_twins()
     _ = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 3, false, 10, @override_args[..]);
     |prep|::close_applications(@resolved, @mutable typed, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_BINDER_CONTRACT && prepared.closed_count == 0);
-    mutable row_w_2694: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, (conf_sym - 1) as u64);
+    mutable row_w_2694: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, symbol_slot(conf_sym));
     row_w_2694.selected_trait = trait_sym;
-    |rside|::implementation_heads_set(@mutable resolved, (conf_sym - 1) as u64, row_w_2694);
+    |rside|::implementation_heads_set(@mutable resolved, symbol_slot(conf_sym), row_w_2694);
 
-    mutable row_w_2696: |rside|::MachineOverload = |rside|::machine_overloads_get(@resolved, (req_sym - 1) as u64);
+    mutable row_w_2696: |rside|::MachineOverload = |rside|::machine_overloads_get(@resolved, symbol_slot(req_sym));
     row_w_2696.has_body = false;
-    |rside|::machine_overloads_set(@mutable resolved, (req_sym - 1) as u64, row_w_2696);
+    |rside|::machine_overloads_set(@mutable resolved, symbol_slot(req_sym), row_w_2696);
     // Negative twin 1: conformance lacking the required member fails closed on `close_applications`.
     |rside|::static_syms_set(@mutable resolved, 0, empty_conf_sym);
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -3821,8 +3835,8 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     let spec64: u32 = |pside|::machine_spec(|pside|::calls_get(@prepared, 3));
     let spec128: u32 = |pside|::machine_spec(|pside|::calls_get(@prepared, 4));
     require_ok(spec64 != |pside|::SPEC_NONE && spec128 != |pside|::SPEC_NONE && spec64 != spec128);
-    let slot64: u64 = (spec64 - 1u32) as u64;
-    let slot128: u64 = (spec128 - 1u32) as u64;
+    let slot64: u64 = symbol_slot(spec64);
+    let slot128: u64 = symbol_slot(spec128);
     require_ok(slot64 < |pside|::MAX_SPECS && slot128 < |pside|::MAX_SPECS);
     let arg64: u64 = |pside|::spec_arg_start_get(@prepared.specs, slot64) as u64;
     let arg128: u64 = |pside|::spec_arg_start_get(@prepared.specs, slot128) as u64;
@@ -3910,7 +3924,7 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     };
     let typed_spec: u32 = |pside|::machine_spec(|pside|::calls_get(@prepared, 3));
     require_ok(typed_spec > 0 && (typed_spec as u64) <= |pside|::MAX_SPECS);
-    let position: u64 = |pside|::spec_arg_start_get(@prepared.specs, (typed_spec - 1) as u64) as u64;
+    let position: u64 = |pside|::spec_arg_start_get(@prepared.specs, symbol_slot(typed_spec)) as u64;
     require_ok(position < |pside|::MAX_SPEC_ARGS && !|pside|::spec_has_const_value_get(@prepared.specs, position) && |pside|::spec_structured_types_get(@prepared.specs, position) == index64);
     |tside|::static_types_set(@mutable typed, 0, index128);
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -4258,12 +4272,12 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
 
     require_ok(conf_sym > 0 && (conf_sym as u64) <= resolved.implementation_heads.length);
     require_ok(ops_sym > 0 && (ops_sym as u64) <= resolved.implementation_heads.length);
-    mutable row_w_3478: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, (ops_sym - 1) as u64);
+    mutable row_w_3478: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, symbol_slot(ops_sym));
     row_w_3478.selected_trait = sum_sym;
-    |rside|::implementation_heads_set(@mutable resolved, (ops_sym - 1) as u64, row_w_3478);
-    mutable row_w_3479: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, (conf_sym - 1) as u64);
+    |rside|::implementation_heads_set(@mutable resolved, symbol_slot(ops_sym), row_w_3478);
+    mutable row_w_3479: |rside|::ImplementationHead = |rside|::implementation_heads_get(@resolved, symbol_slot(conf_sym));
     row_w_3479.selected_trait = sum_sym;
-    |rside|::implementation_heads_set(@mutable resolved, (conf_sym - 1) as u64, row_w_3479);
+    |rside|::implementation_heads_set(@mutable resolved, symbol_slot(conf_sym), row_w_3479);
     // Positive twins A & B: KIND_STATE trait requirement closes to Selected::combine and aliased StepFn<S> callback closes to helper.
     match |pside|::prepared_syntax_side_table_create() {
         |pside|::PreparedCreateOutcome::Failed -> { crash Trap; },
@@ -4337,7 +4351,7 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
     // The receiver occupies a slot in apply, not a slot in combine.
     // A literal supplied to the requirement must reach the selected method.
     require_ok(req_sym > 0 && (req_sym as u64) <= resolved.type_parameters.length);
-    |rside|::type_parameters_set(@mutable resolved, (req_sym - 1) as u64, make_span(2, 1));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(req_sym), make_span(2, 1));
     |decl|::gen_types_set(@mutable tables.generics, 2, |decl|::TypeParameter { kind: |decl|::TypeParameterKind::Const { .. }, .. });
     tables.generics.type_count = 3;
     |exprs|::expr_nodes_set(@mutable tables.expressions, 1, |exprs|::ExpressionNode::Call {
@@ -4367,7 +4381,7 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
     match |pside|::closed_call_target(@prepared, caller_spec, 1) {
         |pside|::CallTarget::Machine { spec } -> {
             require_ok(spec > 0 && (spec as u64) <= prepared.specs.template_sym.length);
-            let slot: u64 = (spec - 1) as u64;
+            let slot: u64 = symbol_slot(spec);
             require_ok(|pside|::spec_template_sym_get(@prepared.specs, slot) == impl_sym && |pside|::spec_arg_count_get(@prepared.specs, slot) == 1);
             let operand: |pside|::ConstValue = |pside|::argument_const_value(@prepared.specs, |pside|::spec_arg_start_get(@prepared.specs, slot) as u64);
             require_ok(operand.kind == |pside|::CONST_UINT && operand.u64_val == 7);
@@ -4729,8 +4743,8 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     let main_record_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, main_record_sym, 0u32, 0u32);
     require_ok(main_record_sym > 0u32 && (main_record_sym as u64) <= typed.sym_types.length);
     require_ok(observed_sym > 0u32 && (observed_sym as u64) <= typed.sym_types.length);
-    |tside|::sym_types_set(@mutable typed, (main_record_sym - 1u32) as u64, main_record_ty);
-    |tside|::sym_types_set(@mutable typed, (observed_sym - 1u32) as u64, |tside|::TYPE_U64);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(main_record_sym), main_record_ty);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(observed_sym), |tside|::TYPE_U64);
 
     // Expressions: 0 = size_of name, 1 = size_of::<Main>(), 2 = 1u64, 3 = size_of::<Main>() + 1u64,
     // 4 = runtime_local, 5 = size_of::<Main>() + runtime_local.
@@ -4852,9 +4866,9 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     require_ok(visit_sym > 0u32 && (visit_sym as u64) <= typed.sym_types.length);
     require_ok(encode_sym > 0u32 && (encode_sym as u64) <= typed.sym_types.length);
     require_ok(ghost_sym > 0u32 && (ghost_sym as u64) <= typed.sym_types.length);
-    |tside|::sym_types_set(@mutable typed, (visit_sym - 1u32) as u64, visit_sig);
-    |tside|::sym_types_set(@mutable typed, (encode_sym - 1u32) as u64, encode_sig);
-    |tside|::sym_types_set(@mutable typed, (ghost_sym - 1u32) as u64, ghost_sig);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(visit_sym), visit_sig);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(encode_sym), encode_sig);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(ghost_sym), ghost_sig);
 
     // Expressions 6..15:
     // 6: val (@Value), 7: ctx (@mutable EncodeContext), 8: buf (@mutable [u8; 16])
@@ -5199,15 +5213,15 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     let concrete: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, concrete_name, true, 2, 32, 35);
     require_ok(caller > 0 && (caller as u64) <= resolved.type_parameters.length);
     require_ok(target > 0 && (target as u64) <= resolved.type_parameters.length);
-    |rside|::type_parameters_set(@mutable resolved, (caller - 1) as u64, make_span(0, 1));
-    |rside|::type_parameters_set(@mutable resolved, (target -1) as u64, make_span(1, 2));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(caller), make_span(0, 1));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(target), make_span(1, 2));
     match |tside|::typed_syntax_side_table_create() {
         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
         |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
             mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(concrete > 0 && (concrete as u64) <= typed.sym_types.length);
-    |tside|::sym_types_set(@mutable typed, (concrete - 1) as u64, |tside|::TYPE_U64);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(concrete), |tside|::TYPE_U64);
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
@@ -5270,7 +5284,7 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     match |pside|::closed_call_target(@prepared, instance, 1) {
         |pside|::CallTarget::Machine { spec } -> {
             require_ok(spec > 0 && (spec as u64) <= |pside|::MAX_SPECS);
-            let slot: u64 = (spec - 1) as u64;
+            let slot: u64 = symbol_slot(spec);
             require_ok(|pside|::spec_template_sym_get(@prepared.specs, slot) == target && |pside|::spec_arg_count_get(@prepared.specs, slot) == 2);
             let base: u64 = |pside|::spec_arg_start_get(@prepared.specs, slot) as u64;
             require_ok(base < |pside|::MAX_SPEC_ARGS && |pside|::spec_type_args_get(@prepared.specs, base) == concrete);
@@ -5308,7 +5322,7 @@ public machine test_mixed_arguments_close_under_the_caller_only()
     match |pside|::closed_call_target(@prepared, inferred_caller, 1) {
         |pside|::CallTarget::Machine { spec } -> {
             require_ok(spec > 0 && (spec as u64) <= |pside|::MAX_SPECS);
-            let start: u64 = |pside|::spec_arg_start_get(@prepared.specs, (spec - 1) as u64) as u64;
+            let start: u64 = |pside|::spec_arg_start_get(@prepared.specs, symbol_slot(spec)) as u64;
             let applied: u32 = |pside|::argument_type(@prepared.specs, start, |tside|::sym_types_slice(@typed));
             require_ok(|tside|::type_kind(@typed.pool, applied) == |tside|::TY_KIND_REFERENCE);
             require_ok(|tside|::type_data_a(@typed.pool, applied) == |tside|::TYPE_U64);
@@ -5369,8 +5383,8 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
     );
     require_ok(outer > 0u32 && (outer as u64) <= resolved.type_parameters.length);
     require_ok(receive > 0u32 && (receive as u64) <= resolved.type_parameters.length);
-    |rside|::type_parameters_set(@mutable resolved, (outer - 1u32) as u64, make_span(0, 1));
-    |rside|::type_parameters_set(@mutable resolved, (receive - 1u32) as u64, make_span(1, 1));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(outer), make_span(0, 1));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(receive), make_span(1, 1));
 
     match |tside|::typed_syntax_side_table_create() {
         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
@@ -5379,8 +5393,8 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
     |tside|::init_typed_side_table(@mutable typed);
     require_ok(concrete > 0u32 && (concrete as u64) <= typed.sym_types.length);
     require_ok(concrete_bool > 0u32 && (concrete_bool as u64) <= typed.sym_types.length);
-    |tside|::sym_types_set(@mutable typed, (concrete - 1u32) as u64, |tside|::TYPE_U64);
-    |tside|::sym_types_set(@mutable typed, (concrete_bool - 1u32) as u64, |tside|::TYPE_BOOL);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(concrete), |tside|::TYPE_U64);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(concrete_bool), |tside|::TYPE_BOOL);
 
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> { crash Trap; },
@@ -5489,7 +5503,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
         _ -> 0u32
     };
     require_ok(step_spec > 0u32 && (step_spec as u64) <= |pside|::MAX_SPECS);
-    let step_slot: u64 = (step_spec - 1u32) as u64;
+    let step_slot: u64 = symbol_slot(step_spec);
     require_ok(|pside|::spec_template_sym_get(@prepared.specs, step_slot) == step && |pside|::spec_is_nested_get(@prepared.specs, step_slot) && |pside|::spec_arg_count_get(@prepared.specs, step_slot) == 1u32);
 
     // 2. step<u64> -> step<u64> (recursive self call)
@@ -5505,7 +5519,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
         _ -> 0u32
     };
     require_ok(finish_spec > 0u32 && (finish_spec as u64) <= |pside|::MAX_SPECS);
-    let finish_slot: u64 = (finish_spec - 1u32) as u64;
+    let finish_slot: u64 = symbol_slot(finish_spec);
     require_ok(|pside|::spec_template_sym_get(@prepared.specs, finish_slot) == finish && |pside|::spec_is_nested_get(@prepared.specs, finish_slot) && |pside|::spec_arg_count_get(@prepared.specs, finish_slot) == 1u32);
 
     // 4. finish<u64> -> receive<u64> (enclosing generic param forwarded from nested body)
@@ -5514,7 +5528,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
         _ -> 0u32
     };
     require_ok(receive_spec > 0u32 && (receive_spec as u64) <= |pside|::MAX_SPECS);
-    let receive_slot: u64 = (receive_spec - 1u32) as u64;
+    let receive_slot: u64 = symbol_slot(receive_spec);
     let receive_base: u64 = |pside|::spec_arg_start_get(@prepared.specs, receive_slot) as u64;
     require_ok(|pside|::spec_template_sym_get(@prepared.specs, receive_slot) == receive && |pside|::spec_arg_count_get(@prepared.specs, receive_slot) == 1u32);
     require_ok(receive_base < |pside|::MAX_SPEC_ARGS && |pside|::spec_type_args_get(@prepared.specs, receive_base) == concrete);
@@ -5535,7 +5549,7 @@ public machine test_nested_machines_inherit_enclosing_generic_specializations()
         _ -> 0u32
     };
     require_ok(receive_bool_spec > 0u32 && receive_bool_spec != receive_spec && (receive_bool_spec as u64) <= |pside|::MAX_SPECS);
-    let receive_bool_base: u64 = |pside|::spec_arg_start_get(@prepared.specs, (receive_bool_spec - 1u32) as u64) as u64;
+    let receive_bool_base: u64 = |pside|::spec_arg_start_get(@prepared.specs, symbol_slot(receive_bool_spec)) as u64;
     require_ok(receive_bool_base < |pside|::MAX_SPEC_ARGS && |pside|::spec_type_args_get(@prepared.specs, receive_bool_base) == concrete_bool);
 
     // Negative twin: an unrelated non-generic caller calling `step` without `outer`'s
@@ -6010,9 +6024,9 @@ public machine test_close_applications_materializes_specialized_types_and_fields
                     require_ok(false);
                 },
                 true -> {
-                    |rside|::type_parameters_set(@mutable resolved, (inner_sym - 1u32) as u64, make_span(0u64, 1u64));
-                    |rside|::type_parameters_set(@mutable resolved, (outcome_sym - 1u32) as u64, make_span(1u64, 1u64));
-                    |rside|::type_parameters_set(@mutable resolved, (alloc_sym - 1u32) as u64, make_span(2u64, 1u64));
+                    |rside|::type_parameters_set(@mutable resolved, symbol_slot(inner_sym), make_span(0u64, 1u64));
+                    |rside|::type_parameters_set(@mutable resolved, symbol_slot(outcome_sym), make_span(1u64, 1u64));
+                    |rside|::type_parameters_set(@mutable resolved, symbol_slot(alloc_sym), make_span(2u64, 1u64));
 
                     match |tside|::typed_syntax_side_table_create() {
                         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
@@ -6022,19 +6036,19 @@ public machine test_close_applications_materializes_specialized_types_and_fields
                         |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                             mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
                             |tside|::init_typed_side_table(@mutable typed);
-                            |tside|::sym_types_set(@mutable typed, (u64_sym - 1u32) as u64, |tside|::TYPE_U64);
-                            |tside|::data_parameters_set(@mutable typed, (inner_sym - 1u32) as u64, |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
-                            |tside|::data_parameters_set(@mutable typed, (outcome_sym - 1u32) as u64, |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+                            |tside|::sym_types_set(@mutable typed, symbol_slot(u64_sym), |tside|::TYPE_U64);
+                            |tside|::data_parameters_set(@mutable typed, symbol_slot(inner_sym), |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
+                            |tside|::data_parameters_set(@mutable typed, symbol_slot(outcome_sym), |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 });
 
                             let inner_a_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, inner_param, 0u32, 0u32);
                             let outcome_b_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, outcome_param, 0u32, 0u32);
                             let alloc_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, alloc_param, 0u32, 0u32);
-                            |tside|::sym_types_set(@mutable typed, (inner_val - 1u32) as u64, inner_a_ty);
+                            |tside|::sym_types_set(@mutable typed, symbol_slot(inner_val), inner_a_ty);
 
                             let inner_b_start: u32 = typed.pool.args_count;
                             require_ok(|tside|::append_type_arg(@mutable typed.pool, outcome_b_ty));
                             let inner_of_b: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, inner_sym, inner_b_start, 1u32);
-                            |tside|::sym_types_set(@mutable typed, (ready_buf - 1u32) as u64, inner_of_b);
+                            |tside|::sym_types_set(@mutable typed, symbol_slot(ready_buf), inner_of_b);
 
                             let outcome_t_start: u32 = typed.pool.args_count;
                             require_ok(|tside|::append_type_arg(@mutable typed.pool, alloc_t_ty));
@@ -6452,7 +6466,7 @@ public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
     let mem_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, name_mem, true, 0u32, 4u64, 5u64);
     let wrap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, name_wrap, true, 1u32, 5u64, 6u64);
     require_ok(main_sym > 0u32 && (main_sym as u64) <= |rside|::MAX_SYMBOLS && id_sym > 0u32 && (id_sym as u64) <= |rside|::MAX_SYMBOLS && p_sym != 0u32);
-    |rside|::type_parameters_set(@mutable resolved, (id_sym - 1u32) as u64, make_span(0u64, 1u64));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(id_sym), make_span(0u64, 1u64));
     |decl|::gen_types_set(@mutable tables.generics, 0, |decl|::TypeParameter {
         name: |ids|::ident_missing(),
         kind: |decl|::TypeParameterKind::Type,
@@ -6468,8 +6482,8 @@ public machine test_constrained_static_type_arg_unwraps_non_policy_domains()
     let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, item_sym, 0u32, 0u32);
     let policy_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, wrap_sym, 0u32);
     let unit_fn: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
-    |tside|::sym_types_set(@mutable typed, (main_sym - 1u32) as u64, unit_fn);
-    |tside|::sym_types_set(@mutable typed, (id_sym - 1u32) as u64, unit_fn);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(main_sym), unit_fn);
+    |tside|::sym_types_set(@mutable typed, symbol_slot(id_sym), unit_fn);
 
     |type_nodes|::tref_nodes_set(@mutable tables.type_references, 0, |type_nodes|::TypeReferenceNode::Named { name: |type_nodes|::StaticName { .. } });
     |rside|::type_syms_set(@mutable resolved, 0, item_sym);
@@ -6692,8 +6706,8 @@ public machine test_nested_generic_state_enters_itself_while_plain_state_enters_
     let plain_inner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, outer_sym, plain_inner_name, false, 2u32, 25u64, 34u64);
     let local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, outer_sym, local_name, false, 3u32, 35u64, 40u64);
     require_ok(outer_sym > 0u32 && (outer_sym as u64) <= |rside|::MAX_SYMBOLS && gen_inner_sym > 0u32 && (gen_inner_sym as u64) <= |rside|::MAX_SYMBOLS);
-    |rside|::type_parameters_set(@mutable resolved, (outer_sym - 1u32) as u64, make_span(0u64, 1u64));
-    |rside|::type_parameters_set(@mutable resolved, (gen_inner_sym - 1u32) as u64, make_span(1u64, 1u64));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(outer_sym), make_span(0u64, 1u64));
+    |rside|::type_parameters_set(@mutable resolved, symbol_slot(gen_inner_sym), make_span(1u64, 1u64));
 
     // Positive twin: nested KIND_STATE declaring its own generic parameters enters itself.
     let gen_res: |call_sites|::EnteredMachineResult = |ps_cc|::resolve_entered_machine(@resolved, gen_inner_sym);
@@ -6769,8 +6783,8 @@ public machine test_prepare_runtime_invoke_expression_callee_and_reject_static_i
                                             let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_U64);
                                             let get_inc_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, fn_ty);
                                             require_ok(get_inc_sym > 0u32 && (get_inc_sym as u64) <= typed.sym_types.length && step_sym > 0u32 && (step_sym as u64) <= typed.sym_types.length);
-                                            |tside|::sym_types_set(@mutable typed, (get_inc_sym - 1u32) as u64, get_inc_ty);
-                                            |tside|::sym_types_set(@mutable typed, (step_sym - 1u32) as u64, fn_ty);
+                                            |tside|::sym_types_set(@mutable typed, symbol_slot(get_inc_sym), get_inc_ty);
+                                            |tside|::sym_types_set(@mutable typed, symbol_slot(step_sym), fn_ty);
                                             let call_1_slot: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(0u64), .. });
                                             let uint_node_2: |exprs|::ExpressionNode = make_uint_node(@mutable tables.expressions, 10u64);
                                             let call_3_slot: u32 = |exprs|::store_call(@mutable tables.expressions, |exprs|::TableCallExpression { callee: make_handle(1u64), arguments: make_span(0u64, 1u64), is_runtime_invoke: true, .. });
