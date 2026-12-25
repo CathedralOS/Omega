@@ -2495,13 +2495,27 @@ machine is_tail_return_call(
     value: u64
 ) -> bool8
     requires caller_slot < |ir|::MAX_LOWERED_MACHINES {
-    let at_end: bool8 = value == (body.inst_start as u64) + (body.inst_count as u64);
-    let unit_ret: bool8 = |ir|::machines_at(program, caller_slot).return_type == |types|::TYPE_UNIT;
-    let passes_val: bool8 = body.term_val_a == instruction || (body.term_val_a == 0u32 && unit_ret);
+    let block_end: u64 = (body.inst_start as u64) + (body.inst_count as u64);
+    let at_end: bool8 = value == block_end;
+    let caller_ret_ty: u32 = |ir|::machines_at(program, caller_slot).return_type as u32;
+    let unit_ret: bool8 = caller_ret_ty == |types|::TYPE_UNIT;
+    let passes_direct: bool8 = at_end && (body.term_val_a == instruction || (body.term_val_a == 0u32 && unit_ret));
+    let trailing_unit_or_cast: bool8 = match !at_end && value + 1u64 == block_end && value < program.insts.length {
+        false -> false,
+        true -> {
+            let next_row: |ir|::LoweredInst = |ir|::insts_at(program, value);
+            let next_id: u32 = (value + 1u64) as u32;
+            let is_unit_tail: bool8 = unit_ret && next_row.op == |ir|::OP_CONST_UINT && next_row.type_id == |types|::TYPE_UNIT && (body.term_val_a == next_id
+                || body.term_val_a == 0u32);
+            let is_identity_cast_tail: bool8 = next_row.op == |ir|::OP_CAST && next_row.arg_a == instruction && next_row.arg_b == 0u32 && next_row.imm_u64 == 0u64
+                && next_row.type_id == caller_ret_ty && body.term_val_a == next_id;
+            is_unit_tail || is_identity_cast_tail
+        }
+    };
     transition {
-        !at_end || !passes_val -> false,
+        !(passes_direct || trailing_unit_or_cast) -> false,
         body.terminator_kind == |ir|::TERM_RETURN -> true,
-        body.terminator_kind == |ir|::TERM_JUMP -> trivial_return_join(program, body.term_target_true, unit_ret, 8u64),
+        body.terminator_kind == |ir|::TERM_JUMP -> trivial_return_join(program, body.term_target_true, unit_ret, 16u64),
         _ -> false
     }
 
@@ -2521,9 +2535,14 @@ machine is_tail_return_call(
                     program,
                     blk.inst_start as u64
                 ).op == |ir|::OP_BLOCK_PARAM && (blk.term_val_a as u64) == (blk.inst_start as u64) + 1u64;
+                let unit_const_join: bool8 = unit_ret && blk.inst_count == 1u32 && (blk.inst_start as u64) < program.insts.length && |ir|::insts_at(
+                    program,
+                    blk.inst_start as u64
+                ).op == |ir|::OP_CONST_UINT && |ir|::insts_at(program, blk.inst_start as u64).type_id == |types|::TYPE_UNIT && (blk.term_val_a == 0u32
+                    || (blk.term_val_a as u64) == (blk.inst_start as u64) + 1u64);
                 transition {
-                    unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 && blk.terminator_kind == |ir|::TERM_RETURN -> true,
-                    unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 && blk.terminator_kind == |ir|::TERM_JUMP ->
+                    (unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 || unit_const_join) && blk.terminator_kind == |ir|::TERM_RETURN -> true,
+                    (unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 || unit_const_join) && blk.terminator_kind == |ir|::TERM_JUMP ->
                         trivial_return_join(program, blk.term_target_true, true, depth - 1u64),
                     passes_param && blk.terminator_kind == |ir|::TERM_RETURN -> true,
                     passes_param && blk.terminator_kind == |ir|::TERM_JUMP -> trivial_return_join(program, blk.term_target_true, unit_ret, depth - 1u64),

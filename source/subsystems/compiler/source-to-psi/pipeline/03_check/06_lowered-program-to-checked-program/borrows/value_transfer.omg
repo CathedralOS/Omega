@@ -269,18 +269,11 @@ machine transfer_value(
             }
         },
         AffineTransferKind::LoadedOrField -> {
-            let restored_mut_field: bool8 = field && position != 0u32 && source.imm_u64 == 0u64 && restored_mut_ref_field_move(
-                program,
-                facts,
-                source,
-                root,
-                block_idx,
-                inst_id
-            );
+            let restored_mut_field: bool8 = field && source.imm_u64 == 0u64 && restored_mut_ref_field_move(program, facts, source, root, block_idx, inst_id);
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
-                position == 0 && !local_store(program, facts, slot, inst_id, source.type_id as u32, resident, block_idx, states) ->
+                position == 0 && !restored_mut_field && !local_store(program, facts, slot, inst_id, source.type_id as u32, resident, block_idx, states) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
@@ -481,7 +474,8 @@ machine transfer_value(
                 let call_op: u8 = |lpir|::insts_at(program, call_slot).op;
                 let b_row: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block);
                 let b_end: u64 = (b_row.inst_start as u64) +| (b_row.inst_count as u64);
-                transition !ref_ok || (call_op != |lpir|::OP_CALL && call_op != |lpir|::OP_BOUNDARY_CALL) || call_slot + 1u64 > b_end || b_end > program.insts.length {
+                let move_op_ok: bool8 = call_op == |lpir|::OP_CALL || call_op == |lpir|::OP_BOUNDARY_CALL || call_op == |lpir|::OP_STORE_LOCAL;
+                transition !ref_ok || !move_op_ok || call_slot + 1u64 > b_end || b_end > program.insts.length {
                     true -> false,
                     false -> scan_restore(program, root, field.arg_b as u64, field.type_id as u32, call_slot + 1u64, b_end)
                 }
@@ -511,8 +505,11 @@ machine transfer_value(
                         program,
                         val_slot
                     ).type_id == field_ty;
-                    let allowed_step: bool8 = (op == |lpir|::OP_LOAD_LOCAL && row.arg_a == root) || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT
-                        || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BOOL;
+                    let reads_root_directly: bool8 = row.arg_a > 0u32 && recv_slot < program.insts.length && (|lpir|::insts_at(program, recv_slot).op == |lpir|::OP_PARAM
+                        || |lpir|::insts_at(program, recv_slot).op == |lpir|::OP_LOAD_LOCAL) && |lpir|::insts_at(program, recv_slot).arg_a == root;
+                    let allowed_step: bool8 = op == |lpir|::OP_LOAD_LOCAL || (op == |lpir|::OP_STORE_LOCAL && row.arg_a != root) || (op == |lpir|::OP_FIELD_READ
+                        && !reads_root_directly) || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT || op == |lpir|::OP_CONST_FLOAT
+                        || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_CAST;
                     transition {
                         is_restore -> true,
                         allowed_step -> scan_restore(program, root, field_off, field_ty, cursor + 1u64, b_end),
