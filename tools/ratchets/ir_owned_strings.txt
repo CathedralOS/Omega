@@ -18,7 +18,6 @@
 2 source-rust/subsystems/compiler/build/inputs/declarations/prelude/prelude.rs
 3 source-rust/subsystems/compiler/build/inputs/package/entries/bindings.rs
 1 source-rust/subsystems/compiler/build/inputs/package/entries/build_entries.rs
-1 source-rust/subsystems/compiler/build/inputs/package/entries/build_handoffs.rs
 11 source-rust/subsystems/compiler/build/inputs/package/errors.rs
 1 source-rust/subsystems/compiler/build/inputs/package/graph/construction.rs
 5 source-rust/subsystems/compiler/build/inputs/package/package.rs
@@ -49,8 +48,6 @@
 13 source-rust/subsystems/compiler/build/publication/output_directory.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/model.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs
-2 source-rust/subsystems/compiler/source-to-psi/driver/analysis/declaration_usage.rs
-3 source-rust/subsystems/compiler/source-to-psi/driver/analysis/rewrite_analysis.rs
 8 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/compile_build.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_binding_declarations.rs
 3 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/bindings/native_export_data.rs
@@ -72,9 +69,6 @@
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/record.rs
 9 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/selection/product_members.rs
 8 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/preparation/package_handoff.rs
-4 source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/side_table_pipeline.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/stores/interface_summary_store.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs
 6 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/compilation.rs
@@ -106,4 +100,3 @@
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/files/parsed.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/statements/assembly.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs
-3 source-rust/subsystems/compiler/source-to-psi/source_to_psi.rs

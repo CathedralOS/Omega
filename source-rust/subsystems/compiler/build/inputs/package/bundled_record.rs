@@ -548,7 +548,7 @@ pub fn read_build_handoff<Context>(
         let enabled_unsafe_atoms = UnsafeAtomSet::read(input)?;
         let deferred_services = read_vec_with(input, |input| {
             input.record(|input| {
-                let path = String::read(input)?;
+                let path = Box::<str>::read(input)?;
                 let declaration = <[u8; 32]>::read(input)?;
                 Ok((path, declaration))
             })
