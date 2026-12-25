@@ -40,7 +40,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg;
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use project_build/inputs/source_position.omg as diagnostics;
 use {build_entry}/build_entry.omg as entry;
@@ -48,7 +48,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {backend_target}/target_profile.omg as targets;
 use {omega_source}/source_encoding.omg as src;
@@ -1574,7 +1574,7 @@ public machine parse_member(
                     MemberParse::Reused,
                 !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) ->
                     MemberParse::Failed { reason: |bound|::Preparation::InvalidEncoding },
-                !(|syntax|::parse_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
+                !(|syntax|::parse_scalar_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
                     MemberParse::Failed { reason: |bound|::Preparation::ParseFailed },
                 _ -> MemberParse::Parsed
             }

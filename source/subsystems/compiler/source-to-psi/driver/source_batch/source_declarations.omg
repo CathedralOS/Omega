@@ -1,7 +1,7 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 // Only free machine names in this file participate in Build entry selection.
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/names/identifiers.omg as ids;

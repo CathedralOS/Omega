@@ -74,7 +74,7 @@ machine rung_entry_unit(
         4u64 -> "product_declarations.omg",
         5u64 -> "issuer.omg",
         6u64 -> "tape.omg",
-        7u64 -> "source-syntax/source_syntax.omg",
+        7u64 -> "source-syntax/scalar_syntax.omg",
         8u64 -> "alpha_entry.omg",
         9u64 -> "values/names.omg",
         10u64 -> "verification/operation_evidence.omg",

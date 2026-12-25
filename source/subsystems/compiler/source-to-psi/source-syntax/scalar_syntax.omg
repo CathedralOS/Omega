@@ -1,0 +1,76 @@
+// Pure-scalar single-file syntax entry shared by the Alpha bootstrap path and
+// hosted `source_syntax.omg` without importing `{hardware}` or `simd_scan/`.
+use pipeline/00_ingest/00_source-files-to-tokens/scalar_lexer.omg as lexer;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {psi_tokens}/compact.omg as tokens;
+
+public data ParsedText {
+    tokens: |tokens|::CompactTokenStream;
+    roots: |parser|::ParsedRootItems;
+}
+
+public data ParseScratch = |parser|::ParseScratch;
+
+public data ParseResult [copy] {
+    case Complete;
+    case Lex(error: |lexer|::LexResult);
+    case Parse(error: |expected|::ParseError);
+    case TokenCapacity;
+    case Incomplete;
+}
+
+public machine parse_scalar_text(
+    text: @[u8],
+    parsed: @mutable ParsedText
+) -> ParseResult
+    crashes? Trap {
+    parse_scalar_page(text, 0u32, 1u32, parsed)
+}
+
+// The Alpha request driver uses this entry for the root and every import.
+public machine parse_scalar_page(
+    text: @[u8],
+    source_id: u32,
+    generation: u32,
+    parsed: @mutable ParsedText
+) -> ParseResult
+    crashes? Trap {
+    mutable scratch: |parser|::ParseScratch;
+    parse_scalar_page_reusing(text, source_id, generation, parsed, @mutable scratch)
+}
+
+public machine parse_scalar_page_reusing(
+    text: @[u8],
+    source_id: u32,
+    generation: u32,
+    parsed: @mutable ParsedText,
+    scratch: @mutable ParseScratch
+) -> ParseResult
+    crashes? Trap {
+    |parser|::clear(@mutable parsed.roots);
+    let lexed: |lexer|::LexResult = |lexer|::lex_unit_scalar(text, @mutable parsed.tokens);
+    finish_page_reusing(text, source_id, generation, parsed, scratch, lexed)
+}
+
+public machine finish_page_reusing(
+    text: @[u8],
+    source_id: u32,
+    generation: u32,
+    parsed: @mutable ParsedText,
+    scratch: @mutable ParseScratch,
+    lexed: |lexer|::LexResult
+) -> ParseResult
+    crashes? Trap {
+    transition lexed.status {
+        |lexer|::OK -> {
+            transition |parser|::parse_into_reusing(text, @parsed.tokens, source_id, generation, @mutable parsed.roots, scratch) {
+                |parser|::ParseResult::Complete -> ParseResult::Complete,
+                |parser|::ParseResult::Refused { error } -> ParseResult::Parse { error: error },
+                |parser|::ParseResult::Incomplete -> ParseResult::Incomplete
+            }
+        },
+        |lexer|::STREAM_FULL -> ParseResult::TokenCapacity,
+        _ -> ParseResult::Lex { error: lexed }
+    }
+}

@@ -6,8 +6,8 @@ use {build_entry}/product/declarations/imported_member.omg as imported;
 // target in the same command.
 use project_build/inputs/build_sources.omg as build;
 use project_build/inputs/slab_views.omg as page_slabs;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/planning/local_build_imports.omg as local;

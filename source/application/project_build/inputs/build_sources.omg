@@ -4,7 +4,7 @@ use {compiler_facade_build_entry}/build_entry.omg as admission;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {build_entry}/host/bundled/bundled_entry.omg as entered;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {build_entry}/build_entry.omg as entry;
 use {syntax_trees_text}/expressions/values.omg;
 use {cli_options}/subcommands.omg as tokens;
@@ -28,7 +28,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_build}/compiler_build.omg as build;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -546,7 +546,7 @@ public machine restart_root(
         workspace.successor_name.len == 0 -> true,
         size == 0 || size > used || used > original_pool.length || used > product_pool.length -> false,
         _ -> {
-            let result: |syntax|::ParseResult = |syntax|::parse_text(@original_pool[..size], parsed);
+            let result: |syntax|::ParseResult = |syntax|::parse_scalar_text(@original_pool[..size], parsed);
             transition result in |syntax|::ParseResult::Complete {
                 false -> false,
                 true -> {
@@ -855,7 +855,7 @@ machine parse_retained(
         |text|::validate_source_encoding(@product_pool[..length]) in |text|::SourceEncoding::Invalid -> |batch|::BatchResult::InvalidSource,
         _ -> {
             workspace.source_length = length;
-            let result: |syntax|::ParseResult = |syntax|::parse_text(@product_pool[..length], parsed);
+            let result: |syntax|::ParseResult = |syntax|::parse_scalar_text(@product_pool[..length], parsed);
             transition {
                 !(result in |syntax|::ParseResult::Complete) -> |batch|::BatchResult::Refused { source_id: 0, error: result },
                 !page_imports(@product_pool[..length], parsed, 0, 1, Origin::Build, @workspace.packages, @mutable workspace.requests, 0) ->
@@ -1291,7 +1291,7 @@ public machine parse_range(
         end > 1 && |packed|::blocks_for(end - 1) > additional.length -> |batch|::BatchResult::PageCapacity,
         scratch.length == 0 -> |batch|::BatchResult::PageCapacity,
         _ -> {
-            let result: |batch|::BatchResult = |batch|::parse_range_with_scratch(
+            let result: |batch|::BatchResult = |batch|::parse_scalar_range_with_scratch(
                 @workspace.files[..end],
                 @product_pool[..used],
                 first,

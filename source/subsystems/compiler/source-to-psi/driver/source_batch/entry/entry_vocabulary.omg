@@ -1,7 +1,7 @@
 // definitions/declarations/calling_vocabulary.rs::standard_calling_vocabularies
 // and service_declarations/signatures.rs::prepared_policy_machine. The policy
 // argument belongs to the entry page, its const formal to the calling page.
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/entry/entry_calling.omg as calling;
 use driver/source_batch/entry/entry_projection.omg as entry;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -65,7 +65,7 @@ public machine bind(
                 |calling|::Policy::Named { ordinal,.. } -> ordinal == parent.ordinal && parent.reference.generation == generation,
                 _ -> false
             };
-            transition selected && |syntax|::parse_page(source, file.source_id as u32, generation, page) in |syntax|::ParseResult::Complete {
+            transition selected && |syntax|::parse_scalar_page(source, file.source_id as u32, generation, page) in |syntax|::ParseResult::Complete {
                 false -> Binding::Refused,
                 true -> {
                     let bound: Binding = pair(source, file.source_id, generation, @page.roots, parent, policy);

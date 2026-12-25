@@ -1,6 +1,6 @@
 use {omega}/language/core/memory/layout.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/entry/application_values.omg as application;
 use driver/source_batch/entry/closed_contracts.omg;
 use driver/source_batch/entry/test_entry.omg as tests;
@@ -69,7 +69,7 @@ public machine parse_and_resolve_text(
     workspace: @mutable Stage02Workspace
 ) -> ParseAndResolveResult
     crashes? Trap {
-    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
             resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
@@ -134,7 +134,7 @@ public machine parse_resolve_and_type_text(
     workspace: @mutable Stage03Workspace
 ) -> ParseResolveAndTypeResult
     crashes? Trap {
-    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
             resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
@@ -197,7 +197,7 @@ public machine parse_through_prepare_text(
     workspace: @mutable Stage04Workspace
 ) -> ParseThroughPrepareResult
     crashes? Trap {
-    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
             resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
@@ -504,7 +504,7 @@ public machine parse_through_lower_text(
     workspace: @mutable Stage05Workspace
 ) -> ParseThroughLowerResult
     crashes? Trap {
-    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
             resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
@@ -1080,7 +1080,7 @@ public machine parse_through_check_text(
     workspace: @mutable Stage06Workspace
 ) -> ParseThroughCheckResult
     crashes? Trap {
-    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_scalar_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> check_parsed_text(source, workspace),
         _ -> {

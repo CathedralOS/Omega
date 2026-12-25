@@ -1,7 +1,7 @@
 // The Build editor consumes byte offsets in an admitted source page. Keep
 // token navigation and statement ownership together with the parser.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use source-syntax/source_syntax.omg as syntax;
+use source-syntax/scalar_syntax.omg as syntax;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/token_stream.omg as stream;
