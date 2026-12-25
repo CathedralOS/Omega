@@ -23,14 +23,11 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public const MAX_CHILD_PROVIDERS: u64 = 256u64;
-public const MAX_CHILD_NATIVES: u64 = 512u64;
-public const MAX_CHILD_TYPE_ARGS: u64 = 512u64;
-public const MAX_SELECTION_TEXT: u64 = 131072u64;
-public const MAX_CAPTURED_PACKAGES: u64 = 512u64;
+const ROOT_TYPE_ARG_SENTINEL: u64 = 18446744073709551615u64;
 
 public data Owner [copy] {
     case Local;
@@ -84,47 +81,112 @@ public data ChildNative [copy] {
     version_span: |views|::FieldSpan;
 }
 
-public data Retained {
-    providers: [ChildProvider; MAX_CHILD_PROVIDERS];
-    provider_count: u64;
-    natives: [ChildNative; MAX_CHILD_NATIVES];
-    native_count: u64;
-    type_args: [TypeArg; MAX_CHILD_TYPE_ARGS];
-    type_arg_count: u64;
-    packages: [|provenance|::PackageKeyIdentity; MAX_CAPTURED_PACKAGES];
-    package_count: u64;
-    text: [u8; MAX_SELECTION_TEXT];
-    used: u64;
+public data Retained [linear] {
+    providers: |db|::DynamicBuffer<ChildProvider>;
+    natives: |db|::DynamicBuffer<ChildNative>;
+    type_args: |db|::DynamicBuffer<TypeArg>;
+    packages: |db|::DynamicBuffer<|provenance|::PackageKeyIdentity>;
+    text: |db|::DynamicBuffer<u8>;
+}
+
+public data RetainedOutcome {
+    case Ok(retained: Retained);
+    case Failed;
+}
+
+public machine retained_create(
+) -> RetainedOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<ChildProvider>(0u64) {
+        |db|::CreateOutcome::<ChildProvider>::Failed -> RetainedOutcome::Failed,
+        |db|::CreateOutcome::<ChildProvider>::Ok { buffer as providers } ->
+            match |db|::allocate::<ChildNative>(0u64) {
+                |db|::CreateOutcome::<ChildNative>::Failed -> {
+                    |db|::release::<ChildProvider>(move providers);
+                    RetainedOutcome::Failed
+                },
+                |db|::CreateOutcome::<ChildNative>::Ok { buffer as natives } ->
+                    match |db|::allocate::<TypeArg>(0u64) {
+                        |db|::CreateOutcome::<TypeArg>::Failed -> {
+                            |db|::release::<ChildNative>(move natives);
+                            |db|::release::<ChildProvider>(move providers);
+                            RetainedOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<TypeArg>::Ok { buffer as type_args } ->
+                            match |db|::allocate::<|provenance|::PackageKeyIdentity>(0u64) {
+                                |db|::CreateOutcome::<|provenance|::PackageKeyIdentity>::Failed -> {
+                                    |db|::release::<TypeArg>(move type_args);
+                                    |db|::release::<ChildNative>(move natives);
+                                    |db|::release::<ChildProvider>(move providers);
+                                    RetainedOutcome::Failed
+                                },
+                                |db|::CreateOutcome::<|provenance|::PackageKeyIdentity>::Ok { buffer as packages } ->
+                                    match |db|::allocate::<u8>(0u64) {
+                                        |db|::CreateOutcome::<u8>::Failed -> {
+                                            |db|::release::<|provenance|::PackageKeyIdentity>(move packages);
+                                            |db|::release::<TypeArg>(move type_args);
+                                            |db|::release::<ChildNative>(move natives);
+                                            |db|::release::<ChildProvider>(move providers);
+                                            RetainedOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::<u8>::Ok { buffer as text } ->
+                                            RetainedOutcome::Ok {
+                                                retained: Retained {
+                                                    providers: move providers,
+                                                    natives: move natives,
+                                                    type_args: move type_args,
+                                                    packages: move packages,
+                                                    text: move text
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine retained_release(
+    retained: Retained
+)
+    reaches |vm|::OsPageMemory {
+    let { providers, natives, type_args, packages, text } = move retained;
+    |db|::release::<u8>(move text);
+    |db|::release::<|provenance|::PackageKeyIdentity>(move packages);
+    |db|::release::<TypeArg>(move type_args);
+    |db|::release::<ChildNative>(move natives);
+    |db|::release::<ChildProvider>(move providers);
 }
 
 public machine reset(
     retained: @mutable Retained
 ) {
-    retained.provider_count = 0u64;
-    retained.native_count = 0u64;
-    retained.type_arg_count = 0u64;
-    retained.package_count = 0u64;
-    retained.used = 0u64;
+    |db|::clear::<ChildProvider>(@mutable retained.providers);
+    |db|::clear::<ChildNative>(@mutable retained.natives);
+    |db|::clear::<TypeArg>(@mutable retained.type_args);
+    |db|::clear::<|provenance|::PackageKeyIdentity>(@mutable retained.packages);
+    |db|::clear::<u8>(@mutable retained.text);
+}
+
+public machine truncate_natives(
+    retained: @mutable Retained,
+    native_len: u64,
+    text_len: u64
+) {
+    |db|::truncate::<ChildNative>(@mutable retained.natives, native_len);
+    |db|::truncate::<u8>(@mutable retained.text, text_len);
 }
 
 machine store_text(
     retained: @mutable Retained,
     slice: @[u8]
-) -> |views|::FieldSpan {
-    let start: u64 = retained.used;
+) -> |views|::FieldSpan
+    reaches |vm|::OsPageMemory {
+    let start: u64 = retained.text.length;
     transition {
         slice.length == 0u64 -> |views|::FieldSpan { offset: start, length: 0u64 },
-        start > retained.text.length || slice.length > retained.text.length - start -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 },
-        _ -> {
-            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable retained.text[..], start, slice);
-            transition copied.ok && copied.next_pos <= retained.text.length {
-                true -> {
-                    retained.used = copied.next_pos;
-                    |views|::FieldSpan { offset: start, length: slice.length }
-                },
-                false -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 }
-            }
-        }
+        |db|::extend_bytes_in_place(@mutable retained.text, slice) -> |views|::FieldSpan { offset: start, length: slice.length },
+        _ -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 }
     }
 }
 
@@ -132,15 +194,17 @@ machine span_ok(
     retained: @Retained,
     span: |views|::FieldSpan
 ) -> bool8 {
-    span.offset <= retained.used && span.length <= retained.used - span.offset
+    span.offset <= retained.text.length && span.length <= retained.text.length - span.offset
 }
 
 machine span_bytes(
     retained: @Retained,
     span: |views|::FieldSpan
 ) -> @[u8] {
-    transition span.offset <= retained.text.length && span.length <= retained.text.length - span.offset && span.offset <= retained.used && span.length <= retained.used - span.offset {
-        true -> @retained.text[span.offset..span.offset + span.length],
+    let bytes: @[u8] = |db|::as_slice::<u8>(@retained.text);
+    let end: u64 = span.offset +| span.length;
+    transition span.offset <= end && end <= bytes.length {
+        true -> @bytes[span.offset..end],
         false -> ""
     }
 }
@@ -158,7 +222,8 @@ machine resolve_operand_path_with_additional(
     names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained,
     output: @mutable Operand
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         source_id == 0u64 -> resolve_operand_in_roots(inputs, inputs_pool, root_parsed, source_id, operand, names, retained, output),
@@ -176,7 +241,8 @@ machine resolve_operand_in_roots(
     names: @|retained_inputs|::CompanionNames,
     retained: @mutable Retained,
     output: @mutable Operand
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         _ -> {
@@ -294,7 +360,8 @@ machine retain_file(
     selected_packages: @[|authored|::PendingPackage],
     retained: @mutable Retained,
     output: @mutable File
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition selected_header.package_count == 1 {
         true -> {
             transition selected_packages.length == 0 {
@@ -345,7 +412,8 @@ machine retain_operand(
     arg_count: u32,
     retained: @mutable Retained,
     output: @mutable Operand
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let saved: |views|::FieldSpan = store_text(retained, member);
     let application: |views|::FieldSpan = store_text(retained, arguments);
     mutable file: File;
@@ -453,6 +521,21 @@ machine find_next_comma(
     }
 }
 
+machine write_type_arg_at(
+    retained: @mutable Retained,
+    slot: u64,
+    value: TypeArg
+) -> bool8 {
+    let type_args_mut: @mutable [TypeArg] = |db|::as_mut_slice::<TypeArg>(@mutable retained.type_args);
+    transition slot < type_args_mut.length {
+        true -> {
+            type_args_mut[slot] = value;
+            true
+        },
+        false -> false
+    }
+}
+
 machine capture_type_argument_list(
     source: @[u8],
     source_id: u64,
@@ -463,11 +546,12 @@ machine capture_type_argument_list(
     retained: @mutable Retained,
     first_out: @mutable u32,
     count_out: @mutable u32
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable q_slot: [u64; 32];
     mutable q_start: [u64; 32];
     mutable q_end: [u64; 32];
-    q_slot[0u64] = MAX_CHILD_TYPE_ARGS;
+    q_slot[0u64] = ROOT_TYPE_ARG_SENTINEL;
     q_start[0u64] = 0u64;
     q_end[0u64] = text.length;
     process_queue(
@@ -505,6 +589,7 @@ machine capture_type_argument_list(
         tail_idx: u64,
         remaining: u64
     ) -> bool8
+        reaches |vm|::OsPageMemory
         terminates by remaining {
         transition {
             head_idx == tail_idx -> true,
@@ -532,25 +617,26 @@ machine capture_type_argument_list(
                                     false -> {
                                         let inner: @[u8] = @text[inner_base..inner_end];
                                         let count: u64 = count_type_arguments(inner, 0u64, 0u64, 1u64);
-                                        let base: u64 = retained.type_arg_count;
+                                        let base: u64 = retained.type_args.length;
                                         transition {
-                                            count == 0u64 || base > retained.type_args.length || count > retained.type_args.length - base || base > 4294967295u64 || count > 4294967295u64 ->
+                                            count == 0u64 || base > 4294967295u64 || count > 4294967295u64 || !|db|::resize_zeroed_in_place::<TypeArg>(@mutable retained.type_args, base +| count) ->
                                                 false,
                                             _ -> {
-                                                retained.type_arg_count = base + count;
-                                                match target_slot == MAX_CHILD_TYPE_ARGS {
+                                                match target_slot == ROOT_TYPE_ARG_SENTINEL {
                                                     true -> {
                                                         $first_out = base as u32;
                                                         $count_out = count as u32;
                                                     },
-                                                    false ->
-                                                        match target_slot < retained.type_args.length {
+                                                    false -> {
+                                                        let type_args_mut: @mutable [TypeArg] = |db|::as_mut_slice::<TypeArg>(@mutable retained.type_args);
+                                                        match target_slot < type_args_mut.length {
                                                             true -> {
-                                                                retained.type_args[target_slot].first_arg = base as u32;
-                                                                retained.type_args[target_slot].arg_count = count as u32;
+                                                                type_args_mut[target_slot].first_arg = base as u32;
+                                                                type_args_mut[target_slot].arg_count = count as u32;
                                                             },
                                                             false -> {}
                                                         }
+                                                    }
                                                 };
                                                 let next_tail: u64 = fill_flat(
                                                     source,
@@ -621,6 +707,7 @@ machine capture_type_argument_list(
         q_end: @mutable [u64],
         tail_idx: u64
     ) -> u64
+        reaches |vm|::OsPageMemory
         terminates by remaining {
         let fail_tail: u64 = q_slot.length +| 1u64;
         transition {
@@ -651,8 +738,10 @@ machine capture_type_argument_list(
                                                 match has_nested || !span_ok(retained, saved_name) {
                                                     true -> fail_tail,
                                                     false -> {
-                                                        retained.type_args[slot] = TypeArg { is_primitive: true, member: saved_name, .. };
-                                                        tail_idx
+                                                        match write_type_arg_at(retained, slot, TypeArg { is_primitive: true, member: saved_name,.. }) {
+                                                            true -> tail_idx,
+                                                            false -> fail_tail
+                                                        }
                                                     }
                                                 }
                                             },
@@ -709,30 +798,32 @@ machine capture_type_argument_list(
                                                                     ) {
                                                                     true -> fail_tail,
                                                                     false -> {
-                                                                        retained.type_args[slot] = TypeArg {
-                                                                            is_primitive: false,
-                                                                            file: file,
-                                                                            member: saved_member,
-                                                                            first_arg: 0u32,
-                                                                            arg_count: 0u32
-                                                                        };
-                                                                        match !has_nested {
-                                                                            true -> tail_idx,
-                                                                            false -> {
-                                                                                let nested_abs_start: u64 = inner_base +| cursor +| item_start +| angle;
-                                                                                let nested_abs_end: u64 = inner_base +| cursor +| item_end;
-                                                                                match tail_idx >= q_slot.length || tail_idx >= q_start.length
-                                                                                        || tail_idx >= q_end.length || nested_abs_start >= nested_abs_end
-                                                                                        || nested_abs_end > text_length {
-                                                                                    true -> fail_tail,
-                                                                                    false -> {
-                                                                                        q_slot[tail_idx] = slot;
-                                                                                        q_start[tail_idx] = nested_abs_start;
-                                                                                        q_end[tail_idx] = nested_abs_end;
-                                                                                        tail_idx + 1u64
-                                                                                    }
-                                                                                }
+                                                                        let wrote_arg: bool8 = write_type_arg_at(
+                                                                            retained,
+                                                                            slot,
+                                                                            TypeArg {
+                                                                                is_primitive: false,
+                                                                                file: file,
+                                                                                member: saved_member,
+                                                                                first_arg: 0u32,
+                                                                                arg_count: 0u32
                                                                             }
+                                                                        );
+                                                                        match !wrote_arg {
+                                                                            true -> fail_tail,
+                                                                            false ->
+                                                                                enqueue_nested_type_args(
+                                                                                    has_nested,
+                                                                                    slot,
+                                                                                    inner_base +| cursor +| item_start +| angle,
+                                                                                    inner_base +| cursor +| item_end,
+                                                                                    text_length,
+                                                                                    q_slot,
+                                                                                    q_start,
+                                                                                    q_end,
+                                                                                    tail_idx,
+                                                                                    fail_tail
+                                                                                )
                                                                         }
                                                                     }
                                                                 }
@@ -780,6 +871,31 @@ machine capture_type_argument_list(
     }
 }
 
+machine enqueue_nested_type_args(
+    has_nested: bool8,
+    slot: u64,
+    nested_abs_start: u64,
+    nested_abs_end: u64,
+    text_length: u64,
+    q_slot: @mutable [u64],
+    q_start: @mutable [u64],
+    q_end: @mutable [u64],
+    tail_idx: u64,
+    fail_tail: u64
+) -> u64 {
+    transition {
+        !has_nested -> tail_idx,
+        tail_idx >= q_slot.length || tail_idx >= q_start.length || tail_idx >= q_end.length || nested_abs_start >= nested_abs_end || nested_abs_end > text_length ->
+            fail_tail,
+        _ -> {
+            q_slot[tail_idx] = slot;
+            q_start[tail_idx] = nested_abs_start;
+            q_end[tail_idx] = nested_abs_end;
+            tail_idx + 1u64
+        }
+    }
+}
+
 machine find_double_colon(
     text: @[u8],
     cursor: u64
@@ -804,37 +920,30 @@ public machine capture(
     executed_providers: @|providers|::Executed,
     executed_natives: @|native|::Executed,
     retained: @mutable Retained
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     transition {
         catalog_target >= |catalog|::TARGET_COUNT -> false,
         !|provenance|::package_key_is_valid(package_key) -> false,
         executed_providers.count > executed_providers.rows.length || executed_natives.count > executed_natives.rows.length -> false,
-        retained.package_count > retained.packages.length -> false,
-        has_captured_package(retained, package_key, 0u64) -> true,
-        retained.package_count >= retained.packages.length -> false,
+        has_captured_package(|db|::as_slice::<|provenance|::PackageKeyIdentity>(@retained.packages), package_key, 0u64) -> true,
         !capture_providers(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_providers, retained, 0u64) -> false,
         !capture_natives(package_key, catalog_target, inputs, inputs_pool, additional, restored, root_parsed, executed_natives, retained, 0u64) -> false,
-        retained.package_count >= retained.packages.length -> false,
-        _ -> {
-            let slot: u64 = retained.package_count;
-            retained.packages[slot] = package_key;
-            retained.package_count = slot + 1u64;
-            true
-        }
+        _ -> |db|::push_in_place::<|provenance|::PackageKeyIdentity>(@mutable retained.packages, package_key)
     }
 
     machine has_captured_package(
-        retained: @Retained,
+        packages: @[|provenance|::PackageKeyIdentity],
         key: |provenance|::PackageKeyIdentity,
         index: u64
     ) -> bool8
-        requires index <= retained.package_count
-        terminates by retained.package_count - index {
+        requires index <= packages.length
+        terminates by packages.length - index {
         transition {
-            index == retained.package_count || index >= retained.packages.length -> false,
-            |provenance|::package_key_eq(retained.packages[index], key) -> true,
-            _ -> has_captured_package(retained, key, index + 1u64)
+            index == packages.length -> false,
+            |provenance|::package_key_eq(packages[index], key) -> true,
+            _ -> has_captured_package(packages, key, index + 1u64)
         }
     }
 }
@@ -851,6 +960,7 @@ machine capture_providers(
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires row_index <= executed.count
     terminates by executed.count - row_index {
     transition {
@@ -864,7 +974,6 @@ machine capture_providers(
                 false -> {
                     transition {
                         row.mode != |catalog|::COMP_MODE_FUSED -> false,
-                        retained.provider_count >= retained.providers.length -> false,
                         _ -> {
                             mutable subject: Operand;
                             mutable provider: Operand;
@@ -894,18 +1003,18 @@ machine capture_providers(
                                 ) {
                                 false -> false,
                                 true -> {
-                                    let slot: u64 = retained.provider_count;
-                                    transition slot >= retained.providers.length {
-                                        true -> false,
-                                        false -> {
-                                            retained.providers[slot] = ChildProvider {
+                                    transition |db|::push_in_place::<ChildProvider>(
+                                            @mutable retained.providers,
+                                            ChildProvider {
                                                 package_key: package_key,
                                                 subject: subject,
                                                 provider: provider,
                                                 target: row.target,
                                                 mode: row.mode
-                                            };
-                                            retained.provider_count = slot + 1u64;
+                                            }
+                                        ) {
+                                        false -> false,
+                                        true ->
                                             capture_providers(
                                                 package_key,
                                                 catalog_target,
@@ -918,7 +1027,6 @@ machine capture_providers(
                                                 retained,
                                                 row_index + 1u64
                                             )
-                                        }
                                     }
                                 }
                             }
@@ -940,7 +1048,8 @@ public machine capture_root_natives(
     root_parsed: @|parser|::ParsedRootItems,
     executed: @|native|::Executed,
     retained: @mutable Retained
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let catalog_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target_profile));
     transition {
         executed.count == 0u64 -> true,
@@ -961,6 +1070,7 @@ machine capture_natives(
     retained: @mutable Retained,
     row_index: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires row_index <= executed.count
     terminates by executed.count - row_index {
     transition {
@@ -974,7 +1084,7 @@ machine capture_natives(
                 false -> {
                     transition row.locator {
                         |native_requests|::Locator::Import { value } -> {
-                            transition retained.native_count >= retained.natives.length || executed.pool.used > executed.pool.bytes.length {
+                            transition executed.pool.used > executed.pool.bytes.length {
                                 true -> false,
                                 false -> {
                                     mutable declaration: Operand;
@@ -995,16 +1105,17 @@ machine capture_natives(
                                         false -> {
                                             let qualified_span: |views|::FieldSpan = declaration.member;
                                             let qualified_text: @[u8] = span_bytes(retained, qualified_span);
+                                            let qualified_len: u64 = qualified_text.length;
                                             let sep: u64 = find_double_colon(qualified_text, 0u64);
-                                            transition sep == 0u64 || qualified_text.length < 3u64 || qualified_text.length > retained.text.length
-                                                    || sep >= qualified_text.length - 2u64 || qualified_span.offset > retained.text.length - qualified_text.length {
+                                            transition sep == 0u64 || qualified_len < 3u64 || qualified_len > retained.text.length || sep >= qualified_len - 2u64
+                                                    || qualified_span.offset > retained.text.length - qualified_len {
                                                 true -> false,
                                                 false -> {
                                                     let tail_offset: u64 = sep + 2u64;
                                                     let trait_span: |views|::FieldSpan = |views|::FieldSpan { offset: qualified_span.offset, length: sep };
                                                     let member_span: |views|::FieldSpan = |views|::FieldSpan {
                                                         offset: qualified_span.offset +| tail_offset,
-                                                        length: qualified_text.length -| tail_offset
+                                                        length: qualified_len -| tail_offset
                                                     };
                                                     let kind: u8 = match value.binding_kind {
                                                         |native_requests|::LOCATOR_BINDING_SYSCALL -> |ir|::NATIVE_BINDING_SYSCALL,
@@ -1035,11 +1146,9 @@ machine capture_natives(
                                                         !span_ok(retained, object_span) || !span_ok(retained, symbol_span) || !span_ok(retained, version_span) ->
                                                             false,
                                                         _ -> {
-                                                            let slot: u64 = retained.native_count;
-                                                            transition slot >= retained.natives.length {
-                                                                true -> false,
-                                                                false -> {
-                                                                    retained.natives[slot] = ChildNative {
+                                                            transition |db|::push_in_place::<ChildNative>(
+                                                                    @mutable retained.natives,
+                                                                    ChildNative {
                                                                         package_key: package_key,
                                                                         file: declaration.file,
                                                                         trait_name: trait_span,
@@ -1052,8 +1161,10 @@ machine capture_natives(
                                                                         object_span: object_span,
                                                                         symbol_span: symbol_span,
                                                                         version_span: version_span
-                                                                    };
-                                                                    retained.native_count = slot + 1u64;
+                                                                    }
+                                                                ) {
+                                                                false -> false,
+                                                                true ->
                                                                     capture_natives(
                                                                         package_key,
                                                                         catalog_target,
@@ -1066,7 +1177,6 @@ machine capture_natives(
                                                                         retained,
                                                                         row_index + 1u64
                                                                     )
-                                                                }
                                                             }
                                                         }
                                                     }
@@ -1103,9 +1213,10 @@ machine copy_locator_part(
     offset: u64,
     length: u64,
     retained: @mutable Retained
-) -> |views|::FieldSpan {
+) -> |views|::FieldSpan
+    reaches |vm|::OsPageMemory {
     transition {
-        length == 0u64 -> |views|::FieldSpan { offset: retained.used, length: 0u64 },
+        length == 0u64 -> |views|::FieldSpan { offset: retained.text.length, length: 0u64 },
         offset > pool_bytes.length || length > pool_bytes.length - offset -> |views|::FieldSpan { offset: retained.text.length, length: 1u64 },
         _ -> store_text(retained, @pool_bytes[offset..offset + length])
     }
@@ -1287,16 +1398,19 @@ public machine collect_missing_providers(
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |sources|::ExtraMembers
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
     transition {
-        retained.provider_count == 0u64 -> true,
-        retained.provider_count > retained.providers.length || pages.retained == 0u64 || pages.retained > pages.files.length -> false,
+        provider_rows.length == 0u64 -> true,
+        pages.retained == 0u64 || pages.retained > pages.files.length -> false,
         pages.packages.count > pages.packages.packages.length -> false,
-        _ -> collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, 0u64)
+        _ -> collect_missing(retained, provider_rows, pages, additional_bindings, product_pool, resolved, extras, 0u64)
     }
 
     machine collect_missing(
         retained: @Retained,
+        provider_rows: @[ChildProvider],
         pages: @|sources|::Workspace,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
@@ -1304,26 +1418,27 @@ public machine collect_missing_providers(
         extras: @mutable |sources|::ExtraMembers,
         row_index: u64
     ) -> bool8
-        requires row_index <= retained.provider_count
-        terminates by retained.provider_count - row_index {
+        reaches |vm|::OsPageMemory
+        requires row_index <= provider_rows.length
+        terminates by provider_rows.length - row_index {
         transition {
-            row_index == retained.provider_count -> true,
-            row_index >= retained.providers.length || pages.packages.count > pages.packages.packages.length -> false,
+            row_index == provider_rows.length -> true,
+            pages.packages.count > pages.packages.packages.length -> false,
             _ -> {
                 let limit: u64 = total_pages(pages);
-                let row: ChildProvider = retained.providers[row_index];
+                let row: ChildProvider = provider_rows[row_index];
                 let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
                 let subject_name: @[u8] = span_bytes(retained, row.subject.member);
                 let provider_bytes: @[u8] = span_bytes(retained, row.provider.file.path);
                 let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 transition {
                     subject_page >= limit || provider_page < limit || (row.provider.file.owner in Owner::Toolchain) || provider_bytes.length <= 4u64 ->
-                        collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
+                        collect_missing(retained, provider_rows, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
                     _ -> {
                         let subject: u32 = lookup_root_symbol(pages, additional_bindings, limit, subject_page, resolved, subject_name, |symbols|::KIND_TRAIT);
                         transition {
                             subject == 0 || !uses_requirement(resolved, subject, |symbols|::first_child_symbol(resolved, subject), resolved.symbol_count) ->
-                                collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
+                                collect_missing(retained, provider_rows, pages, additional_bindings, product_pool, resolved, extras, row_index + 1u64),
                             _ -> {
                                 let stem: @[u8] = @provider_bytes[..provider_bytes.length - 4u64];
                                 let key: |provenance|::PackageKeyIdentity = operand_package(pages, retained, row.package_key, row.provider.file);
@@ -1335,66 +1450,24 @@ public machine collect_missing_providers(
                                         let owner: u64 = 1 +| |graph|::binary_search_package(@pages.packages.packages[..count], @digest);
                                         transition {
                                             owner > count -> false,
-                                            !has_extra(extras, owner, stem, 0) && !push_extra(extras, owner, stem) -> false,
-                                            _ -> collect_missing(retained, pages, additional_bindings, product_pool, resolved, extras, row_index + 1)
+                                            !|sources|::extra_members_has(extras, owner, stem) && !|sources|::extra_members_push(extras, owner, stem) -> false,
+                                            _ ->
+                                                collect_missing(
+                                                    retained,
+                                                    provider_rows,
+                                                    pages,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    resolved,
+                                                    extras,
+                                                    row_index + 1
+                                                )
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    machine has_extra(
-        extras: @|sources|::ExtraMembers,
-        owner: u64,
-        stem: @[u8],
-        index: u64
-    ) -> bool8
-        requires index <= extras.count
-        terminates by extras.count - index {
-        transition {
-            index == extras.count -> false,
-            index >= extras.rows.length || extras.used > extras.text.length -> false,
-            extras.rows[index].owner != owner -> has_extra(extras, owner, stem, index + 1u64),
-            _ -> {
-                let span: |custody|::TextSpan = extras.rows[index].stem;
-                transition span.start <= extras.used && span.len <= extras.used - span.start && |targets|::bytes_eq(
-                        @extras.text[span.start..span.start + span.len],
-                        stem
-                    ) {
-                    true -> true,
-                    false -> has_extra(extras, owner, stem, index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine push_extra(
-        extras: @mutable |sources|::ExtraMembers,
-        owner: u64,
-        stem: @[u8]
-    ) -> bool8 {
-        let at: u64 = extras.count;
-        let start: u64 = extras.used;
-        transition {
-            at >= extras.rows.length || start > extras.text.length || stem.length == 0u64 || stem.length > extras.text.length - start -> false,
-            _ -> {
-                let written: |bytes|::WriteResult = |bytes|::write_bytes(@mutable extras.text[..], start, stem);
-                transition written.ok && written.next_pos <= extras.text.length {
-                    true -> {
-                        extras.rows[at] = |sources|::ExtraMember {
-                            owner: owner,
-                            stem: |custody|::TextSpan { start: start, len: stem.length }
-                        };
-                        extras.count = at + 1u64;
-                        extras.used = written.next_pos;
-                        true
-                    },
-                    false -> false
                 }
             }
         }
@@ -1415,29 +1488,30 @@ public machine request_providers(
     product_pool: @[u8],
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> bool8 {
+    let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
     transition {
-        retained.provider_count == 0u64 -> true,
+        provider_rows.length == 0u64 -> true,
         pages.retained == 0u64 || pages.retained > pages.files.length -> false,
-        !|symbols|::is_ok(resolved) || retained.provider_count > retained.providers.length -> false,
-        _ -> visit(retained, pages, additional_bindings, product_pool, resolved, 0u64)
+        !|symbols|::is_ok(resolved) -> false,
+        _ -> visit(retained, provider_rows, pages, additional_bindings, product_pool, resolved, 0u64)
     }
 
     machine visit(
         retained: @Retained,
+        provider_rows: @[ChildProvider],
         pages: @|sources|::Workspace,
         additional_bindings: @[|resolution|::ResolvedPage],
         product_pool: @[u8],
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
         row_index: u64
     ) -> bool8
-        requires row_index <= retained.provider_count
-        terminates by retained.provider_count - row_index {
+        requires row_index <= provider_rows.length
+        terminates by provider_rows.length - row_index {
         transition {
-            row_index == retained.provider_count -> true,
-            row_index >= retained.providers.length -> false,
+            row_index == provider_rows.length -> true,
             _ -> {
                 let limit: u64 = total_pages(pages);
-                let row: ChildProvider = retained.providers[row_index];
+                let row: ChildProvider = provider_rows[row_index];
                 let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
                 let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
                 match subject_page < limit && provider_page < limit {
@@ -1458,7 +1532,7 @@ public machine request_providers(
                     },
                     false -> {}
                 };
-                visit(retained, pages, additional_bindings, product_pool, resolved, row_index + 1u64)
+                visit(retained, provider_rows, pages, additional_bindings, product_pool, resolved, row_index + 1u64)
             }
         }
     }
@@ -1509,16 +1583,17 @@ public machine bind_status(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> u8 {
+    let provider_rows: @[ChildProvider] = |db|::as_slice::<ChildProvider>(@retained.providers);
+    let native_rows: @[ChildNative] = |db|::as_slice::<ChildNative>(@retained.natives);
     transition {
-        retained.provider_count == 0u64 && retained.native_count == 0u64 -> BIND_OK,
+        provider_rows.length == 0u64 && native_rows.length == 0u64 -> BIND_OK,
         pages.retained == 0u64 || pages.retained > pages.files.length -> BIND_ERR_PRECONDITION,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> BIND_ERR_PRECONDITION,
-        retained.provider_count > retained.providers.length || retained.native_count > retained.natives.length -> BIND_ERR_PRECONDITION,
         _ -> {
-            let prov: u8 = bind_providers(retained, pages, additional_bindings, product_pool, resolved, typed, program, 0u64);
+            let prov: u8 = bind_providers(retained, provider_rows, pages, additional_bindings, product_pool, resolved, typed, program, 0u64);
             transition prov == BIND_OK {
                 false -> prov,
-                true -> bind_natives(retained, pages, additional_bindings, product_pool, resolved, program, 0u64)
+                true -> bind_natives(retained, native_rows, pages, additional_bindings, product_pool, resolved, program, 0u64)
             }
         }
     }
@@ -1538,6 +1613,7 @@ public machine bind(
 
 machine bind_providers(
     retained: @Retained,
+    provider_rows: @[ChildProvider],
     pages: @|sources|::Workspace,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1546,18 +1622,17 @@ machine bind_providers(
     program: @mutable |ir|::LoweredProgram,
     row_index: u64
 ) -> u8
-    requires row_index <= retained.provider_count
-    terminates by retained.provider_count - row_index {
+    requires row_index <= provider_rows.length
+    terminates by provider_rows.length - row_index {
     transition {
-        row_index == retained.provider_count -> BIND_OK,
-        row_index >= retained.providers.length -> BIND_ERR_PRECONDITION,
+        row_index == provider_rows.length -> BIND_OK,
         _ -> {
             let limit: u64 = total_pages(pages);
-            let row: ChildProvider = retained.providers[row_index];
+            let row: ChildProvider = provider_rows[row_index];
             let subject_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.subject.file);
             let provider_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.provider.file);
             transition subject_page >= limit || provider_page >= limit {
-                true -> bind_providers(retained, pages, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
+                true -> bind_providers(retained, provider_rows, pages, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
                 false -> {
                     let subject: u32 = lookup_root_symbol(
                         pages,
@@ -1612,6 +1687,7 @@ machine bind_providers(
                                                 true ->
                                                     bind_providers(
                                                         retained,
+                                                        provider_rows,
                                                         pages,
                                                         additional_bindings,
                                                         product_pool,
@@ -1630,7 +1706,18 @@ machine bind_providers(
                         _ -> {
                             let member_res: u8 = |members|::bind_status(resolved, typed, program, subject, provider);
                             transition member_res == |members|::MEMBER_BIND_OK {
-                                true -> bind_providers(retained, pages, additional_bindings, product_pool, resolved, typed, program, row_index + 1u64),
+                                true ->
+                                    bind_providers(
+                                        retained,
+                                        provider_rows,
+                                        pages,
+                                        additional_bindings,
+                                        product_pool,
+                                        resolved,
+                                        typed,
+                                        program,
+                                        row_index + 1u64
+                                    ),
                                 false -> 10u8 +| member_res
                             }
                         }
@@ -1643,6 +1730,7 @@ machine bind_providers(
 
 machine bind_natives(
     retained: @Retained,
+    native_rows: @[ChildNative],
     pages: @|sources|::Workspace,
     additional_bindings: @[|resolution|::ResolvedPage],
     product_pool: @[u8],
@@ -1650,17 +1738,16 @@ machine bind_natives(
     program: @mutable |ir|::LoweredProgram,
     row_index: u64
 ) -> u8
-    requires row_index <= retained.native_count
-    terminates by retained.native_count - row_index {
+    requires row_index <= native_rows.length
+    terminates by native_rows.length - row_index {
     transition {
-        row_index == retained.native_count -> BIND_OK,
-        row_index >= retained.natives.length -> BIND_ERR_PRECONDITION,
+        row_index == native_rows.length -> BIND_OK,
         _ -> {
             let limit: u64 = total_pages(pages);
-            let row: ChildNative = retained.natives[row_index];
+            let row: ChildNative = native_rows[row_index];
             let file_page: u64 = operand_page(pages, @product_pool[..], limit, retained, row.package_key, row.file);
             transition file_page >= limit {
-                true -> bind_natives(retained, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
+                true -> bind_natives(retained, native_rows, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
                 false -> {
                     let trait_symbol: u32 = lookup_root_symbol(
                         pages,
@@ -1689,7 +1776,7 @@ machine bind_natives(
                                 span_bytes(retained, row.version_span)
                             ) == true;
                             transition recorded {
-                                true -> bind_natives(retained, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
+                                true -> bind_natives(retained, native_rows, pages, additional_bindings, product_pool, resolved, program, row_index + 1u64),
                                 false -> BIND_ERR_NATIVE_RECORD
                             }
                         }
@@ -1819,10 +1906,11 @@ machine matches_captured_args(
                 let arg_slot: u64 = cap_stack[top - 1u64];
                 let actual_ty: u32 = act_stack[top - 1u64];
                 let popped: u64 = top - 1u64;
-                transition arg_slot >= retained.type_arg_count || arg_slot >= retained.type_args.length || actual_ty == |types|::TYPE_NONE {
+                let type_args_slice: @[TypeArg] = |db|::as_slice::<TypeArg>(@retained.type_args);
+                transition arg_slot >= type_args_slice.length || actual_ty == |types|::TYPE_NONE {
                     true -> false,
                     false -> {
-                        let arg: TypeArg = retained.type_args[arg_slot];
+                        let arg: TypeArg = type_args_slice[arg_slot];
                         transition arg.is_primitive {
                             true -> {
                                 let expected_ty: u32 = primitive_type_id(span_bytes(retained, arg.member));

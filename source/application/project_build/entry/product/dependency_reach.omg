@@ -15,6 +15,8 @@ use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {checked_program_to_psi}/production/boundary_calls.omg as boundaries;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {wire}/record_views.omg as views;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Result [copy] {
     case Admitted;
@@ -23,13 +25,79 @@ public data Result [copy] {
     case Exceeded(edge: u64, service: u32, caller: u64, callee: u32);
 }
 
-data Walk {
-    first: [u64; |ir|::MAX_LOWERED_MACHINES];
-    next: [u64; |checked|::MAX_CALL_EDGES];
-    seen: [bool8; |ir|::MAX_LOWERED_MACHINES];
-    queue: [u64; |ir|::MAX_LOWERED_MACHINES];
-    length: u64;
-    owners: [|symbols|::FileOwner; |ir|::MAX_LOWERED_MACHINES];
+data Walk [linear] {
+    first: |db|::DynamicBuffer<u64>;
+    next: |db|::DynamicBuffer<u64>;
+    seen: |db|::DynamicBuffer<bool8>;
+    queue: |db|::DynamicBuffer<u64>;
+    owners: |db|::DynamicBuffer<|symbols|::FileOwner>;
+}
+
+data WalkOutcome {
+    case Ok(walk: Walk);
+    case Failed;
+}
+
+machine walk_create(
+    machine_count: u64,
+    edge_count: u64
+) -> WalkOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<u64>(machine_count) {
+        |db|::CreateOutcome::<u64>::Failed -> WalkOutcome::Failed,
+        |db|::CreateOutcome::<u64>::Ok { buffer as first } ->
+            match |db|::allocate_zeroed::<u64>(edge_count) {
+                |db|::CreateOutcome::<u64>::Failed -> {
+                    |db|::release::<u64>(move first);
+                    WalkOutcome::Failed
+                },
+                |db|::CreateOutcome::<u64>::Ok { buffer as next } -> walk_create_tail(machine_count, move first, move next)
+            }
+    }
+}
+
+machine walk_create_tail(
+    machine_count: u64,
+    first: |db|::DynamicBuffer<u64>,
+    next: |db|::DynamicBuffer<u64>
+) -> WalkOutcome
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate_zeroed::<bool8>(machine_count) {
+        |db|::CreateOutcome::<bool8>::Failed -> {
+            |db|::release::<u64>(move next);
+            |db|::release::<u64>(move first);
+            WalkOutcome::Failed
+        },
+        |db|::CreateOutcome::<bool8>::Ok { buffer as seen } ->
+            match |db|::allocate_zeroed::<u64>(machine_count) {
+                |db|::CreateOutcome::<u64>::Failed -> {
+                    |db|::release::<bool8>(move seen);
+                    |db|::release::<u64>(move next);
+                    |db|::release::<u64>(move first);
+                    WalkOutcome::Failed
+                },
+                |db|::CreateOutcome::<u64>::Ok { buffer as queue } ->
+                    match |db|::allocate_zeroed::<|symbols|::FileOwner>(machine_count) {
+                        |db|::CreateOutcome::<|symbols|::FileOwner>::Failed -> {
+                            |db|::release::<u64>(move queue);
+                            |db|::release::<bool8>(move seen);
+                            |db|::release::<u64>(move next);
+                            |db|::release::<u64>(move first);
+                            WalkOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<|symbols|::FileOwner>::Ok { buffer as owners } ->
+                            WalkOutcome::Ok {
+                                walk: Walk {
+                                    first: move first,
+                                    next: move next,
+                                    seen: move seen,
+                                    queue: move queue,
+                                    owners: move owners
+                                }
+                            }
+                    }
+            }
+    }
 }
 
 // Installed service edges and sealed operations both depend on the selected
@@ -46,37 +114,99 @@ public machine check(
     verdict: @|checked|::CheckedProgramVerdict,
     entry: u64,
     scratch: @mutable |canonical|::CanonicalPublishInput
-) -> Result {
+) -> Result
+    reaches |vm|::OsPageMemory {
     let resolved: @|symbols|::Publication = @program.types.publication;
     let typed: @|types|::LoweredTypes = @program.types;
     let count: u64 = program.machine_count as u64;
     let length: u64 = verdict.calls.count;
     let call_edges: @[|checked|::CheckedCall] = |checked|::checked_calls_slice(verdict);
-    mutable walk: Walk;
     transition {
         !verdict.admitted || verdict.checked_machine_count != program.machine_count || (product.registered && !|packages|::readable(closure)) ->
             Result::Unresolved,
-        entry == 0 || entry > count || count > walk.queue.length || length > call_edges.length -> Result::Unresolved,
+        entry == 0 || entry > count || length > call_edges.length -> Result::Unresolved,
         product.registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
             Result::Unresolved,
         program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
             Result::Unresolved,
         product.registered && !resolved_ceilings(closure, 0) -> Result::Unresolved,
         !product.registered && typed.boundary_count == 0 -> Result::Admitted,
-        !index_calls(@call_edges[..length], count, @mutable walk, length) -> Result::Unresolved,
+        _ ->
+            match walk_create(count, length) {
+                WalkOutcome::Failed -> Result::Unresolved,
+                WalkOutcome::Ok { walk } -> {
+                    let {
+                        first as owned_first,
+                        next as owned_next,
+                        seen as owned_seen,
+                        queue as owned_queue,
+                        owners as owned_owners
+                    } = move walk;
+                    mutable first_buf: |db|::DynamicBuffer<u64> = move owned_first;
+                    mutable next_buf: |db|::DynamicBuffer<u64> = move owned_next;
+                    mutable seen_buf: |db|::DynamicBuffer<bool8> = move owned_seen;
+                    mutable queue_buf: |db|::DynamicBuffer<u64> = move owned_queue;
+                    mutable owners_buf: |db|::DynamicBuffer<|symbols|::FileOwner> = move owned_owners;
+                    let result: Result = check_with_buffers(
+                        closure,
+                        product,
+                        program,
+                        resolved,
+                        typed,
+                        @call_edges[..length],
+                        count,
+                        entry,
+                        |db|::as_mut_slice::<u64>(@mutable first_buf),
+                        |db|::as_mut_slice::<u64>(@mutable next_buf),
+                        |db|::as_mut_slice::<bool8>(@mutable seen_buf),
+                        |db|::as_mut_slice::<u64>(@mutable queue_buf),
+                        |db|::as_mut_slice::<|symbols|::FileOwner>(@mutable owners_buf),
+                        scratch
+                    );
+                    |db|::release::<|symbols|::FileOwner>(move owners_buf);
+                    |db|::release::<u64>(move queue_buf);
+                    |db|::release::<bool8>(move seen_buf);
+                    |db|::release::<u64>(move next_buf);
+                    |db|::release::<u64>(move first_buf);
+                    result
+                }
+            }
+    }
+}
+
+machine check_with_buffers(
+    closure: @|packages|::Closure,
+    product: Selection,
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::Publication,
+    typed: @|types|::LoweredTypes,
+    call_edges: @[|checked|::CheckedCall],
+    count: u64,
+    entry: u64,
+    first: @mutable [u64],
+    next: @mutable [u64],
+    seen: @mutable [bool8],
+    queue: @mutable [u64],
+    owners: @mutable [|symbols|::FileOwner],
+    scratch: @mutable |canonical|::CanonicalPublishInput
+) -> Result {
+    transition {
+        entry == 0 || entry > count || count > seen.length || count > queue.length || count > first.length || count > owners.length || call_edges.length > next.length ->
+            Result::Unresolved,
+        !index_calls(call_edges, count, first, next, call_edges.length) -> Result::Unresolved,
         _ -> {
-            walk.seen[entry - 1] = true;
-            walk.queue[0] = entry - 1;
-            walk.length = 1;
-            transition !visit(program, resolved, @call_edges[..length], @mutable walk, scratch, 0) {
+            seen[entry - 1] = true;
+            queue[0] = entry - 1;
+            mutable walk_length: u64 = 1;
+            transition !visit(program, resolved, call_edges, first, next, seen, queue, @mutable walk_length, owners, scratch, 0) {
                 true -> Result::Unresolved,
                 false -> {
                     let uses: Result = match product.registered {
-                        true -> crossings(closure, program, resolved, @call_edges[..length], @walk, scratch, 0),
+                        true -> crossings(closure, program, resolved, call_edges, seen, owners, scratch, 0),
                         false -> Result::Admitted
                     };
                     transition uses in Result::Admitted && typed.boundary_count != 0 {
-                        true -> bindings(closure, product, resolved, typed, program, @walk, scratch, 0),
+                        true -> bindings(closure, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
                         false -> uses
                     }
                 }
@@ -88,23 +218,24 @@ public machine check(
 machine index_calls(
     calls: @[|checked|::CheckedCall],
     count: u64,
-    walk: @mutable Walk,
+    first: @mutable [u64],
+    next: @mutable [u64],
     remaining: u64
 ) -> bool8
     requires remaining <= calls.length
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        remaining > walk.next.length -> false,
+        remaining > next.length -> false,
         _ -> {
             let edge: |checked|::CheckedCall = calls[remaining - 1];
             let caller: u64 = edge.caller_slot as u64;
             transition {
-                caller >= count || caller >= walk.first.length || (edge.callee_slot as u64) >= count -> false,
+                caller >= count || caller >= first.length || (edge.callee_slot as u64) >= count -> false,
                 _ -> {
-                    walk.next[remaining - 1] = walk.first[caller];
-                    walk.first[caller] = remaining;
-                    index_calls(calls, count, walk, remaining - 1)
+                    next[remaining - 1] = first[caller];
+                    first[caller] = remaining;
+                    index_calls(calls, count, first, next, remaining - 1)
                 }
             }
         }
@@ -115,27 +246,32 @@ machine visit(
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
     calls: @[|checked|::CheckedCall],
-    walk: @mutable Walk,
+    first: @[u64],
+    next: @[u64],
+    seen: @mutable [bool8],
+    queue: @mutable [u64],
+    walk_length: @mutable u64,
+    owners: @mutable [|symbols|::FileOwner],
     scratch: @mutable |canonical|::CanonicalPublishInput,
     index: u64
 ) -> bool8
-    requires index <= walk.queue.length
-    terminates by walk.queue.length - index {
+    requires index <= queue.length
+    terminates by queue.length - index {
     transition {
-        index == walk.length -> true,
-        index == walk.queue.length -> false,
+        index == $walk_length -> true,
+        index == queue.length -> false,
         _ -> {
-            let slot: u64 = walk.queue[index];
+            let slot: u64 = queue[index];
             transition {
-                slot >= program.machines.length || slot >= walk.owners.length || slot >= walk.first.length -> false,
+                slot >= program.machines.length || slot >= owners.length || slot >= first.length -> false,
                 _ -> {
                     scratch.name_len = 0;
                     let name: |storage|::Name = |storage|::push_declaration_path(resolved, |ir|::machines_at(program, slot).sym_id, scratch);
-                    walk.owners[slot] = name.owner;
-                    let first: u64 = walk.first[slot];
+                    owners[slot] = name.owner;
+                    let head: u64 = first[slot];
                     transition {
-                        name.len == 0 || !enqueue(calls, walk, first, calls.length) -> false,
-                        _ -> visit(program, resolved, calls, walk, scratch, index + 1)
+                        name.len == 0 || !enqueue(calls, next, seen, queue, walk_length, head, calls.length) -> false,
+                        _ -> visit(program, resolved, calls, first, next, seen, queue, walk_length, owners, scratch, index + 1)
                     }
                 }
             }
@@ -144,27 +280,30 @@ machine visit(
 
     machine enqueue(
         calls: @[|checked|::CheckedCall],
-        walk: @mutable Walk,
+        next: @[u64],
+        seen: @mutable [bool8],
+        queue: @mutable [u64],
+        walk_length: @mutable u64,
         edge: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining {
         transition {
             edge == 0 -> true,
-            remaining == 0 || edge > calls.length || edge > walk.next.length -> false,
+            remaining == 0 || edge > calls.length || edge > next.length -> false,
             _ -> {
                 let target: u64 = calls[edge - 1].callee_slot as u64;
-                let next: u64 = walk.next[edge - 1];
-                let end: u64 = walk.length;
+                let following: u64 = next[edge - 1];
+                let end: u64 = $walk_length;
                 transition {
-                    target >= walk.seen.length -> false,
-                    walk.seen[target] -> enqueue(calls, walk, next, remaining - 1),
-                    end >= walk.queue.length -> false,
+                    target >= seen.length -> false,
+                    seen[target] -> enqueue(calls, next, seen, queue, walk_length, following, remaining - 1),
+                    end >= queue.length -> false,
                     _ -> {
-                        walk.seen[target] = true;
-                        walk.queue[end] = target;
-                        walk.length = end + 1;
-                        enqueue(calls, walk, next, remaining - 1)
+                        seen[target] = true;
+                        queue[end] = target;
+                        $walk_length = end + 1;
+                        enqueue(calls, next, seen, queue, walk_length, following, remaining - 1)
                     }
                 }
             }
@@ -177,7 +316,8 @@ machine crossings(
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
     calls: @[|checked|::CheckedCall],
-    walk: @Walk,
+    seen: @[bool8],
+    owners: @[|symbols|::FileOwner],
     scratch: @mutable |canonical|::CanonicalPublishInput,
     index: u64
 ) -> Result
@@ -190,9 +330,8 @@ machine crossings(
             let caller: u64 = call.caller_slot as u64;
             let callee: u64 = call.callee_slot as u64;
             let result: Result = match {
-                caller >= walk.seen.length || caller >= walk.owners.length || callee >= walk.owners.length || callee >= program.machines.length ->
-                    Result::Unresolved,
-                !walk.seen[caller] -> Result::Admitted,
+                caller >= seen.length || caller >= owners.length || callee >= owners.length || callee >= program.machines.length -> Result::Unresolved,
+                !seen[caller] -> Result::Admitted,
                 _ ->
                     check_use(
                         closure,
@@ -204,12 +343,12 @@ machine crossings(
                             callee: |ir|::machines_at(program, callee).sym_id,
                             row: callee
                         },
-                        walk.owners[caller],
-                        walk.owners[callee]
+                        owners[caller],
+                        owners[callee]
                     )
             };
             transition result in Result::Admitted {
-                true -> crossings(closure, program, resolved, calls, walk, scratch, index + 1),
+                true -> crossings(closure, program, resolved, calls, seen, owners, scratch, index + 1),
                 false -> result
             }
         }
@@ -265,26 +404,28 @@ machine bindings(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
     program: @|ir|::LoweredProgram,
-    walk: @Walk,
+    queue: @[u64],
+    walk_length: u64,
+    owners: @[|symbols|::FileOwner],
     scratch: @mutable |canonical|::CanonicalPublishInput,
     index: u64
 ) -> Result
-    requires index <= walk.queue.length
-    terminates by walk.queue.length - index {
+    requires index <= queue.length
+    terminates by queue.length - index {
     transition {
-        index == walk.length -> Result::Admitted,
-        index == walk.queue.length || walk.queue[index] >= program.machines.length -> Result::Unresolved,
+        index == walk_length -> Result::Admitted,
+        index == queue.length || queue[index] >= program.machines.length -> Result::Unresolved,
         _ -> {
-            let slot: u64 = walk.queue[index];
+            let slot: u64 = queue[index];
             let body: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
             let first: u64 = body.block_start as u64;
             let end: u64 = first + (body.block_count as u64);
             transition {
-                slot >= walk.owners.length || first > end || end > program.blocks.length || end >(program.block_count as u64) -> Result::Unresolved,
+                slot >= owners.length || first > end || end > program.blocks.length || end >(program.block_count as u64) -> Result::Unresolved,
                 _ -> {
-                    let result: Result = blocks_in_body(closure, product, resolved, typed, program, scratch, slot, walk.owners[slot], first, end);
+                    let result: Result = blocks_in_body(closure, product, resolved, typed, program, scratch, slot, owners[slot], first, end);
                     transition result in Result::Admitted {
-                        true -> bindings(closure, product, resolved, typed, program, walk, scratch, index + 1),
+                        true -> bindings(closure, product, resolved, typed, program, queue, walk_length, owners, scratch, index + 1),
                         false -> result
                     }
                 }

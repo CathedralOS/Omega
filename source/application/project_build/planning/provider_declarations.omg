@@ -20,6 +20,7 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine collect_missing_root_providers(
     build: @|sources|::Workspace,
@@ -29,7 +30,8 @@ public machine collect_missing_root_providers(
     pages: @|sources|::Workspace,
     pages_pool: @[u8],
     extras: @mutable |sources|::ExtraMembers
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     let length: u64 = build.source_length;
@@ -66,6 +68,7 @@ public machine collect_missing_root_providers(
         extras: @mutable |sources|::ExtraMembers,
         index: u64
     ) -> bool8
+        reaches |vm|::OsPageMemory
         requires index <= policy.requests.count
         terminates by policy.requests.count - index {
         transition {
@@ -146,7 +149,8 @@ machine enqueue_missing_operand(
     selected_local_paths: @[|custody|::TextSpan],
     selected_packages: @[|authored|::PendingPackage],
     extras: @mutable |sources|::ExtraMembers
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition {
         selected_header.package_count == 1 && selected_header.count == 0 -> {
             transition selected_packages.length == 0 {
@@ -182,7 +186,7 @@ machine enqueue_missing_operand(
                                         true -> false,
                                         false -> {
                                             let stem: @[u8] = @selected_paths[path.start..stem_end];
-                                            has_extra(extras, owner, stem, 0) || push_extra(extras, owner, stem)
+                                            |sources|::extra_members_has(extras, owner, stem) || |sources|::extra_members_push(extras, owner, stem)
                                         }
                                     }
                                 }
@@ -201,83 +205,13 @@ machine enqueue_missing_operand(
                         true -> true,
                         false -> {
                             let stem: @[u8] = @rel_path[..rel_path.length - 4];
-                            has_extra(extras, 0, stem, 0) || push_extra(extras, 0, stem)
+                            |sources|::extra_members_has(extras, 0, stem) || |sources|::extra_members_push(extras, 0, stem)
                         }
                     }
                 }
             }
         },
         _ -> true
-    }
-}
-
-machine has_extra(
-    extras: @|sources|::ExtraMembers,
-    owner: u64,
-    stem: @[u8],
-    index: u64
-) -> bool8
-    requires index <= extras.count
-    terminates by extras.count - index {
-    transition {
-        index == extras.count -> false,
-        index >= extras.rows.length || extras.used > extras.text.length -> false,
-        extras.rows[index].owner != owner -> has_extra(extras, owner, stem, index + 1),
-        _ -> {
-            let span: |custody|::TextSpan = extras.rows[index].stem;
-            transition span.start <= extras.used && span.len <= extras.used - span.start && |targets|::bytes_eq(
-                    @extras.text[span.start..span.start + span.len],
-                    stem
-                ) {
-                true -> true,
-                false -> has_extra(extras, owner, stem, index + 1)
-            }
-        }
-    }
-}
-
-machine push_extra(
-    extras: @mutable |sources|::ExtraMembers,
-    owner: u64,
-    stem: @[u8]
-) -> bool8 {
-    let at: u64 = extras.count;
-    let start: u64 = extras.used;
-    transition {
-        at >= extras.rows.length || start > extras.text.length || stem.length == 0 || stem.length > extras.text.length - start -> false,
-        _ -> {
-            let mut_ok: bool8 = copy_stem(@mutable extras.text[..], start, stem, 0);
-            transition mut_ok {
-                false -> false,
-                true -> {
-                    extras.rows[at] = |sources|::ExtraMember {
-                        owner: owner,
-                        stem: |custody|::TextSpan { start: start, len: stem.length }
-                    };
-                    extras.count = at + 1;
-                    extras.used = start +| stem.length;
-                    true
-                }
-            }
-        }
-    }
-
-    machine copy_stem(
-        destination: @mutable [u8],
-        start: u64,
-        source: @[u8],
-        index: u64
-    ) -> bool8
-        requires index <= source.length
-        terminates by source.length - index {
-        transition {
-            index == source.length -> true,
-            start +| index >= destination.length -> false,
-            _ -> {
-                destination[start +| index] = source[index];
-                copy_stem(destination, start, source, index + 1)
-            }
-        }
     }
 }
 
